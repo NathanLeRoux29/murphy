@@ -373,6 +373,32 @@ export function sendTrainingSet(set: TrainingSetAction): Promise<TrainingSetSend
   });
 }
 
+/**
+ * « Arrêter » on the Rappels page (#282): the same action as the notification's button, through
+ * the same offline queue — written first, then sent, replayed at the next synchronisation when the
+ * server is out of reach. The timer's ring is taken off the phone at once, whatever the server
+ * says: the owner stopped it, it must not ring even offline. The synchronisation follows. `sent`
+ * once the server took the stop (or knew the timer already over), `queued` otherwise.
+ */
+export async function stopTimer(timerId: string): Promise<'sent' | 'queued'> {
+  const outcome = await runner.locked(async () => {
+    const sent = await act(
+      { kind: 'timer-cancel', timerId },
+      { queueStorage: syncDeps.queueStorage, send: senderOf(syncDeps) },
+    );
+    const scheduled = await notifications.getAllScheduledNotificationsAsync();
+    for (const entry of scheduled) {
+      const data = entry.request.content.data as Record<string, unknown> | null | undefined;
+      if (data?.['murphy'] === 'timer' && data['timerId'] === timerId) {
+        await notifications.cancelScheduledNotificationAsync(entry.identifier);
+      }
+    }
+    return sent;
+  });
+  void syncAppReminders();
+  return outcome === 'done' || outcome === 'gone' ? 'sent' : 'queued';
+}
+
 /** The sets of a session still waiting in the queue, by `<exercise row>#<set number>`. */
 export function queuedTrainingSets(sessionId: string): Map<string, TrainingSetAction> {
   const queued = new Map<string, TrainingSetAction>();

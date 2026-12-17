@@ -96,17 +96,22 @@ interface Setup {
   onOpenLists: () => void;
   readTraining: () => Promise<string | null>;
   onOpenTraining: () => void;
+  readReminders: () => Promise<string | null>;
+  onOpenReminders: () => void;
 }
 
 async function setup(
   read?: () => Promise<ListSummary[]>,
   readTraining?: () => Promise<string | null>,
+  readReminders?: () => Promise<string | null>,
 ): Promise<Setup> {
   const props: Setup = {
     readLists: jest.fn(read ?? (() => Promise.resolve([LIST_A, LIST_B]))),
     onOpenLists: jest.fn(),
     readTraining: jest.fn(readTraining ?? (() => Promise.resolve('séance du jour'))),
     onOpenTraining: jest.fn(),
+    readReminders: jest.fn(readReminders ?? (() => Promise.resolve('2 aujourd’hui'))),
+    onOpenReminders: jest.fn(),
   };
   await render(<ToolsMenu {...props} />);
   return props;
@@ -127,6 +132,10 @@ function panel() {
 
 function entry() {
   return screen.getByRole('button', { name: /^Listes/ });
+}
+
+function remindersEntry() {
+  return screen.getByRole('button', { name: /^Rappels/ });
 }
 
 function trainingEntry() {
@@ -478,6 +487,67 @@ describe('le menu des outils', () => {
     });
 
     expect(screen.queryByText('repos')).toBeNull();
+  });
+
+  it('montre l’entrée « Rappels » entre « Listes » et « Entraînement », avec les rappels du jour (#282)', async () => {
+    await setup();
+    await openDrawer();
+
+    const reminders = remindersEntry();
+    expect(screen.getByText('2 aujourd’hui')).toBeOnTheScreen();
+    expect(reminders.props['accessibilityLabel']).toBe('Rappels, 2 aujourd’hui');
+    const labels = screen
+      .getAllByRole('button')
+      .map((button) => button.props['accessibilityLabel'] as unknown);
+    expect(labels.indexOf('Rappels, 2 aujourd’hui')).toBeGreaterThan(
+      labels.indexOf('Listes, 5 à faire'),
+    );
+    expect(labels.indexOf('Rappels, 2 aujourd’hui')).toBeLessThan(
+      labels.indexOf('Entraînement, séance du jour'),
+    );
+    expect(flatStyle(reminders)).toMatchObject({ minHeight: MIN_TOUCH });
+    expect(
+      screen.getByTestId('tools-reminders-icon', { includeHiddenElements: true }),
+    ).toBeTruthy();
+  });
+
+  it('laisse l’entrée « Rappels » sans compteur sans rappel du jour', async () => {
+    await setup(undefined, undefined, () => Promise.resolve(null));
+    await openDrawer();
+    expect(remindersEntry().props['accessibilityLabel']).toBe('Rappels');
+  });
+
+  it('laisse l’entrée « Rappels » sans compteur quand sa lecture échoue', async () => {
+    await setup(undefined, undefined, () => Promise.reject(new Error('coupé')));
+    await openDrawer();
+    expect(remindersEntry().props['accessibilityLabel']).toBe('Rappels');
+  });
+
+  it('relit les rappels du jour quand une réponse de Murphy s’est terminée', async () => {
+    let label: string | null = null;
+    const { readReminders } = await setup(undefined, undefined, () => Promise.resolve(label));
+    await openDrawer();
+
+    label = '1 aujourd’hui';
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('1 aujourd’hui')).toBeOnTheScreen();
+    });
+    expect(readReminders).toHaveBeenCalledTimes(2);
+  });
+
+  it('l’entrée « Rappels » ferme le tiroir et ouvre la page Rappels', async () => {
+    const { onOpenReminders } = await setup();
+    await openDrawer();
+
+    await fireEvent.press(remindersEntry());
+
+    expect(onOpenReminders).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
   });
 
   it('l’entrée « Entraînement » ferme le tiroir et ouvre la page Entraînement', async () => {

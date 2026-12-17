@@ -138,3 +138,51 @@ describe('les échecs', () => {
     await expect(client.listReminders()).rejects.toThrow(ApiError);
   });
 });
+
+describe('la création et la modification d’un rappel, depuis la page Rappels (#282)', () => {
+  it('crée par POST /reminders, avec le texte, l’instant, le fuseau et la répétition', async () => {
+    const { client, calls } = setup(() => json(reminder, 201));
+    const created = await client.createReminder({
+      text: 'Appeler le garage',
+      dueAt: '2026-12-07T17:30:00.000Z',
+      timeZone: 'Europe/Paris',
+      repeat: { kind: 'none' },
+    });
+    expect(created).toEqual(reminder);
+    const call = callAt(calls, 0);
+    expect(call.init.method).toBe('POST');
+    expect(pathOf(call)).toBe('/reminders');
+    expect(bodyOf(call)).toEqual({
+      text: 'Appeler le garage',
+      dueAt: '2026-12-07T17:30:00.000Z',
+      timeZone: 'Europe/Paris',
+      repeat: { kind: 'none' },
+    });
+  });
+
+  it('modifie par PATCH /reminders/:id, l’identifiant encodé, avec seulement ce qui change', async () => {
+    const { client, calls } = setup(() => json({ ...reminder, text: 'Garage' }));
+    const changed = await client.updateReminder(REMINDER_ID, {
+      text: 'Garage',
+      repeat: { kind: 'daily' },
+    });
+    expect(changed.text).toBe('Garage');
+    const call = callAt(calls, 0);
+    expect(call.init.method).toBe('PATCH');
+    expect(pathOf(call)).toBe(`/reminders/${REMINDER_ID}`);
+    expect(bodyOf(call)).toEqual({ text: 'Garage', repeat: { kind: 'daily' } });
+  });
+
+  it('rejette une création que le serveur refuse', async () => {
+    const { client } = setup(() =>
+      json({ error: { code: 'invalid_request', message: 'Texte du rappel invalide.' } }, 400),
+    );
+    await expect(
+      client.createReminder({
+        text: 'x',
+        dueAt: '2026-12-07T17:30:00.000Z',
+        repeat: { kind: 'none' },
+      }),
+    ).rejects.toBeInstanceOf(ApiError);
+  });
+});

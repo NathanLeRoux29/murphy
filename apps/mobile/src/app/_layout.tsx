@@ -175,11 +175,8 @@ export default function RootLayout() {
           />
           <Stack.Screen
             name="reminders"
-            options={{
-              title: 'Rappels',
-              // Same reason as the settings screen.
-              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
-            }}
+            // La page dessine son en-tête : le retour, « Rappels » et « Nouveau rappel » (#282).
+            options={{ headerShown: false }}
           />
           <Stack.Screen
             name="lists/[id]"

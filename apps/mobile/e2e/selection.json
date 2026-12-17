@@ -191,7 +191,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "listes"
     ],
     "apps/mobile/src/components/CitedSources.tsx": [
       "discussion",
@@ -575,7 +576,21 @@
     "apps/mobile/src/components/TrainingFeeling.tsx": ["listes", "entrainement"],
     "apps/mobile/src/format/trainingSession.ts": ["listes", "entrainement"],
     "apps/mobile/src/format/trainingRun.ts": ["listes", "entrainement"],
-    "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement"]
+    "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement"],
+    "apps/mobile/src/format/reminders.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne",
+      "listes"
+    ],
+    "apps/mobile/src/app/reminders.tsx": ["listes"],
+    "apps/mobile/src/components/ReminderPanel.tsx": ["listes"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",

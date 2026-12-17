@@ -3,16 +3,18 @@ import {
   reminderSchema,
   timerListResponseSchema,
   timerSchema,
+  type CreateReminderRequest,
   type Reminder,
   type Timer,
+  type UpdateReminderRequest,
 } from '@murphy/shared';
 
 import { createRequester, validate, type ApiClientDeps } from './client';
 
 /**
- * The client of the reminders' and timers' routes: the synchronisation of the notifications uses
- * it, and so will the Rappels screen (#282). Same rules as the other clients (access code, no
- * redirect, timeout).
+ * The client of the reminders' and timers' routes: the synchronisation of the notifications and
+ * the Rappels screen (#282) use it. Same rules as the other clients (access code, no redirect,
+ * timeout).
  */
 export interface RemindersClient {
   /** The active reminders, the next to ring first; one the app cannot read is left out. */
@@ -28,6 +30,10 @@ export interface RemindersClient {
   /** Puts one occurrence off, by ten minutes or one hour, from the occurrence the notification carried. */
   snoozeReminder(id: string, minutes: 10 | 60, dueAt: string): Promise<Reminder>;
   cancelReminder(id: string): Promise<Reminder>;
+  /** Creates a reminder (the Rappels screen's « + »): the server answers with it, `201`. */
+  createReminder(reminder: CreateReminderRequest): Promise<Reminder>;
+  /** Changes the text, the instant or the repetition of an active reminder: only what changes. */
+  updateReminder(id: string, change: UpdateReminderRequest): Promise<Reminder>;
   /** The running timers and the ones done for less than an hour, the next to end first. */
   listTimers(): Promise<Timer[]>;
   /** Stops a running timer (« Arrêter » of the notification). Idempotent like the reminder's routes. */
@@ -85,6 +91,26 @@ export function createRemindersClient(deps: ApiClientDeps): RemindersClient {
       const data = await request({
         method: 'POST',
         path: reminderActionPath(id, 'cancel'),
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(reminderSchema, data);
+    },
+    async createReminder(reminder) {
+      const data = await request({
+        method: 'POST',
+        path: '/reminders',
+        body: reminder,
+        status: 201,
+        conversationRoute: false,
+      });
+      return validate(reminderSchema, data);
+    },
+    async updateReminder(id, change) {
+      const data = await request({
+        method: 'PATCH',
+        path: `/reminders/${encodeURIComponent(id)}`,
+        body: change,
         status: 200,
         conversationRoute: false,
       });
