@@ -493,6 +493,43 @@ describe('l’action pressée : envoyée maintenant, ou mise en file', () => {
     expect(parseQueue(storageBox)).toEqual([]);
   });
 
+  it('une secours qui ne s’annule pas ne masque pas la réponse du serveur (#364)', async () => {
+    // Le téléphone refuse le retrait (notifications coupées…) : le serveur a tout de même
+    // répondu, et l'action quitte la file.
+    const storageBox = storage();
+    const outcome = await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: () => Promise.resolve('gone'),
+        now: () => 0,
+        snoozeStandIn: () => Promise.resolve(() => Promise.reject(new Error('refusé'))),
+      },
+    );
+    expect(outcome).toBe('gone');
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
+  it('une secours qui ne se programme pas n’empêche pas l’envoi (#364)', async () => {
+    const storageBox = storage();
+    const sent: string[] = [];
+    const outcome = await act(
+      { kind: 'reminder-snooze', reminderId: REMINDER_ID, minutes: 10, dueAt: OCCURRENCE },
+      {
+        queueStorage: storageBox,
+        send: (queued) => {
+          sent.push(queued.kind);
+          return Promise.resolve('done');
+        },
+        now: () => 0,
+        snoozeStandIn: () => Promise.reject(new Error('refusé')),
+      },
+    );
+    expect(sent).toEqual(['reminder-snooze']);
+    expect(outcome).toBe('done');
+    expect(parseQueue(storageBox)).toEqual([]);
+  });
+
   it('un « Fait » ne programme pas de secours, pris ou non par le serveur', async () => {
     const storageBox = storage();
     let calls = 0;

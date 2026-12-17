@@ -301,10 +301,15 @@ export async function act(
   await saveQueue(deps.queueStorage, queue);
   let cancelStandIn: (() => Promise<void>) | undefined;
   if (stamped.kind === 'reminder-snooze') {
-    cancelStandIn = await deps.snoozeStandIn?.(
-      { reminderId: stamped.reminderId, minutes: stamped.minutes },
-      now() + stamped.minutes * 60_000,
-    );
+    try {
+      cancelStandIn = await deps.snoozeStandIn?.(
+        { reminderId: stamped.reminderId, minutes: stamped.minutes },
+        now() + stamped.minutes * 60_000,
+      );
+    } catch {
+      // Un échec du téléphone (notifications coupées…) n'empêche pas l'envoi : la
+      // synchronisation qui suit programme ce que le serveur tient.
+    }
   }
   let outcome: SendOutcome;
   try {
@@ -319,7 +324,14 @@ export async function act(
       deps.queueStorage,
       queue.filter((one) => one !== stamped),
     );
-    if (outcome === 'gone') await cancelStandIn?.();
+    if (outcome === 'gone') {
+      try {
+        await cancelStandIn?.();
+      } catch {
+        // Le retrait local ne masque pas la réponse du serveur (#364), comme pour l'arrêt d'un
+        // minuteur : la synchronisation qui suit retire ce qui serait resté.
+      }
+    }
   } else if (outcome === 'refused') {
     // Premier refus du serveur pour cette action : le délai des sept jours part de là.
     await saveQueue(
