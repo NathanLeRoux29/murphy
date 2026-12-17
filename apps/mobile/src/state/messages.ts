@@ -33,6 +33,7 @@ import { deletePhotoFile, readPhotoBytes, type LocalPhoto } from '../photos/file
 import { MESSAGE_PHOTOS_GONE, photosGone } from '../photos/notices';
 import { useConversationStore } from './conversations';
 import { notifyListsChanged } from './listsRefresh';
+import { notifyRemindersChanged } from './remindersRefresh';
 import { messageContent } from './messageContent';
 
 /**
@@ -265,7 +266,11 @@ export interface MessageStoreDeps {
   onFailure?: (failure: ApiFailure, conversationId: string) => void;
   /** Called after each call to the server that succeeded: a read, or a stream that started. */
   onSuccess?: () => void;
-  /** Called once a reply of Murphy's is complete: its tools may have touched the reminders (#281). */
+  /**
+   * Called once a reply of Murphy's is complete: its tools may have touched the reminders (#281).
+   * Also once a reply cut short or failed is over, when one of its tools did touch them (#283):
+   * the server keeps what the tool did, the phone must follow.
+   */
   onReplyComplete?: () => void;
 }
 
@@ -865,6 +870,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       let flushTimer: unknown = null;
       /** A tool of this reply changed the lists: the pages that show them read them again. */
       let listsTouched = false;
+      /** A tool of this reply changed the reminders or the timers (#283). */
+      let remindersTouched = false;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
 
@@ -954,6 +961,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         notifyListsChanged();
       }
 
+      /**
+       * Once the reply is over, done or not: if one of its tools changed the reminders or the
+       * timers, the pages that show them read them again (#283), once.
+       */
+      function tellRemindersChanged(): void {
+        if (!remindersTouched) return;
+        remindersTouched = false;
+        notifyRemindersChanged();
+      }
+
       /** The reply is over for the user: the send button comes back. */
       function release(): void {
         if (active !== control) return;
@@ -1008,7 +1025,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
           ]);
         },
-        onToolResult({ toolCallId, label, state = 'done', list }) {
+        onToolResult({ toolCallId, label, state = 'done', list, reminder, timer }) {
           const index =
             steps?.findIndex(
               (step) => step.toolCallId === toolCallId && step.state === 'running',
@@ -1017,8 +1034,23 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           if (steps === null || step === undefined) return;
           if (state === 'done' && (step.tool === 'lists' || list !== undefined))
             listsTouched = true;
+          if (
+            state === 'done' &&
+            (step.tool === 'reminders' ||
+              step.tool === 'timers' ||
+              reminder !== undefined ||
+              timer !== undefined)
+          )
+            remindersTouched = true;
           showSteps(
-            steps.with(index, { ...step, label, state, ...(list !== undefined && { list }) }),
+            steps.with(index, {
+              ...step,
+              label,
+              state,
+              ...(list !== undefined && { list }),
+              ...(reminder !== undefined && { reminder }),
+              ...(timer !== undefined && { timer }),
+            }),
           );
         },
         onDone() {
@@ -1028,6 +1060,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           release();
           deps.onReplyComplete?.();
           tellListsChanged();
+          tellRemindersChanged();
           if (staleRead) {
             staleRead = false;
             void read(true);
@@ -1047,12 +1080,19 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         onEnd(reason) {
           if (!current()) {
             deps.timers.clearTimeout(flushTimer);
+            // Another conversation opened: the reminder its tools created must still ring.
+            if (remindersTouched) deps.onReplyComplete?.();
+            tellRemindersChanged();
             return;
           }
           flush();
           cancelRunning();
           release();
           tellListsChanged();
+          // Done, the reply already said it was complete; cut short or failed, a reminder its
+          // tools created still has to ring.
+          if (reason !== 'done' && remindersTouched) deps.onReplyComplete?.();
+          tellRemindersChanged();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
             // A retry with no visible text yet: the server kept the reply as it was, its steps

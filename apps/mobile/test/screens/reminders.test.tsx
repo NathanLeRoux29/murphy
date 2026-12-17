@@ -8,6 +8,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { setRemindersExactAlarm, useRemindersPermission } from '../../src/reminders/state';
 import * as remindersApp from '../../src/reminders/app';
 import { useConversationStore } from '../../src/state/conversations';
+import { notifyRemindersChanged } from '../../src/state/remindersRefresh';
 import { envelope, json, serve, type Request } from '../fakeServer';
 import { mockGivenTime } from '../mockDateTimePicker';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -308,6 +309,25 @@ describe('l’écran Rappels', () => {
     expect(screen.getByTestId('reminders-title')).toHaveTextContent('Rappels');
     expect(screen.getByRole('button', { name: 'Retour' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Nouveau rappel' })).toBeOnTheScreen();
+  });
+
+  it('se relit quand une réponse de Murphy a touché aux rappels, la page restée ouverte (#283)', async () => {
+    const state = defaultState();
+    const requests = await openPage(state);
+    const reads = () =>
+      requests.filter((one) => one.method === 'GET' && one.path === '/reminders/past').length;
+    const before = reads();
+
+    state.active.push(reminder('Sortir les poubelles', '2026-12-14T07:00:00.000Z'));
+    await act(async () => {
+      notifyRemindersChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(textsIn('reminders-upcoming')).toContain('Sortir les poubelles');
+    });
+    expect(reads()).toBe(before + 1);
   });
 
   it('montre les minuteurs en cours en haut, avec leur compte à rebours et « Arrêter »', async () => {

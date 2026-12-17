@@ -170,6 +170,17 @@
       "agenda",
       "listes"
     ],
+    "apps/mobile/src/components/ReminderCards.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "listes"
+    ],
     "apps/mobile/src/components/BackButton.tsx": [
       "discussion",
       "sources",

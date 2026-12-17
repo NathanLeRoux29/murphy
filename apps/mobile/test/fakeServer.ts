@@ -5,8 +5,11 @@ import {
   type ConversationSource,
   type ListToolResult,
   type Message,
+  type ReminderRepeat,
+  type ReminderToolResult,
   type ReplySource,
   type Source,
+  type TimerToolResult,
   type StreamEvent,
   type ToolResultState,
 } from '@murphy/shared';
@@ -129,7 +132,13 @@ export function toolStart(
 export function toolResult(
   n: number,
   label = `a fait l’étape ${String(n)}`,
-  more: { tool?: string; state?: ToolResultState; list?: ListToolResult } = {},
+  more: {
+    tool?: string;
+    state?: ToolResultState;
+    list?: ListToolResult;
+    reminder?: ReminderToolResult;
+    timer?: TimerToolResult;
+  } = {},
 ): StreamEvent {
   return { type: 'tool-result', toolCallId: toolCallId(n), label, ...more };
 }
@@ -169,6 +178,53 @@ export function listCard(
     case 'removed_item':
       return { action, list, items: touched };
   }
+}
+
+export const REMINDER_CARD_ID = '00000001-4444-4444-8444-444444444444';
+export const TIMER_CARD_ID = '00000001-5555-4555-8555-555555555555';
+
+/**
+ * The card of an action of Murphy on the reminders (`reminderToolResultSchema`): by default the
+ * mockup's, « Sortir les poubelles » every Monday at 08:00, Paris time, next on Monday 14 December.
+ */
+export function reminderCard(
+  action: ReminderToolResult['action'] = 'created',
+  more: { text?: string; dueAt?: string; repeat?: ReminderRepeat; seriesTime?: string } = {},
+): ReminderToolResult {
+  return {
+    action,
+    reminder: {
+      id: REMINDER_CARD_ID,
+      text: more.text ?? 'Sortir les poubelles',
+      dueAt: more.dueAt ?? '2026-12-14T07:00:00.000Z',
+      timeZone: 'Europe/Paris',
+      repeat: more.repeat ?? { kind: 'weekly', weekdays: [1] },
+      seriesTime: more.seriesTime ?? '08:00',
+    },
+  };
+}
+
+/** The card of a timer Murphy launched (`timerToolResultSchema`): « Pâtes », 12 minutes. */
+export function timerCard(
+  more: { label?: string | null; endsAt?: string; durationMs?: number } = {},
+): TimerToolResult {
+  return {
+    action: 'launched',
+    timer: {
+      id: TIMER_CARD_ID,
+      label: more.label === undefined ? 'Pâtes' : more.label,
+      endsAt: more.endsAt ?? '2026-12-14T12:12:00.000Z',
+      durationMs: more.durationMs ?? 12 * 60_000,
+    },
+  };
+}
+
+/** The card of a timer Murphy stopped: what it still shows of it, its label and its end. */
+export function stoppedTimerCard(label: string | null = 'Pâtes'): TimerToolResult {
+  return {
+    action: 'cancelled',
+    timer: { id: TIMER_CARD_ID, label, endsAt: '2026-12-14T12:12:00.000Z' },
+  };
 }
 
 export const ACTION_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f00000001';

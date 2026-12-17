@@ -22,6 +22,7 @@ import {
   type MessageStoreDeps,
 } from '../../src/state/messages';
 import { onListsChanged } from '../../src/state/listsRefresh';
+import { onRemindersChanged } from '../../src/state/remindersRefresh';
 import {
   ACTION_ID,
   ASSISTANT_ID,
@@ -39,11 +40,13 @@ import {
   json,
   listCard,
   message,
+  reminderCard,
   serve,
   conversationSource,
   source,
   sourcesEvent,
   start,
+  timerCard,
   toolCallId,
   toolResult,
   toolStart,
@@ -582,6 +585,129 @@ describe('envoi d’un message', () => {
       stop();
     },
   );
+
+  it('garde les cartes d’un rappel et d’un minuteur sur leurs étapes (#283)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'crée un rappel', 'reminders'),
+      toolResult(1, 'a créé le rappel', { tool: 'reminders', reminder: reminderCard() }),
+      toolStart(2, 'lance un minuteur', 'timers'),
+      toolResult(2, 'a lancé un minuteur', { tool: 'timers', timer: timerCard() }),
+      delta('C’est fait.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    const { keys, messages } = harness.store.getState();
+    const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
+    expect(activity[0]?.reminder).toEqual(reminderCard());
+    expect(activity[1]?.timer).toEqual(timerCard());
+  });
+
+  it.each([
+    ['un rappel', 'reminders'],
+    ['un minuteur', 'timers'],
+  ])(
+    'prévient que les rappels ont bougé, une fois, à la fin d’une réponse qui a touché %s (#283)',
+    async (_case, tool) => {
+      const listener = jest.fn();
+      const stop = onRemindersChanged(listener);
+      const harness = setup();
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+
+      stream.push(start, toolStart(1, 'agit', tool), toolResult(1, 'a agi', { tool }));
+      await waitFor(() => {
+        const { keys, messages } = harness.store.getState();
+        expect(messages[keys.at(-1) ?? '']?.activity?.[0]?.state).toBe('done');
+      });
+      expect(listener).not.toHaveBeenCalled();
+      stream.push(delta('Voilà.'), done);
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+      expect(listener).toHaveBeenCalledTimes(1);
+      stop();
+    },
+  );
+
+  it('ne prévient pas les rappels d’une réponse sans outil des rappels, ni d’un échec', async () => {
+    const listener = jest.fn();
+    const stop = onRemindersChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'ajoute à « Courses »', 'lists'),
+      toolResult(1, 'a ajouté', { tool: 'lists' }),
+      toolStart(2, 'crée un rappel', 'reminders'),
+      toolResult(2, 'n’a pas pu créer le rappel', { tool: 'reminders', state: 'failed' }),
+      delta('Raté.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(listener).not.toHaveBeenCalled();
+    stop();
+  });
+
+  it('resynchronise aussi après une réponse coupée dont un outil a créé un rappel (#283)', async () => {
+    const listener = jest.fn();
+    const stop = onRemindersChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'crée un rappel', 'reminders'),
+      toolResult(1, 'a créé le rappel', { tool: 'reminders', reminder: reminderCard() }),
+      { type: 'error', code: 'internal', message: 'Panne.' },
+    );
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    await waitFor(() => {
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+    // Le serveur garde le rappel créé : le téléphone doit le programmer quand même.
+    expect(harness.onReplyComplete).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('resynchronise aussi quand une autre discussion s’ouvre après qu’un outil a créé un rappel (#283)', async () => {
+    const listener = jest.fn();
+    const stop = onRemindersChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'crée un rappel', 'reminders'),
+      toolResult(1, 'a créé le rappel', { tool: 'reminders', reminder: reminderCard() }),
+    );
+    await waitFor(() => {
+      const { keys, messages } = harness.store.getState();
+      expect(messages[keys.at(-1) ?? '']?.activity?.[0]?.state).toBe('done');
+    });
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    await waitFor(() => {
+      expect(harness.onReplyComplete).toHaveBeenCalledTimes(1);
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+  });
 
   it('ne prévient pas d’une réponse en erreur sans outil des listes', async () => {
     const listener = jest.fn();

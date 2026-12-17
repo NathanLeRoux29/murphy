@@ -1,4 +1,6 @@
-import type { Reminder, ReminderRepeat, Timer } from '@murphy/shared';
+import type { Reminder, ReminderRepeat, Timer, TimerStatus } from '@murphy/shared';
+
+import type { ReminderCardStatus } from '../state/reminderCards';
 
 import { clockTime } from '../reminders/texts';
 
@@ -249,4 +251,43 @@ export function repeatOfForm(form: ReminderForm): ReminderRepeat | null {
     case 'monthly':
       return { kind: 'monthly', monthDay: form.monthDay };
   }
+}
+
+/*
+ * The cards of the reminders and the timers in the conversation (#283), as the validated mockup
+ * writes them (section 6): « Lun. 14 déc. à 08:00 · chaque lundi », « Pâtes · 12:00 ».
+ */
+
+/** A timer stopped while the server was out of reach: on the Rappels page as on a card. */
+export const QUEUED_TIMER_STOP =
+  'Minuteur arrêté sur le téléphone. Le serveur le saura dès qu’il sera joignable.';
+
+/** The day and the hour of a reminder's next ring on its card: « Lun. 14 déc. à 08:00 ». */
+export function reminderCardWhen(
+  reminder: Pick<Reminder, 'dueAt' | 'timeZone'>,
+  now: number,
+): string {
+  const day = reminderDayLabel(Date.parse(reminder.dueAt), reminder.timeZone, now);
+  return `${day.charAt(0).toUpperCase()}${day.slice(1)} à ${reminderTime(reminder)}`;
+}
+
+/** What a card says of a reminder no longer active; nothing while it is. */
+export function reminderCardStatusLabel(status: ReminderCardStatus): string | null {
+  switch (status) {
+    case 'active':
+      return null;
+    case 'done':
+      return 'Fait';
+    case 'cancelled':
+      return 'Annulé';
+    case 'gone':
+      return 'Ce rappel n’existe plus';
+  }
+}
+
+/** The line of a timer's card: its name, then what remains, or that it is over or stopped. */
+export function timerCardValue(label: string | null, status: TimerStatus, msLeft: number): string {
+  const state = status === 'running' ? countdown(msLeft) : status === 'done' ? 'terminé' : 'arrêté';
+  if (label !== null) return `${label} · ${state}`;
+  return `${state.charAt(0).toUpperCase()}${state.slice(1)}`;
 }

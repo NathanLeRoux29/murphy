@@ -10,6 +10,7 @@ import { todoCountLabel } from '../format/lists';
 import { remindersTodayLabel, todayReminderCount } from '../format/reminders';
 import { trainingCountLabel } from '../format/training';
 import { onListsChanged } from '../state/listsRefresh';
+import { onRemindersChanged } from '../state/remindersRefresh';
 import {
   colors,
   fontFamily,
@@ -357,6 +358,8 @@ function ToolsDrawer({
       }),
     [readCount, readTrainingCount, readRemindersCount],
   );
+  // A reply of Murphy's that created, cancelled or stopped a reminder or a timer (#283).
+  useEffect(() => onRemindersChanged(readRemindersCount), [readRemindersCount]);
   useEffect(
     () => () => {
       cancelCountRead.current?.();

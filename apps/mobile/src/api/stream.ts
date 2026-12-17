@@ -5,9 +5,11 @@ import {
   type Action,
   type ListToolResult,
   type MemoryEvent,
+  type ReminderToolResult,
   type ReplySource,
   type StreamErrorCode,
   type StreamEvent,
+  type TimerToolResult,
   type ToolResultState,
   type TrainingTurnRequest,
 } from '@murphy/shared';
@@ -55,6 +57,10 @@ export interface StreamHandlers {
     state?: ToolResultState;
     /** The card of an action of Murphy on the lists (#277); absent from the other tools. */
     list?: ListToolResult;
+    /** The card of a reminder Murphy created or cancelled (#283); absent from the other tools. */
+    reminder?: ReminderToolResult;
+    /** The card of a timer Murphy launched or stopped (#283); absent from the other tools. */
+    timer?: TimerToolResult;
   }): void;
   /** An action Murphy proposed, waiting for the owner (`pending`): the card under the reply. */
   onActionProposed?(action: Action): void;
@@ -306,6 +312,8 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
           label: event.label,
           ...(event.state !== undefined && { state: event.state }),
           ...(event.list !== undefined && { list: event.list }),
+          ...(event.reminder !== undefined && { reminder: event.reminder }),
+          ...(event.timer !== undefined && { timer: event.timer }),
         });
         break;
       case 'action-proposed':

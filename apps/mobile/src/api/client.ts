@@ -9,6 +9,8 @@ import {
   messageSchema,
   personalityResponseSchema,
   photoSchema,
+  reminderToolResultSchema,
+  timerToolResultSchema,
   toolNameSchema,
   type Conversation,
   type HealthResponse,
@@ -35,7 +37,8 @@ export interface Timers {
  * server newer than the app may send a state it does not know, read as `done`, and a tool name
  * the app cannot read is left out, the step kept. The card of an action on the lists (`list`,
  * #277) is kept, so a conversation read again shows it as the live reply did; one the app cannot
- * read is left out, the bubble kept.
+ * read is left out, the bubble kept. The cards of a reminder and of a timer (`reminder`, `timer`,
+ * #283) are read the same way.
  */
 const activityStepSchema = z
   .object({
@@ -43,14 +46,18 @@ const activityStepSchema = z
     label: displayTextSchema,
     state: activityStateSchema.catch('done'),
     list: listToolResultSchema.optional().catch(undefined),
+    reminder: reminderToolResultSchema.optional().catch(undefined),
+    timer: timerToolResultSchema.optional().catch(undefined),
   })
-  .transform(({ tool, label, state, list }) => {
+  .transform(({ tool, label, state, list, reminder, timer }) => {
     const name = toolNameSchema.safeParse(tool);
     return {
       ...(name.success && { tool: name.data }),
       label,
       state,
       ...(list !== undefined && { list }),
+      ...(reminder !== undefined && { reminder }),
+      ...(timer !== undefined && { timer }),
     };
   });
 

@@ -13,6 +13,7 @@ import {
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { notifyListsChanged } from '../../src/state/listsRefresh';
+import { notifyRemindersChanged } from '../../src/state/remindersRefresh';
 import { colors, MIN_TOUCH, radii } from '../../src/theme';
 import { CONVERSATION_ID, json } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -531,6 +532,23 @@ describe('le menu des outils', () => {
     label = '1 aujourd’hui';
     await act(async () => {
       notifyListsChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('1 aujourd’hui')).toBeOnTheScreen();
+    });
+    expect(readReminders).toHaveBeenCalledTimes(2);
+  });
+
+  it('relit les rappels du jour quand une réponse de Murphy a touché aux rappels (#283)', async () => {
+    let label: string | null = null;
+    const { readReminders } = await setup(undefined, undefined, () => Promise.resolve(label));
+    await openDrawer();
+
+    label = '1 aujourd’hui';
+    await act(async () => {
+      notifyRemindersChanged();
       await Promise.resolve();
     });
 
