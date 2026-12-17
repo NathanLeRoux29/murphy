@@ -48,6 +48,8 @@ export interface TestAppOverrides {
    * `env`, the calendar goes there, on `timers` when given.
    */
   google?: { oauthUrl: string; apiUrl: string };
+  /** Called on close when the shutdown deadline is reached. */
+  onShutdownDeadline?: () => void;
 }
 
 export interface TestApp {
@@ -137,6 +139,9 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
     ...(overrides.photoTimers === undefined ? {} : { photoTimers: overrides.photoTimers }),
+    ...(overrides.onShutdownDeadline === undefined
+      ? {}
+      : { onShutdownDeadline: overrides.onShutdownDeadline }),
   });
   built.app = app;
   // Cleanups run in reverse order: the app closes before the database.

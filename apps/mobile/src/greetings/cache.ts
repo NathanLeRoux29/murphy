@@ -124,7 +124,8 @@ export function loadCachedGreetings(): CachedGreetings | null {
  * Writes the greetings of a day to the cache, to be drawn at the next visit of the screen. The
  * stored form is compact — the day, then `title, subtitle` pairs per moment — so that an ordinary
  * batch fits whole. A batch too long for the storage loses its extra phrases fairly, one at a
- * time from the fullest moment, and never empties one: every moment keeps at least one phrase.
+ * time from the fullest moment, and never empties one: every moment keeps at least one phrase. When
+ * even one phrase per moment does not fit, nothing is written: the cache keeps its last value.
  */
 export async function saveCachedGreetings(cached: CachedGreetings): Promise<void> {
   const groups: Record<CacheKey, [string, string][]> = { m: [], i: [], a: [], e: [], x: [] };
@@ -137,8 +138,9 @@ export async function saveCachedGreetings(cached: CachedGreetings): Promise<void
     const fullest = (Object.keys(PERIOD_OF_KEY) as CacheKey[]).reduce((a, b) =>
       groups[b].length > groups[a].length ? b : a,
     );
-    // Never empty a moment: below one phrase each, the cache stays as it is.
-    if (groups[fullest].length <= 1) break;
+    // Never empty a moment: when one phrase each is still too long, nothing is written and the
+    // cache stays as it is.
+    if (groups[fullest].length <= 1) return;
     groups[fullest].pop();
     value = serialize();
   }

@@ -59,6 +59,10 @@ describe('cache local des phrases personnalisées', () => {
     ['phrase illisible', '{"d":"2026-12-08","m":[[42,"x"]],"i":[],"a":[],"e":[],"x":[]}'],
     ['paire incomplète', '{"d":"2026-12-08","m":[["titre seul"]],"i":[],"a":[],"e":[],"x":[]}'],
     [
+      'l’ancien format {date, greetings}',
+      '{"date":"2026-12-08","greetings":[{"period":"morning","title":"Salut !","subtitle":"On y va ?"}]}',
+    ],
+    [
       'phrase trop longue',
       `{"d":"2026-12-08","m":[["${'é'.repeat(46)}","x"]],"i":[],"a":[],"e":[],"x":[]}`,
     ],
@@ -95,11 +99,15 @@ describe('cache local des phrases personnalisées', () => {
     }
 
     it('un lot ordinaire est gardé en entier', async () => {
-      const greetings = Array.from({ length: 15 }, (_, index) => ({
-        period: 'morning' as const,
-        title: `Phrase ${String(index)} pour ce matin`,
-        subtitle: 'De quoi veux-tu parler ?',
-      }));
+      // Trois phrases pour chacun des cinq moments, comme le serveur les prépare.
+      const greetings = (['morning', 'midday', 'afternoon', 'evening', 'night'] as const).flatMap(
+        (period) =>
+          [1, 2, 3].map((index) => ({
+            period,
+            title: `Phrase ${String(index)} pour ce moment`,
+            subtitle: 'De quoi veux-tu parler ?',
+          })),
+      );
       await saveCachedGreetings({ date: '2026-12-08', greetings });
 
       const stored = secureStoreData.get(GREETINGS_CACHE_KEY);
@@ -123,6 +131,31 @@ describe('cache local des phrases personnalisées', () => {
           loaded?.greetings.filter((greeting) => greeting.period === period).length,
         ).toBeGreaterThanOrEqual(1);
       }
+    });
+
+    it('n’écrit rien quand une seule phrase par moment dépasse encore la limite', async () => {
+      await saveCachedGreetings(CACHED);
+      const before = secureStoreData.get(GREETINGS_CACHE_KEY);
+      // Des emoji de 4 octets aux longueurs maximales : même une phrase par moment dépasse 2048 octets.
+      const emoji = {
+        date: '2026-12-09',
+        greetings: (['morning', 'midday', 'afternoon', 'evening', 'night'] as const).flatMap(
+          (period) =>
+            [1, 2, 3].map(() => ({
+              period,
+              title: '🏋'.repeat(45),
+              subtitle: '😀'.repeat(80),
+            })),
+        ),
+      };
+      for (const greeting of emoji.greetings) {
+        expect(greetingSchema.safeParse(greeting).success).toBe(true);
+      }
+
+      await saveCachedGreetings(emoji);
+
+      expect(secureStoreData.get(GREETINGS_CACHE_KEY)).toBe(before);
+      expect(loadCachedGreetings()).toEqual(CACHED);
     });
 
     it('garde toutes les phrases quand elles tiennent sous la limite', async () => {
