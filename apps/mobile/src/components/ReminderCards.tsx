@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { remindersApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import {
+  msUntilNextDay,
   QUEUED_TIMER_STOP,
   reminderCardStatusLabel,
   reminderCardWhen,
@@ -172,9 +173,20 @@ function ReminderCard({ testID, card, actions, store }: CardProps<ReminderToolRe
   const { reminder } = card;
   const status = store((state) => reminderCardStatus(state, reminder.id));
   const button = useCardButton();
-  // Le jour se dit par rapport au moment où la carte se montre : « demain » reste juste le temps
-  // de la lecture.
-  const [shownAt] = useState(() => Date.now());
+  // Le jour se dit par rapport au moment où la carte se montre, relu à chaque minuit : une
+  // discussion restée ouverte d'un jour à l'autre ne garde pas « demain » pour aujourd'hui (#342).
+  const [shownAt, setShownAt] = useState(() => Date.now());
+  useEffect(() => {
+    const timeout = setTimeout(
+      () => {
+        setShownAt(Date.now());
+      },
+      msUntilNextDay(shownAt, reminder.timeZone),
+    );
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [shownAt, reminder.timeZone]);
   const repeat = reminderRepeatLabel(reminder.repeat);
   const created = card.action === 'created';
   const statusLabel = created ? reminderCardStatusLabel(status) : null;
@@ -192,7 +204,12 @@ function ReminderCard({ testID, card, actions, store }: CardProps<ReminderToolRe
           </>
         )}
       </View>
-      {statusLabel !== null && <Text style={styles.status}>{statusLabel}</Text>}
+      {statusLabel !== null && (
+        // Il change après une relecture : le lecteur d'écran l'annonce.
+        <Text accessibilityLiveRegion="polite" style={styles.status}>
+          {statusLabel}
+        </Text>
+      )}
       {button.message !== null && (
         <Text accessibilityLiveRegion="polite" style={styles.muted}>
           {button.message}
