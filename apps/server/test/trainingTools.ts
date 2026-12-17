@@ -128,8 +128,14 @@ export const PROFILE = {
 
 export interface TrainingBench {
   db: Db;
-  /** The model calls the tool in a fresh reply: what it reads, and the action proposed. */
-  call(input: unknown): Promise<{ result: unknown; action: Action | undefined }>;
+  /**
+   * The model calls the tool in a fresh reply — of the bench's conversation, or of `elsewhere`
+   * (a conversation of the base) —: what it reads, and the action proposed.
+   */
+  call(
+    input: unknown,
+    elsewhere?: string,
+  ): Promise<{ result: unknown; action: Action | undefined }>;
   /** The owner confirms the action: the tool runs on its saved arguments, under its id. */
   confirm(action: Action | undefined): Promise<ToolResult>;
   /**
@@ -156,9 +162,10 @@ export function trainingBench(tool: ToolDefinition): TrainingBench {
   const conversationId = db.conversations.create().id;
   return {
     db,
-    async call(input) {
+    async call(input, elsewhere) {
+      const inConversation = elsewhere ?? conversationId;
       const messageId = db.messages.append({
-        conversationId,
+        conversationId: inConversation,
         role: 'assistant',
         content: '',
         status: 'interrupted',
@@ -167,7 +174,7 @@ export function trainingBench(tool: ToolDefinition): TrainingBench {
         [tool],
         toolContext({
           db,
-          conversationId,
+          conversationId: inConversation,
           actions: {
             messageId,
             proposed: () => undefined,
@@ -178,7 +185,7 @@ export function trainingBench(tool: ToolDefinition): TrainingBench {
         }),
       );
       const result: unknown = await sdk[tool.name]?.execute?.(input, NO_OPTIONS);
-      return { result, action: db.actions.byMessage(conversationId).get(messageId)?.[0] };
+      return { result, action: db.actions.byMessage(inConversation).get(messageId)?.[0] };
     },
     confirm(action) {
       if (action === undefined) throw new Error('No action proposed.');

@@ -15,6 +15,7 @@ import {
   ACTION_UNAVAILABLE,
   PROPOSAL_TIMEOUT_MS,
   ALREADY_PROPOSED_IN_REPLY,
+  proposeAction,
   TOO_MANY_ACTIONS,
   ProposalRefusal,
   ProposalUnavailable,
@@ -142,6 +143,40 @@ describe('a write tool called by the model', () => {
     });
     expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
     expect(proposed).toHaveLength(1);
+  });
+
+  it('refuses the same action proposed again with a key the tool does not take, as zod reads both', async () => {
+    const extra = { ...NOTE, colour: 'rouge' };
+    await call(extra);
+    const result = await call(extra);
+    expect(refusal((result as { error: unknown }).error).why).toBe(ALREADY_PROPOSED_IN_REPLY);
+    expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
+  });
+
+  it('refuses the same action passed on raw, a key in excess and blanks around, as zod reads both', async () => {
+    const context = toolContext({
+      db,
+      conversationId,
+      actions: {
+        messageId,
+        proposed: () => undefined,
+        client: {},
+        previousTools: [],
+        toolsUsed: () => [],
+      },
+    });
+    const definition = createTestWriteTool();
+    expect(await proposeAction(definition, NOTE, context)).toEqual({
+      ok: true,
+      value: ACTION_PROPOSED,
+    });
+    const again = await proposeAction(
+      definition,
+      { title: ' Courses ', body: 'Lait, beurre.', colour: 'rouge' },
+      context,
+    );
+    expect(refusal((again as { error: unknown }).error).why).toBe(ALREADY_PROPOSED_IN_REPLY);
+    expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
   });
 
   it('proposes the calls of one step one after the other, in the order the model made them', async () => {

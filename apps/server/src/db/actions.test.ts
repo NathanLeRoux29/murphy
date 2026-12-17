@@ -575,6 +575,33 @@ describe('ActionStore', () => {
     });
   });
 
+  describe('openOf', () => {
+    it('gives the actions of a tool still pending or running, in every conversation', () => {
+      const first = seedReply();
+      const second = seedReply();
+      const pending = propose(first.messageId);
+      const running = propose(second.messageId);
+      db.actions.start(running.id);
+      const done = propose(second.messageId);
+      db.actions.start(done.id);
+      db.actions.finish(done.id, { state: 'done' });
+      const failed = propose(first.messageId);
+      db.actions.start(failed.id);
+      db.actions.finish(failed.id, { state: 'failed' });
+      db.actions.cancel(propose(first.messageId).id);
+      db.actions.propose({
+        messageId: first.messageId,
+        tool: 'other',
+        args: ARGS,
+        proposal: PROPOSAL,
+      });
+      // Two actions proposed within the same millisecond have no order of their own: compare sets.
+      expect(new Set(db.actions.openOf('shopping').map(({ id }) => id))).toEqual(
+        new Set([pending.id, running.id]),
+      );
+    });
+  });
+
   describe('byMessage', () => {
     it('gives each reply of a conversation its actions, and nothing of the others', () => {
       const one = seedReply();

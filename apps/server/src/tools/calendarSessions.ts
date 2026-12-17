@@ -2,6 +2,7 @@ import { z, ZodObject } from 'zod';
 
 import type { CalendarClient, WritableCalendarClient } from '../google/calendar.js';
 import { GoogleError } from '../google/http.js';
+import { oneAfterAnother } from '../turns.js';
 import {
   CALENDAR_WRITE_DISCONNECTED,
   CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
@@ -16,8 +17,9 @@ import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
  * The events of the agenda tied to the sessions of the training (#337). A creation may name the
  * session it is the event of (`trainingSessionId`): the server checks it at every card — the
  * session is there, still planned, without any event standing, on the day the event starts, its
- * event not already proposed in the conversation — and again before creating; once created, the
- * event's id (the action's own, `eventIdForAction`) is written on the session. A change whose
+ * event not already proposed by a card of any conversation — and again before creating, the
+ * creations of one session one after the other; once created, the event's id (the action's own,
+ * `eventIdForAction`) is written on the session. A change whose
  * event is gone (404, 410) and a deletion done untie whatever session held the event: the link
  * follows the agenda, whichever card the owner confirmed. The tools of the agenda stay as they
  * are; these wrap them.
@@ -52,8 +54,8 @@ const HAS_EVENT =
   'training_read). Change that one with calendar_update_event; never create a second one.';
 const HAS_EVENT_FOR_OWNER = 'Cette séance a déjà son événement dans l’agenda.';
 const ALREADY_PROPOSED =
-  'Not proposed: a card of this conversation already proposes the event of this session. Wait ' +
-  "for the owner's answer on it.";
+  'Not proposed: a card already proposes the event of this session, in this conversation or ' +
+  "another one. Wait for the owner's answer on it.";
 const ALREADY_PROPOSED_FOR_OWNER = 'Un événement de cette séance est déjà proposé.';
 const SESSION_GONE = 'Not done: the session of the event is no longer there. Nothing was created.';
 const SESSION_HAS_EVENT =
@@ -93,18 +95,24 @@ async function eventStands(
   return false;
 }
 
-/** Whether another card of the conversation, still to answer or under way, proposes its event. */
+/**
+ * Whether another card, still to answer or under way, proposes its event: in any conversation,
+ * the session being one for all of them.
+ */
 function proposedElsewhere(context: ToolContext, toolName: string, sessionId: string): boolean {
-  const { db, conversationId, actionId } = context;
-  const actions = [...db.actions.byMessage(conversationId).values()].flat();
-  return actions.some(
-    (action) =>
-      action.id !== actionId &&
-      action.tool === toolName &&
-      (action.state === 'pending' || action.state === 'running') &&
-      action.args[SESSION_KEY] === sessionId,
-  );
+  const { db, actionId } = context;
+  return db.actions
+    .openOf(toolName)
+    .some((action) => action.id !== actionId && action.args[SESSION_KEY] === sessionId);
 }
+
+/**
+ * The creations of the event of a session, one after the other, by session: two cards confirmed
+ * at once (a card failed, confirmed again, and another one proposed meanwhile) each check the
+ * session once the other one is over, and the second finds the event of the first, never
+ * creating one more.
+ */
+const creatingFor = oneAfterAnother();
 
 /** Whether the session is still planned, in the program still active. */
 function stillPlanned(
@@ -193,25 +201,27 @@ export function withSessionCreation(
       if (sessionId === undefined || actionId === undefined) {
         return definition.execute(rawArgs, context);
       }
-      const session = db.training.getSession(sessionId);
-      if (session === undefined) return { ok: false, error: SESSION_GONE, failure: 'gone' };
-      // Moved, postponed or skipped since the card (another card confirmed meanwhile): the event
-      // would stand on the old day, tied to a session no longer there.
-      if (!stillPlanned(context, session) || args.start.slice(0, 10) !== session.day) {
-        return { ok: false, error: SESSION_CHANGED, failure: 'changed' };
-      }
-      const own = eventIdForAction(actionId);
-      const linked = session.calendarEventId;
-      if (
-        linked !== null &&
-        linked !== own &&
-        (await eventStands(calendar, writableIds(args), linked, context.signal))
-      ) {
-        return { ok: false, error: SESSION_HAS_EVENT, failure: 'changed' };
-      }
-      const result = await definition.execute(rawArgs, context);
-      if (result.ok) db.training.linkCalendarEvent(sessionId, own);
-      return result;
+      return creatingFor(sessionId, async (): Promise<ToolResult> => {
+        const session = db.training.getSession(sessionId);
+        if (session === undefined) return { ok: false, error: SESSION_GONE, failure: 'gone' };
+        // Moved, postponed or skipped since the card (another card confirmed meanwhile): the
+        // event would stand on the old day, tied to a session no longer there.
+        if (!stillPlanned(context, session) || args.start.slice(0, 10) !== session.day) {
+          return { ok: false, error: SESSION_CHANGED, failure: 'changed' };
+        }
+        const own = eventIdForAction(actionId);
+        const linked = session.calendarEventId;
+        if (
+          linked !== null &&
+          linked !== own &&
+          (await eventStands(calendar, writableIds(args), linked, context.signal))
+        ) {
+          return { ok: false, error: SESSION_HAS_EVENT, failure: 'changed' };
+        }
+        const result = await definition.execute(rawArgs, context);
+        if (result.ok) db.training.linkCalendarEvent(sessionId, own);
+        return result;
+      });
     },
   };
 }

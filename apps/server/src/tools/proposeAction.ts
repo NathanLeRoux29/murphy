@@ -11,6 +11,7 @@ import type { JSONValue } from 'ai';
 import { ActionError, shownAction } from '../db/actions.js';
 import { neutralized, toldAction } from '../llm/history.js';
 import { systemTimers, type Timers } from '../timers.js';
+import { oneAfterAnother } from '../turns.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
 /**
@@ -259,19 +260,39 @@ function canonical(value: unknown): string {
 }
 
 /**
+ * Arguments of the model as the tool's schema reads them, the server arguments of a saved action
+ * beside them, then without these, in their JSON: a key the tool does not take is gone, a value
+ * the schema trims is trimmed. `undefined` when the schema refuses them.
+ */
+function readArgs(
+  definition: ToolDefinition,
+  modelArgs: unknown,
+  saved: ActionArgs,
+): string | undefined {
+  const serverArgs =
+    definition.serverArgs === undefined ? undefined : saved[definition.serverArgs.key];
+  const parsed = definition.parameters.safeParse(withServerArgs(definition, modelArgs, serverArgs));
+  if (!parsed.success) return undefined;
+  const json = JSON.parse(JSON.stringify(parsed.data)) as ActionArgs;
+  return canonical(withoutServerArgs(definition, json));
+}
+
+/**
  * The action of the reply that is this very call again (the same tool, the same arguments of the
- * model): a retry of the reply that proposes again what its earlier attempt did.
+ * model): a retry of the reply that proposes again what its earlier attempt did. Both arguments
+ * are compared as the tool's schema reads them: the saved ones went through it already, and a
+ * key in excess the model sends again must not make the same action read as another one.
  */
 function sameAction(
   definition: ToolDefinition,
   modelArgs: unknown,
   proposed: readonly Action[],
 ): Action | undefined {
-  const asked = canonical(JSON.parse(JSON.stringify(modelArgs ?? null)) as unknown);
-  return proposed.find(
-    ({ tool, args }) =>
-      tool === definition.name && canonical(withoutServerArgs(definition, args)) === asked,
-  );
+  return proposed.find(({ tool, args }) => {
+    if (tool !== definition.name) return false;
+    const asked = readArgs(definition, modelArgs, args);
+    return asked !== undefined && asked === readArgs(definition, args, args);
+  });
 }
 
 /**
@@ -279,22 +300,7 @@ function sameAction(
  * card must see the ones before it (their overlaps, their number) and keep the order the model
  * made them in. By reply; gone once its last proposal ends.
  */
-const proposing = new Map<string, Promise<unknown>>();
-
-/** Runs `work` once the proposals the reply started before are over: at once when none is. */
-function inTurn<T>(messageId: string, work: () => Promise<T>): Promise<T> {
-  const before = proposing.get(messageId);
-  const run = before === undefined ? work() : before.then(work, work);
-  const settled = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  proposing.set(messageId, settled);
-  void settled.then(() => {
-    if (proposing.get(messageId) === settled) proposing.delete(messageId);
-  });
-  return run;
-}
+const inTurn = oneAfterAnother();
 
 /** Whether every key of the note says where its information comes from (`untrusted…`). */
 function checkedNote(note: JSONValue, name: string): JSONValue {
