@@ -41,7 +41,13 @@ export interface ActionCardHandlers {
 /** What the handlers change in the message store. */
 export type ActionCardStore = Pick<
   ReturnType<MessageStore['getState']>,
-  'applyAction' | 'actionState' | 'refreshActions' | 'startSending' | 'endSending'
+  | 'applyAction'
+  | 'actionState'
+  | 'refreshActions'
+  | 'startSending'
+  | 'endSending'
+  | 'conversationId'
+  | 'startTurn'
 >;
 
 export function createActionCardHandlers(
@@ -65,6 +71,12 @@ export function createActionCardHandlers(
       // A program created (#357): the review of its week is scheduled now, not at the next start.
       if (action.proposal.training?.kind === 'program' && action.state === 'done') {
         void syncTrainingReview();
+      }
+      // A week validated (#337): Murphy proposes its sessions in the agenda, in the conversation of
+      // its card, the one open.
+      const { conversationId } = store();
+      if (action.proposal.training?.kind === 'week' && action.state === 'done' && conversationId) {
+        void store().startTurn(conversationId, { reason: 'week-validated', actionId: action.id });
       }
       return { ok: true };
     } catch (error) {

@@ -388,6 +388,14 @@ export interface TrainingProgramStore {
     fromDay: string,
     postponed?: readonly string[],
   ): TrainingSessionDetail[];
+  /**
+   * Ties a session to the event of the agenda created for it (#337). Its version stays: the event
+   * says where the session sits in the agenda, nothing of the session itself, and a card that
+   * froze it must not fail for it.
+   */
+  linkCalendarEvent(sessionId: string, eventId: string): void;
+  /** Unties every session from an event no longer in the agenda (deleted, or gone). */
+  unlinkCalendarEvent(eventId: string): void;
 }
 
 /**
@@ -560,7 +568,12 @@ export function createTrainingProgramStore(
     );
   }
 
-  function insertSession(programId: string, weekNumber: number, planned: TrainingPlannedSession) {
+  function insertSession(
+    programId: string,
+    weekNumber: number,
+    planned: TrainingPlannedSession,
+    calendarEventId: string | null = null,
+  ) {
     const timestamp = now();
     const id = newId();
     db.insert(trainingSessions)
@@ -576,7 +589,7 @@ export function createTrainingProgramStore(
         why: planned.why,
         status: 'planned',
         originalDay: null,
-        calendarEventId: null,
+        calendarEventId,
         runBlocks: JSON.stringify(planned.runBlocks),
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -1194,8 +1207,18 @@ export function createTrainingProgramStore(
         // Postponed first: to the same day of the week after, as « Reporter » does, its caps and
         // the last week of the program included.
         for (const id of postponed) store.reschedule(id, { action: 'postpone' });
-        const replaced = planned.filter((row) => !toPostpone.has(row.id)).map((row) => row.id);
+        const replacedRows = planned.filter((row) => !toPostpone.has(row.id));
+        const replaced = replacedRows.map((row) => row.id);
         if (setsNoted(replaced).size > 0) throw new TrainingError('conflict', WEEK_STARTED);
+        // A session kept (planned again, same day, same title) keeps its event of the agenda: a
+        // week planned again never asks for a second one (#337).
+        const events = replacedRows.filter((row) => row.calendarEventId !== null);
+        const keptEvent = (session: TrainingPlannedSession) => {
+          const index = events.findIndex(
+            (row) => row.day === session.day && row.title === session.title,
+          );
+          return index === -1 ? null : (events.splice(index, 1)[0]?.calendarEventId ?? null);
+        };
         if (replaced.length > 0) {
           db.delete(trainingSessions).where(inArray(trainingSessions.id, replaced)).run();
         }
@@ -1208,12 +1231,26 @@ export function createTrainingProgramStore(
           if (total > MAX_SESSIONS_PER_DAY) throw new TrainingError('full', DAY_FULL);
           added.set(day, total);
         }
-        for (const planned of sessions) insertSession(programId, weekNumber, planned);
+        for (const planned of sessions) {
+          insertSession(programId, weekNumber, planned, keptEvent(planned));
+        }
         return { week: details(weekRows(programId, weekNumber)), erased: replaced.length > 0 };
       });
       // The sessions replaced left the base, with their texts.
       if (written.erased) afterErase();
       return written.week;
+    },
+    linkCalendarEvent(sessionId, eventId) {
+      db.update(trainingSessions)
+        .set({ calendarEventId: eventId })
+        .where(eq(trainingSessions.id, sessionId))
+        .run();
+    },
+    unlinkCalendarEvent(eventId) {
+      db.update(trainingSessions)
+        .set({ calendarEventId: null })
+        .where(eq(trainingSessions.calendarEventId, eventId))
+        .run();
     },
   };
   return store;

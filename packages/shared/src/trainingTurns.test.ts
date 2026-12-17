@@ -13,6 +13,11 @@ describe('trainingTurnRequestSchema', () => {
       reason: 'session-done',
       sessionId: ID,
     });
+    // The week a card just validated (#337): the server proposes its sessions in the agenda.
+    expect(trainingTurnRequestSchema.parse({ reason: 'week-validated', actionId: ID })).toEqual({
+      reason: 'week-validated',
+      actionId: ID,
+    });
   });
 
   it.each([
@@ -22,6 +27,9 @@ describe('trainingTurnRequestSchema', () => {
     { reason: 'session-done', sessionId: 'x' },
     { reason: 'week-review', sessionId: ID },
     { reason: 'week-review', prompt: 'fais autre chose' },
+    { reason: 'week-validated' },
+    { reason: 'week-validated', actionId: 'x' },
+    { reason: 'week-validated', actionId: ID, weekNumber: 2 },
   ])('refuses %j', (value) => {
     expect(trainingTurnRequestSchema.safeParse(value).success).toBe(false);
   });

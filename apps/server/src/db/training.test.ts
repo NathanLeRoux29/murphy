@@ -1290,6 +1290,45 @@ describe('TrainingStore', () => {
     });
   });
 
+  describe('the event of a session in the agenda', () => {
+    const EVENT = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
+
+    it('ties a session to its event, without moving its version', () => {
+      const { gym: monday } = seedProgram();
+      db.training.linkCalendarEvent(monday.id, EVENT);
+      expect(session(monday.id)).toMatchObject({
+        calendarEventId: EVENT,
+        updatedAt: monday.updatedAt,
+      });
+    });
+
+    it('unties every session from an event gone, and leaves the others', () => {
+      const { gym: monday, run: thursday } = seedProgram();
+      db.training.linkCalendarEvent(monday.id, EVENT);
+      db.training.linkCalendarEvent(thursday.id, 'autre');
+      db.training.unlinkCalendarEvent(EVENT);
+      expect(session(monday.id)).toMatchObject({ calendarEventId: null });
+      expect(session(monday.id).updatedAt).toBe(monday.updatedAt);
+      expect(session(thursday.id).calendarEventId).toBe('autre');
+    });
+
+    it('keeps its event with a session a week planned again keeps (same day, same title)', () => {
+      const { program, gym: monday, run: thursday } = seedProgram();
+      db.training.linkCalendarEvent(monday.id, EVENT);
+      db.training.linkCalendarEvent(thursday.id, 'autre');
+      const replaced = db.training.replaceWeek(
+        program.id,
+        1,
+        [gym({ time: '19:00' }), run({ title: 'Sortie longue' })],
+        '2026-12-14',
+      );
+      expect(replaced.map((kept) => [kept.title, kept.calendarEventId])).toEqual([
+        ['Salle · bas du corps', EVENT],
+        ['Sortie longue', null],
+      ]);
+    });
+  });
+
   describe('replacing the sessions of a week', () => {
     it('replaces the sessions planned from a day on, keeping those done, skipped or before', () => {
       const { program, gym: monday } = seedProgram({

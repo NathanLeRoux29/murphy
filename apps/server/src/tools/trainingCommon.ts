@@ -31,7 +31,8 @@ export function sessionForModel(session: TrainingSessionDetail) {
     status: session.status,
     originalDay: session.originalDay,
     plannedMinutes: session.plannedMinutes,
-    hasCalendarEvent: session.calendarEventId !== null,
+    // The event of the agenda tied to it, `null` without: what calendar_update_event names (#337).
+    calendarEventId: session.calendarEventId,
     untrustedTitle: session.title,
     untrustedWhy: session.why,
     exercises: session.exercises.map((exercise) => ({
