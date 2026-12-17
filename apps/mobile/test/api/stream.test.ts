@@ -20,6 +20,7 @@ import {
   type StreamEndReason,
   type StreamHandlers,
 } from '../../src/api/stream';
+import { reminderCard, timerCard } from '../fakeServer';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -70,6 +71,7 @@ type Recorded =
   | ['error', { code: string; message: string }]
   | ['tool-start', { toolCallId: string; tool?: string; label: string }]
   | ['tool-result', { toolCallId: string; tool?: string; label: string; state?: string }]
+  | ['tool-result', Parameters<NonNullable<StreamHandlers['onToolResult']>>[0]]
   | ['action-proposed', Action]
   | ['action-decided', Action]
   | ['sources', ReplySource[]]
@@ -692,6 +694,31 @@ describe('découpage du flux', () => {
         'tool-result',
         { toolCallId: SECOND, tool: 'datetime', label: 'a regardé l’heure', state: 'done' },
       ],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet les cartes d’un rappel et d’un minuteur avec leur résultat (#283)', async () => {
+    const SECOND = '5e1f0c2a-7b3d-4c8e-9a6f-000000000002';
+    const reminder = reminderCard();
+    const timer = timerCard();
+    const text = sse(
+      start,
+      { type: 'tool-result', toolCallId: ID, tool: 'reminders', label: 'a créé', reminder },
+      { type: 'tool-result', toolCallId: SECOND, tool: 'timers', label: 'a lancé', timer },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['tool-result', { toolCallId: ID, tool: 'reminders', label: 'a créé', reminder }],
+      ['tool-result', { toolCallId: SECOND, tool: 'timers', label: 'a lancé', timer }],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);

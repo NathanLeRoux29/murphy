@@ -24,6 +24,7 @@ import type { SendOutcome } from '../components/useSender';
 import {
   countdown,
   phoneTimeZone,
+  QUEUED_TIMER_STOP,
   reminderDayLabel,
   reminderRepeatLabel,
   reminderSections,
@@ -32,6 +33,7 @@ import {
 } from '../format/reminders';
 import { askRemindersPermission, stopTimer, syncAppReminders } from '../reminders/app';
 import { useRemindersPermission } from '../reminders/state';
+import { onRemindersChanged } from '../state/remindersRefresh';
 import {
   clockTime,
   exactAlarmAskButton,
@@ -58,9 +60,6 @@ async function readPage(): Promise<Page> {
   ]);
   return { active, past, timers, at: Date.now() };
 }
-
-const QUEUED_STOP =
-  'Minuteur arrêté sur le téléphone. Le serveur le saura dès qu’il sera joignable.';
 
 const EMPTY =
   'Aucun rappel à venir. Crée-en un avec +, ou demande à Murphy : « Rappelle-moi d’appeler le garage demain à 18 h ».';
@@ -107,6 +106,9 @@ export default function RemindersScreen() {
     };
   }, [ticking]);
 
+  // Une réponse de Murphy a touché aux rappels pendant que la page reste ouverte (#283).
+  useEffect(() => onRemindersChanged(reread), [reread]);
+
   const sections = ready === null ? null : reminderSections(ready.active, ready.past, now);
 
   /** A change sent from the panel: on success, the panel closes, the page and the phone follow. */
@@ -131,7 +133,7 @@ export default function RemindersScreen() {
     setStopped((current) => new Set(current).add(timer.id));
     const outcome = await stopTimer(timer.id);
     if (outcome === 'queued') {
-      setNotice(QUEUED_STOP);
+      setNotice(QUEUED_TIMER_STOP);
     } else {
       reread();
     }

@@ -11,7 +11,7 @@ import {
   type ToolKind,
 } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
-import { listCard } from '../fakeServer';
+import { listCard, reminderCard, timerCard } from '../fakeServer';
 
 function step(state: ActivityStep['state'], label = 'fait une chose', tool?: string): ActivityStep {
   return tool === undefined ? { label, state } : { label, state, tool };
@@ -69,6 +69,17 @@ describe('étape en cours', () => {
     const search = step('running', 'cherche', 'web_search');
 
     expect(currentStep([card, search])).toEqual({ step: search, number: 1 });
+  });
+
+  it('ne compte pas non plus les cartes d’un rappel et d’un minuteur (#283)', () => {
+    const reminder = {
+      ...step('done', 'a créé le rappel', 'reminders'),
+      reminder: reminderCard(),
+    };
+    const timer = { ...step('done', 'a lancé un minuteur', 'timers'), timer: timerCard() };
+    const search = step('running', 'cherche', 'web_search');
+
+    expect(currentStep([reminder, timer, search])).toEqual({ step: search, number: 1 });
   });
 });
 

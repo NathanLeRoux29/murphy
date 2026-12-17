@@ -2,7 +2,7 @@ import { MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
 
 import { createApiClient, type ApiClient, type Settings } from '../../src/api/client';
 import { ApiError, type ApiFailure } from '../../src/api/errors';
-import { listCard } from '../fakeServer';
+import { listCard, reminderCard, timerCard } from '../fakeServer';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -416,6 +416,47 @@ describe('réponses du serveur', () => {
     const { client } = setup(() => json({ messages: [withCard] }));
 
     await expect(client.listMessages(ID)).resolves.toEqual([withCard]);
+  });
+
+  it('garde les cartes d’un rappel et d’un minuteur, relues avec les messages (#283)', async () => {
+    const withCards = {
+      ...message,
+      activity: [
+        {
+          tool: 'reminders',
+          label: 'a créé le rappel « Sortir les poubelles »',
+          state: 'done',
+          reminder: reminderCard(),
+        },
+        { tool: 'timers', label: 'a lancé un minuteur', state: 'done', timer: timerCard() },
+      ],
+    };
+    const { client } = setup(() => json({ messages: [withCards] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withCards]);
+  });
+
+  it('lit une carte de rappel ou de minuteur illisible comme absente, la bulle gardée', async () => {
+    const { client } = setup(() =>
+      json({
+        messages: [
+          {
+            ...message,
+            activity: [
+              { tool: 'reminders', label: 'a fait', state: 'done', reminder: { action: 'x' } },
+              { tool: 'timers', label: 'a fait', state: 'done', timer: { action: 'x' } },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const [read] = await client.listMessages(ID);
+
+    expect(read?.activity).toEqual([
+      { tool: 'reminders', label: 'a fait', state: 'done' },
+      { tool: 'timers', label: 'a fait', state: 'done' },
+    ]);
   });
 
   it('lit une carte de liste illisible comme absente, la bulle gardée', async () => {

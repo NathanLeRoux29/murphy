@@ -29,6 +29,7 @@ import { CitedSources } from './CitedSources';
 import { ListCards } from './ListCards';
 import { markdownStyles, markdownTheme, REPLY_PADDING, replyMarkdown } from './markdown';
 import { MemoryLines } from './MemoryLines';
+import { ReminderCards, type ReminderCardItem } from './ReminderCards';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
 import { StepList, StepsButton } from './ToolSteps';
 import { useReducedMotion } from './useReducedMotion';
@@ -396,14 +397,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   // The cards of the lists Murphy acted on (maquette de l'étape 6, section 3): they come with
   // their tool result, and take the place of the bubble they ride on — the step no longer counts
   // in « N étapes » nor shows in the list of what Murphy did.
-  const [bubbles, listCards] = useMemo(() => {
+  // The cards of the reminders and the timers (section 6, #283) do the same.
+  const [bubbles, listCards, reminderCards] = useMemo(() => {
     const withoutCards: ActivityStep[] = [];
     const cards: ListToolResult[] = [];
+    const reminders: ReminderCardItem[] = [];
     for (const step of activity) {
-      if (step.list === undefined) withoutCards.push(step);
-      else cards.push(step.list);
+      if (step.list !== undefined) cards.push(step.list);
+      else if (step.reminder !== undefined) reminders.push({ reminder: step.reminder });
+      else if (step.timer !== undefined) reminders.push({ timer: step.timer });
+      else withoutCards.push(step);
     }
-    return [withoutCards, cards] as const;
+    return [withoutCards, cards, reminders] as const;
   }, [activity]);
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
@@ -499,6 +504,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         // each of them, and their « Voir la liste », on its own.
         <ListCards cards={listCards} />
       )}
+      {reminderCards.length > 0 && <ReminderCards cards={reminderCards} />}
       {memoryActions !== undefined && (
         // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
         // and nothing of the new message said.

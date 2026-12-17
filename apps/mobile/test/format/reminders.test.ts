@@ -5,6 +5,8 @@ import {
   dayLongLabel,
   monthlyHint,
   newReminderForm,
+  reminderCardStatusLabel,
+  reminderCardWhen,
   reminderDayLabel,
   reminderFormOf,
   reminderRepeatLabel,
@@ -12,6 +14,7 @@ import {
   remindersTodayLabel,
   repeatOfForm,
   runningTimers,
+  timerCardValue,
   todayReminderCount,
 } from '../../src/format/reminders';
 
@@ -213,5 +216,43 @@ describe('les textes du panneau', () => {
   it('dit le jour d’une répétition mensuelle, et les mois plus courts', () => {
     expect(monthlyHint(1)).toBe('Le 1ᵉʳ de chaque mois.');
     expect(monthlyHint(31)).toBe('Le 31 de chaque mois, ou le dernier jour des mois plus courts.');
+  });
+});
+
+describe('les cartes des rappels et des minuteurs dans la discussion (#283)', () => {
+  it('la date et l’heure de la maquette : « Lun. 14 déc. à 08:00 »', () => {
+    const card = { dueAt: '2026-12-14T07:00:00.000Z', timeZone: PARIS };
+
+    expect(reminderCardWhen(card, NOW)).toBe('Lun. 14 déc. à 08:00');
+  });
+
+  it('aujourd’hui et demain, avec une majuscule', () => {
+    expect(reminderCardWhen({ dueAt: '2026-12-10T17:30:00.000Z', timeZone: PARIS }, NOW)).toBe(
+      'Aujourd’hui à 18:30',
+    );
+    expect(reminderCardWhen({ dueAt: '2026-12-11T07:00:00.000Z', timeZone: PARIS }, NOW)).toBe(
+      'Demain à 08:00',
+    );
+  });
+
+  it.each([
+    ['active', null],
+    ['done', 'Fait'],
+    ['cancelled', 'Annulé'],
+    ['gone', 'Ce rappel n’existe plus'],
+  ] as const)('l’état d’un rappel « %s »', (status, label) => {
+    expect(reminderCardStatusLabel(status)).toBe(label);
+  });
+
+  it('un minuteur en marche : son nom et ce qui reste, « Pâtes · 12:00 »', () => {
+    expect(timerCardValue('Pâtes', 'running', 12 * 60_000)).toBe('Pâtes · 12:00');
+    expect(timerCardValue(null, 'running', 65_000)).toBe('01:05');
+  });
+
+  it('un minuteur fini ou arrêté le dit à la place du compte à rebours', () => {
+    expect(timerCardValue('Pâtes', 'done', 0)).toBe('Pâtes · terminé');
+    expect(timerCardValue('Pâtes', 'cancelled', 30_000)).toBe('Pâtes · arrêté');
+    expect(timerCardValue(null, 'done', 0)).toBe('Terminé');
+    expect(timerCardValue(null, 'cancelled', 0)).toBe('Arrêté');
   });
 });

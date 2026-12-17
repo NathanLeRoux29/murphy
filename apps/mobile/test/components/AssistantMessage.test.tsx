@@ -16,7 +16,15 @@ import { ACCESSORIES } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { colors, fontFamily, fontSize, MIN_TOUCH } from '../../src/theme';
 import type { TestInstance } from 'test-renderer';
-import { ACTION_ID, conversationSource, issueAction, listCard, source } from '../fakeServer';
+import {
+  ACTION_ID,
+  conversationSource,
+  issueAction,
+  listCard,
+  reminderCard,
+  source,
+  timerCard,
+} from '../fakeServer';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -1996,6 +2004,52 @@ describe('cartes des listes (#277)', () => {
       .getAllByTestId(/^list-card-\d+$/)
       .map((key) => key.props['children'] as string);
     expect(cards).toEqual(['Courses · créée', 'Courses · ajouté']);
+  });
+});
+
+describe('cartes des rappels et des minuteurs (#283)', () => {
+  it('montre les cartes sous la réponse, dans l’ordre des outils, et pas leurs bulles', async () => {
+    await render(
+      <AssistantMessage
+        content="C'est fait, je te le rappellerai chaque lundi."
+        status="complete"
+        onCopy={jest.fn()}
+        stepsExpanded
+        activity={[
+          { tool: 'web_search', label: 'a cherché « pâtes » sur internet', state: 'done' },
+          {
+            tool: 'reminders',
+            label: 'a créé le rappel « Sortir les poubelles »',
+            state: 'done',
+            reminder: reminderCard(),
+          },
+          { tool: 'timers', label: 'a lancé un minuteur', state: 'done', timer: timerCard() },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('reminder-card-1')).toHaveTextContent(/Sortir les poubelles/);
+    expect(screen.getByTestId('reminder-card-2')).toHaveTextContent(/^Minuteur/);
+    // Les cartes remplacent leurs bulles : seule la recherche compte.
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    const labels = screen
+      .getAllByTestId('step-label')
+      .map((row) => row.props['children'] as string);
+    expect(labels).toEqual(['A cherché « pâtes » sur internet']);
+  });
+
+  it('un rappel refusé n’a pas de carte : sa bulle reste, en échec', async () => {
+    await render(
+      <AssistantMessage
+        content="Je n'ai pas pu."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[{ tool: 'reminders', label: "n'a pas pu créer le rappel", state: 'failed' }]}
+      />,
+    );
+
+    expect(screen.getByText('1 étape · 1 échec')).toBeOnTheScreen();
+    expect(screen.queryByTestId('reminder-cards')).toBeNull();
   });
 });
 

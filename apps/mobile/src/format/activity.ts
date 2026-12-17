@@ -40,9 +40,17 @@ export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
 }
 
 /**
+ * Whether a step became a card under the reply — of the lists (#277), of a reminder or of a timer
+ * (#283): it no longer shows as a bubble, nor counts among the steps.
+ */
+function isCardStep(step: Pick<ActivityStep, 'list' | 'reminder' | 'timer'>): boolean {
+  return step.list !== undefined || step.reminder !== undefined || step.timer !== undefined;
+}
+
+/**
  * The step the status line shows: the oldest one running, quiet ones aside, and its number among
- * the steps (from 1). A step that became a card of the lists (#277) is not counted: like
- * « N étapes » at the end, the number counts the bubbles. `undefined` when none runs.
+ * the steps (from 1). A step that became a card (`isCardStep`) is not counted: like « N étapes »
+ * at the end, the number counts the bubbles. `undefined` when none runs.
  */
 export function currentStep(
   steps: readonly ActivityStep[],
@@ -50,7 +58,7 @@ export function currentStep(
   const index = steps.findIndex((step) => step.state === 'running' && !isQuietStep(step));
   const step = steps[index];
   if (step === undefined) return undefined;
-  const cards = steps.slice(0, index).filter((before) => before.list !== undefined).length;
+  const cards = steps.slice(0, index).filter(isCardStep).length;
   return { step, number: index + 1 - cards };
 }
 

@@ -5,6 +5,7 @@ import { Alert, AppState, Platform } from 'react-native';
 
 import type { TrainingPain, TrainingSessionDetail } from '@murphy/shared';
 
+import { reminderCardsStore } from '../state/reminderCards';
 import type { TrainingTurnResult } from '../state/trainingTurn';
 import { remindersApi, trainingApi } from '../api';
 import { scheduleNextMorning } from './nextMorning';
@@ -295,13 +296,16 @@ export function startReminders(): void {
 }
 
 /** One synchronisation of the scheduled notifications with the server. Never throws: a failure of
- * the synchronisation is its own business, and is answered at the next one. */
+ * the synchronisation is its own business, and is answered at the next one. Then the cards of the
+ * reminders in the conversation read where they stand (#283): a synchronisation follows every
+ * change — a reply of Murphy's, the Rappels page, a notification, the return to the foreground. */
 export async function syncAppReminders(): Promise<void> {
   try {
     await runner.sync();
   } catch {
     // Jamais au propriétaire : la synchronisation suivante refera l'essai.
   }
+  reminderCardsStore.getState().refresh();
 }
 
 /**

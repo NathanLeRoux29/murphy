@@ -25,6 +25,7 @@ import { askReminderPermissions } from '../../src/reminders/sync';
 import { respondToResponse } from '../../src/reminders/respond';
 import { useRemindersPermission } from '../../src/reminders/state';
 import { useSettingsStore } from '../../src/settings/store';
+import { reminderCardsStore } from '../../src/state/reminderCards';
 import { Alert, AppState } from 'react-native';
 import { activeProgram, noProgram, profile } from '../trainingFixtures';
 import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
@@ -327,6 +328,17 @@ describe('la synchronisation avalée par l’appli', () => {
     await syncAppReminders();
     expect(seen.map(pathOf)).toEqual(['/reminders', '/timers']);
     expect(expoNotificationsMemory.scheduled.size).toBe(2);
+  });
+});
+
+describe('les cartes des rappels dans la discussion (#283)', () => {
+  it('se relisent après chaque synchronisation, même échouée', async () => {
+    const refresh = jest.fn();
+    reminderCardsStore.setState({ refresh });
+
+    await syncAppReminders();
+
+    expect(refresh).toHaveBeenCalledTimes(1);
   });
 });
 
