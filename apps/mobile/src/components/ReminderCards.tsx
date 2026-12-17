@@ -70,6 +70,12 @@ export const appReminderCardActions: ReminderCardActions = {
     try {
       outcome = await stopTimer(id);
     } catch (error) {
+      // TEMPORAIRE (diagnostic e2e, à retirer) : la cause de l'échec de « Arrêter ».
+      // eslint-disable-next-line no-console
+      console.warn(
+        'MURPHY-DIAG stopTimer',
+        error instanceof Error ? `${error.name}: ${error.message} ${String(error.stack)}` : error,
+      );
       return { ok: false, message: failureMessage(failureOf(error)) };
     }
     return outcome === 'queued' ? { ok: true, notice: QUEUED_TIMER_STOP } : { ok: true };
