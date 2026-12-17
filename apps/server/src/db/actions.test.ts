@@ -595,7 +595,10 @@ describe('ActionStore', () => {
         args: ARGS,
         proposal: PROPOSAL,
       });
-      expect(db.actions.openOf('shopping').map(({ id }) => id)).toEqual([pending.id, running.id]);
+      // Two actions proposed within the same millisecond have no order of their own: compare sets.
+      expect(new Set(db.actions.openOf('shopping').map(({ id }) => id))).toEqual(
+        new Set([pending.id, running.id]),
+      );
     });
   });
 
