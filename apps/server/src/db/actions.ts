@@ -150,6 +150,12 @@ export interface ActionStore {
   runningIn(conversationId: string): boolean;
   /** The actions of the replies of a conversation, by message, as the app reads them. */
   byMessage(conversationId: string): Map<string, Action[]>;
+  /**
+   * The actions of a tool still to answer or under way (`pending`, `running`), in every
+   * conversation, oldest first, with all their arguments: what a card checks it would not
+   * propose twice.
+   */
+  openOf(tool: string): Action[];
 }
 
 type Row = typeof actions.$inferSelect;
@@ -476,6 +482,16 @@ export function createActionStore(
         ]);
       }
       return byMessage;
+    },
+    openOf(tool) {
+      const rows = db
+        .select()
+        .from(actions)
+        .where(and(eq(actions.tool, tool), inArray(actions.state, ['pending', 'running'])))
+        .orderBy(asc(actions.createdAt))
+        .all();
+      // A row this version cannot read is left out, as in a conversation.
+      return rows.flatMap((row) => toAction(row) ?? []);
     },
   };
 }

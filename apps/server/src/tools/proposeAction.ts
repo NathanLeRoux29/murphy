@@ -11,6 +11,7 @@ import type { JSONValue } from 'ai';
 import { ActionError, shownAction } from '../db/actions.js';
 import { neutralized, toldAction } from '../llm/history.js';
 import { systemTimers, type Timers } from '../timers.js';
+import { oneAfterAnother } from '../turns.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
 /**
@@ -299,22 +300,7 @@ function sameAction(
  * card must see the ones before it (their overlaps, their number) and keep the order the model
  * made them in. By reply; gone once its last proposal ends.
  */
-const proposing = new Map<string, Promise<unknown>>();
-
-/** Runs `work` once the proposals the reply started before are over: at once when none is. */
-function inTurn<T>(messageId: string, work: () => Promise<T>): Promise<T> {
-  const before = proposing.get(messageId);
-  const run = before === undefined ? work() : before.then(work, work);
-  const settled = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  proposing.set(messageId, settled);
-  void settled.then(() => {
-    if (proposing.get(messageId) === settled) proposing.delete(messageId);
-  });
-  return run;
-}
+const inTurn = oneAfterAnother();
 
 /** Whether every key of the note says where its information comes from (`untrusted…`). */
 function checkedNote(note: JSONValue, name: string): JSONValue {

@@ -200,6 +200,36 @@ describe('the events of the sessions of the training (#337)', () => {
       expect(linked.result).toMatchObject({ ok: false, error: /already has its event/ });
     });
 
+    it('refuses the event of a session a card of another conversation already proposes', async () => {
+      const first = await bench.call(creation(gymId));
+      expect(first.result).toMatchObject({ ok: true });
+      const other = bench.db.conversations.create().id;
+      const again = await bench.call(creation(gymId, { title: 'Salle' }), other);
+      expect(again.result).toMatchObject({ ok: false, error: /already proposes the event/ });
+      expect(again.action).toBeUndefined();
+    });
+
+    it('creates one event alone when two cards of the session are confirmed at once', async () => {
+      // A first card failed, confirmable again; a second one proposed meanwhile elsewhere.
+      const first = await bench.call(creation(gymId));
+      if (first.action === undefined) throw new Error('No action.');
+      bench.db.actions.start(first.action.id);
+      bench.db.actions.finish(first.action.id, { state: 'failed', failure: 'outage' });
+      const other = bench.db.conversations.create().id;
+      const second = await bench.call(creation(gymId, { title: 'Salle' }), other);
+      expect(second.result).toMatchObject({ ok: true });
+
+      const results = await Promise.all([
+        bench.confirm(first.action),
+        bench.confirm(second.action),
+      ]);
+      expect(results[0]).toMatchObject({ ok: true });
+      expect(results[1]).toMatchObject({ ok: false, failure: 'changed', error: /got its event/ });
+      const eventId = eventIdForAction(first.action.id);
+      expect(calendar.inserts).toEqual([eventId]);
+      expect(bench.db.training.getSession(gymId)?.calendarEventId).toBe(eventId);
+    });
+
     it('proposes the event again once the one it had is no longer in any calendar', async () => {
       bench.db.training.linkCalendarEvent(gymId, 'supprime');
       calendar.put('annule', FAMILLE, 'cancelled');
