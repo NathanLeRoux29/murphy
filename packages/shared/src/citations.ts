@@ -1,4 +1,5 @@
-import { Marked, type MarkedToken, type Token } from 'marked';
+import { decode } from 'html-entities';
+import { Marked, type MarkedToken, type Token, type Tokens } from 'marked';
 
 import type { ReplySource } from './streamEvents';
 
@@ -488,6 +489,17 @@ function rewrite<S extends ReplySource>(
 }
 
 /**
+ * What the app's renderer shows of a text token, as react-native-marked reads it: its raw text,
+ * the character references decoded (`&lsqb;1&rsqb;` shows as `[1]`), unless the lexer marked it
+ * escaped.
+ */
+function shownTextOf(token: Tokens.Text): string {
+  return token.escaped === true
+    ? token.raw
+    : decode(token.raw, { level: 'html5', scope: 'strict' });
+}
+
+/**
  * What a link or an image shows: emphasis, code and escapes flattened, entities decoded, raw
  * HTML as written (the app's renderer shows it as text).
  */
@@ -497,6 +509,7 @@ function shownText(tokens: Token[]): string {
       const token = generic as MarkedToken;
       const children = childrenOf(token);
       if (children.length > 0) return shownText(children);
+      if (token.type === 'text') return shownTextOf(token);
       return 'text' in token ? token.text : '';
     })
     .join('');
@@ -527,8 +540,8 @@ export function looksLikeCitation(linkText: string): boolean {
 /**
  * Whether the renderer shows the rewritten text as it should: no reference definition, so no
  * reference link; no link that reads as a citation, its address chosen by the model, nor any
- * image; and, in the text it shows, exactly the citations written, in order. Marked decodes the
- * entities of a text token: `&#91;1&#93;` shows as `[1]`, so the shown text is what is read.
+ * image; and, in the text it shows, exactly the citations written, in order. The app decodes the
+ * character references of a text token: `&lsqb;1&rsqb;` shows as `[1]`, so what it shows is read.
  */
 function rendersSafely(text: string, written: readonly number[]): boolean {
   const tokens = markdown.lexer(text);
@@ -546,7 +559,7 @@ function rendersSafely(text: string, written: readonly number[]): boolean {
         return !BRACKETED_DIGIT.test(plainText(shownText(token.tokens)));
       }
       if (token.type === 'text' && token.tokens === undefined) {
-        for (const { numbers } of findCitations(token.text)) found.push(...numbers);
+        for (const { numbers } of findCitations(shownTextOf(token))) found.push(...numbers);
         return true;
       }
       return UNREAD.has(token.type) || safe(childrenOf(token));
