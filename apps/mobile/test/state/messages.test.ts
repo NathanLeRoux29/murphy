@@ -3966,6 +3966,42 @@ describe('carte d’action', () => {
     expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(readsBefore + 1);
   });
 
+  it('ce qui attend la relecture de fin de réponse est appelé une fois l’action relue (#371)', async () => {
+    let actions: unknown = [pending];
+    const harness = setupWith(() => json({ messages: withActions(actions) }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const seen: (string | undefined)[] = [];
+    const afterRead = jest.fn(() => {
+      seen.push(harness.store.getState().shownAction(created.id)?.state);
+    });
+
+    await expect(harness.store.getState().refreshActions(afterRead)).resolves.toBe('later');
+    expect(afterRead).not.toHaveBeenCalled();
+
+    actions = [created];
+    await push(stream, done);
+    await waitFor(() => {
+      expect(afterRead).toHaveBeenCalledTimes(1);
+    });
+    expect(seen).toEqual(['done']);
+  });
+
+  it('ce qui attend la relecture de fin de réponse n’est pas appelé pour une conversation quittée (#371)', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const afterRead = jest.fn();
+    await harness.store.getState().refreshActions(afterRead);
+
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+    await harness.store.getState().refreshActions();
+
+    expect(afterRead).not.toHaveBeenCalled();
+  });
+
   it('pendant une réponse, ne relit rien : la carte proposée par le flux reste', async () => {
     // The server holds the reply without its action yet: a read would take the card away.
     const harness = setupWith(() => json({ messages: [asked, { ...proposal, id: ASSISTANT_ID }] }));

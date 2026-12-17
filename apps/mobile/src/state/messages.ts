@@ -217,9 +217,11 @@ interface MessagesState {
    * Reads the actions of the open conversation again, and only them: after a refusal (409), the
    * card shows where the action stands. During a reply, the read waits for its end (`later`): its
    * stream brings the decisions, and the server may not hold its action yet. A failed read
-   * changes nothing: the card already says why the decision failed.
+   * changes nothing: the card already says why the decision failed. `afterRead` is called once
+   * that read at the reply's end is done (#371); never when the read is done at once, nor for a
+   * conversation left before.
    */
-  refreshActions(): Promise<ActionRefresh>;
+  refreshActions(afterRead?: () => void): Promise<ActionRefresh>;
   /**
    * Running actions are no longer read again: the app went to the background, or the screen of
    * the conversation is no longer on show (`screen`).
@@ -582,6 +584,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   const actionSeen = new Map<string, number>();
   /** Actions read again during a reply: the read is done at its end. */
   let readAfterReply = false;
+  /** What waits for that read, called once it is done; gone with the conversation left. */
+  let afterReplyRead: (() => void)[] = [];
 
   return create<MessagesState>()((set, get) => {
     function stopPolling(): void {
@@ -717,7 +721,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       polls = 0;
       if (readAfterReply) {
         readAfterReply = false;
-        void get().refreshActions();
+        const waiting = afterReplyRead;
+        afterReplyRead = [];
+        const readGeneration = generation;
+        void get()
+          .refreshActions()
+          .then(() => {
+            if (readGeneration !== generation) return;
+            for (const afterRead of waiting) afterRead();
+          });
       }
       watchRunning();
     }
@@ -1146,6 +1158,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       stopPolling();
       polls = 0;
       readAfterReply = false;
+      afterReplyRead = [];
       actionSeen.clear();
       const previous = active;
       active = null;
@@ -1546,11 +1559,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return shownActions(get().messages).get(actionId);
       },
 
-      async refreshActions() {
+      async refreshActions(afterRead) {
         const { conversationId: id, replying } = get();
         if (id === null) return 'read';
         if (replying) {
           readAfterReply = true;
+          if (afterRead !== undefined) afterReplyRead.push(afterRead);
           return 'later';
         }
         const readGeneration = generation;
