@@ -21,9 +21,9 @@ const serverBundle = {
     // Native module: installed at deployment with the other `dependencies`, never bundled.
     neverBundle: ['better-sqlite3'],
     // Nothing else from node_modules is bundled: every import left is a runtime dependency.
-    // `marked` is the shared package's own (the renumbering of the sources), never imported
-    // by the server itself: bundled with it, pure JavaScript.
-    onlyBundle: ['marked'],
+    // `marked` and `html-entities` are the shared package's own (the renumbering of the
+    // sources), never imported by the server itself: bundled with it, pure JavaScript.
+    onlyBundle: ['marked', 'html-entities'],
   },
 } satisfies UserConfig;
 
