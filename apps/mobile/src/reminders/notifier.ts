@@ -43,8 +43,9 @@ export interface NotificationsModule {
   }): Promise<string>;
   cancelScheduledNotificationAsync(id: string): Promise<void>;
   deleteNotificationChannelAsync(id: string): Promise<void>;
+  /** Flat `NotificationRequest`s, as expo-notifications gives them: no `request` around. */
   getAllScheduledNotificationsAsync(): Promise<
-    { identifier: string; request: { content: { data?: unknown } } }[]
+    { identifier: string; content: { data?: unknown } }[]
   >;
 }
 
@@ -117,7 +118,7 @@ export async function applyPlan(deps: NotifierDeps, plan: Plan): Promise<void> {
   const scheduled = await notifications.getAllScheduledNotificationsAsync();
   const idsByKey = new Map<string, string[]>();
   for (const entry of scheduled) {
-    const key = scheduledKeyOf(entry.request.content.data);
+    const key = scheduledKeyOf(entry.content.data);
     if (key === undefined) continue;
     const ids = idsByKey.get(key) ?? [];
     ids.push(entry.identifier);
@@ -169,7 +170,7 @@ export async function planFromPhone(
 ): Promise<Plan> {
   const scheduled = await deps.notifications.getAllScheduledNotificationsAsync();
   const keys = scheduled
-    .map((entry) => scheduledKeyOf(entry.request.content.data))
+    .map((entry) => scheduledKeyOf(entry.content.data))
     .filter((key) => key !== undefined);
   return planNotifications(desired, keys);
 }

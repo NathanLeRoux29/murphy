@@ -68,7 +68,7 @@ export async function alignWeekReview(
   review: WeekReview | null,
 ): Promise<void> {
   const scheduled = (await notifications.getAllScheduledNotificationsAsync()).flatMap((entry) => {
-    const found = reviewOfData(entry.request.content.data);
+    const found = reviewOfData(entry.content.data);
     return found === undefined ? [] : [{ identifier: entry.identifier, review: found }];
   });
   const [only] = scheduled;

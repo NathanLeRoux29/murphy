@@ -400,7 +400,7 @@ export async function stopTimer(timerId: string): Promise<'sent' | 'queued'> {
       return sent;
     }
     for (const entry of scheduled) {
-      const data = entry.request.content.data as Record<string, unknown> | null | undefined;
+      const data = entry.content.data as Record<string, unknown> | null | undefined;
       if (data?.['murphy'] === 'timer' && data['timerId'] === timerId) {
         try {
           await notifications.cancelScheduledNotificationAsync(entry.identifier);

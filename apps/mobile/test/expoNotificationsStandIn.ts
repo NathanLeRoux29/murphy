@@ -105,11 +105,14 @@ export const mockExpoNotifications = {
     memory.scheduled.delete(id);
     return Promise.resolve();
   },
+  // La forme du vrai module : des `NotificationRequest` à plat, `{ identifier, content, trigger }`
+  // (sans `request` autour, contrairement aux réponses aux notifications).
   getAllScheduledNotificationsAsync: () =>
     Promise.resolve(
       [...memory.scheduled.entries()].map(([identifier, request]) => ({
         identifier,
-        request,
+        content: request.content,
+        trigger: request.trigger,
       })),
     ),
   dismissNotificationAsync: (id: string) => {
