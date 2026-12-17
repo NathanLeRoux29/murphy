@@ -1,0 +1,78 @@
+# La page Rappels (#282, #284) : le menu des outils l'ouvre, « Nouveau rappel » en crée un avec le
+# jour et l'heure proposés (l'heure pleine qui suit : jamais passée), puis un appui sur sa ligne
+# rouvre le panneau, où seul le texte change. Les sélecteurs de date et d'heure d'Android ne sont
+# pas touchés : ils sont trop fragiles pour un parcours.
+appId: dev.murphy.app
+name: Créer et modifier un rappel
+tags:
+  - listes
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-reminders-icon
+- extendedWaitUntil:
+    visible:
+      id: reminders-screen
+    timeout: 15000
+
+# Un nouveau rappel : le texte seulement, le champ ouvert avec le clavier.
+- tapOn: Nouveau rappel
+- extendedWaitUntil:
+    visible:
+      id: reminder-panel
+    timeout: 10000
+- tapOn:
+    id: reminder-text
+- inputText: Arroser les plantes
+- assertVisible:
+    id: reminder-text
+    text: Arroser les plantes
+- hideKeyboard
+- takeScreenshot: rappels-page-nouveau
+- tapOn:
+    id: reminder-save
+- extendedWaitUntil:
+    notVisible:
+      id: reminder-panel
+    timeout: 15000
+# Si les notifications n'étaient pas accordées, l'appli les expliquerait d'abord : plus tard.
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- extendedWaitUntil:
+    visible: 'Arroser les plantes.*'
+    timeout: 15000
+- takeScreenshot: rappels-page-cree
+
+# Sa ligne rouvre le panneau : le texte change, le jour et l'heure restent.
+- tapOn: Arroser les plantes
+- extendedWaitUntil:
+    visible:
+      id: reminder-panel
+    timeout: 10000
+- assertVisible: Modifier le rappel
+- tapOn:
+    id: reminder-text
+- eraseText: 40
+- inputText: Arroser le basilic
+- assertVisible:
+    id: reminder-text
+    text: Arroser le basilic
+- hideKeyboard
+- tapOn:
+    id: reminder-save
+- extendedWaitUntil:
+    notVisible:
+      id: reminder-panel
+    timeout: 15000
+- extendedWaitUntil:
+    visible: 'Arroser le basilic.*'
+    timeout: 15000
+- assertNotVisible: 'Arroser les plantes.*'
+- takeScreenshot: rappels-page-modifie

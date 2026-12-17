@@ -1,0 +1,76 @@
+# Les rappels et les minuteurs demandés à Murphy (#284), avec les cartes de #283. Le faux modèle
+# crée « Prendre les vitamines » tous les jours à 8 h à partir de demain
+# (E2E_REMINDER_REPEAT_TRIGGER, dans apps/server/test/e2eServer.ts) : la carte le dit, « Annuler »
+# l'annule. Puis un minuteur de dix minutes pour les pâtes (E2E_TIMER_TRIGGER) : la carte compte,
+# « Arrêter » l'arrête. Enfin un rappel sans heure (E2E_REMINDER_VAGUE_TRIGGER) : Murphy demande
+# l'heure et ne crée rien. La sonnerie elle-même n'est pas vérifiée.
+appId: dev.murphy.app
+name: Rappel répété, minuteur et heure floue
+tags:
+  - listes
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+
+# Un rappel répété : la carte, puis « Annuler ».
+- tapOn: Message pour Murphy
+- inputText: Rappelle moi chaque matin de prendre mes vitamines
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: reminder-card-1
+    timeout: 30000
+- assertVisible: Prendre les vitamines
+- assertVisible: 'Demain à .*'
+- assertVisible: tous les jours
+- extendedWaitUntil:
+    visible: '.*je te le rappellerai chaque matin.*'
+    timeout: 15000
+# Si les notifications n'étaient pas accordées, l'appli les expliquerait d'abord : plus tard.
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- takeScreenshot: rappels-carte-repete
+- tapOn: Annuler le rappel Prendre les vitamines
+- extendedWaitUntil:
+    visible: Annulé
+    timeout: 15000
+- assertNotVisible: 'Annuler le rappel .*'
+- takeScreenshot: rappels-carte-annulee
+
+# Un minuteur : la carte compte les minutes, puis « Arrêter ».
+- tapOn: Message pour Murphy
+- inputText: Lance un minuteur de dix minutes pour les pates
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: 'Pâtes · \d+:\d\d'
+    timeout: 30000
+- extendedWaitUntil:
+    visible: '.*parti pour dix minutes.*'
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- takeScreenshot: rappels-carte-minuteur
+- tapOn: Arrêter le minuteur Pâtes
+- extendedWaitUntil:
+    visible: 'Pâtes · arrêté'
+    timeout: 15000
+- takeScreenshot: rappels-minuteur-arrete
+
+# Une heure floue : Murphy la demande, sans créer de rappel ni de carte.
+- tapOn: Message pour Murphy
+- inputText: Rappelle moi d appeler le garage demain
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: '.*À quelle heure veux-tu que je te le rappelle \?.*'
+    timeout: 30000
+- takeScreenshot: rappels-heure-demandee

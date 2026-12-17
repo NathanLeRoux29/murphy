@@ -75,7 +75,13 @@ import {
   E2E_LISTS_ADD_TRIGGER,
   E2E_LISTS_DELETE_REPLY,
   E2E_LISTS_DELETE_TRIGGER,
+  E2E_REMINDER_HOUR_QUESTION,
+  E2E_REMINDER_REPEAT_REPLY,
+  E2E_REMINDER_REPEAT_TRIGGER,
+  E2E_REMINDER_VAGUE_TRIGGER,
   E2E_SQUAT_EXERCISE_ID,
+  E2E_TIMER_REPLY,
+  E2E_TIMER_TRIGGER,
   E2E_TRAINING_PROGRAM_REPLY,
   E2E_TRAINING_PROGRAM_TRIGGER,
   E2E_UPDATE_TRIGGER,
@@ -1664,7 +1670,80 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(timers.timers[0]).toMatchObject({ label: 'Pâtes', status: 'running' });
   });
 
-  it('annule le rappel des poubelles: the fake model cancels it by its text, and the reminder is gone', async () => {
+  it(`${E2E_REMINDER_REPEAT_TRIGGER}: the fake model creates a reminder every morning from tomorrow, and the card rides the stream`, async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      'Rappelle moi chaque matin de prendre mes vitamines',
+    );
+
+    expect(text).toBe(E2E_REMINDER_REPEAT_REPLY);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        tool: REMINDERS_TOOL_NAME,
+        state: 'done',
+        reminder: {
+          action: 'created',
+          reminder: expect.objectContaining({
+            text: 'Prendre les vitamines',
+            repeat: { kind: 'daily' },
+            seriesTime: '08:00',
+          }) as unknown,
+        },
+      }),
+    );
+    const reminders = (await (await call(`${url}/reminders`)).json()) as {
+      reminders: { text: string; dueAt: string }[];
+    };
+    expect(reminders.reminders).toEqual([
+      expect.objectContaining({ text: 'Prendre les vitamines' }) as unknown,
+    ]);
+    // From tomorrow on: never a day gone by, whatever the hour of the run.
+    expect(Date.parse(reminders.reminders[0]?.dueAt ?? '')).toBeGreaterThan(Date.now());
+  });
+
+  it(`${E2E_TIMER_TRIGGER}: the fake model launches a ten-minute timer for the pasta, and the card rides the stream`, async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      'Lance un minuteur de dix minutes pour les pates',
+    );
+
+    expect(text).toBe(E2E_TIMER_REPLY);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        tool: TIMERS_TOOL_NAME,
+        state: 'done',
+        timer: {
+          action: 'launched',
+          timer: expect.objectContaining({
+            label: 'Pâtes',
+            durationMs: 10 * 60 * 1_000,
+          }) as unknown,
+        },
+      }),
+    );
+  });
+
+  it(`${E2E_REMINDER_VAGUE_TRIGGER}: without an hour, the fake model asks for it and creates nothing`, async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      'Rappelle moi d appeler le garage demain',
+    );
+
+    expect(text).toBe(E2E_REMINDER_HOUR_QUESTION);
+    expect(events.filter((event) => event.type === 'tool-result')).toEqual([]);
+    const reminders = (await (await call(`${url}/reminders`)).json()) as { reminders: unknown[] };
+    expect(reminders.reminders).toEqual([]);
+  });
+
+  it('annule le rappel des poubelles:the fake model cancels it by its text, and the reminder is gone', async () => {
     const { fake, url } = await startWithFake();
     const day = new Date(Date.now() + 9 * 24 * 60 * 60 * 1_000).toISOString().slice(0, 10);
     const created = await call(`${url}/reminders`, {
