@@ -1,4 +1,4 @@
-import type { ActionState } from '@murphy/shared';
+import type { Action, ActionState } from '@murphy/shared';
 
 import type { ActionClient } from '../../src/api/actions';
 import { ApiError } from '../../src/api/errors';
@@ -42,13 +42,17 @@ function setup() {
   /** What the store shows of the decision under way when each call reaches it. */
   const sending = new Set<string>();
   const events: string[] = [];
-  /** Where the action stands on screen, once read again; unknown at first. */
-  const shown: { state: ActionState | undefined } = { state: undefined };
+  /** Where the action stands on screen, once read again, and which action it is; unknown at
+      first. */
+  const shown: { state: ActionState | undefined; action: Action } = {
+    state: undefined,
+    action: issueAction(),
+  };
   const store: jest.Mocked<ActionCardStore> = {
-    actionState: jest.fn<
-      ReturnType<ActionCardStore['actionState']>,
-      Parameters<ActionCardStore['actionState']>
-    >(() => shown.state),
+    shownAction: jest.fn<
+      ReturnType<ActionCardStore['shownAction']>,
+      Parameters<ActionCardStore['shownAction']>
+    >(() => (shown.state === undefined ? undefined : { ...shown.action, state: shown.state })),
     applyAction: jest.fn<
       ReturnType<ActionCardStore['applyAction']>,
       Parameters<ActionCardStore['applyAction']>
@@ -194,7 +198,7 @@ describe('actions de la carte', () => {
       });
 
       await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
-      expect(store.actionState).toHaveBeenCalledWith(ACTION_ID);
+      expect(store.shownAction).toHaveBeenCalledWith(ACTION_ID);
     },
   );
 
@@ -264,6 +268,46 @@ describe('la suppression d’une liste confirmée (#277)', () => {
     stop();
   });
 
+  it.each<[string, Error]>([
+    ['une panne', new TypeError('Network request failed')],
+    ['un refus 409', serverError(409, 'Cette action est déjà faite.')],
+  ])(
+    'prévient aussi quand la confirmation finit par %s mais que la relecture la trouve faite (#342)',
+    async (_case, error) => {
+      const listener = jest.fn();
+      const stop = onListsChanged(listener);
+      const { client, store, handlers, shown } = setup();
+      client.decideAction.mockRejectedValue(error);
+      store.refreshActions.mockImplementation(() => {
+        shown.action = listDeleteAction();
+        shown.state = 'done';
+        return Promise.resolve('read');
+      });
+
+      await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      stop();
+    },
+  );
+
+  it('ne prévient pas quand la relecture trouve la suppression pas faite', async () => {
+    const listener = jest.fn();
+    const stop = onListsChanged(listener);
+    const { client, store, handlers, shown } = setup();
+    client.decideAction.mockRejectedValue(new TypeError('Network request failed'));
+    store.refreshActions.mockImplementation(() => {
+      shown.action = listDeleteAction();
+      shown.state = 'pending';
+      return Promise.resolve('read');
+    });
+
+    await handlers.confirm(ACTION_ID);
+
+    expect(listener).not.toHaveBeenCalled();
+    stop();
+  });
+
   it('ne prévient pas pour une autre action, ni pour une suppression annulée', async () => {
     const listener = jest.fn();
     const stop = onListsChanged(listener);
@@ -323,6 +367,38 @@ describe('une semaine validée (#337)', () => {
       reason: 'week-validated',
       actionId: ACTION_ID,
     });
+  });
+
+  it('lance aussi le tour quand la réponse s’est perdue mais que la relecture trouve la semaine validée (#364)', async () => {
+    const { client, handlers, store, shown } = setup();
+    client.decideAction.mockRejectedValue(serverError(409, 'Cette action est déjà faite.'));
+    store.refreshActions.mockImplementation(() => {
+      shown.action = trainingAction(weekCard());
+      shown.state = 'done';
+      return Promise.resolve('read');
+    });
+
+    await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({ ok: true });
+
+    expect(store.startTurn).toHaveBeenCalledTimes(1);
+    expect(store.startTurn).toHaveBeenCalledWith(CONVERSATION_ID, {
+      reason: 'week-validated',
+      actionId: ACTION_ID,
+    });
+  });
+
+  it('pas de tour quand la relecture trouve la semaine validée après une annulation', async () => {
+    const { client, handlers, store, shown } = setup();
+    client.decideAction.mockRejectedValue(serverError(409, 'Cette action est déjà faite.'));
+    store.refreshActions.mockImplementation(() => {
+      shown.action = trainingAction(weekCard());
+      shown.state = 'done';
+      return Promise.resolve('read');
+    });
+
+    await handlers.cancel(ACTION_ID);
+
+    expect(store.startTurn).not.toHaveBeenCalled();
   });
 
   it('rien pour une semaine annulée ou en échec, ni pour une autre carte', async () => {

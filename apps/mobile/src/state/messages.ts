@@ -211,8 +211,8 @@ interface MessagesState {
    * started before it is older: its actions are not shown.
    */
   applyAction(action: Action): void;
-  /** Where an action shown stands, `undefined` for one not shown. */
-  actionState(actionId: string): ActionState | undefined;
+  /** An action as shown, where it stands included; `undefined` for one not shown. */
+  shownAction(actionId: string): Action | undefined;
   /**
    * Reads the actions of the open conversation again, and only them: after a refusal (409), the
    * card shows where the action stands. During a reply, the read waits for its end (`later`): its
@@ -1080,8 +1080,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         onEnd(reason) {
           if (!current()) {
             deps.timers.clearTimeout(flushTimer);
-            // Another conversation opened: the reminder its tools created must still ring.
+            // Another conversation opened: the reminder its tools created must still ring, and
+            // the pages that show the lists or the reminders still read them again (#342).
             if (remindersTouched) deps.onReplyComplete?.();
+            tellListsChanged();
             tellRemindersChanged();
             return;
           }
@@ -1540,8 +1542,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         });
       },
 
-      actionState(actionId) {
-        return shownActions(get().messages).get(actionId)?.state;
+      shownAction(actionId) {
+        return shownActions(get().messages).get(actionId);
       },
 
       async refreshActions() {
