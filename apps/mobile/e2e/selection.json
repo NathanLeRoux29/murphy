@@ -18,6 +18,7 @@
     "apps/mobile/src/components/icons.ts": ["*"],
     "apps/mobile/README.md": [],
     "apps/mobile/test/": [],
+    "apps/mobile/perf/": [],
     "apps/mobile/e2e/photo-de-test.png": ["photos"],
     "apps/mobile/src/app/_layout.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/_layout.tsx": ["*"],

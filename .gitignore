@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+# Mesures de Reassure (apps/mobile/perf), refaites à chaque passage
+.reassure/
 .expo/
 web-build/
 expo-env.d.ts
