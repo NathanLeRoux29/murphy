@@ -96,9 +96,8 @@ export function dayLongLabel(day: string): string {
   return `${weekday} ${ordinal(date)} ${MONTHS[month - 1] ?? ''} ${String(year)}`;
 }
 
-/** What a monthly repetition from `day` means: « Le 10 de chaque mois. », the short months said. */
-export function monthlyHint(day: string): string {
-  const date = Number(day.slice(8, 10));
+/** What a monthly repetition on `date` means: « Le 10 de chaque mois. », the short months said. */
+export function monthlyHint(date: number): string {
   const shorter = date > 28 ? ', ou le dernier jour des mois plus courts' : '';
   return `Le ${ordinal(date)} de chaque mois${shorter}.`;
 }
@@ -199,6 +198,11 @@ export interface ReminderForm {
   kind: ReminderRepeat['kind'];
   /** The days of a weekly repetition; the day of `day` until one is chosen. */
   weekdays: number[];
+  /**
+   * The day of the month of a monthly repetition: the series' own (a 31st stays the 31st on its
+   * February occurrence), the date of `day` otherwise; a new date chosen sets it again.
+   */
+  monthDay: number;
 }
 
 /** A new reminder: no text yet, the next full hour, today — tomorrow past midnight. */
@@ -213,6 +217,7 @@ export function newReminderForm(now: number, timeZone: string): ReminderForm {
     time: clockTime(instant, timeZone),
     kind: 'none',
     weekdays: [weekdayOfDay(day)],
+    monthDay: Number(day.slice(8, 10)),
   };
 }
 
@@ -225,6 +230,8 @@ export function reminderFormOf(reminder: Reminder): ReminderForm {
     time: reminderTime(reminder),
     kind: reminder.repeat.kind,
     weekdays: reminder.repeat.kind === 'weekly' ? reminder.repeat.weekdays : [weekdayOfDay(day)],
+    monthDay:
+      reminder.repeat.kind === 'monthly' ? reminder.repeat.monthDay : Number(day.slice(8, 10)),
   };
 }
 
@@ -240,6 +247,6 @@ export function repeatOfForm(form: ReminderForm): ReminderRepeat | null {
         ? null
         : { kind: 'weekly', weekdays: [...new Set(form.weekdays)].sort((a, b) => a - b) };
     case 'monthly':
-      return { kind: 'monthly', monthDay: Number(form.day.slice(8, 10)) };
+      return { kind: 'monthly', monthDay: form.monthDay };
   }
 }

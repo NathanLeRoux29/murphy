@@ -148,6 +148,7 @@ describe('le formulaire d’un rappel', () => {
       time: '15:00',
       kind: 'none',
       weekdays: [4],
+      monthDay: 10,
     });
   });
 
@@ -167,6 +168,7 @@ describe('le formulaire d’un rappel', () => {
       time: '08:00',
       kind: 'weekly',
       weekdays: [1, 4],
+      monthDay: 14,
     });
     expect(reminderFormOf(reminder('2026-12-14T07:00:00.000Z')).weekdays).toEqual([1]);
   });
@@ -179,10 +181,20 @@ describe('le formulaire d’un rappel', () => {
       kind: 'weekly',
       weekdays: [1, 5],
     });
-    expect(repeatOfForm({ ...form, kind: 'monthly', day: '2026-12-31' })).toEqual({
+    expect(repeatOfForm({ ...form, kind: 'monthly', monthDay: 31 })).toEqual({
       kind: 'monthly',
       monthDay: 31,
     });
+  });
+
+  it('garde le jour du mois de la série, même quand l’occurrence tombe un jour plus court', () => {
+    // « Chaque mois, le 31 », dont l'occurrence tombe le dimanche 28 février 2027.
+    const monthly = reminder('2027-02-28T09:00:00.000Z', {
+      repeat: { kind: 'monthly', monthDay: 31 },
+    });
+    const form = reminderFormOf(monthly);
+    expect(form).toMatchObject({ day: '2027-02-28', monthDay: 31 });
+    expect(repeatOfForm(form)).toEqual({ kind: 'monthly', monthDay: 31 });
   });
 
   it('refuse une semaine sans aucun jour', () => {
@@ -199,9 +211,7 @@ describe('les textes du panneau', () => {
   });
 
   it('dit le jour d’une répétition mensuelle, et les mois plus courts', () => {
-    expect(monthlyHint('2026-12-01')).toBe('Le 1ᵉʳ de chaque mois.');
-    expect(monthlyHint('2026-12-31')).toBe(
-      'Le 31 de chaque mois, ou le dernier jour des mois plus courts.',
-    );
+    expect(monthlyHint(1)).toBe('Le 1ᵉʳ de chaque mois.');
+    expect(monthlyHint(31)).toBe('Le 31 de chaque mois, ou le dernier jour des mois plus courts.');
   });
 });

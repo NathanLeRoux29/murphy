@@ -269,7 +269,7 @@ export function ReminderPanel({
         {form.kind === 'weekly' && form.weekdays.length === 0 && (
           <Text style={styles.problem}>Choisis au moins un jour.</Text>
         )}
-        {form.kind === 'monthly' && <Text style={styles.hint}>{monthlyHint(form.day)}</Text>}
+        {form.kind === 'monthly' && <Text style={styles.hint}>{monthlyHint(form.monthDay)}</Text>}
         {reminder !== null && (
           <Pressable
             testID="reminder-cancel"
@@ -311,8 +311,10 @@ export function ReminderPanel({
           onValueChange={(_event, date) => {
             setPicker(null);
             if (picker === 'date') {
+              // Une nouvelle date donne aussi son jour à une répétition mensuelle.
               change({
                 day: `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`,
+                monthDay: date.getDate(),
               });
             } else {
               change({ time: `${pad(date.getHours())}:${pad(date.getMinutes())}` });

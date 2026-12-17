@@ -358,6 +358,19 @@ describe('l’écran Rappels', () => {
     expect(screen.getByText('tous les jours')).toBeOnTheScreen();
   });
 
+  it('fait passer un rappel dans « Passés et faits » quand son heure passe, sans minuteur', async () => {
+    const soon = reminder('Sortir le chien', new Date(NOW.getTime() + 30_000).toISOString());
+    await openPage({ active: [soon], past: [], timers: [] });
+    expect(textsIn('reminders-upcoming')).toEqual(['Sortir le chien']);
+
+    await act(() => {
+      jest.advanceTimersByTime(60_000);
+    });
+
+    expect(screen.queryByTestId('reminders-upcoming')).not.toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Passés et faits (1)' })).toBeOnTheScreen();
+  });
+
   it('replie les passés et les faits, et les déplie au toucher', async () => {
     await openPage();
     const fold = screen.getByRole('button', { name: 'Passés et faits (2)' });

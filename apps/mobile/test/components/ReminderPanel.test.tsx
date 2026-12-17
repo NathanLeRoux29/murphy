@@ -230,6 +230,43 @@ describe('le panneau d’un rappel existant', () => {
     expect(given.update).toHaveBeenCalledWith(ID, { repeat: { kind: 'daily' } });
   });
 
+  it('garde le 31 d’un rappel mensuel ouvert sur son occurrence de février', async () => {
+    const monthly: Reminder = {
+      ...GARAGE,
+      text: 'Payer le loyer',
+      dueAt: '2027-02-28T09:00:00.000Z',
+      repeat: { kind: 'monthly', monthDay: 31 },
+    };
+    const given = await open(monthly);
+
+    expect(
+      screen.getByText('Le 31 de chaque mois, ou le dernier jour des mois plus courts.'),
+    ).toBeOnTheScreen();
+    await type('Payer le loyer et les charges');
+    await press('reminder-save');
+
+    expect(given.update).toHaveBeenCalledWith(ID, { text: 'Payer le loyer et les charges' });
+  });
+
+  it('un mensuel prend le jour de la nouvelle date quand le propriétaire la change', async () => {
+    const monthly: Reminder = {
+      ...GARAGE,
+      dueAt: '2027-02-28T09:00:00.000Z',
+      repeat: { kind: 'monthly', monthDay: 31 },
+    };
+    mockGivenDate.current = new Date(2027, 2, 12, 12, 0, 0, 0);
+    const given = await open(monthly);
+    await press('reminder-date');
+    await press('reminder-picker-set');
+
+    expect(screen.getByText('Le 12 de chaque mois.')).toBeOnTheScreen();
+    await press('reminder-save');
+    expect(given.update).toHaveBeenCalledWith(
+      ID,
+      expect.objectContaining({ repeat: { kind: 'monthly', monthDay: 12 } }),
+    );
+  });
+
   it('annule le rappel après confirmation, ou le garde', async () => {
     const given = await open(GARAGE);
 

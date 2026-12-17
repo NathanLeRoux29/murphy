@@ -93,12 +93,15 @@ export default function RemindersScreen() {
     ready === null ? [] : runningTimers(ready.timers, now).filter((one) => !stopped.has(one.id));
   const ticking = timers.length > 0;
 
-  // Le compte à rebours avance chaque seconde, tant qu'un minuteur tourne.
+  // L'horloge avance chaque seconde tant qu'un minuteur tourne (son compte à rebours), et chaque
+  // minute sinon : un rappel dont l'heure passe pendant la consultation quitte « À venir ».
   useEffect(() => {
-    if (!ticking) return;
-    const interval = setInterval(() => {
-      setTick(Date.now());
-    }, 1_000);
+    const interval = setInterval(
+      () => {
+        setTick(Date.now());
+      },
+      ticking ? 1_000 : 60_000,
+    );
     return () => {
       clearInterval(interval);
     };
