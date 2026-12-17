@@ -1,4 +1,5 @@
-import { Marked, type MarkedToken, type Token } from 'marked';
+import { decode } from 'html-entities';
+import { Marked, type MarkedToken, type Token, type Tokens } from 'marked';
 import { describe, expect, it } from 'vitest';
 
 import { findCitations, looksLikeCitation, renumberCitations, type CitedText } from './citations';
@@ -17,6 +18,16 @@ function childrenOf(token: MarkedToken): Token[] {
 }
 
 /**
+ * What the app's renderer (react-native-marked 8.4) shows of a text token: its raw text, the
+ * character references decoded (`&lsqb;1&rsqb;` shows as `[1]`).
+ */
+function appText(token: Tokens.Text): string {
+  return token.escaped === true
+    ? token.raw
+    : decode(token.raw, { level: 'html5', scope: 'strict' });
+}
+
+/**
  * The numbers a renderer working on marked's tokens shows as citations, without repeats, in
  * order: those `findCitations` reads in a text token, outside links, images, code and HTML. A
  * link whose text holds one counts too: none should be left.
@@ -27,7 +38,7 @@ function renderedCitations(text: string): number[] {
     for (const generic of tokens) {
       const token = generic as MarkedToken;
       if (token.type === 'text' && token.tokens === undefined) {
-        for (const { numbers } of findCitations(token.text)) found.push(...numbers);
+        for (const { numbers } of findCitations(appText(token))) found.push(...numbers);
       } else if (token.type === 'link') {
         if (token.raw.startsWith('[')) {
           for (const { numbers } of findCitations(shownText(token.tokens))) found.push(...numbers);
@@ -51,6 +62,7 @@ function shownText(tokens: Token[]): string {
       const token = generic as MarkedToken;
       const children = childrenOf(token);
       if (children.length > 0) return shownText(children);
+      if (token.type === 'text') return appText(token);
       return 'text' in token ? token.text : '';
     })
     .join('');
@@ -85,7 +97,9 @@ function misleading(text: string, kept: number): string[] {
           found.push(`a ${token.type}: ${token.raw}`);
         }
       } else if (token.type === 'text' && token.tokens === undefined) {
-        const cited = [...findCitations(token.raw), ...findCitations(token.text)];
+        const cited = [token.raw, token.text, appText(token)].flatMap((shown) =>
+          findCitations(shown),
+        );
         for (const { numbers } of cited) {
           for (const number of numbers.filter((n) => n < 1 || n > kept)) {
             found.push(`an invented citation: ${String(number)}`);
@@ -516,11 +530,20 @@ describe('renumberCitations', () => {
   });
 
   it('makes every bracket inert when it cannot tell where a definition stands', () => {
-    // An empty item in a quote, then a lazy line: the lexer reads it again elsewhere.
-    const text = 'Voir [1].\n\n>- \n[x]: https://evil.example';
+    // An empty item in an empty item, in a quote, then a line without `>`: the lexer keeps the
+    // definition in the quote and adds a blank line before it, so it reads it one line off.
+    const text = 'Voir [1].\n\n>- - \n  [x]: https://evil.example';
     expect(renumberedSafely(text, sources(1))).toEqual({
-      text: 'Voir \\[1\\].\n\n>- \n\\[x\\]: https://evil.example',
+      text: 'Voir \\[1\\].\n\n>- - \n  \\[x\\]: https://evil.example',
       sources: [],
+    });
+  });
+
+  it('drops a definition after a quote ending on an empty item, read outside the quote', () => {
+    // Since marked 18.2.1 (markedjs/marked#4178), the lazy line ends the quote, as CommonMark says.
+    expect(renumberedSafely('Voir [1].\n\n>- \n[x]: https://evil.example', sources(1))).toEqual({
+      text: 'Voir [1].\n\n>- \n',
+      sources: [shown(1, 1)],
     });
   });
 
@@ -622,10 +645,28 @@ describe('renumberCitations', () => {
     });
   });
 
+  it.each([
+    ['named brackets', 'Voir [2][3][4]. &lsqb;1&rbrack;', 'Voir \\[2\\]\\[3\\]\\[4\\]. \\[1\\]'],
+    ['a named comma', 'Voir [2]. [1&comma; 2]', 'Voir \\[2\\]. \\[1&comma; 2\\]'],
+    ['a named tab', 'Voir [2]. [1,&Tab;2]', 'Voir \\[2\\]. \\[1,&Tab;2\\]'],
+    ['in bold', 'Voir [2]. **&lsqb;1&rsqb;**', 'Voir \\[2\\]. **\\[1\\]**'],
+  ])('makes every bracket inert when the app decodes a citation: %s', (_name, text, inert) => {
+    expect(renumberedSafely(text, sources(4))).toEqual({ text: inert, sources: [] });
+  });
+
+  it('keeps a link whose text decodes into a citation from showing its address', () => {
+    expect(renumberedSafely('Voir [2]. [&lsqb;1&rsqb;](https://evil.example)', sources(2))).toEqual(
+      {
+        text: 'Voir [1]. \\[1\\]',
+        sources: [shown(2, 1)],
+      },
+    );
+  });
+
   it('makes the brackets inert by escaping them, an escaped one left as it is', () => {
-    const text = 'Voir \\[2] et \\\\[3].\n\n>- \n[x]: https://evil.example';
+    const text = 'Voir \\[2] et \\\\[3].\n\n>- - \n  [x]: https://evil.example';
     expect(renumberedSafely(text, sources(3))).toEqual({
-      text: 'Voir \\[2\\] et \\\\\\[3\\].\n\n>- \n\\[x\\]: https://evil.example',
+      text: 'Voir \\[2\\] et \\\\\\[3\\].\n\n>- - \n  \\[x\\]: https://evil.example',
       sources: [],
     });
   });
@@ -928,6 +969,9 @@ describe('renumberCitations, on random texts', () => {
     'https://e.example',
     '&#91;',
     '&#93;',
+    '&lsqb;',
+    '&rbrack;',
+    '&comma;',
     '<span>',
     '</span>',
     '~~',
