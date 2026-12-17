@@ -654,6 +654,14 @@ describe('renumberCitations', () => {
     expect(renumberedSafely(text, sources(4))).toEqual({ text: inert, sources: [] });
   });
 
+  it('reads the text in raw HTML as written, its references left as they are', () => {
+    // Inside `<kbd>`, the lexer marks the text escaped: the app shows it without decoding it.
+    expect(renumberedSafely('Voir [2]. <kbd>&lsqb;1&rsqb; [2]</kbd>', sources(2))).toEqual({
+      text: 'Voir [1]. <kbd>&lsqb;1&rsqb; [1]</kbd>',
+      sources: [shown(2, 1)],
+    });
+  });
+
   it('keeps a link whose text decodes into a citation from showing its address', () => {
     expect(renumberedSafely('Voir [2]. [&lsqb;1&rsqb;](https://evil.example)', sources(2))).toEqual(
       {
