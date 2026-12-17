@@ -33,6 +33,20 @@ const history = Array.from({ length: COUNT }, (_, index) => {
 });
 const lastText = /^Question 250 /;
 
+/**
+ * Sous Jest, FlashList n'a aucune mise en page et rend les 500 cellules d'un coup : elle le signale
+ * à chaque passage, avec une pile de 200 lignes. C'est attendu ici (la mesure porte sur un rendu
+ * non virtualisé) : ce seul avertissement est tu, les autres restent affichés.
+ */
+const FLASH_LIST_WARNING = 'Exceeded max renders without commit';
+
+beforeAll(() => {
+  const warn = console.warn.bind(console);
+  jest.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+    if (typeof args[0] === 'string' && args[0].startsWith(FLASH_LIST_WARNING)) return;
+    warn(...args);
+  });
+});
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 it(
