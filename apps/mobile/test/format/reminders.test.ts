@@ -246,6 +246,27 @@ describe('les cartes des rappels et des minuteurs dans la discussion (#283)', ()
   });
 
   it.each([
+    // 00 h 30 le 29 mars à Paris : à 2 h il sera 3 h, minuit vient 22 h 30 plus tard.
+    ['l’heure d’été', '2026-03-28T23:30:00.000Z', (22 * 60 + 30) * 60_000],
+    // 00 h 30 le 25 octobre à Paris : à 3 h il sera 2 h, minuit vient 24 h 30 plus tard.
+    ['l’heure d’hiver', '2026-10-24T22:30:00.000Z', (24 * 60 + 30) * 60_000],
+    // 23 h 59 min 59 s la veille : la nuit du changement n’est pas encore là.
+    ['la veille de l’heure d’été', '2026-03-28T22:59:59.500Z', 500],
+  ])('compte juste quand le passage à %s tombe avant minuit (#371)', (_change, now, expected) => {
+    expect(msUntilNextDay(Date.parse(now), PARIS)).toBe(expected);
+  });
+
+  it.each([
+    ['22 h', '2026-09-06T02:00:00.000Z', 2 * 3_600_000],
+    ['23 h', '2026-09-06T03:00:00.000Z', 3_600_000],
+  ])(
+    'un minuit sauté (Santiago passe de 23 h 59 à 1 h) : le jour change à 1 h, à %s (#371)',
+    (_hour, now, expected) => {
+      expect(msUntilNextDay(Date.parse(now), 'America/Santiago')).toBe(expected);
+    },
+  );
+
+  it.each([
     ['active', null],
     ['done', 'Fait'],
     ['cancelled', 'Annulé'],

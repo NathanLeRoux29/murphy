@@ -271,22 +271,44 @@ export function reminderCardWhen(
   return `${day.charAt(0).toUpperCase()}${day.slice(1)} à ${reminderTime(reminder)}`;
 }
 
-/**
- * How long until the next midnight in `timeZone`: what a card says of a day (« demain ») holds
- * until then. Read on the wall clock, so a change of hour earlier in the day counts right.
- */
-export function msUntilNextDay(now: number, timeZone: string): number {
+/** The wall clock of `timeZone` at `instant`, to the second, as the milliseconds of a UTC date. */
+function wallClock(instant: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone,
     hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-  }).formatToParts(now);
+  }).formatToParts(instant);
   const part = (type: string): number => Number(parts.find((one) => one.type === type)?.value);
   // Certains moteurs écrivent minuit « 24 » malgré `h23` : ce serait un délai nul, en boucle.
-  const seconds = ((part('hour') % 24) * 60 + part('minute')) * 60 + part('second');
-  return 86_400_000 - seconds * 1000 - (now % 1000);
+  return Date.UTC(
+    part('year'),
+    part('month') - 1,
+    part('day'),
+    part('hour') % 24,
+    part('minute'),
+    part('second'),
+  );
+}
+
+/**
+ * How long until the next midnight in `timeZone`: what a card says of a day (« demain ») holds
+ * until then. Read on the wall clock, so a change of hour earlier in the day counts right; one
+ * before the midnight (a night of March or October) is taken off or added (#371). A midnight the
+ * zone skips (its hour changing at midnight) leaves the day changing at the end of that hour.
+ */
+export function msUntilNextDay(now: number, timeZone: string): number {
+  const offset = (instant: number): number =>
+    wallClock(instant, timeZone) - (instant - (instant % 1000));
+  const day = (instant: number): number => Math.floor(wallClock(instant, timeZone) / 86_400_000);
+  const onTheWall = 86_400_000 - (wallClock(now, timeZone) % 86_400_000) - (now % 1000);
+  const real = onTheWall - (offset(now + onTheWall) - offset(now));
+  const nextDay = real > 0 && day(now + real) > day(now);
+  return nextDay ? real : onTheWall;
 }
 
 /** What a card says of a reminder no longer active; nothing while it is. */
