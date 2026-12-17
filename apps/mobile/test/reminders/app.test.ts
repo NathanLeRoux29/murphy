@@ -16,6 +16,7 @@ import {
   scheduleTrainingNextMorning,
   startReminders,
   setWeekReviewOpener,
+  stopTimer,
   SYNC_WAIT_MS,
   syncAppReminders,
   syncTrainingReview,
@@ -396,6 +397,52 @@ describe('les touches sur les notifications, via les dépendances de réponse', 
     // L'arrêt est envoyé, la notification refermée, puis la synchronisation suit.
     expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
     expect(dismissed).toEqual(['scheduled-1']);
+  });
+});
+
+/** Programme la sonnerie d'un minuteur, comme la synchronisation l'aurait fait. */
+async function scheduleTimerRing(): Promise<void> {
+  await ExpoNotifications.scheduleNotificationAsync({
+    identifier: `timer:2:${TIMER_ID}`,
+    content: {
+      title: 'Pâtes',
+      body: 'Minuteur terminé',
+      data: { murphy: 'timer', timerId: TIMER_ID, v: '2' },
+    },
+    trigger: null,
+  });
+}
+
+describe('« Arrêter » un minuteur depuis la page Rappels (#282)', () => {
+  it('en ligne : l’arrêt part au serveur, la sonnerie est retirée, puis la synchronisation suit', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    await scheduleTimerRing();
+
+    await expect(stopTimer(TIMER_ID)).resolves.toBe('sent');
+    await flush();
+
+    expect(seen.map(pathOf)).toEqual([`/timers/${TIMER_ID}/cancel`, '/reminders', '/timers']);
+    expect(expoNotificationsMemory.scheduled.size).toBe(0);
+  });
+
+  it('hors ligne : l’arrêt attend dans la file, et le téléphone ne sonne déjà plus', async () => {
+    offline();
+    await scheduleTimerRing();
+
+    await expect(stopTimer(TIMER_ID)).resolves.toBe('queued');
+    await flush();
+
+    const queue = JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]') as unknown[];
+    expect(queue).toEqual([expect.objectContaining({ kind: 'timer-cancel', timerId: TIMER_ID })]);
+    expect(expoNotificationsMemory.scheduled.size).toBe(0);
   });
 });
 

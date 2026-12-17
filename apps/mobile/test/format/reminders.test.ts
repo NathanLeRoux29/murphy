@@ -1,0 +1,207 @@
+import type { Reminder, Timer } from '@murphy/shared';
+
+import {
+  countdown,
+  dayLongLabel,
+  monthlyHint,
+  newReminderForm,
+  reminderDayLabel,
+  reminderFormOf,
+  reminderRepeatLabel,
+  reminderSections,
+  remindersTodayLabel,
+  repeatOfForm,
+  runningTimers,
+  todayReminderCount,
+} from '../../src/format/reminders';
+
+const PARIS = 'Europe/Paris';
+/** Le jeudi 10 décembre 2026, 14 h 23 à Paris. */
+const NOW = Date.parse('2026-12-10T13:23:10.000Z');
+
+let count = 0;
+
+function reminder(dueAt: string, overrides: Partial<Reminder> = {}): Reminder {
+  count += 1;
+  return {
+    id: `00000000-0000-4000-8000-${count.toString(16).padStart(12, '0')}`,
+    text: `Rappel ${String(count)}`,
+    dueAt,
+    timeZone: PARIS,
+    repeat: { kind: 'none' },
+    status: 'active',
+    doneAt: null,
+    seriesTime: '18:30',
+    ...overrides,
+  };
+}
+
+function timer(endsAt: string, status: Timer['status'] = 'running'): Timer {
+  count += 1;
+  return {
+    id: `00000000-0000-4000-9000-${count.toString(16).padStart(12, '0')}`,
+    label: 'Pâtes',
+    endsAt,
+    status,
+  };
+}
+
+describe('le jour d’un rappel, comme la maquette l’écrit', () => {
+  it.each([
+    ['2026-12-10T17:30:00.000Z', 'aujourd’hui'],
+    ['2026-12-11T07:00:00.000Z', 'demain'],
+    ['2026-12-09T07:00:00.000Z', 'hier'],
+    ['2026-12-14T07:00:00.000Z', 'lun. 14 déc.'],
+    ['2027-01-01T09:00:00.000Z', '1ᵉʳ janv.'],
+    ['2027-08-03T09:00:00.000Z', '3 août 2027'],
+    ['2026-11-20T09:00:00.000Z', '20 nov.'],
+  ])('%s se dit « %s »', (dueAt, expected) => {
+    expect(reminderDayLabel(Date.parse(dueAt), PARIS, NOW)).toBe(expected);
+  });
+
+  it('lit le jour dans le fuseau du rappel, pas dans celui du téléphone', () => {
+    // 23 h 30 à Paris, le 10 : déjà le 11 en temps universel, et à Kiritimati.
+    expect(reminderDayLabel(Date.parse('2026-12-10T22:30:00.000Z'), PARIS, NOW)).toBe(
+      'aujourd’hui',
+    );
+  });
+});
+
+describe('la répétition d’un rappel', () => {
+  it.each<[Reminder['repeat'], string | null]>([
+    [{ kind: 'none' }, null],
+    [{ kind: 'daily' }, 'tous les jours'],
+    [{ kind: 'weekly', weekdays: [1] }, 'chaque lundi'],
+    [{ kind: 'weekly', weekdays: [4, 1] }, 'chaque lundi et jeudi'],
+    [{ kind: 'weekly', weekdays: [0, 3, 5] }, 'chaque mercredi, vendredi et dimanche'],
+    [{ kind: 'weekly', weekdays: [0, 1, 2, 3, 4, 5, 6] }, 'tous les jours'],
+    [{ kind: 'monthly', monthDay: 1 }, 'chaque mois, le 1ᵉʳ'],
+    [{ kind: 'monthly', monthDay: 15 }, 'chaque mois, le 15'],
+  ])('%j se dit « %s »', (repeat, expected) => {
+    expect(reminderRepeatLabel(repeat)).toBe(expected);
+  });
+});
+
+describe('le compte à rebours d’un minuteur', () => {
+  it.each([
+    [522_000, '08:42'],
+    [521_100, '08:42'],
+    [59_000, '00:59'],
+    [3_723_000, '1:02:03'],
+    [0, '00:00'],
+    [-5_000, '00:00'],
+  ])('%i ms se lisent « %s »', (ms, expected) => {
+    expect(countdown(ms)).toBe(expected);
+  });
+});
+
+describe('les rappels du jour, pour le menu des outils', () => {
+  it('compte les rappels actifs dont l’heure tombe aujourd’hui, passée ou non', () => {
+    const reminders = [
+      reminder('2026-12-10T07:00:00.000Z'),
+      reminder('2026-12-10T17:30:00.000Z'),
+      reminder('2026-12-10T22:30:00.000Z'),
+      reminder('2026-12-11T07:00:00.000Z'),
+      reminder('2026-12-10T17:00:00.000Z', { status: 'done' }),
+    ];
+    expect(todayReminderCount(reminders, NOW)).toBe(3);
+  });
+
+  it.each([
+    [0, null],
+    [1, '1 aujourd’hui'],
+    [2, '2 aujourd’hui'],
+  ])('%i rappels se disent %j', (total, expected) => {
+    expect(remindersTodayLabel(total)).toBe(expected);
+  });
+});
+
+describe('les parties de la page', () => {
+  it('range les rappels à venir par date, et les passés ou faits du plus récent au plus ancien', () => {
+    const later = reminder('2026-12-14T07:00:00.000Z');
+    const soon = reminder('2026-12-10T17:30:00.000Z');
+    const missed = reminder('2026-12-10T07:00:00.000Z');
+    const done = reminder('2026-12-09T07:00:00.000Z', { status: 'done' });
+    const cancelled = reminder('2026-12-09T09:00:00.000Z', { status: 'cancelled' });
+
+    const sections = reminderSections([later, soon, missed], [cancelled, done], NOW);
+
+    expect(sections.upcoming).toEqual([soon, later]);
+    expect(sections.past).toEqual([missed, done]);
+  });
+
+  it('ne garde que les minuteurs qui tournent encore, le prochain à sonner d’abord', () => {
+    const long = timer('2026-12-10T14:00:00.000Z');
+    const short = timer('2026-12-10T13:30:00.000Z');
+    const ended = timer('2026-12-10T13:20:00.000Z');
+    const stopped = timer('2026-12-10T13:40:00.000Z', 'cancelled');
+
+    expect(runningTimers([long, ended, stopped, short], NOW)).toEqual([short, long]);
+  });
+});
+
+describe('le formulaire d’un rappel', () => {
+  it('propose l’heure pleine qui suit, aujourd’hui, pour un nouveau rappel', () => {
+    expect(newReminderForm(NOW, PARIS)).toEqual({
+      text: '',
+      day: '2026-12-10',
+      time: '15:00',
+      kind: 'none',
+      weekdays: [4],
+    });
+  });
+
+  it('passe au lendemain quand l’heure pleine suivante tombe après minuit', () => {
+    const late = Date.parse('2026-12-10T22:40:00.000Z');
+    expect(newReminderForm(late, PARIS)).toMatchObject({ day: '2026-12-11', time: '00:00' });
+  });
+
+  it('reprend le texte, le jour, l’heure et la répétition d’un rappel, lus dans son fuseau', () => {
+    const weekly = reminder('2026-12-14T07:00:00.000Z', {
+      text: 'Sortir les poubelles',
+      repeat: { kind: 'weekly', weekdays: [1, 4] },
+    });
+    expect(reminderFormOf(weekly)).toEqual({
+      text: 'Sortir les poubelles',
+      day: '2026-12-14',
+      time: '08:00',
+      kind: 'weekly',
+      weekdays: [1, 4],
+    });
+    expect(reminderFormOf(reminder('2026-12-14T07:00:00.000Z')).weekdays).toEqual([1]);
+  });
+
+  it('rend la répétition choisie, le jour du mois pris sur la date', () => {
+    const form = newReminderForm(NOW, PARIS);
+    expect(repeatOfForm({ ...form, kind: 'none' })).toEqual({ kind: 'none' });
+    expect(repeatOfForm({ ...form, kind: 'daily' })).toEqual({ kind: 'daily' });
+    expect(repeatOfForm({ ...form, kind: 'weekly', weekdays: [5, 1] })).toEqual({
+      kind: 'weekly',
+      weekdays: [1, 5],
+    });
+    expect(repeatOfForm({ ...form, kind: 'monthly', day: '2026-12-31' })).toEqual({
+      kind: 'monthly',
+      monthDay: 31,
+    });
+  });
+
+  it('refuse une semaine sans aucun jour', () => {
+    expect(repeatOfForm({ ...newReminderForm(NOW, PARIS), kind: 'weekly', weekdays: [] })).toBe(
+      null,
+    );
+  });
+});
+
+describe('les textes du panneau', () => {
+  it('dit un jour en entier', () => {
+    expect(dayLongLabel('2026-12-10')).toBe('jeudi 10 décembre 2026');
+    expect(dayLongLabel('2027-01-01')).toBe('vendredi 1ᵉʳ janvier 2027');
+  });
+
+  it('dit le jour d’une répétition mensuelle, et les mois plus courts', () => {
+    expect(monthlyHint('2026-12-01')).toBe('Le 1ᵉʳ de chaque mois.');
+    expect(monthlyHint('2026-12-31')).toBe(
+      'Le 31 de chaque mois, ou le dernier jour des mois plus courts.',
+    );
+  });
+});

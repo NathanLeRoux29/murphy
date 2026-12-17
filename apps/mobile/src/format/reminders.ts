@@ -1,0 +1,245 @@
+import type { Reminder, ReminderRepeat, Timer } from '@murphy/shared';
+
+import { clockTime } from '../reminders/texts';
+
+/*
+ * The texts of the Rappels page and of its entry in the tools menu (#282), as the validated
+ * mockup writes them (`docs/superpowers/specs/maquettes/2026-12-07-listes-rappels.html`, section
+ * 4). The day and the hour of a reminder are read in its own time zone, like its notification.
+ */
+
+const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'] as const;
+const WEEKDAYS_SHORT = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'] as const;
+const MONTHS = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+] as const;
+const MONTHS_SHORT = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+] as const;
+
+/** How far, in days, a date still goes with its day of the week: the week around today. */
+const WEEK_DAYS = 6;
+/** How far, in days, a date goes without its year: about six months either way. */
+const YEAR_DAYS = 180;
+
+/** The day an instant falls on in `timeZone`, `YYYY-MM-DD`. */
+function dayIn(instant: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(instant);
+  const part = (type: string): string => parts.find((one) => one.type === type)?.value ?? '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+/** The days from 1970 to a day `YYYY-MM-DD`, read part by part. */
+function dayNumber(day: string): number {
+  const [year = 1970, month = 1, date = 1] = day.split('-').map(Number);
+  return Date.UTC(year, month - 1, date) / 86_400_000;
+}
+
+/** The day of the week of a day `YYYY-MM-DD`, as the reminders count them: `0` is Sunday. */
+function weekdayOfDay(day: string): number {
+  return new Date(dayNumber(day) * 86_400_000).getUTCDay();
+}
+
+/** The date of the month, with the French ordinal of the first: « 1ᵉʳ », « 14 ». */
+function ordinal(date: number): string {
+  return date === 1 ? '1ᵉʳ' : String(date);
+}
+
+/**
+ * The day of a reminder, as the mockup writes it under its hour: « aujourd’hui », « demain »,
+ * « hier », « lun. 14 déc. » within the week around today, « 1ᵉʳ janv. » further, and the year
+ * past about six months.
+ */
+export function reminderDayLabel(instant: number, timeZone: string, now: number): string {
+  const day = dayIn(instant, timeZone);
+  const offset = dayNumber(day) - dayNumber(dayIn(now, timeZone));
+  if (offset === 0) return 'aujourd’hui';
+  if (offset === 1) return 'demain';
+  if (offset === -1) return 'hier';
+  const [year = '', month = 1, date = 1] = day.split('-').map(Number);
+  const dated = `${ordinal(date)} ${MONTHS_SHORT[month - 1] ?? ''}`;
+  if (Math.abs(offset) <= WEEK_DAYS) return `${WEEKDAYS_SHORT[weekdayOfDay(day)] ?? ''} ${dated}`;
+  return Math.abs(offset) > YEAR_DAYS ? `${dated} ${String(year)}` : dated;
+}
+
+/** A day of the panel, said in full: « jeudi 10 décembre 2026 ». */
+export function dayLongLabel(day: string): string {
+  const [year = 1970, month = 1, date = 1] = day.split('-').map(Number);
+  const weekday = WEEKDAYS[weekdayOfDay(day)] ?? '';
+  return `${weekday} ${ordinal(date)} ${MONTHS[month - 1] ?? ''} ${String(year)}`;
+}
+
+/** What a monthly repetition from `day` means: « Le 10 de chaque mois. », the short months said. */
+export function monthlyHint(day: string): string {
+  const date = Number(day.slice(8, 10));
+  const shorter = date > 28 ? ', ou le dernier jour des mois plus courts' : '';
+  return `Le ${ordinal(date)} de chaque mois${shorter}.`;
+}
+
+/** The phone's own time zone: a new reminder rings at the hour the owner reads on it. */
+export function phoneTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/** The hour of a reminder, read in its time zone: « 18:30 ». */
+export function reminderTime(reminder: Pick<Reminder, 'dueAt' | 'timeZone'>): string {
+  return clockTime(Date.parse(reminder.dueAt), reminder.timeZone);
+}
+
+/** The days of a week, Monday first, as the French week reads them. */
+function mondayFirst(weekdays: readonly number[]): number[] {
+  return [...new Set(weekdays)].sort((left, right) => ((left + 6) % 7) - ((right + 6) % 7));
+}
+
+/** « a, b et c ». */
+function joined(words: readonly string[]): string {
+  if (words.length <= 1) return words.join('');
+  return `${words.slice(0, -1).join(', ')} et ${words.at(-1) ?? ''}`;
+}
+
+/** How a reminder repeats, as the mockup writes it; `null` for one that rings once. */
+export function reminderRepeatLabel(repeat: ReminderRepeat): string | null {
+  switch (repeat.kind) {
+    case 'none':
+      return null;
+    case 'daily':
+      return 'tous les jours';
+    case 'weekly':
+      if (new Set(repeat.weekdays).size === 7) return 'tous les jours';
+      return `chaque ${joined(mondayFirst(repeat.weekdays).map((day) => WEEKDAYS[day] ?? ''))}`;
+    case 'monthly':
+      return `chaque mois, le ${ordinal(repeat.monthDay)}`;
+  }
+}
+
+/** What remains of a timer, « 08:42 », with the hours when there are some: « 1:02:03 ». */
+export function countdown(msLeft: number): string {
+  const seconds = Math.max(0, Math.ceil(msLeft / 1000));
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  const hours = Math.floor(seconds / 3600);
+  const rest = `${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
+  return hours > 0 ? `${String(hours)}:${rest}` : rest;
+}
+
+/** The active reminders whose hour falls today, in their own time zone, gone by or not. */
+export function todayReminderCount(reminders: readonly Reminder[], now: number): number {
+  return reminders.filter(
+    (one) =>
+      one.status === 'active' &&
+      dayIn(Date.parse(one.dueAt), one.timeZone) === dayIn(now, one.timeZone),
+  ).length;
+}
+
+/** The count of the entry « Rappels » of the tools menu: « 2 aujourd’hui », none for zero. */
+export function remindersTodayLabel(count: number): string | null {
+  return count === 0 ? null : `${String(count)} aujourd’hui`;
+}
+
+/**
+ * The two lists of the page: the reminders to come, the next first; then the ones gone by — the
+ * active ones whose hour passed, and the done ones — the most recent first. The cancelled ones
+ * are neither: they are left out.
+ */
+export function reminderSections(
+  active: readonly Reminder[],
+  past: readonly Reminder[],
+  now: number,
+): { upcoming: Reminder[]; past: Reminder[] } {
+  const at = (one: Reminder): number => Date.parse(one.dueAt);
+  return {
+    upcoming: active.filter((one) => at(one) >= now).sort((left, right) => at(left) - at(right)),
+    past: [
+      ...active.filter((one) => at(one) < now),
+      ...past.filter((one) => one.status === 'done'),
+    ].sort((left, right) => at(right) - at(left)),
+  };
+}
+
+/** The timers still running, the next to ring first. */
+export function runningTimers(timers: readonly Timer[], now: number): Timer[] {
+  return timers
+    .filter((one) => one.status === 'running' && Date.parse(one.endsAt) > now)
+    .sort((left, right) => Date.parse(left.endsAt) - Date.parse(right.endsAt));
+}
+
+/** What the panel of a reminder edits: its text, day, hour and repetition. */
+export interface ReminderForm {
+  text: string;
+  /** `YYYY-MM-DD`, in the reminder's time zone. */
+  day: string;
+  /** `HH:mm`, in the reminder's time zone. */
+  time: string;
+  kind: ReminderRepeat['kind'];
+  /** The days of a weekly repetition; the day of `day` until one is chosen. */
+  weekdays: number[];
+}
+
+/** A new reminder: no text yet, the next full hour, today — tomorrow past midnight. */
+export function newReminderForm(now: number, timeZone: string): ReminderForm {
+  const minute = now - (now % 60_000);
+  const minutes = Number(clockTime(minute, timeZone).slice(3, 5));
+  const instant = minute + (60 - minutes) * 60_000;
+  const day = dayIn(instant, timeZone);
+  return {
+    text: '',
+    day,
+    time: clockTime(instant, timeZone),
+    kind: 'none',
+    weekdays: [weekdayOfDay(day)],
+  };
+}
+
+/** The panel of an existing reminder, read in its time zone. */
+export function reminderFormOf(reminder: Reminder): ReminderForm {
+  const day = dayIn(Date.parse(reminder.dueAt), reminder.timeZone);
+  return {
+    text: reminder.text,
+    day,
+    time: reminderTime(reminder),
+    kind: reminder.repeat.kind,
+    weekdays: reminder.repeat.kind === 'weekly' ? reminder.repeat.weekdays : [weekdayOfDay(day)],
+  };
+}
+
+/** The repetition the form says; `null` for a week without any day. */
+export function repeatOfForm(form: ReminderForm): ReminderRepeat | null {
+  switch (form.kind) {
+    case 'none':
+      return { kind: 'none' };
+    case 'daily':
+      return { kind: 'daily' };
+    case 'weekly':
+      return form.weekdays.length === 0
+        ? null
+        : { kind: 'weekly', weekdays: [...new Set(form.weekdays)].sort((a, b) => a - b) };
+    case 'monthly':
+      return { kind: 'monthly', monthDay: Number(form.day.slice(8, 10)) };
+  }
+}

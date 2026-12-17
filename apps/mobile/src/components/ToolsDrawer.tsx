@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { listsApi, trainingApi } from '../api';
+import { listsApi, remindersApi, trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { todoCountLabel } from '../format/lists';
+import { remindersTodayLabel, todayReminderCount } from '../format/reminders';
 import { trainingCountLabel } from '../format/training';
 import { onListsChanged } from '../state/listsRefresh';
 import {
@@ -20,7 +21,7 @@ import {
   spacing,
 } from '../theme';
 import { Icon } from './Icon';
-import { Dumbbell, LayoutGrid, ListChecks, X } from './icons';
+import { Bell, Dumbbell, LayoutGrid, ListChecks, X } from './icons';
 
 /** How wide the tools panel is, in px. */
 export const TOOLS_DRAWER_WIDTH = 280;
@@ -132,6 +133,20 @@ function openTrainingScreen(): void {
   router.push('/training');
 }
 
+/**
+ * The count of the entry « Rappels » (#282): the active reminders whose hour falls today, read
+ * from the server each time the menu opens; none for zero.
+ */
+async function readRemindersCountFromServer(): Promise<string | null> {
+  const reminders = await remindersApi.listReminders();
+  return remindersTodayLabel(todayReminderCount(reminders, Date.now()));
+}
+
+/** The Rappels screen, over the screen on show. */
+function openRemindersScreen(): void {
+  router.push('/reminders');
+}
+
 export interface ToolsMenuProps {
   /** The lists, with their counts; injected by the tests. */
   readLists?: () => Promise<ListSummary[]>;
@@ -141,6 +156,10 @@ export interface ToolsMenuProps {
   readTraining?: () => Promise<string | null>;
   /** Opens the Entraînement screen; injected by the tests. */
   onOpenTraining?: () => void;
+  /** The count of the entry « Rappels », `null` for none; injected by the tests. */
+  readReminders?: () => Promise<string | null>;
+  /** Opens the Rappels screen; injected by the tests. */
+  onOpenReminders?: () => void;
 }
 
 /**
@@ -154,6 +173,8 @@ export function ToolsMenu({
   onOpenLists = openListsScreen,
   readTraining = readTrainingCountFromServer,
   onOpenTraining = openTrainingScreen,
+  readReminders = readRemindersCountFromServer,
+  onOpenReminders = openRemindersScreen,
 }: ToolsMenuProps) {
   const [open, setOpen] = useState(false);
   return (
@@ -185,6 +206,11 @@ export function ToolsMenu({
             setOpen(false);
             onOpenTraining();
           }}
+          readReminders={readReminders}
+          onOpenReminders={() => {
+            setOpen(false);
+            onOpenReminders();
+          }}
           onClose={() => {
             setOpen(false);
           }}
@@ -203,7 +229,44 @@ interface ToolsDrawerProps {
   onOpenLists: () => void;
   readTraining: () => Promise<string | null>;
   onOpenTraining: () => void;
+  readReminders: () => Promise<string | null>;
+  onOpenReminders: () => void;
   onClose: () => void;
+}
+
+/**
+ * The count of an entry that says nothing when it fails (« Entraînement », « Rappels »): their
+ * page says the failure itself, the drawer says it once, under « Listes ». A new read cancels the
+ * one still on its way, and the drawer's closing cancels the last.
+ */
+function useEntryCount(read: () => Promise<string | null>): [string | null, () => void] {
+  const [label, setLabel] = useState<string | null>(null);
+  const cancelRead = useRef<(() => void) | null>(null);
+  const reread = useCallback(() => {
+    cancelRead.current?.();
+    let current = true;
+    read().then(
+      (value) => {
+        if (current) setLabel(value);
+      },
+      () => {
+        // Left without a count: see above.
+      },
+    );
+    cancelRead.current = () => {
+      current = false;
+    };
+  }, [read]);
+  useEffect(() => {
+    reread();
+  }, [reread]);
+  useEffect(
+    () => () => {
+      cancelRead.current?.();
+    },
+    [],
+  );
+  return [label, reread];
 }
 
 function ToolsDrawer({
@@ -211,13 +274,15 @@ function ToolsDrawer({
   onOpenLists,
   readTraining,
   onOpenTraining,
+  readReminders,
+  onOpenReminders,
   onClose,
 }: ToolsDrawerProps) {
   const insets = useSafeAreaInsets();
   const [count, setCount] = useState<Count>({ stage: 'loading' });
-  // The count of « Entraînement »: none until read, and none when its read fails — the
-  // Entraînement page says the failure itself, the drawer says it once, under « Listes ».
-  const [trainingCount, setTrainingCount] = useState<string | null>(null);
+  // The counts of « Entraînement » and « Rappels »: none until read, and none when the read fails.
+  const [trainingCount, readTrainingCount] = useEntryCount(readTraining);
+  const [remindersCount, readRemindersCount] = useEntryCount(readReminders);
   const [motion] = useState(animatedMotion);
   const [veil] = useState(() => new Animated.Value(0));
   const [responder] = useState(() => PanResponder.create(toolsDragHandlers(motion, closeAnimated)));
@@ -280,41 +345,21 @@ function ToolsDrawer({
     return cancel;
   }, [readLists]);
 
-  // The count of « Entraînement », read the same way: a reply of Murphy's may have noted a
-  // session done, or moved one.
-  const cancelTrainingRead = useRef<(() => void) | null>(null);
-  const readTrainingCount = useCallback(() => {
-    cancelTrainingRead.current?.();
-    let current = true;
-    readTraining().then(
-      (label) => {
-        if (current) setTrainingCount(label);
-      },
-      () => {
-        // Left without a count: see `trainingCount`.
-      },
-    );
-    const cancel = () => {
-      current = false;
-    };
-    cancelTrainingRead.current = cancel;
-    return cancel;
-  }, [readTraining]);
-
   useEffect(() => readCount(), [readCount]);
-  useEffect(() => readTrainingCount(), [readTrainingCount]);
+  // A reply of Murphy's may have noted a session done, moved one, or set a reminder: the other
+  // counts are read again with the lists'.
   useEffect(
     () =>
       onListsChanged(() => {
         readCount();
         readTrainingCount();
+        readRemindersCount();
       }),
-    [readCount, readTrainingCount],
+    [readCount, readTrainingCount, readRemindersCount],
   );
   useEffect(
     () => () => {
       cancelCountRead.current?.();
-      cancelTrainingRead.current?.();
     },
     [],
   );
@@ -386,6 +431,23 @@ function ToolsDrawer({
                 {count.message}
               </Text>
             )}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                remindersCount === null ? 'Rappels' : `Rappels, ${remindersCount}`
+              }
+              style={styles.entry}
+              onPress={onOpenReminders}
+            >
+              <Icon
+                icon={Bell}
+                size={iconSize.menu}
+                color={colors.accent}
+                testID="tools-reminders-icon"
+              />
+              <Text style={styles.entryText}>Rappels</Text>
+              {remindersCount !== null && <Text style={styles.entryCount}>{remindersCount}</Text>}
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={

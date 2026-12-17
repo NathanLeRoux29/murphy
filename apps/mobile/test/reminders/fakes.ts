@@ -115,6 +115,14 @@ export function fakeReminders(): FakeReminders {
       calls.push({ method: 'POST', path: `/reminders/${id}/cancel`, body: null });
       return Promise.resolve(REMINDER);
     },
+    createReminder(reminder) {
+      calls.push({ method: 'POST', path: '/reminders', body: reminder });
+      return Promise.resolve(REMINDER);
+    },
+    updateReminder(id, change) {
+      calls.push({ method: 'PATCH', path: `/reminders/${id}`, body: change });
+      return Promise.resolve(REMINDER);
+    },
     listTimers() {
       calls.push({ method: 'GET', path: '/timers', body: null });
       return Promise.resolve([]);
