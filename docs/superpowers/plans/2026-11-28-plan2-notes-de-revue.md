@@ -78,6 +78,7 @@ Les erreurs du SDK contiennent l'URL, le corps de la requête et celui de la ré
 
 - **Titre sur le vrai modèle.** `pnpm smoke` mesure aussi la durée d'une génération de titre, et la fréquence des réponses vides (raisonnement seul).
 - **Réflexion désactivée.** Si le point d'accès le permet, envisager une option du fournisseur qui désactive la réflexion pour la seule requête de titre.
+- **Fait (issue #55).** `pnpm smoke` fait N demandes de titre (`--titles`, 5 par défaut) avec la requête de l'appli, et affiche médiane, maximum, réponses vides, inutilisables, échecs et réponses plus lentes que `titleTimeoutMs`. `--no-thinking=<champ>` ajoute une série dont les requêtes portent un champ qui désactive la réflexion (`chat_template_kwargs`, `thinking` ou `reasoning_effort`). L'appli n'en envoie aucun : à décider d'après les mesures sur le vrai modèle.
 
 ## Tâche 13 — Test de performance
 

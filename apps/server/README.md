@@ -131,11 +131,27 @@ Au démarrage, le journal affiche une ligne `"msg":"server ready"` avec le port 
 
 `pnpm smoke` vérifie que le serveur peut parler au **vrai** modèle, avec la configuration de `.env`. Il ne démarre pas le serveur : il appelle directement le modèle. Il n'est jamais lancé dans le CI.
 
-Il fait trois essais, l'un après l'autre, chacun avec un délai maximal de 40 s :
+Il fait ces essais, l'un après l'autre, chaque requête avec un délai maximal de 40 s :
 
 1. **Streaming** : il demande « Réponds par le mot : pong » et mesure le délai avant le premier mot et la durée totale. C'est le seul essai qui compte pour le résultat.
 2. **Appels d'outils, sans streaming** (informatif) : il déclare un outil `get_time` et regarde si le modèle l'appelle. Cela prépare l'étape 2. Un « OUI » ne garantit pas que les appels d'outils marchent aussi en streaming.
 3. **Deux messages utilisateur consécutifs** (informatif) : c'est la forme d'une conversation après une réponse en erreur. Il regarde si le modèle l'accepte.
+4. **Titres** (informatif) : il demande plusieurs fois (5 par défaut) le titre d'une même question, avec exactement la requête de l'appli, et résume les durées et les réponses vides (voir ci-dessous).
+
+Options (à mettre après `pnpm smoke`, avec ou sans `--`) :
+
+| Option                  | Effet                                                                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--titles=<n>`          | Nombre de demandes de titre, de 0 à 50 (5 par défaut). `0` saute l'essai des titres.                                                                                         |
+| `--no-thinking=<champ>` | Ajoute une seconde série de titres, de même taille, dont chaque requête porte un champ qui demande au serveur du modèle de ne pas réfléchir. L'appli, elle, ne l'envoie pas. |
+
+Les champs de `--no-thinking` ne sont pas standard : chaque serveur reconnaît le sien, et peut refuser (erreur HTTP 400) ou ignorer les autres.
+
+- `chat_template_kwargs` envoie `"chat_template_kwargs": {"enable_thinking": false}` : vLLM et SGLang, pour les modèles dont le modèle de conversation lit `enable_thinking` (GLM, Qwen3).
+- `thinking` envoie `"thinking": {"type": "disabled"}` : l'API de Zhipu pour les modèles GLM.
+- `reasoning_effort` envoie `"reasoning_effort": "none"` : la forme d'OpenAI, que certains serveurs et passerelles traduisent.
+
+Par exemple : `pnpm smoke --titles=10 --no-thinking=chat_template_kwargs`. Un champ ignoré par le serveur se voit à des résultats semblables dans les deux séries.
 
 Exemple de compte rendu (ici contre le faux modèle des tests) :
 
@@ -144,6 +160,7 @@ Test contre le modèle « glm-5 »
 Streaming : OK, premier mot après 38 ms, réponse complète en 49 ms (4 caractères)
 Appels d'outils (informatif) : OUI : Le modèle a appelé l'outil get_time.
 Messages utilisateur consécutifs (informatif) : ACCEPTÉ
+Titres (informatif, 5 essais) : médiane 5 ms, max 9 ms ; vides (raisonnement seul) : 0/5 ; inutilisables : 0/5 ; échecs : 0/5 ; plus lents que le délai de l'appli (15 s) : 0/5 ; exemple : « ok »
 Remarque : ce test vérifie les appels d'outils sans streaming.
 ```
 
@@ -154,6 +171,7 @@ Test contre le modèle « glm-5 »
 Streaming : ÉCHEC (erreur HTTP 401)
 Appels d'outils (informatif) : NON DÉTERMINÉ : erreur HTTP 401.
 Messages utilisateur consécutifs (informatif) : REFUSÉ (erreur HTTP 401)
+Titres (informatif, 5 essais) : aucune réponse ; vides (raisonnement seul) : 0/5 ; inutilisables : 0/5 ; échecs : 5/5 (erreur HTTP 401) ; plus lents que le délai de l'appli (15 s) : 0/5
 Remarque : ce test vérifie les appels d'outils sans streaming.
 ```
 
@@ -162,6 +180,13 @@ Comment lire le compte rendu :
 - **Streaming** : `OK` avec les mesures, ou `ÉCHEC` avec la cause : `erreur HTTP <code>` (un 401 signale souvent une mauvaise clé, un 404 une mauvaise URL ou un mauvais nom de modèle), `réseau ou réponse invalide`, `délai dépassé` ou `réponse vide`.
 - **Appels d'outils** : `OUI`, `NON` avec la raison, ou `NON DÉTERMINÉ` quand la requête elle-même a échoué.
 - **Messages consécutifs** : `ACCEPTÉ`, `REFUSÉ` (le modèle a répondu par une erreur HTTP) ou `NON DÉTERMINÉ`.
+- **Titres** : une ligne par série. La médiane et le maximum portent sur les requêtes qui ont reçu une réponse, titre ou non (`aucune réponse` sinon). Puis, sur le nombre d'essais : les réponses **vides** (aucun texte visible : le modèle n'a fait que réfléchir), les réponses **inutilisables** (un texte dont on ne tire pas de titre), les **échecs** avec leurs causes, et les réponses arrivées **après le délai de l'appli** (15 s), qui aurait alors pris le début du message comme titre. Enfin, le premier titre obtenu. Par exemple (valeurs inventées) :
+
+  ```text
+  Titres (informatif, 5 essais) : médiane 6100 ms, max 17400 ms ; vides (raisonnement seul) : 2/5 ; inutilisables : 0/5 ; échecs : 0/5 ; plus lents que le délai de l'appli (15 s) : 1/5 ; exemple : « Tarte au citron meringuée »
+  Titres sans réflexion, par chat_template_kwargs (informatif, 5 essais) : médiane 700 ms, max 900 ms ; vides (raisonnement seul) : 0/5 ; inutilisables : 0/5 ; échecs : 0/5 ; plus lents que le délai de l'appli (15 s) : 0/5 ; exemple : « Tarte au citron meringuée »
+  ```
+
 - **Code de sortie** : 0 si le streaming fonctionne, 1 sinon (ou si la configuration est invalide).
 
 Le compte rendu n'affiche **ni la clé, ni l'URL, ni le nom d'hôte du modèle** : seul le nom du modèle apparaît. Il peut donc être collé dans une issue ou une PR.

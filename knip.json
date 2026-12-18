@@ -8,6 +8,8 @@
       "project": ["src/**/*.ts"]
     },
     "apps/mobile": {
+      // Les mesures de Reassure (#31), lancées par le CLI de Reassure (mobile-perf.yml), pas par Jest.
+      "entry": ["perf/**/*.perf-test.tsx"],
       "ignoreDependencies": ["react-native-drawer-layout"]
     },
     "apps/server": {

@@ -8,6 +8,8 @@ const MAX_WORDS = 6;
 /** The title request carries at most this many characters of the message. */
 const MAX_PROMPT_LENGTH = 2000;
 const UNTITLED = 'Nouvelle conversation';
+/** How long the app waits for a title, by default, before it falls back on `fallbackTitle`. */
+export const TITLE_TIMEOUT_MS = 15_000;
 
 const TITLE_INSTRUCTIONS =
   'Donne un titre de 6 mots maximum, sans guillemets ni ponctuation finale, dans la langue du message. Réponds par le titre seul.';
@@ -95,6 +97,14 @@ export function cleanTitle(raw: string): string | undefined {
   return title;
 }
 
+/** The request of a title for this message: the same in the app and in `pnpm smoke`. */
+export function titleRequest(firstUserMessage: string): { instructions: string; prompt: string } {
+  return {
+    instructions: TITLE_INSTRUCTIONS,
+    prompt: characters(firstUserMessage).slice(0, MAX_PROMPT_LENGTH).join(''),
+  };
+}
+
 export interface TitleOptions {
   /** Aborts the request; the fallback is then returned. */
   signal: AbortSignal;
@@ -118,8 +128,7 @@ export async function generateTitle(
   }, timeoutMs);
   try {
     const raw = await llm.complete({
-      instructions: TITLE_INSTRUCTIONS,
-      prompt: characters(firstUserMessage).slice(0, MAX_PROMPT_LENGTH).join(''),
+      ...titleRequest(firstUserMessage),
       signal: AbortSignal.any([signal, timeout.signal]),
     });
     return cleanTitle(raw) ?? fallbackTitle(firstUserMessage);

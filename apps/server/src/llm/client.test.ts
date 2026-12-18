@@ -1993,6 +1993,29 @@ describe('complete', () => {
     });
   });
 
+  it('adds the extra body fields to the request, as they are', async () => {
+    await client.complete({
+      ...input,
+      signal: signal(),
+      extraBody: {
+        chat_template_kwargs: { enable_thinking: false },
+        reasoning_effort: 'none',
+        thinking: { type: 'disabled' },
+      },
+    });
+
+    expect(fake.requests[0]?.body).toEqual({
+      model: MODEL,
+      messages: [
+        { role: 'system', content: input.instructions },
+        { role: 'user', content: input.prompt },
+      ],
+      chat_template_kwargs: { enable_thinking: false },
+      reasoning_effort: 'none',
+      thinking: { type: 'disabled' },
+    });
+  });
+
   it('returns an empty text when the model answers without text', async () => {
     fake.enqueueJson({ kind: 'toolCall', name: 'lookup', arguments: '{}' });
 
