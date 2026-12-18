@@ -22,8 +22,15 @@ function entry(name: string, baselineCount: number, currentCount: number): Compa
   };
 }
 
-function output(countChanged: CompareEntry[]): ReassureOutput {
-  return { countChanged };
+function output(
+  countChanged: CompareEntry[],
+  more: { added?: string[]; removed?: string[] } = {},
+): ReassureOutput {
+  return {
+    countChanged,
+    added: (more.added ?? []).map((name) => ({ name })),
+    removed: (more.removed ?? []).map((name) => ({ name })),
+  };
 }
 
 describe('nombre de rendus (Reassure)', () => {
@@ -32,6 +39,7 @@ describe('nombre de rendus (Reassure)', () => {
 
     expect(verdict.failed).toBe(false);
     expect(verdict.annotations).toEqual([]);
+    expect(verdict.summary).toBe('');
   });
 
   it('échoue sur une hausse du nombre de rendus, en nommant la mesure', () => {
@@ -54,6 +62,45 @@ describe('nombre de rendus (Reassure)', () => {
 
     expect(verdict.annotations).toEqual([
       '::error::Rendus en hausse pour « flux » : 80 → 81,3 (+1,3).',
+    ]);
+  });
+
+  it('signale une mesure de la base absente de la branche, sans faire échouer', () => {
+    const verdict = checkRenders(output([], { removed: ['menu', 'flux'] }));
+
+    expect(verdict.failed).toBe(false);
+    expect(verdict.annotations).toEqual([
+      '::warning::Mesure « menu » absente de la branche (supprimée ou renommée) : plus comparée.',
+      '::warning::Mesure « flux » absente de la branche (supprimée ou renommée) : plus comparée.',
+    ]);
+    expect(verdict.summary).toBe(
+      [
+        '### Mesures retirées',
+        '',
+        '- « menu » : présente sur la base, absente de la branche (supprimée ou renommée).',
+        '- « flux » : présente sur la base, absente de la branche (supprimée ou renommée).',
+        '',
+      ].join('\n'),
+    );
+  });
+
+  it('note une nouvelle mesure, sans référence sur la base', () => {
+    const verdict = checkRenders(output([], { added: ['agenda'] }));
+
+    expect(verdict.failed).toBe(false);
+    expect(verdict.annotations).toEqual([
+      '::notice::Nouvelle mesure « agenda » : pas de référence sur la base.',
+    ]);
+    expect(verdict.summary).toBe('');
+  });
+
+  it('garde l’échec d’une hausse à côté d’une mesure retirée', () => {
+    const verdict = checkRenders(output([entry('flux', 10, 11)], { removed: ['menu'] }));
+
+    expect(verdict.failed).toBe(true);
+    expect(verdict.annotations).toEqual([
+      '::error::Rendus en hausse pour « flux » : 10 → 11 (+1).',
+      '::warning::Mesure « menu » absente de la branche (supprimée ou renommée) : plus comparée.',
     ]);
   });
 

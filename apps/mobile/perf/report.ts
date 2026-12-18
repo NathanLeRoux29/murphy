@@ -25,14 +25,21 @@ export interface CompareEntry {
   countDiff: number;
 }
 
-/** Ce que le CI lit de .reassure/output.json : les mesures dont le nombre de rendus a changé. */
+/**
+ * Ce que le CI lit de .reassure/output.json : les mesures dont le nombre de rendus a changé, celles
+ * de la branche seule (`added`) et celles de la base seule (`removed`, supprimées ou renommées).
+ */
 export interface ReassureOutput {
   countChanged: CompareEntry[];
+  added: { name: string }[];
+  removed: { name: string }[];
 }
 
 export interface Verdict {
   failed: boolean;
   annotations: string[];
+  /** Ce qui s'ajoute au rapport de Reassure dans le résumé du job, ou rien. */
+  summary: string;
 }
 
 /** Taille d'un export, en octets : le code JavaScript (Hermes) et l'ensemble des fichiers. */
@@ -68,7 +75,11 @@ function percent(ratio: number): string {
   return `${ratio > 0 ? '+' : ''}${number(ratio * 100, { min: 1, max: 1 })} %`;
 }
 
-/** Échoue si une mesure rend plus souvent que sur la base. `null` : la base n'a pas de mesure. */
+/**
+ * Échoue si une mesure rend plus souvent que sur la base. Une mesure de la base absente de la
+ * branche donne un avertissement (une suppression volontaire reste possible), une nouvelle mesure
+ * une note. `null` : la base n'a pas de mesure.
+ */
 export function checkRenders(output: ReassureOutput | null): Verdict {
   if (output === null)
     return {
@@ -76,16 +87,36 @@ export function checkRenders(output: ReassureOutput | null): Verdict {
       annotations: [
         '::notice::Pas de référence sur la base : les rendus sont mesurés sans comparaison.',
       ],
+      summary: '',
     };
   const increases = output.countChanged.filter((item) => item.countDiff > 0);
-  return {
-    failed: increases.length > 0,
-    annotations: increases.map(
+  const annotations = [
+    ...increases.map(
       (item) =>
         `::error::Rendus en hausse pour « ${item.name} » : ${count(item.baseline.meanCount)} → ` +
         `${count(item.current.meanCount)} (+${count(item.countDiff)}).`,
     ),
-  };
+    ...output.removed.map(
+      (item) =>
+        `::warning::Mesure « ${item.name} » absente de la branche (supprimée ou renommée) : plus comparée.`,
+    ),
+    ...output.added.map(
+      (item) => `::notice::Nouvelle mesure « ${item.name} » : pas de référence sur la base.`,
+    ),
+  ];
+  const summary =
+    output.removed.length === 0
+      ? ''
+      : [
+          '### Mesures retirées',
+          '',
+          ...output.removed.map(
+            (item) =>
+              `- « ${item.name} » : présente sur la base, absente de la branche (supprimée ou renommée).`,
+          ),
+          '',
+        ].join('\n');
+  return { failed: increases.length > 0, annotations, summary };
 }
 
 /**
@@ -178,7 +209,11 @@ function main(args: readonly string[]): void {
       compared ? (JSON.parse(read('output.json')) as ReassureOutput) : null,
     );
     for (const line of verdict.annotations) process.stdout.write(`${line}\n`);
-    summarize(compared ? `${read('output.md')}\n` : rendersWithoutBaseline(read('current.perf')));
+    summarize(
+      compared
+        ? `${read('output.md')}\n${verdict.summary}`
+        : rendersWithoutBaseline(read('current.perf')),
+    );
     if (verdict.failed) process.exitCode = 1;
     return;
   }
