@@ -7,6 +7,13 @@ import { ReminderPanel, type ReminderPanelProps } from '../../src/components/Rem
 import type { SendOutcome } from '../../src/components/useSender';
 import { mockGivenDate, mockGivenTime } from '../mockDateTimePicker';
 
+// Sur un runner de CI froid ou chargé, la compilation à froid des modules du premier rendu a
+// déjà poussé le premier test au-delà du délai par défaut de 5 s (échec aléatoire vu sur la PR
+// #374, le fichier entier prenant alors ~14 s), avant de passer à la relance. En local le même
+// test court en moins de 200 ms : rien d'intrinsèque, on laisse donc de la marge pour ce seul
+// fichier plutôt que de ralentir tout le projet.
+jest.setTimeout(20_000);
+
 // Le sélecteur de date et d'heure est un module natif : la doublure partagée répond ce que le
 // téléphone donnerait.
 jest.mock('@react-native-community/datetimepicker', () => {
