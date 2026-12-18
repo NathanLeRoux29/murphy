@@ -217,7 +217,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 
 | Méthode  | Chemin                                    | Rôle                                                                                                                                                   | Succès                                                                    |
 | -------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `GET`    | `/health`                                 | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                                                                  | `200`                                                                     |
+| `GET`    | `/health`                                 | État du serveur, nom du modèle et version : `{ "status": "ok", "model": "…", "version": "0.1.N" }`                                                     | `200`                                                                     |
 | `GET`    | `/conversations`                          | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                                          | `200`                                                                     |
 | `POST`   | `/conversations`                          | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                                            | `201`, la conversation                                                    |
 | `PATCH`  | `/conversations/:id`                      | Renomme : corps `{ "title": "…" }`                                                                                                                     | `200`, la conversation                                                    |
@@ -470,8 +470,10 @@ curl -s "$MURPHY_URL/health" -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ```json
-{ "status": "ok", "model": "glm-5" }
+{ "status": "ok", "model": "glm-5", "version": "0.1.193" }
 ```
+
+`version` est le numéro du serveur, `0.1.N` (voir « Numéro de version » dans le README à la racine) : posé à la construction de l'image Docker, ou `0.1.0-dev` hors de l'image.
 
 Sans le code, la réponse est un `401` :
 
@@ -685,8 +687,11 @@ Remplace `<propriétaire>` par le nom du compte GitHub, en minuscules. Si le paq
 Soit la construire en local, **depuis la racine du dépôt** :
 
 ```bash
-docker build -f apps/server/Dockerfile -t murphy-server .
+docker build --build-arg MURPHY_VERSION="$(bash scripts/version.sh)" \
+  -f apps/server/Dockerfile -t murphy-server .
 ```
+
+`MURPHY_VERSION` est la version que rend `/health`, `0.1.N`, calculée hors de l'image par `scripts/version.sh` (l'image n'a ni git ni l'historique). Sans elle, `/health` rend `0.1.0-dev`. Le workflow Docker et le script de mise à jour (`deploy/murphy-update`) la passent eux-mêmes.
 
 Les fichiers `.env`, les bases SQLite et les dossiers `data/` sont exclus du contexte de construction : ils n'entrent jamais dans l'image.
 
@@ -830,7 +835,7 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
    git clone https://github.com/<propriétaire>/murphy.git ~/murphy/src
    ```
 
-   Remplace `<propriétaire>` par le nom du compte GitHub. Ce clone ne sert qu'au déploiement : il suit `origin/dev`, et rien d'autre n'y est lancé que la construction de l'image et le lancement des conteneurs.
+   Remplace `<propriétaire>` par le nom du compte GitHub. Ce clone ne sert qu'au déploiement : il suit `origin/dev`, et rien d'autre n'y est lancé que la construction de l'image et le lancement des conteneurs. Garde un clone complet (sans `--depth`) : la version `0.1.N` que rend `/health` compte ses commits, et un historique superficiel donnerait `0.1.0-dev`.
 
 2. **`murphy.env`.** Comme dans [Lancer le conteneur](#lancer-le-conteneur) : `~/murphy/murphy.env`, lisible par toi seul, avec au moins `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` et `ACCESS_TOKEN`. **N'y mets pas `DB_PATH`** (l'image le fixe à `/data/murphy.sqlite`) ni `HOST` ni `PORT` ; `TZ` et `SEARXNG_URL` sont fixées par `deploy/compose.yaml`, inutile de les y écrire.
 

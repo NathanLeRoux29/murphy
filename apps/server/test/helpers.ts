@@ -50,6 +50,8 @@ export interface TestAppOverrides {
   google?: { oauthUrl: string; apiUrl: string };
   /** Called on close when the shutdown deadline is reached. */
   onShutdownDeadline?: () => void;
+  /** The version `/health` gives; that of the environment by default. */
+  version?: string;
 }
 
 export interface TestApp {
@@ -137,6 +139,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     ...(calendar === undefined ? {} : { calendar }),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
+    ...(overrides.version === undefined ? {} : { version: overrides.version }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
     ...(overrides.photoTimers === undefined ? {} : { photoTimers: overrides.photoTimers }),
     ...(overrides.onShutdownDeadline === undefined

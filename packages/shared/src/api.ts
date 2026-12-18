@@ -104,6 +104,8 @@ export const renameConversationRequestSchema = z.object({
 export const healthResponseSchema = z.object({
   status: z.literal('ok'),
   model: z.string().min(1),
+  /** The version of the server, `0.1.N` (`0.1.0-dev` outside its image); absent from older servers. */
+  version: z.string().min(1).optional(),
 });
 export const conversationListResponseSchema = z.object({
   conversations: z.array(conversationSchema),

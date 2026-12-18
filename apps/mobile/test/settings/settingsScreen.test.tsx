@@ -762,6 +762,19 @@ describe('« Tester la connexion »', () => {
     expect(init?.headers).toMatchObject({ authorization: `Bearer ${TOKEN}` });
   });
 
+  it('donne aussi la version du serveur, à côté du nom du modèle', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5', version: '0.1.193' }));
+    await openSettings();
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+
+    await press('Tester la connexion');
+
+    expect(
+      await screen.findByText('Murphy est en ligne · modèle glm-5 · serveur 0.1.193'),
+    ).toBeOnTheScreen();
+  });
+
   it('teste avec le code enregistré quand il n’a pas été modifié', async () => {
     seedSettings();
     serveHealthAndMemory();

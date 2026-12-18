@@ -10,7 +10,10 @@
     "apps/mobile": {
       // Les mesures de Reassure (#31), lancées par le CLI de Reassure (mobile-perf.yml), pas par Jest.
       "entry": ["perf/**/*.perf-test.tsx"],
-      "ignoreDependencies": ["react-native-drawer-layout"]
+      "ignoreDependencies": ["react-native-drawer-layout"],
+      // app.config.ts reprend app.json (le contexte qu'Expo lui passe) : Knip l'appellerait avec
+      // une configuration vide, sans `updates.enabled: false`, et réclamerait expo-updates.
+      "expo": { "config": ["app.json"] }
     },
     "apps/server": {
       // mathjs n'est appelé que depuis la chaîne qui construit le worker de calculate :

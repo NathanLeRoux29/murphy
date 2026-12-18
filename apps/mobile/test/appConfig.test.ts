@@ -1,3 +1,10 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { ConfigContext, ExpoConfig } from 'expo/config';
+
+import appConfig from '../app.config';
 import appJson from '../app.json';
 import { SPLASH_IMAGE_WIDTH } from '../src/components/StartupSplash';
 import { colors } from '../src/theme';
@@ -104,5 +111,78 @@ describe('app.json', () => {
     // (`owner`) ne doit jamais être committé : eas init peut l'écrire à côté de l'identifiant.
     expect(expo.extra.eas.projectId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     expect(expo.extra.eas).not.toHaveProperty('owner');
+  });
+});
+
+describe('app.config.ts', () => {
+  const projectRoot = path.join(__dirname, '..');
+  const roots: string[] = [];
+
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  function context(root: string): ConfigContext {
+    return {
+      projectRoot: root,
+      staticConfigPath: path.join(root, 'app.json'),
+      packageJsonPath: path.join(root, 'package.json'),
+      // app.json read as JSON: its strings are not narrowed to Expo's literal types.
+      config: expo as Partial<ExpoConfig>,
+    };
+  }
+
+  /** A project at `<tmp>/apps/mobile` whose `<tmp>/scripts/version.sh` is `script`, if given. */
+  function fakeProject(script?: string): string {
+    const root = mkdtempSync(path.join(tmpdir(), 'murphy-app-config-'));
+    roots.push(root);
+    const mobile = path.join(root, 'apps', 'mobile');
+    mkdirSync(mobile, { recursive: true });
+    if (script !== undefined) {
+      mkdirSync(path.join(root, 'scripts'));
+      writeFileSync(path.join(root, 'scripts', 'version.sh'), `#!/usr/bin/env bash\n${script}\n`);
+    }
+    return mobile;
+  }
+
+  it('reprend app.json tel quel, avec la version et le versionCode d’Android en plus', () => {
+    const config = appConfig(context(fakeProject('echo 0.1.57')));
+    expect(config).toEqual({
+      ...expo,
+      version: '0.1.57',
+      android: { ...expo.android, versionCode: 57 },
+    });
+  });
+
+  it('n’écrit pas de version dans app.json : elle est calculée au build', () => {
+    expect(expo).not.toHaveProperty('version');
+    expect(expo.android).not.toHaveProperty('versionCode');
+  });
+
+  it('version 0.1.N et versionCode N : chaque APK est une mise à jour pour Android', () => {
+    const config = appConfig(context(fakeProject('echo 0.1.193')));
+    expect(config.version).toBe('0.1.193');
+    expect(config.android?.versionCode).toBe(193);
+  });
+
+  it('garde la version « dev » de scripts/version.sh, avec le versionCode 1', () => {
+    const config = appConfig(context(fakeProject('echo 0.1.0-dev')));
+    expect(config.version).toBe('0.1.0-dev');
+    expect(config.android?.versionCode).toBe(1);
+  });
+
+  it('retombe sur la version du package.json + « dev » quand le script manque ou échoue', () => {
+    for (const mobile of [fakeProject(), fakeProject('echo 0.1.12\nexit 1')]) {
+      const config = appConfig(context(mobile));
+      expect(config.version).toBe('0.1.0-dev');
+      expect(config.android?.versionCode).toBe(1);
+    }
+  });
+
+  it('dans ce dépôt, rend ce que calcule scripts/version.sh', () => {
+    const script = path.join(projectRoot, '..', '..', 'scripts', 'version.sh');
+    const expected = execFileSync('bash', [script], { encoding: 'utf8' }).trim();
+    expect(expected).toMatch(/^0\.1\.(?:[1-9]\d*|0-dev)$/);
+    expect(appConfig(context(projectRoot)).version).toBe(expected);
   });
 });

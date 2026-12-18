@@ -1,5 +1,5 @@
 # Image du serveur Murphy. À construire depuis la racine du dépôt :
-#   docker build -f apps/server/Dockerfile .
+#   docker build --build-arg MURPHY_VERSION="$(bash scripts/version.sh)" -f apps/server/Dockerfile .
 # Aucun secret dans l'image : la configuration arrive par l'environnement au lancement.
 
 # node:24-slim (Debian bookworm), épinglée par l'empreinte de sa liste de manifestes.
@@ -53,6 +53,13 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
  && mkdir -p /data && chown node:node /data && chmod 700 /data
 VOLUME /data
+
+# La version 0.1.N, rendue par /health : calculée hors de l'image par scripts/version.sh (l'image
+# n'a ni git ni l'historique) et passée par `--build-arg MURPHY_VERSION=…` (workflow Docker,
+# deploy/murphy-update). Sans elle, le serveur dit la version du package.json suivie de « -dev ».
+# Déclarée à la fin : la changer ne refait aucune couche lourde.
+ARG MURPHY_VERSION
+ENV MURPHY_VERSION=${MURPHY_VERSION}
 
 # L'utilisateur `node` de l'image de base, en numérique : vérifiable par l'hôte (runAsNonRoot…).
 USER 1000:1000

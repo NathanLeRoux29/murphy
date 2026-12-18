@@ -429,6 +429,40 @@ describe('deploy/murphy-update', () => {
     expect(calls('git')).toContain(`switch --detach --force ${NEW}`);
   });
 
+  it('passe à l’image la version calculée par scripts/version.sh du clone', () => {
+    // Un faux script, qui dit aussi d'où il est lancé : depuis le clone, quel que soit le
+    // dossier courant du service.
+    mkdirSync(join(src, 'scripts'));
+    writeFileSync(
+      join(src, 'scripts', 'version.sh'),
+      '#!/usr/bin/env bash\nprintf "%s\\n" "$0" > "$FAKE_DIR/version-script"\necho 0.1.42\n',
+    );
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
+    const result = runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW }));
+    expect(result.status).toBe(0);
+    expect(calls('docker')).toContain(
+      `docker build --build-arg MURPHY_VERSION=0.1.42 -f ${join(src, 'apps', 'server', 'Dockerfile')}`,
+    );
+    expect(readFileSync(join(root, 'version-script'), 'utf8')).toBe(
+      `${join(src, 'scripts', 'version.sh')}\n`,
+    );
+    expect(lastGood()).toBe(NEW);
+  });
+
+  it('construit sans version (le serveur dira « dev ») quand le script manque ou échoue', () => {
+    // Un commit d'avant le script, ou un script en échec : la mise à jour continue.
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
+    expect(runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW })).status).toBe(0);
+    expect(calls('docker')).not.toContain('--build-arg');
+    expect(lastGood()).toBe(NEW);
+
+    mkdirSync(join(src, 'scripts'));
+    writeFileSync(join(src, 'scripts', 'version.sh'), '#!/usr/bin/env bash\necho 0.1.9\nexit 1\n');
+    expect(runScript(env({ FAKE_GIT_HEAD: NEW, FAKE_GIT_ORIGIN: NEXT })).status).toBe(0);
+    expect(calls('docker')).not.toContain('--build-arg');
+    expect(lastGood()).toBe(NEXT);
+  });
+
   it('laisse le serveur en place quand la construction échoue, sans retenter à l’infini', () => {
     const result = runScript(
       env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW, FAKE_BUILD_FAILS: '1' }),
