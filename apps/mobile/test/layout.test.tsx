@@ -192,6 +192,23 @@ describe('layout racine', () => {
     alert.mockRestore();
   });
 
+  it('branche le toucher du briefing du matin sur son ouverture (#386)', async () => {
+    mockedUseFonts.mockReturnValue([true, null]);
+    await renderRouter('./src/app');
+    jest.mocked(appFetch).mockClear();
+
+    // Hors ligne, l'ouverture demande la discussion du jour, puis dit l'échec.
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await act(() => respondDeps().openBriefing?.());
+    expect(alert).toHaveBeenCalledWith('Briefing du matin', expect.any(String));
+    const paths = jest
+      .mocked(appFetch)
+      .mock.calls.map(([input]) => new URL(input as string).pathname)
+      .filter((path) => path === '/briefing/conversation');
+    expect(paths).toHaveLength(1);
+    alert.mockRestore();
+  });
+
   it('rend quand même l’appli, avec la police du système, si la police ne se charge pas', async () => {
     mockedUseFonts.mockReturnValue([false, new Error('police introuvable')]);
 

@@ -12,7 +12,6 @@ import {
   type Photo,
   type ReplySource,
   type StreamErrorCode,
-  type TrainingTurnRequest,
 } from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
@@ -21,8 +20,9 @@ import type { ApiClient, ServerMessage, Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
-  startTrainingTurn,
+  startAppTurn,
   sendMessage,
+  type AppTurn,
   type StreamControl,
   type StreamDeps,
   type StreamHandlers,
@@ -168,13 +168,14 @@ interface MessagesState {
    */
   retry(): boolean;
   /**
-   * Opens a conversation of a week of the training (as `open`), then launches a turn of Murphy
-   * there (#333): no bubble of the owner, the reply streams at the end. Resolves `false`, launching
+   * Opens a conversation (as `open`), then launches there a turn of Murphy the app asks for: a
+   * turn of the training in the conversation of a week (#333), or the morning briefing in the
+   * conversation of a day (#386). No bubble of the owner, the reply streams at the end. Resolves `false`, launching
    * nothing, when the conversation could not be read, another one opened meanwhile, or a reply is
    * coming (a second press). The server refusing it (409: a turn under way, or this one already
    * answered) shows no error: the conversation is read again, as it stands.
    */
-  startTurn(conversationId: string, request: TrainingTurnRequest): Promise<boolean>;
+  startTurn(conversationId: string, turn: AppTurn): Promise<boolean>;
   /** Stops the reply in progress: the partial text stays. */
   stop(): void;
   /**
@@ -1468,7 +1469,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return true;
       },
 
-      async startTurn(conversationId, request) {
+      async startTurn(conversationId, turn) {
         await get().open(conversationId);
         if (get().conversationId !== conversationId || !canSend()) return false;
         localCount += 1;
@@ -1495,13 +1496,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             onFailure(failure) {
               remove(replyKey);
               fail(failure, conversationId);
-              // 409 : un tour déjà fait ou en cours, ou une semaine qui n'est plus celle du
-              // programme (#336). La discussion est relue pour montrer où en est le serveur ; son
-              // message reste à l'écran.
+              // 409 : un tour déjà fait ou en cours, une semaine qui n'est plus celle du
+              // programme (#336), ou une discussion qui n'est pas celle d'un briefing (#386). La
+              // discussion est relue pour montrer où en est le serveur ; son message reste à
+              // l'écran.
               if (failure.kind === 'server' && failure.status === 409) void read(true);
             },
           },
-          (handlers) => startTrainingTurn(deps.stream, conversationId, request, handlers),
+          (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
         );
         return true;
       },

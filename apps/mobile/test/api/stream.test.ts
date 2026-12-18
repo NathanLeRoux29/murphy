@@ -15,7 +15,7 @@ import type { ApiFailure } from '../../src/api/errors';
 import {
   retryLastReply,
   sendMessage,
-  startTrainingTurn,
+  startAppTurn,
   type StreamDeps,
   type StreamEndReason,
   type StreamHandlers,
@@ -1634,17 +1634,30 @@ describe('gestionnaires qui lèvent une erreur', () => {
   });
 });
 
-describe('startTrainingTurn', () => {
+describe('startAppTurn', () => {
   it('envoie le motif du tour, sans texte, et transmet le flux sans message du propriétaire', async () => {
     const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
     const harness = setup((call) => sseText(sse(turnStart, delta('Bravo.'), done), call));
     const rec = recorder();
-    startTrainingTurn(harness.deps, ID, { reason: 'week-review' }, rec.handlers);
+    startAppTurn(harness.deps, ID, { reason: 'week-review' }, rec.handlers);
     await rec.ended;
     const [call] = harness.calls;
     expect(call?.url).toBe(`${BASE}/conversations/${ID}/training-turn`);
     expect(call?.init.method).toBe('POST');
     expect(call?.init.body).toBe(JSON.stringify({ reason: 'week-review' }));
+    expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
+  });
+
+  it('lance le briefing du matin sur sa route, sans corps : le jour est celui de la discussion (#386)', async () => {
+    const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
+    const harness = setup((call) => sseText(sse(turnStart, delta('**Agenda**'), done), call));
+    const rec = recorder();
+    startAppTurn(harness.deps, ID, { reason: 'briefing' }, rec.handlers);
+    await rec.ended;
+    const [call] = harness.calls;
+    expect(call?.url).toBe(`${BASE}/conversations/${ID}/briefing-turn`);
+    expect(call?.init.method).toBe('POST');
+    expect(call?.init.body).toBeUndefined();
     expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
   });
 });

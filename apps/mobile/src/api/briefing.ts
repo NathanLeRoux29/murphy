@@ -1,10 +1,16 @@
-import { briefingSettingsSchema, type BriefingSettings } from '@murphy/shared';
+import {
+  briefingConversationResponseSchema,
+  briefingSettingsSchema,
+  type BriefingConversationResponse,
+  type BriefingSettings,
+  type BriefingTurnRequest,
+} from '@murphy/shared';
 
 import { createRequester, validate, type ApiClientDeps } from './client';
 
 /**
- * The client of the morning briefing's routes (`/briefing`): the screen « Briefing du matin » and
- * the programming of its notification will use it. Same rules as the API client (access code, no
+ * The client of the morning briefing's routes (`/briefing`): the screen « Briefing du matin », the
+ * programming of its notification and the opening of the briefing of the day use it. Same rules as the API client (access code, no
  * redirect, timeout); a 400 keeps the server's message.
  */
 export interface BriefingClient {
@@ -12,6 +18,11 @@ export interface BriefingClient {
   getSettings(): Promise<BriefingSettings>;
   /** Replaces the settings: gives them back as the server stored them. */
   putSettings(settings: BriefingSettings): Promise<BriefingSettings>;
+  /**
+   * The conversation of the briefing of the day (#386), created or found again, and whether its
+   * briefing is already written. The day is the phone's own.
+   */
+  dayConversation(request: BriefingTurnRequest): Promise<BriefingConversationResponse>;
 }
 
 export function createBriefingClient(deps: ApiClientDeps): BriefingClient {
@@ -36,6 +47,16 @@ export function createBriefingClient(deps: ApiClientDeps): BriefingClient {
         conversationRoute: false,
       });
       return validate(briefingSettingsSchema, data);
+    },
+    async dayConversation(day) {
+      const data = await request({
+        method: 'POST',
+        path: '/briefing/conversation',
+        body: day,
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(briefingConversationResponseSchema, data);
     },
   };
 }

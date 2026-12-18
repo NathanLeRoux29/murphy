@@ -124,3 +124,64 @@ describe('briefingApi.putSettings', () => {
     });
   });
 });
+
+describe('briefingApi.dayConversation', () => {
+  const CONVERSATION_ID = '0b6c1a3e-5f2d-4c8a-9e7b-1d2f3a4b5c6d';
+  const DATE_TOO_FAR = 'La date doit être celle du jour, à un jour près.';
+
+  it('envoie POST /briefing/conversation avec le jour, et rend la discussion du jour', async () => {
+    const { client, calls } = setup(() =>
+      json({ conversationId: CONVERSATION_ID, written: false }),
+    );
+
+    await expect(client.dayConversation({ date: '2026-12-18' })).resolves.toEqual({
+      conversationId: CONVERSATION_ID,
+      written: false,
+    });
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(`${BASE}/briefing/conversation`);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.redirect).toBe('error');
+    const headers = new Headers(calls[0]?.init.headers);
+    expect(headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(headers.get('content-type')).toContain('application/json');
+    expect(JSON.parse(calls[0]?.init.body as string)).toEqual({ date: '2026-12-18' });
+  });
+
+  it('dit quand le briefing du jour est déjà rédigé', async () => {
+    const { client } = setup(() => json({ conversationId: CONVERSATION_ID, written: true }));
+
+    await expect(client.dayConversation({ date: '2026-12-18' })).resolves.toEqual({
+      conversationId: CONVERSATION_ID,
+      written: true,
+    });
+  });
+
+  it('garde le message du serveur pour une 400', async () => {
+    const { client } = setup(() => envelope(400, 'invalid_request', DATE_TOO_FAR));
+
+    await expectFailure(client.dayConversation({ date: '2026-12-25' }), {
+      kind: 'server',
+      status: 400,
+      code: 'invalid_request',
+      message: DATE_TOO_FAR,
+    });
+  });
+
+  it('donne invalid-response pour une réponse non conforme au contrat', async () => {
+    const { client } = setup(() => json({ conversationId: 'pas-un-uuid', written: false }));
+
+    await expectFailure(client.dayConversation({ date: '2026-12-18' }), {
+      kind: 'invalid-response',
+    });
+  });
+
+  it('donne offline pour une erreur réseau', async () => {
+    const { client } = setup(() => {
+      throw new TypeError('Network request failed');
+    });
+
+    await expectFailure(client.dayConversation({ date: '2026-12-18' }), { kind: 'offline' });
+  });
+});

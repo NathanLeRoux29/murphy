@@ -229,10 +229,33 @@ async function openWeekReview(): Promise<void> {
   if (!result.ok) Alert.alert('Bilan de la semaine', result.message);
 }
 
+/**
+ * How the briefing of the day opens (#386): `openBriefing`, given by the root layout, which tells
+ * a failure itself. Not imported here, as for the review: the background task of the buttons
+ * loads this module. Before the layout gives it, a touch on the briefing does nothing.
+ */
+let briefingOpener: (() => Promise<unknown>) | undefined;
+
+export function setBriefingOpener(open: (() => Promise<unknown>) | undefined): void {
+  briefingOpener = open;
+}
+
+/** The touch on the morning briefing: the briefing opened, or an opening that threw, said. */
+async function openBriefing(): Promise<void> {
+  const open = briefingOpener;
+  if (open === undefined) return;
+  try {
+    await open();
+  } catch {
+    Alert.alert('Briefing du matin', 'Murphy n’a pas pu préparer le briefing.');
+  }
+}
+
 /** What a touch on a notification does, wired to the real app. */
 export function respondDeps(): RespondDeps {
   return {
     openWeekReview,
+    openBriefing,
     openPage: () => {
       router.push('/reminders');
     },

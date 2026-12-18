@@ -13,12 +13,14 @@ import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
 import {
   handleInitialResponse,
+  setBriefingOpener,
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
   syncBriefing,
   syncTrainingReview,
 } from '../reminders/app';
+import { openBriefing } from '../state/briefing';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
@@ -35,6 +37,9 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
 // Le toucher du bilan de la semaine (#336) ouvre la discussion de la semaine et y lance le bilan :
 // branché ici, avant la réponse initiale d'une appli ouverte par la notification.
 setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
+// Le toucher du briefing du matin (#386) ouvre la discussion du jour, et y lance le briefing s'il
+// n'est pas encore rédigé.
+setBriefingOpener(openBriefing);
 
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;

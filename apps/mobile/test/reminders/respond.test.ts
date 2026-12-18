@@ -638,3 +638,27 @@ describe('toucher la notification du bilan de la semaine (#336)', () => {
     await expect(respondToData(reviewData, null, deps())).resolves.toBe('ignored');
   });
 });
+
+describe('toucher la notification du briefing du matin (#386)', () => {
+  const briefingData = { murphy: 'briefing', time: '07:30' };
+
+  it('ouvre le briefing du jour, et attend qu’il soit ouvert', async () => {
+    const built = deps();
+    let briefings = 0;
+    built.openBriefing = () => {
+      briefings += 1;
+      return Promise.resolve();
+    };
+    await expect(
+      respondToData(briefingData, 'expo.modules.notifications.actions.DEFAULT', built),
+    ).resolves.toBe('opened');
+    expect(briefings).toBe(1);
+    expect(built.opened).toBe(0);
+    expect(built.trainingOpened).toBe(0);
+    expect(built.actions).toEqual([]);
+  });
+
+  it('sans ouverture du briefing branchée, ne fait rien', async () => {
+    await expect(respondToData(briefingData, null, deps())).resolves.toBe('ignored');
+  });
+});

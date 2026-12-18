@@ -14,6 +14,7 @@ import {
   remindersSyncDeps,
   respondDeps,
   scheduleTrainingNextMorning,
+  setBriefingOpener,
   startReminders,
   setWeekReviewOpener,
   stopTimer,
@@ -1109,5 +1110,55 @@ describe('le briefing du matin (#385)', () => {
     });
     await syncBriefing({ enabled: false, time: '07:30' });
     expect(expoNotificationsMemory.scheduled.size).toBe(1);
+  });
+});
+
+describe('le toucher du briefing du matin (#386)', () => {
+  const briefingResponse = {
+    actionIdentifier: ExpoNotifications.DEFAULT_ACTION_IDENTIFIER,
+    notification: {
+      request: {
+        identifier: 'morning-briefing',
+        content: { data: { murphy: 'briefing', time: '07:30' } },
+      },
+    },
+  };
+
+  afterEach(() => {
+    setBriefingOpener(undefined);
+    jest.restoreAllMocks();
+  });
+
+  it('le toucher ouvre le briefing du jour', async () => {
+    const opener = jest.fn(() => Promise.resolve());
+    setBriefingOpener(opener);
+    await expect(respondToResponse(briefingResponse, respondDeps())).resolves.toBe('opened');
+    expect(opener).toHaveBeenCalledTimes(1);
+  });
+
+  it('avant que la racine ne branche l’ouverture, le toucher ne fait rien', async () => {
+    await expect(respondToResponse(briefingResponse, respondDeps())).resolves.toBe('opened');
+  });
+
+  it('une ouverture qui lève est dite, sans planter', async () => {
+    setBriefingOpener(() => Promise.reject(new Error('boum')));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await expect(respondToResponse(briefingResponse, respondDeps())).resolves.toBe('opened');
+    expect(alert).toHaveBeenCalledWith(
+      'Briefing du matin',
+      'Murphy n’a pas pu préparer le briefing.',
+    );
+  });
+
+  it('appli tuée : la touche qui l’a ouverte ouvre le briefing', async () => {
+    const opener = jest.fn(() => Promise.resolve());
+    setBriefingOpener(opener);
+    jest
+      .spyOn(ExpoNotifications, 'getLastNotificationResponse')
+      .mockReturnValue(briefingResponse as never);
+    handleInitialResponse();
+    await flush();
+    expect(opener).toHaveBeenCalledTimes(1);
+    expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
   });
 });
