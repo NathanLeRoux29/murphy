@@ -74,6 +74,21 @@ const REPLY_CHUNKS = ['Bonjour, ', 'ici Murphy. ', 'Ceci est une réponse de tes
 export const E2E_REPLY = REPLY_CHUNKS.join('');
 /** Slow enough for the reply to be seen streaming on the phone. */
 const CHUNK_DELAY_MS = 150;
+
+/**
+ * The morning briefing of the day the fake model writes (#384), a few headings and a tip: no city
+ * in its memory card, so no weather, and the question of the city at the end.
+ */
+const BRIEFING_CHUNKS = [
+  '**Agenda** : réunion d’équipe à 10 h.\n\n',
+  '**Séance** : footing de 40 minutes.\n\n',
+  '**Listes** : 2 éléments à faire dans Courses.\n\n',
+  'Pars un peu plus tôt pour ta réunion.\n\n',
+  'Dis-moi ta ville et je te donnerai la météo chaque matin.',
+];
+export const E2E_BRIEFING_REPLY = BRIEFING_CHUNKS.join('');
+/** What the instruction of the briefing holds, read in a note of the server only. */
+const BRIEFING_INSTRUCTION_MARK = 'rédige le briefing du';
 const TITLE_WORDS = 3;
 
 /**
@@ -892,6 +907,16 @@ function asksFor(body: unknown, trigger: string): boolean {
   );
 }
 
+/** Whether the request answers the instruction of the morning briefing, a note of the server. */
+function isBriefingTurn(body: unknown): boolean {
+  const text = lastUserText(body);
+  return (
+    roleOf(messagesOf(body).at(-1)) === 'user' &&
+    text.startsWith('[Server note') &&
+    text.includes(BRIEFING_INSTRUCTION_MARK)
+  );
+}
+
 /** A call of `web_search`, its arguments as the model writes them. */
 function webSearchCall(args: string): StreamScenario {
   return { kind: 'toolCalls', calls: [{ name: WEB_SEARCH_TOOL_NAME, arguments: args }] };
@@ -916,6 +941,7 @@ function afterSearch(result: unknown): StreamScenario {
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
  * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
+ * to the instruction of the morning briefing, its briefing (`BRIEFING_CHUNKS`);
  * to one asking for a search, a call to `web_search` or to `search_conversations`; to one asking
  * to remember, update or forget, a call to `memory`; to one asking for a reminder every morning or
  * a timer, a call to `reminders` or `timers`, and to a reminder without an hour, the question of
@@ -1005,6 +1031,9 @@ function e2eReply(body: unknown): StreamScenario {
   const photos = lastUserImages(body);
   if (roleOf(messagesOf(body).at(-1)) === 'user' && photos > 0) {
     return { kind: 'stream', chunks: [e2ePhotoReply(photos)] };
+  }
+  if (isBriefingTurn(body)) {
+    return { kind: 'stream', chunks: BRIEFING_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
   }
   if (asksFor(body, E2E_STEPS_TRIGGER)) {
     return { kind: 'toolCalls', calls: [{ name: DATETIME_TOOL_NAME, arguments: '{}' }] };

@@ -19,6 +19,10 @@ function isCalendarDate(value: string): boolean {
   return !Number.isNaN(parsed) && utcDate(parsed) === value;
 }
 
+/** The refusals of a date of the phone, its shape or its distance: greetings and briefing. */
+export const DATE_FORMAT_MESSAGE = 'La date doit être un jour au format AAAA-MM-JJ.';
+export const DATE_TOO_FAR_MESSAGE = "La date ne doit pas être à plus d'un jour d'aujourd'hui.";
+
 /** Why a date asked of `GET /greetings` is refused: its shape, or a day too far from today. */
 export type GreetingDateProblem = 'format' | 'too_far';
 
@@ -36,7 +40,8 @@ export function greetingDateProblem(
   return Math.abs(asked - now) > DAY_MS ? 'too_far' : undefined;
 }
 
-const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+/** The days of the week in French, Monday first: the greetings and the briefing share them. */
+export const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
 /** The months in French, January first: the greetings and the card of the agenda share them. */
 export const MONTHS = [
   'janvier',

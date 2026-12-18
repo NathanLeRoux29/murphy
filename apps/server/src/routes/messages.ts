@@ -9,12 +9,12 @@ import {
   trainingTurnRequestSchema,
   type ClientInfo,
   type Message,
-  type TrainingTurnRequest,
 } from '@murphy/shared';
 import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
+import { briefingTurnPrompt } from '../llm/briefingTurn.js';
 import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import { errorCode } from '../photos/files.js';
@@ -28,6 +28,7 @@ import {
 } from '../stream/reply.js';
 import { openSseStream, type SseStream } from '../stream/sse.js';
 import { parseId, requireConversation } from './params.js';
+import { promptTurnState } from './promptTurns.js';
 
 interface MessageRoutesOptions {
   db: Db;
@@ -151,19 +152,18 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 }
 
 /**
- * The rows of a turn the app launched (#333): a new reply row that holds the instruction of the
- * server, and no message of the owner. The same instruction is never answered twice in the
- * conversation: its reply is regenerated in place when it is the last message and did not
- * complete, and the turn is refused otherwise (a French 409), whatever came after it.
+ * The rows of a turn the app launched (#333): a new reply row that holds `prompt`, the
+ * instruction of the server, and no message of the owner. The same instruction is never answered
+ * twice in the conversation: its reply is regenerated in place when it is the last message and did
+ * not complete, and the turn is refused otherwise (a French 409), whatever came after it
+ * (`promptTurnState`).
  */
-function turnRows(db: Db, conversationId: string, request: TrainingTurnRequest): ReplyRows {
-  const prompt = trainingTurnPrompt(db, conversationId, request);
-  const last = db.messages.last(conversationId);
-  const prompts = db.messages.prompts(conversationId);
-  if (last?.role === 'assistant' && last.status !== 'complete' && prompts.get(last.id) === prompt) {
-    return { assistantMessageId: last.id, previous: previousOf({ ...last, status: last.status }) };
+function turnRows(db: Db, conversationId: string, prompt: string): ReplyRows {
+  const state = promptTurnState(db, conversationId, prompt);
+  if (state.kind === 'regenerate') {
+    return { assistantMessageId: state.reply.id, previous: previousOf(state.reply) };
   }
-  if ([...prompts.values()].includes(prompt)) throw conflict(ALREADY_ANSWERED);
+  if (state.kind === 'answered') throw conflict(ALREADY_ANSWERED);
   const reply = db.messages.append({
     conversationId,
     role: 'assistant',
@@ -259,7 +259,16 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const turn = trainingTurnRequestSchema.safeParse(request.body);
     if (!turn.success) throw invalidRequest(INVALID_TURN);
     await replyInConversation(request, reply, conversationId, () =>
-      turnRows(db, conversationId, turn.data),
+      turnRows(db, conversationId, trainingTurnPrompt(db, conversationId, turn.data)),
+    );
+  });
+
+  // The morning briefing the app launches (#384), in the conversation of a day. The body is not
+  // read: the day is the conversation's own.
+  app.post('/conversations/:id/briefing-turn', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    await replyInConversation(request, reply, conversationId, () =>
+      turnRows(db, conversationId, briefingTurnPrompt(db, conversationId)),
     );
   });
 

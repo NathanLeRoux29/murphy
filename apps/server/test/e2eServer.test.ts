@@ -4,6 +4,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
 import { serverVersion } from '../src/version.js';
+import { localDateTime, serverTimeZone } from '../src/tools/date.js';
 import { MAX_MEMORY_FACTS, type Action, type MemoryFact, type StreamEvent } from '@murphy/shared';
 import {
   CALENDAR_CREATE_TOOL_NAME,
@@ -28,6 +29,7 @@ import {
   E2E_ACTION_OUTAGE_TRIGGER,
   E2E_ACTION_REPLY,
   E2E_ACTION_TRIGGER,
+  E2E_BRIEFING_REPLY,
   E2E_ACTION_UNAVAILABLE_TRIGGER,
   E2E_ACTION_REVIEW_GONE_TRIGGER,
   E2E_BUG,
@@ -1999,5 +2001,36 @@ describe('startE2eServer, the agenda flows one after the other on one server', (
     ];
     for (const step of forward) await step(url);
     for (const step of [...forward].reverse()) await step(url);
+  });
+});
+
+describe('the morning briefing (#384)', () => {
+  it('writes the briefing of the day once, with a few headings, then opens it again without a turn', async () => {
+    const { url } = await start();
+    const date = localDateTime(new Date(), serverTimeZone()).day;
+    const open = async () =>
+      (await (
+        await call(`${url}/briefing/conversation`, { method: 'POST', body: { date } })
+      ).json()) as { conversationId: string; written: boolean };
+
+    const first = await open();
+    expect(first.written).toBe(false);
+    const events = await readSse(
+      await call(`${url}/conversations/${first.conversationId}/briefing-turn`, {
+        method: 'POST',
+        body: {},
+      }),
+    );
+    const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+
+    expect(text).toBe(E2E_BRIEFING_REPLY);
+    expect(text).toContain('**Agenda**');
+    expect(text).toContain('**Séance**');
+    expect(await open()).toEqual({ conversationId: first.conversationId, written: true });
+    const again = await call(`${url}/conversations/${first.conversationId}/briefing-turn`, {
+      method: 'POST',
+      body: {},
+    });
+    expect(again.status).toBe(409);
   });
 });

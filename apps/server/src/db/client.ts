@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createActionStore, type ActionStore } from './actions';
+import { createBriefingStore, type BriefingStore } from './briefing';
 import { createConversationStore, type ConversationStore } from './conversations';
 import { createExerciseStore, type ExerciseStore } from './exercises';
 import { createGreetingStore, type GreetingStore } from './greetings';
@@ -51,6 +52,8 @@ export interface Db {
   lists: ListStore;
   /** The catalog of exercises, filled by `exercises:import`. */
   exercises: ExerciseStore;
+  /** The conversation of each day's morning briefing. */
+  briefing: BriefingStore;
   /**
    * The training: the profile, the pains followed, the programs and their sessions, and what was
    * done of them. The pains and the feelings are health data: never in a journal nor an error.
@@ -194,6 +197,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     greetings,
     lists: createListStore(db, now, newId, afterErase),
     exercises: createExerciseStore(db),
+    briefing: createBriefingStore(db, now, newId),
     training: {
       ...trainingProfile,
       ...trainingPains,
