@@ -48,23 +48,18 @@ export type ActionCardStore = Pick<
   | 'endSending'
   | 'conversationId'
   | 'startTurn'
+  | 'confirmedDuringReply'
 >;
 
 export function createActionCardHandlers(
   client: ActionClient,
   store: () => ActionCardStore,
 ): ActionCardHandlers {
-  /**
-   * The actions confirmed here whose confirmation failed during a reply: whether it went through
-   * is read at the reply's end (#371). An action leaves once what follows it is done.
-   */
-  const confirmedDuringReply = new Set<string>();
-
   /** What follows an action carried out by the owner's decision, `done`. */
   function carriedOut(action: Action): void {
     if (action.state !== 'done') return;
     // Carried out: a read at the reply's end has nothing left to do for it.
-    confirmedDuringReply.delete(action.id);
+    store().confirmedDuringReply.take(action.id);
     // A list deleted (#277): the pages that show the lists read them again.
     if (action.tool === 'lists_delete') notifyListsChanged();
     // A program created (#357): the review of its week is scheduled now, not at the next start.
@@ -83,7 +78,7 @@ export function createActionCardHandlers(
    * too, nor for one already carried out since.
    */
   function readAfterReply(id: string): void {
-    if (!confirmedDuringReply.delete(id)) return;
+    if (!store().confirmedDuringReply.take(id)) return;
     const shown = store().shownAction(id);
     if (shown !== undefined) carriedOut(shown);
   }
@@ -114,7 +109,7 @@ export function createActionCardHandlers(
       const status = failure.kind === 'server' ? failure.status : undefined;
       if (failure.kind !== 'server' || failure.status !== 400) {
         // Marked before the read: its end may come before this function goes on.
-        if (confirming) confirmedDuringReply.add(id);
+        if (confirming) store().confirmedDuringReply.mark(id);
         const refresh = await store().refreshActions(
           confirming
             ? () => {
@@ -125,8 +120,13 @@ export function createActionCardHandlers(
         if (refresh === 'later') {
           return { ok: false, message, readLater: true, ...(status !== undefined && { status }) };
         }
+        if (refresh === 'failed') {
+          // The read failed: whether it went through stays unknown. The mark stays, so a later
+          // read that succeeds does what follows, once (#371).
+          return { ok: false, message, ...(status !== undefined && { status }) };
+        }
         // Read now: whether it went through is known below.
-        confirmedDuringReply.delete(id);
+        store().confirmedDuringReply.take(id);
       }
       const shown = store().shownAction(id);
       const state = shown?.state;

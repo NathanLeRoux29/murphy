@@ -278,12 +278,47 @@ function readArgs(
 }
 
 /**
+ * The saved arguments read again by the current schema, their scalars normalized first: a scalar
+ * an earlier schema held as a text (`"7"`) and the current one holds as a number (`7`) reads as
+ * the same action the model proposes again (#371). A text that does not say a number the way
+ * its number reads back (`"007"`) stays a text: the schema still refuses it, and the comparison
+ * falls back to the arguments as they are. `undefined` when they still fail the schema.
+ */
+function readSavedArgsAgain(definition: ToolDefinition, saved: ActionArgs): string | undefined {
+  const serverArgs =
+    definition.serverArgs === undefined ? undefined : saved[definition.serverArgs.key];
+  const parsed = definition.parameters.safeParse(
+    withServerArgs(definition, normalizedScalars(saved), serverArgs),
+  );
+  if (!parsed.success) return undefined;
+  const json = JSON.parse(JSON.stringify(parsed.data)) as ActionArgs;
+  return canonical(withoutServerArgs(definition, json));
+}
+
+/** The scalars of JSON as numbers when their text reads back the same number: `"7"` is `7`. */
+function normalizedScalars(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const number = Number(value);
+    return String(number) === value ? number : value;
+  }
+  if (Array.isArray(value)) return value.map(normalizedScalars);
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => [key, normalizedScalars(inner)]),
+    );
+  }
+  return value;
+}
+
+/**
  * The action of the reply that is this very call again (the same tool, the same arguments of the
  * model): a retry of the reply that proposes again what its earlier attempt did. Both arguments
  * are compared as the tool's schema reads them: the saved ones went through it already, and a
  * key in excess the model sends again must not make the same action read as another one. Saved
  * under an earlier schema that the current one refuses (a deployment between two attempts), both
- * are compared as they are, without the server arguments (#371).
+ * are compared as they are, without the server arguments; a scalar the earlier schema held as a
+ * text and the current one holds as a number reads as the same action all the same, its saved
+ * scalars normalized (#371).
  */
 function sameAction(
   definition: ToolDefinition,
@@ -295,6 +330,10 @@ function sameAction(
     const asked = readArgs(definition, modelArgs, args);
     const saved = readArgs(definition, args, args);
     if (asked !== undefined && saved !== undefined) return asked === saved;
+    if (asked !== undefined) {
+      const again = readSavedArgsAgain(definition, args);
+      if (again !== undefined) return asked === again;
+    }
     return rawArgs(definition, modelArgs) === canonical(withoutServerArgs(definition, args));
   });
 }
