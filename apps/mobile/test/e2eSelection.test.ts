@@ -318,6 +318,14 @@ describe('la table et les parcours du dépôt', () => {
     expect(flowsOf('apps/mobile/e2e/photo-de-test.png')).toEqual(['apps/mobile/e2e/photos.yaml']);
   });
 
+  it.each([
+    'apps/mobile/perf/drawer.perf-test.tsx',
+    'apps/mobile/perf/app.tsx',
+    'apps/mobile/perf/report.ts',
+  ])('les mesures de performance (%s) ne jouent aucun parcours', (file) => {
+    expect(flowsOf(file)).toEqual([]);
+  });
+
   it('chaque fichier de src/ fait jouer au moins un parcours', () => {
     for (const file of sources) {
       expect([file, flowsOf(file).length > 0]).toEqual([file, true]);

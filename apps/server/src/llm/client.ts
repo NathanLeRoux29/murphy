@@ -15,6 +15,7 @@ import {
   InvalidResponseDataError,
   isStepCount,
   streamText,
+  type JSONValue,
   type TextStreamPart,
   type ToolSet,
 } from 'ai';
@@ -130,8 +131,17 @@ export interface LlmClient {
     signal: AbortSignal;
     tools?: ChatTools;
   }): AsyncIterable<LlmChunk>;
-  /** Complete, non-streamed response, for the title. */
-  complete(input: { instructions: string; prompt: string; signal: AbortSignal }): Promise<string>;
+  /**
+   * Complete, non-streamed response, for the title. `extraBody` adds its fields to the request
+   * body as they are, for an option of the model's server that the SDK does not know (`pnpm
+   * smoke` tries those that turn the reasoning off).
+   */
+  complete(input: {
+    instructions: string;
+    prompt: string;
+    signal: AbortSignal;
+    extraBody?: Record<string, JSONValue>;
+  }): Promise<string>;
 }
 
 function ignore(): void {
@@ -162,9 +172,12 @@ export function toLlmError(error: unknown, signal: AbortSignal): LlmError {
 const fetchWithoutRedirect: typeof fetch = (input, init) =>
   fetch(input, { ...init, redirect: 'error' });
 
+/** The provider's name: its key in `providerOptions` passes extra fields into the request body. */
+const PROVIDER_NAME = 'llm';
+
 export function createChatModel(config: Config['llm']) {
   const provider = createOpenAICompatible({
-    name: 'llm',
+    name: PROVIDER_NAME,
     baseURL: config.baseUrl,
     apiKey: config.apiKey,
     fetch: fetchWithoutRedirect,
@@ -243,7 +256,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
       if (!hasText) throw new LlmError('empty');
     },
 
-    async complete({ instructions, prompt, signal }) {
+    async complete({ instructions, prompt, signal, extraBody }) {
       try {
         const result = await generateText({
           ...QUIET,
@@ -251,6 +264,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
           instructions,
           prompt,
           abortSignal: signal,
+          ...(extraBody === undefined ? {} : { providerOptions: { [PROVIDER_NAME]: extraBody } }),
         });
         return result.text;
       } catch (error) {

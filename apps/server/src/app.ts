@@ -9,6 +9,7 @@ import { createGreetings } from './greetings/service.js';
 import { buildLoggerOptions } from './logger.js';
 import type { CalendarClient } from './google/calendar.js';
 import type { LlmClient } from './llm/client.js';
+import { TITLE_TIMEOUT_MS } from './llm/title.js';
 import { actionRoutes } from './routes/actions.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { conversationRoutes } from './routes/conversations.js';
@@ -117,7 +118,7 @@ function settlesWithin(work: Promise<unknown>, ms: number, timers: Timers): Prom
 const DEFAULT_OPTIONS: AppOptions = {
   rateLimitMax: 300,
   pingIntervalMs: 15_000,
-  titleTimeoutMs: 15_000,
+  titleTimeoutMs: TITLE_TIMEOUT_MS,
   shutdownTimeoutMs: 5_000,
   actionGraceMs: 10_000,
 };

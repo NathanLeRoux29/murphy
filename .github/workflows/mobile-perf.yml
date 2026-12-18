@@ -1,0 +1,99 @@
+name: Mobile perf
+
+# Performance de l'appli sur une PR (plan 3, tâche 14), comparée à la base de la PR, mesurée dans le
+# même job sur la même machine :
+# - rendus : les mesures Reassure (apps/mobile/perf/*.perf-test.tsx) tournent sur la base
+#   (`reassure --baseline`), puis sur la branche (`reassure`), qui compare. Seule une hausse du
+#   nombre de rendus fait échouer ; les durées sont données à titre d'information ;
+# - bundle : `expo export --platform android` sur la base et sur la branche. Une hausse de plus de
+#   10 % du code JavaScript est signalée par un avertissement, sans faire échouer.
+# Le rapport Markdown de Reassure et le tableau des tailles vont dans le résumé du job. Le temps de
+# démarrage n'est pas mesuré ici : il faudrait un vrai appareil.
+# La base est le premier parent du commit vérifié (la fusion de la PR dans sa base), comme dans
+# ci.yml. Tant que la base n'a pas de mesure Reassure, la branche est mesurée seule.
+# Ce workflow ne fait pas partie des contrôles obligatoires : il ne tourne que sur les PR qui
+# touchent l'appli, packages/shared ou les dépendances.
+
+on:
+  pull_request:
+    paths:
+      - 'apps/mobile/**'
+      - 'packages/shared/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.nvmrc'
+      - '.github/workflows/mobile-perf.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-perf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPO_NO_TELEMETRY: '1'
+
+jobs:
+  perf:
+    name: performance de l'appli
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      # La base dans un dossier à part : ses dépendances sont installées à côté de celles de la
+      # branche, depuis le même magasin pnpm.
+      - name: Copie de travail de la base
+        run: git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Dépendances de la base
+        working-directory: ${{ runner.temp }}/base
+        run: pnpm install --frozen-lockfile
+
+      # `pnpm --filter … exec` lance la commande dans le dossier de l'appli (apps/mobile), où
+      # Reassure range ses mesures (.reassure/).
+      - name: Rendus de la base (référence)
+        id: baseline
+        working-directory: ${{ runner.temp }}/base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ ! -d apps/mobile/perf ]; then echo 'La base n’a pas encore de mesure Reassure.'; exit 0; fi
+          pnpm --filter @murphy/mobile exec reassure --baseline --branch "$BASE_REF" --commit-hash "$(git rev-parse HEAD)"
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+      - name: Rendus de la branche
+        env:
+          BASELINE_READY: ${{ steps.baseline.outputs.ready }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$BASELINE_READY" = true ]; then
+            mkdir -p apps/mobile/.reassure
+            cp "$RUNNER_TEMP/base/apps/mobile/.reassure/baseline.perf" apps/mobile/.reassure/
+          fi
+          pnpm --filter @murphy/mobile exec reassure --branch "$HEAD_REF" --commit-hash "$HEAD_SHA"
+
+      - name: Bundle de la base
+        working-directory: ${{ runner.temp }}/base
+        run: pnpm --filter @murphy/mobile exec expo export --platform android --output-dir "$RUNNER_TEMP/bundle-base"
+      - name: Bundle de la branche
+        run: pnpm --filter @murphy/mobile exec expo export --platform android --output-dir "$RUNNER_TEMP/bundle-branche"
+      - name: Taille du bundle
+        run: |
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON apps/mobile/perf/report.ts \
+            bundle "$RUNNER_TEMP/bundle-base" "$RUNNER_TEMP/bundle-branche"
+
+      # En dernier : un échec ici laisse les autres résultats dans le résumé.
+      - name: Nombre de rendus
+        run: |
+          node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON apps/mobile/perf/report.ts \
+            renders apps/mobile/.reassure
