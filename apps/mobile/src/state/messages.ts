@@ -170,10 +170,11 @@ interface MessagesState {
   /**
    * Opens a conversation (as `open`), then launches there a turn of Murphy the app asks for: a
    * turn of the training in the conversation of a week (#333), or the morning briefing in the
-   * conversation of a day (#386). No bubble of the owner, the reply streams at the end. Resolves `false`, launching
-   * nothing, when the conversation could not be read, another one opened meanwhile, or a reply is
-   * coming (a second press). The server refusing it (409: a turn under way, or this one already
-   * answered) shows no error: the conversation is read again, as it stands.
+   * conversation of a day (#386). No bubble of the owner, the reply streams at the end. Resolves
+   * `false`, launching nothing, when the conversation could not be read, another one opened
+   * meanwhile, or a reply is coming (a second press). The server refusing it (409: a turn under
+   * way, or this one already answered) shows no error: the conversation is read again, as it
+   * stands.
    */
   startTurn(conversationId: string, turn: AppTurn): Promise<boolean>;
   /** Stops the reply in progress: the partial text stays. */
