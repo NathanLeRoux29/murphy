@@ -3,11 +3,12 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Alert, AppState, Platform } from 'react-native';
 
-import type { TrainingPain, TrainingSessionDetail } from '@murphy/shared';
+import type { BriefingSettings, TrainingPain, TrainingSessionDetail } from '@murphy/shared';
 
 import { reminderCardsStore } from '../state/reminderCards';
 import type { TrainingTurnResult } from '../state/trainingTurn';
-import { remindersApi, trainingApi } from '../api';
+import { briefingApi, remindersApi, trainingApi } from '../api';
+import { alignBriefing } from './briefing';
 import { scheduleNextMorning } from './nextMorning';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
@@ -325,6 +326,24 @@ export async function syncTrainingReview(): Promise<void> {
     await runner.locked(() => alignWeekReview({ notifications }, review));
     // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
     if (review !== null) void askReminderPermissions(syncDeps).catch(() => undefined);
+  } catch {
+    // Jamais au propriétaire : la prochaine synchronisation refera l'essai.
+  }
+}
+
+/**
+ * Aligns the notification of the morning briefing (#385) on its settings: at the start-up, at the
+ * return to the foreground (read from the server), and after a change made on the screen « Briefing
+ * du matin » (the settings the server gave back). Behind the synchronisation's lock. Never throws:
+ * out of reach or unreadable, the phone keeps what it has. A briefing scheduled asks the
+ * notification permission, like a reminder does.
+ */
+export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
+  try {
+    const wanted = settings ?? (await briefingApi.getSettings());
+    await runner.locked(() => alignBriefing({ notifications }, wanted));
+    // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
+    if (wanted.enabled) void askReminderPermissions(syncDeps).catch(() => undefined);
   } catch {
     // Jamais au propriétaire : la prochaine synchronisation refera l'essai.
   }

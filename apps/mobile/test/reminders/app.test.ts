@@ -19,6 +19,7 @@ import {
   stopTimer,
   SYNC_WAIT_MS,
   syncAppReminders,
+  syncBriefing,
   syncTrainingReview,
 } from '../../src/reminders/app';
 import { askReminderPermissions } from '../../src/reminders/sync';
@@ -95,6 +96,8 @@ jest.mock('../../src/api', () => {
   );
   const { createTrainingClient } =
     jest.requireActual<typeof import('../../src/api/training')>('../../src/api/training');
+  const { createBriefingClient } =
+    jest.requireActual<typeof import('../../src/api/briefing')>('../../src/api/briefing');
   const clientDeps = {
     // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
     // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
@@ -109,6 +112,7 @@ jest.mock('../../src/api', () => {
   return {
     remindersApi: createRemindersClient(clientDeps),
     trainingApi: createTrainingClient(clientDeps),
+    briefingApi: createBriefingClient(clientDeps),
   };
 });
 
@@ -1028,5 +1032,82 @@ describe('le bilan de la semaine (#336)', () => {
     await flush();
     expect(opener).toHaveBeenCalledTimes(1);
     expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+  });
+});
+
+describe('le briefing du matin (#385)', () => {
+  /** Le serveur simulé des réglages du briefing : la réponse donnée à `GET /briefing/settings`. */
+  function serveBriefing(settings: unknown): void {
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/briefing/settings') return Promise.resolve(json(settings));
+      throw new Error(`route inattendue : ${url}`);
+    });
+  }
+
+  /** Les notifications du briefing programmées sur la doublure. */
+  function scheduledBriefings(): { content: unknown; trigger: unknown }[] {
+    return [...expoNotificationsMemory.scheduled.values()].filter(
+      (request) => (request.content as { data?: { murphy?: string } }).data?.murphy === 'briefing',
+    );
+  }
+
+  it('programme le briefing chaque jour à l’heure des réglages, une seule fois', async () => {
+    serveBriefing({ enabled: true, time: '06:45' });
+    await syncBriefing();
+    await syncBriefing();
+    expect(scheduledBriefings()).toEqual([
+      {
+        identifier: 'morning-briefing',
+        content: expect.objectContaining({
+          title: 'Briefing du matin',
+          body: 'Touche pour que Murphy prépare ta journée.',
+          data: { murphy: 'briefing', time: '06:45' },
+        }) as unknown,
+        trigger: { type: 'daily', hour: 6, minute: 45, channelId: 'rappels' },
+      },
+    ]);
+  });
+
+  it('coupé dans les réglages, le briefing est annulé', async () => {
+    serveBriefing({ enabled: true, time: '07:30' });
+    await syncBriefing();
+    expect(scheduledBriefings()).toHaveLength(1);
+    serveBriefing({ enabled: false, time: '07:30' });
+    await syncBriefing();
+    expect(scheduledBriefings()).toEqual([]);
+  });
+
+  it('les réglages donnés après un changement sont appliqués sans relire le serveur', async () => {
+    await syncBriefing({ enabled: true, time: '08:15' });
+    expect(seen).toEqual([]);
+    expect(scheduledBriefings()).toEqual([
+      expect.objectContaining({
+        trigger: expect.objectContaining({ hour: 8, minute: 15 }) as unknown,
+      }),
+    ]);
+  });
+
+  it('hors ligne ou réglages illisibles, rien ne change et rien ne lève', async () => {
+    serveBriefing({ enabled: true, time: '07:30' });
+    await syncBriefing();
+    offline();
+    await expect(syncBriefing()).resolves.toBeUndefined();
+    serveBriefing({ enabled: 'oui', time: '7h30' });
+    await expect(syncBriefing()).resolves.toBeUndefined();
+    expect(scheduledBriefings()).toEqual([
+      expect.objectContaining({
+        trigger: expect.objectContaining({ hour: 7, minute: 30 }) as unknown,
+      }),
+    ]);
+  });
+
+  it('ne touche ni au bilan de la semaine ni aux rappels programmés', async () => {
+    await ExpoNotifications.scheduleNotificationAsync({
+      identifier: 'week-review',
+      content: { data: { murphy: 'training-review', weekday: 0, time: '19:00' } },
+      trigger: null,
+    });
+    await syncBriefing({ enabled: false, time: '07:30' });
+    expect(expoNotificationsMemory.scheduled.size).toBe(1);
   });
 });

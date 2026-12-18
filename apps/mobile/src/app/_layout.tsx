@@ -16,6 +16,7 @@ import {
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
+  syncBriefing,
   syncTrainingReview,
 } from '../reminders/app';
 import { listenForeground, useConversationStore } from '../state/conversations';
@@ -43,9 +44,11 @@ function useRefresh(settings: Settings | null | undefined): void {
   useEffect(() => {
     if (settings != null) {
       void useConversationStore.getState().refreshList();
-      // Les notifications programmées suivent ce que le serveur garde (#281), le bilan aussi (#336).
+      // Les notifications programmées suivent ce que le serveur garde (#281), le bilan aussi (#336),
+      // et le briefing du matin (#385).
       void syncAppReminders();
       void syncTrainingReview();
+      void syncBriefing();
     }
   }, [settings]);
   useEffect(() => {
@@ -61,6 +64,7 @@ function useRefresh(settings: Settings | null | undefined): void {
           void refresh();
           void syncAppReminders();
           void syncTrainingReview();
+          void syncBriefing();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {
@@ -201,6 +205,14 @@ export default function RootLayout() {
             name="feeling/[id]"
             // « C’était comment ? » dessine son en-tête, comme la séance.
             options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="briefing-settings"
+            options={{
+              title: 'Briefing du matin',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
           />
           <Stack.Screen
             name="credits"

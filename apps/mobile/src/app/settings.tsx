@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { calendarApi, memoryApi } from '../api';
+import { briefingApi, calendarApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
@@ -12,6 +12,7 @@ import { CalendarPanel } from '../components/CalendarPanel';
 import { CalendarRow } from '../components/CalendarRow';
 import { useFocusRead } from '../components/useFocusRead';
 import { factsOutOf, fillRatio } from '../format/memory';
+import { formatClock } from '../format/training';
 import { openMemory } from '../navigation/openMemory';
 import { defaultServerUrl } from '../settings/defaultServerUrl';
 import { useSettingsStore } from '../settings/store';
@@ -49,8 +50,13 @@ export default function SettingsScreen() {
   // re-runs them only when the screen comes back on focus.
   const readMemory = useCallback(() => memoryApi.listFacts(), []);
   const readCalendar = useCallback(() => calendarApi.status(), []);
+  const readBriefing = useCallback(() => briefingApi.getSettings(), []);
   const memoryCount = useFocusRead(readMemory)?.length ?? null;
   const calendarStatus = useFocusRead(readCalendar);
+  const briefing = useFocusRead(readBriefing);
+  // L'heure du briefing, ou « Désactivé » ; rien tant que les réglages n'ont pas été lus.
+  const briefingState =
+    briefing === null ? null : briefing.enabled ? formatClock(briefing.time) : 'Désactivé';
   // The detail panel keeps the exact status it was opened on: any new read (coming back on the
   // screen included) replaces it and closes the panel, so it never reopens alone, and a state
   // that cannot be shown any more (`null`) closes it too.
@@ -279,6 +285,24 @@ export default function SettingsScreen() {
           La connexion se fait une fois, depuis le PC, avec le guide d’installation.
         </Text>
       )}
+
+      {/* Le briefing du matin (#385) : son heure, ou « Désactivé » ; la ligne ouvre son écran. */}
+      <Pressable
+        testID="briefing-row"
+        accessibilityRole="button"
+        accessibilityLabel={
+          briefingState === null
+            ? 'Briefing du matin'
+            : `Briefing du matin, ${briefingState.toLocaleLowerCase('fr')}`
+        }
+        style={[styles.linkButton, styles.memoryRow]}
+        onPress={() => {
+          router.push('/briefing-settings');
+        }}
+      >
+        <Text style={styles.linkButtonText}>Briefing du matin</Text>
+        {briefingState !== null && <Text style={styles.memoryCount}>{briefingState}</Text>}
+      </Pressable>
 
       <Pressable
         accessibilityRole="button"
