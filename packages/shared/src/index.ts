@@ -1,6 +1,7 @@
 export * from './accessToken';
 export * from './actions';
 export * from './api';
+export * from './briefing';
 export * from './calendar';
 export * from './citations';
 export * from './clientInfo';
