@@ -26,6 +26,7 @@ import type { CurrencyRatesService } from './tools/currencyRates.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { ActiveReplies } from './stream/reply.js';
 import { runServer, startServer, startupFailureMessage, type RunningServer } from './start.js';
+import { serverVersion } from './version.js';
 import { createPageReader } from './web/pageReader.js';
 
 // The real reader, watched: what `startServer` builds it with.
@@ -114,7 +115,11 @@ describe('startServer', { timeout: 20_000 }, () => {
 
     const health = await fetch(`${origin}/health`, { headers });
     expect(health.status).toBe(200);
-    expect(await health.json()).toEqual({ status: 'ok', model: 'test-model' });
+    expect(await health.json()).toEqual({
+      status: 'ok',
+      model: 'test-model',
+      version: serverVersion(process.env),
+    });
     const list = await fetch(`${origin}/conversations`, { headers });
     expect(await list.json()).toEqual({ conversations: [] });
     expect(fs.existsSync(dbPath)).toBe(true);

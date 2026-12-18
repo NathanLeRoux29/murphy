@@ -446,6 +446,17 @@ describe('response schemas', () => {
     expect(() => healthResponseSchema.parse({ status: 'ok', model: '' })).toThrow(ZodError);
   });
 
+  it('keeps the version of the server, absent from older servers but never empty', () => {
+    expect(healthResponseSchema.parse({ status: 'ok', model: 'm', version: '0.1.42' })).toEqual({
+      status: 'ok',
+      model: 'm',
+      version: '0.1.42',
+    });
+    expect(() => healthResponseSchema.parse({ status: 'ok', model: 'm', version: '' })).toThrow(
+      ZodError,
+    );
+  });
+
   it('accepts a conversation list, empty or not', () => {
     expect(conversationListResponseSchema.parse({ conversations: [] })).toEqual({
       conversations: [],

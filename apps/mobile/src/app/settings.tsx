@@ -87,7 +87,9 @@ export default function SettingsScreen() {
     let result: Result;
     try {
       const health = await client.health();
-      result = { ok: true, message: `Murphy est en ligne · modèle ${health.model}` };
+      // An older server gives no version: the model name alone.
+      const server = health.version === undefined ? '' : ` · serveur ${health.version}`;
+      result = { ok: true, message: `Murphy est en ligne · modèle ${health.model}${server}` };
     } catch (error) {
       // ApiError carries no request detail; anything else is reported as unreachable.
       result = { ok: false, message: failureMessage(failureOf(error)) };

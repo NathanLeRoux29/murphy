@@ -3,6 +3,7 @@ import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
+import { serverVersion } from '../src/version.js';
 import { MAX_MEMORY_FACTS, type Action, type MemoryFact, type StreamEvent } from '@murphy/shared';
 import {
   CALENDAR_CREATE_TOOL_NAME,
@@ -348,7 +349,11 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(E2E_ACCESS_TOKEN).toMatch(/test/);
     const health = await call(`${url}/health`);
     expect(health.status).toBe(200);
-    expect(await health.json()).toEqual({ status: 'ok', model: 'faux-modele' });
+    expect(await health.json()).toEqual({
+      status: 'ok',
+      model: 'faux-modele',
+      version: serverVersion(process.env),
+    });
   });
 
   it('replies with the scripted text and an automatic title, from the fake model', async () => {

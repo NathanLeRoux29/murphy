@@ -8,8 +8,9 @@ env:
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Tester la connexion
+# Le serveur de bout en bout donne aussi sa version (0.1.0-dev hors de l'image) : motif complet.
 - extendedWaitUntil:
-    visible: Murphy est en ligne · modèle faux-modele
+    visible: Murphy est en ligne · modèle faux-modele · serveur 0\.1\.\S+
     timeout: 15000
 - takeScreenshot: reglages
 - tapOn: Enregistrer

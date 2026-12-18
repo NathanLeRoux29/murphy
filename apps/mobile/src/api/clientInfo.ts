@@ -24,7 +24,7 @@ function releaseOf(platform: PlatformInfo): string | undefined {
 }
 
 /**
- * What the app says of itself with each message (#185): its version (`app.json`) and its system
+ * What the app says of itself with each message (#185): its version (`app.config.ts`) and its system
  * (`android 15`). The server puts them in the context of an issue Murphy proposes.
  */
 export function clientInfoOf(

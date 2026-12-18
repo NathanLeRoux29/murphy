@@ -28,6 +28,7 @@ import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
+import { serverVersion } from './version.js';
 import type { ToolRegistry } from './tools/registry.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
@@ -81,6 +82,8 @@ export interface AppDeps {
   calendar?: CalendarClient;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
+  /** The version `GET /health` gives; `serverVersion(process.env)` by default. */
+  version?: string;
   /** The timers of the replies and of the shutdown deadline; the global ones by default. */
   timers?: Timers;
   /**
@@ -148,7 +151,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     accessToken: deps.config.accessToken,
   });
   acceptEmptyJsonBody(app);
-  await app.register(healthRoutes, { model: deps.config.llm.model });
+  await app.register(healthRoutes, {
+    model: deps.config.llm.model,
+    version: deps.version ?? serverVersion(process.env),
+  });
   const timers = deps.timers ?? systemTimers;
   const photos = createPhotos({
     db: deps.db,
