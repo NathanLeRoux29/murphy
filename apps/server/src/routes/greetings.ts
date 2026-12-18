@@ -1,15 +1,16 @@
 import type { GreetingsResponse } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import { invalidRequest } from '../errors.js';
-import { greetingDateProblem } from '../greetings/dates.js';
+import {
+  DATE_FORMAT_MESSAGE,
+  DATE_TOO_FAR_MESSAGE,
+  greetingDateProblem,
+} from '../greetings/dates.js';
 import type { Greetings } from '../greetings/service.js';
 
 interface GreetingRoutesOptions {
   greetings: Greetings;
 }
-
-const FORMAT_MESSAGE = 'La date doit être un jour au format AAAA-MM-JJ.';
-const TOO_FAR_MESSAGE = "La date ne doit pas être à plus d'un jour d'aujourd'hui.";
 
 export const greetingRoutes: FastifyPluginCallback<GreetingRoutesOptions> = (
   app,
@@ -23,8 +24,8 @@ export const greetingRoutes: FastifyPluginCallback<GreetingRoutesOptions> = (
   app.get('/greetings', (request): GreetingsResponse => {
     const date = (request.query as { date?: unknown }).date;
     const problem = greetingDateProblem(date, greetings.today());
-    if (problem === 'format') throw invalidRequest(FORMAT_MESSAGE);
-    if (problem === 'too_far') throw invalidRequest(TOO_FAR_MESSAGE);
+    if (problem === 'format') throw invalidRequest(DATE_FORMAT_MESSAGE);
+    if (problem === 'too_far') throw invalidRequest(DATE_TOO_FAR_MESSAGE);
     return greetings.forDate(date as string);
   });
 

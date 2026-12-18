@@ -671,3 +671,16 @@ export const trainingWeekConversations = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.programId, table.weekNumber] })],
 );
+
+/**
+ * The conversation « Briefing du vendredi 18 décembre » of a day, where the app launches the
+ * morning briefing: one per day, its local day `YYYY-MM-DD`. Gone with its conversation: the
+ * next opening of that day creates another one.
+ */
+export const briefingConversations = sqliteTable('briefing_conversations', {
+  day: text('day').primaryKey(),
+  conversationId: text('conversation_id')
+    .notNull()
+    .unique()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+});
