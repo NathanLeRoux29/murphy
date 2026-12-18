@@ -41,6 +41,7 @@ import SkipForward from 'lucide-react-native/icons/skip-forward';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import Sunrise from 'lucide-react-native/icons/sunrise';
 import Target from 'lucide-react-native/icons/target';
 import Timer from 'lucide-react-native/icons/timer';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
@@ -84,6 +85,7 @@ export {
   Sparkle,
   Square,
   SquarePen,
+  Sunrise,
   Target,
   Timer,
   TriangleAlert,

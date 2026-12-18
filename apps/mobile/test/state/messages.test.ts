@@ -4231,6 +4231,36 @@ describe('tour lancé par l’appli (#333)', () => {
     ]);
   });
 
+  it('lance le briefing du matin sur sa route, sans corps (#386)', async () => {
+    const briefingPath = `/conversations/${CONVERSATION_ID}/briefing-turn`;
+    const streams: FakeStream[] = [];
+    const harness = setup((request) => {
+      if (request.method !== 'POST' || request.path !== briefingPath) return undefined;
+      const stream = fakeStream(request.signal);
+      streams.push(stream);
+      return stream.response;
+    });
+
+    await expect(
+      harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'briefing' }),
+    ).resolves.toBe(true);
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ path: briefingPath, body: undefined });
+    expect(countRequests(harness, 'POST', TURN_PATH)).toBe(0);
+    await waitFor(() => {
+      expect(streams).toHaveLength(1);
+    });
+    const stream = streams[0];
+    if (stream === undefined) throw new Error('Flux absent');
+    stream.push(turnStart, delta('**Agenda** : rien.'), done);
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', '**Agenda** : rien.', 'complete']);
+  });
+
   it('un double appui ne lance qu’un tour', async () => {
     const harness = setupTurn();
     const store = harness.store.getState();
