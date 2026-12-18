@@ -469,6 +469,7 @@ describe('ouverture de l’appli', () => {
       // Le bilan de la semaine (#336) suit le programme et le profil d'entraînement.
       'GET /training/program',
       'GET /training/profile',
+      'GET /briefing/settings',
       'GET /reminders',
       'GET /timers',
     ]);
@@ -634,13 +635,15 @@ describe('premier envoi', () => {
       // Le bilan de la semaine (#336) suit le programme et le profil d'entraînement.
       'GET /training/program',
       'GET /training/profile',
+      // Le briefing du matin (#385) suit ses réglages.
+      'GET /briefing/settings',
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[6]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[7]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -756,6 +759,7 @@ describe('échec de la création', () => {
       'GET /conversations',
       'GET /training/program',
       'GET /training/profile',
+      'GET /briefing/settings',
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
@@ -777,7 +781,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(5)).toEqual([
+    expect(summary(server.requests).slice(6)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

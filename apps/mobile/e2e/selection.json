@@ -44,6 +44,7 @@
     "apps/mobile/src/format/memory.ts": ["*"],
     "apps/mobile/src/app/memory.tsx": ["memoire"],
     "apps/mobile/src/app/personality.tsx": ["reglages"],
+    "apps/mobile/src/app/briefing-settings.tsx": ["reglages"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
     "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
     "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages", "entrainement"],

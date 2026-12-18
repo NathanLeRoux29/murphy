@@ -383,8 +383,13 @@ describe('écran d’une liste', () => {
 
     await press('Ajouter');
 
-    // La lecture seule, hors celles du bilan de la semaine (#336) au démarrage.
-    expect(requests.filter((request) => !request.path.startsWith('/training/'))).toHaveLength(1);
+    // La lecture seule, hors celles du bilan de la semaine (#336) et du briefing (#385) au démarrage.
+    expect(
+      requests.filter(
+        (request) =>
+          !request.path.startsWith('/training/') && request.path !== '/briefing/settings',
+      ),
+    ).toHaveLength(1);
   });
 
   it('un ajout refusé garde le texte dans le champ, avec le message du serveur', async () => {
@@ -1022,8 +1027,14 @@ describe('écran d’une liste', () => {
     await renderRouter('./src/app', { initialUrl: '/lists/pas-un-identifiant' });
 
     expect(await screen.findByTestId('list-failed')).toBeOnTheScreen();
-    // Aucune requête de la liste ; le démarrage lit seulement le bilan de la semaine (#336).
-    expect(requests.filter((request) => !request.path.startsWith('/training/'))).toHaveLength(0);
+    // Aucune requête de la liste ; le démarrage lit seulement le bilan de la semaine (#336) et
+    // les réglages du briefing (#385).
+    expect(
+      requests.filter(
+        (request) =>
+          !request.path.startsWith('/training/') && request.path !== '/briefing/settings',
+      ),
+    ).toHaveLength(0);
   });
 
   it('un cochage d’élément disparu relit la liste et l’annonce', async () => {

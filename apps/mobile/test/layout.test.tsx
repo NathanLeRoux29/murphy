@@ -343,6 +343,28 @@ describe('layout racine', () => {
       }
     });
 
+    it('aligne la notification du briefing au démarrage et au retour au premier plan (#385)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      jest.mocked(appFetch).mockClear();
+      const briefingReads = () =>
+        jest
+          .mocked(appFetch)
+          .mock.calls.filter(
+            ([input]) => new URL(input as string).pathname === '/briefing/settings',
+          );
+
+      await renderRouter('./src/app');
+      expect(briefingReads()).toHaveLength(1);
+
+      await act(() => {
+        for (const change of changes) change('background');
+      });
+      await act(() => {
+        for (const change of changes) change('active');
+      });
+      expect(briefingReads()).toHaveLength(2);
+    });
+
     it('en animations réduites, l’efface sans clin d’œil, et l’appli reste utilisable', async () => {
       isReduceMotionEnabled.mockResolvedValue(true);
       mockedUseFonts.mockReturnValue([true, null]);

@@ -82,9 +82,7 @@ export const greetingsApi = createGreetingsClient({
 
 /**
  * The app's client of the morning briefing's routes (`/briefing`, #383): the screen « Briefing du
- * matin » and the programming of its notification will use it.
- *
- * @public
+ * matin » and the programming of its notification (#385).
  */
 export const briefingApi = createBriefingClient({ getSettings: currentSettings, fetch });
 
