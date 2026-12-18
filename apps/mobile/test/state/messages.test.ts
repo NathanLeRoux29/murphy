@@ -8,7 +8,9 @@ import {
 import { waitFor } from '@testing-library/react-native';
 
 import { createApiClient, type Settings } from '../../src/api/client';
+import type { ActionClient } from '../../src/api/actions';
 import type { StreamDeps } from '../../src/api/stream';
+import { createActionCardHandlers } from '../../src/state/actionCard';
 import {
   ACTION_POLL_MS,
   createMessageStore,
@@ -4000,6 +4002,70 @@ describe('carte d’action', () => {
     await harness.store.getState().refreshActions();
 
     expect(afterRead).not.toHaveBeenCalled();
+  });
+
+  it('une relecture de fin de réponse en panne garde ce qui l’attend pour la suivante qui réussit (#371)', async () => {
+    let actions: unknown = [pending];
+    let answer: () => Response | Promise<Response> = () => json({ messages: withActions(actions) });
+    const harness = setupWith(() => answer());
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const seen: (string | undefined)[] = [];
+    const afterRead = jest.fn(() => {
+      seen.push(harness.store.getState().shownAction(created.id)?.state);
+    });
+
+    await expect(harness.store.getState().refreshActions(afterRead)).resolves.toBe('later');
+
+    // The reply ends while the server cannot be reached: the follow-up is kept, not consumed.
+    answer = OFFLINE_ERROR;
+    await push(stream, done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(afterRead).not.toHaveBeenCalled();
+
+    // The next read that succeeds does what was kept, on the actions it just read.
+    actions = [created];
+    answer = () => json({ messages: withActions(actions) });
+    await harness.store.getState().refreshActions();
+    expect(afterRead).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(['done']);
+  });
+
+  it('une confirmation ratée pendant une réponse reste marquée tant que la discussion est ouverte (#371)', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const client: ActionClient = {
+      editAction: () => Promise.reject(new TypeError('Network request failed')),
+      decideAction: () => Promise.reject(new TypeError('Network request failed')),
+    };
+    const handlers = createActionCardHandlers(client, () => harness.store.getState());
+
+    await expect(handlers.confirm(created.id)).resolves.toMatchObject({ readLater: true });
+
+    expect(harness.store.getState().confirmedDuringReply.take(created.id)).toBe(true);
+  });
+
+  it('quitter la discussion jette la marque d’une confirmation ratée pendant la réponse (#371)', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const client: ActionClient = {
+      editAction: () => Promise.reject(new TypeError('Network request failed')),
+      decideAction: () => Promise.reject(new TypeError('Network request failed')),
+    };
+    const handlers = createActionCardHandlers(client, () => harness.store.getState());
+    await handlers.confirm(created.id);
+
+    // Left before the reply's end: the mark goes with the follow-ups it waited for.
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    expect(harness.store.getState().confirmedDuringReply.take(created.id)).toBe(false);
   });
 
   it('pendant une réponse, ne relit rien : la carte proposée par le flux reste', async () => {

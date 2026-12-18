@@ -214,12 +214,23 @@ interface MessagesState {
   /** An action as shown, where it stands included; `undefined` for one not shown. */
   shownAction(actionId: string): Action | undefined;
   /**
+   * The actions confirmed during a reply whose confirmation failed: whether it went through is
+   * read at the reply's end (#371). `mark` keeps the id of one; `take` answers whether it was
+   * kept, and forgets it. Gone with the conversation left: the read waited for will never come,
+   * its follow-ups were thrown with it (#371).
+   */
+  confirmedDuringReply: {
+    mark(actionId: string): void;
+    take(actionId: string): boolean;
+  };
+  /**
    * Reads the actions of the open conversation again, and only them: after a refusal (409), the
    * card shows where the action stands. During a reply, the read waits for its end (`later`): its
-   * stream brings the decisions, and the server may not hold its action yet. A failed read
-   * changes nothing: the card already says why the decision failed. `afterRead` is called once
-   * that read at the reply's end is done (#371); never when the read is done at once, nor for a
-   * conversation left before.
+   * stream brings the decisions, and the server may not hold its action yet. A read that fails
+   * (`failed`) changes nothing: the card already says why the decision failed, and what waited
+   * for the read at the reply's end stays kept for the next read that succeeds (#371).
+   * `afterRead` is called once that read at the reply's end is done (#371); never when the read
+   * is done at once, nor for a conversation left before.
    */
   refreshActions(afterRead?: () => void): Promise<ActionRefresh>;
   /**
@@ -234,8 +245,11 @@ interface MessagesState {
   resumeActionWatch(reason: ActionWatchPause): void;
 }
 
-/** Whether `refreshActions` read the actions (`read`, even failing), or waits for the reply's end. */
-type ActionRefresh = 'read' | 'later';
+/**
+ * Whether `refreshActions` read the actions (`read`), waits for the reply's end (`later`), or
+ * could not read them (`failed`).
+ */
+type ActionRefresh = 'read' | 'later' | 'failed';
 
 /** Why running actions are not read again: the app in the background, or another screen shown. */
 type ActionWatchPause = 'background' | 'screen';
@@ -586,6 +600,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   let readAfterReply = false;
   /** What waits for that read, called once it is done; gone with the conversation left. */
   let afterReplyRead: (() => void)[] = [];
+  /**
+   * The actions confirmed during a reply whose confirmation failed: whether it went through is
+   * read at the reply's end (#371). Gone with the conversation left: the read waited for will
+   * never come, its follow-ups were thrown with it (#371).
+   */
+  const confirmedDuringReply = new Set<string>();
 
   return create<MessagesState>()((set, get) => {
     function stopPolling(): void {
@@ -717,20 +737,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       active = null;
       set({ replying: false });
       // The stream no longer brings the decisions: an action still running is read again, the
-      // count afresh, and a read asked during the reply is done now.
+      // count afresh, and a read asked during the reply is done now — its follow-ups once the
+      // read succeeds (#371).
       polls = 0;
-      if (readAfterReply) {
-        readAfterReply = false;
-        const waiting = afterReplyRead;
-        afterReplyRead = [];
-        const readGeneration = generation;
-        void get()
-          .refreshActions()
-          .then(() => {
-            if (readGeneration !== generation) return;
-            for (const afterRead of waiting) afterRead();
-          });
-      }
+      if (readAfterReply) void get().refreshActions();
       watchRunning();
     }
 
@@ -1159,6 +1169,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       polls = 0;
       readAfterReply = false;
       afterReplyRead = [];
+      confirmedDuringReply.clear();
       actionSeen.clear();
       const previous = active;
       active = null;
@@ -1559,6 +1570,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return shownActions(get().messages).get(actionId);
       },
 
+      confirmedDuringReply: {
+        mark(actionId) {
+          confirmedDuringReply.add(actionId);
+        },
+        take(actionId) {
+          return confirmedDuringReply.delete(actionId);
+        },
+      },
+
       async refreshActions(afterRead) {
         const { conversationId: id, replying } = get();
         if (id === null) return 'read';
@@ -1574,13 +1594,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         try {
           read = await deps.api.listMessages(id);
         } catch {
-          // Read again at the next interval, if an action still runs.
+          // Read again at the next interval, if an action still runs. What waited for the read
+          // at the reply's end stays kept for the next read that succeeds (#371).
           if (readGeneration === generation) watchRunning();
-          return 'read';
+          return 'failed';
         }
         if (readGeneration !== generation) return 'read';
         showActions(read, seq);
         watchRunning();
+        // The read waited for at the reply's end is done: what followed it follows now, the
+        // actions shown where the read left them (#371).
+        const waiting = afterReplyRead;
+        afterReplyRead = [];
+        readAfterReply = false;
+        for (const after of waiting) after();
         return 'read';
       },
 

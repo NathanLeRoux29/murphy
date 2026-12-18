@@ -41,6 +41,8 @@ function setup() {
   const client = fakeClient();
   /** What the store shows of the decision under way when each call reaches it. */
   const sending = new Set<string>();
+  /** The confirmations failed during a reply that the store keeps a mark of. */
+  const confirmedDuringReply = new Set<string>();
   const events: string[] = [];
   /** Where the action stands on screen, once read again, and which action it is; unknown at
       first. */
@@ -84,9 +86,15 @@ function setup() {
       ReturnType<ActionCardStore['startTurn']>,
       Parameters<ActionCardStore['startTurn']>
     >(() => Promise.resolve(true)),
+    confirmedDuringReply: {
+      mark: (id) => {
+        confirmedDuringReply.add(id);
+      },
+      take: (id) => confirmedDuringReply.delete(id),
+    },
   };
   const handlers = createActionCardHandlers(client, () => store);
-  return { client, store, handlers, events, shown };
+  return { client, store, handlers, events, shown, confirmedDuringReply };
 }
 
 const ARGS = { kind: 'feature', title: 'feat(server): rappel du matin', body: 'Chaque matin.' };
@@ -242,6 +250,24 @@ describe('actions de la carte', () => {
       status: 400,
     });
     expect(store.refreshActions).not.toHaveBeenCalled();
+  });
+
+  it('une relecture en panne : son message, la marque gardée pour la prochaine relecture réussie (#371)', async () => {
+    const { client, store, handlers, confirmedDuringReply, shown } = setup();
+    shown.state = 'running';
+    client.decideAction.mockRejectedValue(serverError(409, 'Cette action est déjà faite.'));
+    store.refreshActions.mockResolvedValue('failed');
+
+    await expect(handlers.confirm(ACTION_ID)).resolves.toEqual({
+      ok: false,
+      message: 'Cette action est déjà faite.',
+      status: 409,
+    });
+
+    // Whether it went through stays unknown: the mark stays, a later read that succeeds does
+    // what follows, once.
+    expect(confirmedDuringReply.has(ACTION_ID)).toBe(true);
+    expect(store.shownAction).not.toHaveBeenCalled();
   });
 
   it('un serveur injoignable : son message, sans détail de la requête', async () => {
