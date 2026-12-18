@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { useSettingsStore } from '../settings/store';
 import { createActionClient } from './actions';
+import { createBriefingClient } from './briefing';
 import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
@@ -78,6 +79,14 @@ export const greetingsApi = createGreetingsClient({
   fetch,
   timeoutMs: GREETINGS_TIMEOUT_MS,
 });
+
+/**
+ * The app's client of the morning briefing's routes (`/briefing`, #383): the screen « Briefing du
+ * matin » and the programming of its notification will use it.
+ *
+ * @public
+ */
+export const briefingApi = createBriefingClient({ getSettings: currentSettings, fetch });
 
 /**
  * The client of the server check (`/health`): the « Réessayer » buttons use it. The check must

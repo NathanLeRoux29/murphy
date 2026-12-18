@@ -11,6 +11,7 @@ import type { CalendarClient } from './google/calendar.js';
 import type { LlmClient } from './llm/client.js';
 import { TITLE_TIMEOUT_MS } from './llm/title.js';
 import { actionRoutes } from './routes/actions.js';
+import { briefingRoutes } from './routes/briefing.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { exerciseRoutes } from './routes/exercises.js';
@@ -219,6 +220,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(exerciseRoutes, { db: deps.db, dataDir: deps.dataDir });
   await app.register(trainingRoutes, { db: deps.db });
   await app.register(greetingRoutes, { greetings });
+  await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   await app.register(actionRoutes, {
     db: deps.db,
