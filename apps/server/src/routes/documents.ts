@@ -12,6 +12,7 @@ import {
 } from '@murphy/shared';
 import type { FastifyPluginCallback, FastifyReply } from 'fastify';
 
+import { MEDIA_TYPE_READINGS } from '../documents/bounds.js';
 import type { DocumentFailure } from '../documents/errors.js';
 import type { DocumentExtraction, DocumentExtractor } from '../documents/extraction.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
@@ -130,6 +131,10 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
         return reply.code(499).send();
       }
       if (!extraction.ok) throw refusal(extraction.reason, pdf);
+      // Read as another format than its bytes have: not believed (the process read what came in).
+      if (MEDIA_TYPE_READINGS[extraction.mediaType].format !== sniffed.format) {
+        throw refusal('unreadable', pdf);
+      }
       const { kind, mediaType, pages, sheets, parts } = extraction;
       let id: string;
       try {

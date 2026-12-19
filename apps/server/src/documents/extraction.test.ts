@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 import { buildDocx, buildFlatePdf, buildPdf, buildXlsx } from '../../test/documents.js';
+import { MEDIA_TYPES } from './bounds.js';
 import {
   createDocumentExtractor,
   DOCUMENT_EXTRACTION_TIMEOUT_MS,
@@ -132,7 +133,15 @@ describe('createDocumentExtractor', () => {
     ['a number', 42],
     ['an unknown kind', { ok: true, kind: 'image', mediaType: 'x', parts: [] }],
     ['an unknown reason', { ok: false, reason: 'boom' }],
-    ['a page without number', { ok: true, kind: 'pdf', mediaType: 'x', parts: [{ text: 'a' }] }],
+    [
+      'a page without number',
+      { ok: true, kind: 'pdf', mediaType: MEDIA_TYPES.pdf, parts: [{ text: 'a' }] },
+    ],
+    ['a type it never serves', { ok: true, kind: 'text', mediaType: 'text/html', parts: [] }],
+    [
+      'a kind its type cannot be',
+      { ok: true, kind: 'word', mediaType: MEDIA_TYPES.pdf, parts: [] },
+    ],
   ])('finds unreadable a document whose process answers %s', async (_case, reply) => {
     const child = new FakeChild();
     forkFakes(child);
@@ -167,7 +176,7 @@ describe('createDocumentExtractor', () => {
     });
     await new Promise((resolve) => setImmediate(resolve));
     expect(fork).toHaveBeenCalledTimes(2);
-    const done = { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] };
+    const done = { ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] };
     children[0]?.emit('message', done);
     await vi.waitFor(() => {
       expect(fork).toHaveBeenCalledTimes(3);
@@ -193,7 +202,7 @@ describe('createDocumentExtractor', () => {
       ok: false,
       reason: 'busy',
     });
-    const done = { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] };
+    const done = { ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] };
     for (const child of [...running, ...waiting]) {
       await sent(child);
       child.emit('message', done);
@@ -214,7 +223,7 @@ describe('createDocumentExtractor', () => {
     const reason = new Error('The client left.');
     caller.abort(reason);
     await expect(abandoned).rejects.toBe(reason);
-    const done = { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] };
+    const done = { ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] };
     for (const child of running) child.emit('message', done);
     await Promise.all(first);
     await new Promise((resolve) => setImmediate(resolve));
@@ -248,7 +257,7 @@ describe('createDocumentExtractor', () => {
     const started = Date.now();
     const pending = extractor.extract(Buffer.from('x'), 'a.txt');
     await new Promise((resolve) => setTimeout(resolve, 250));
-    running[0]?.emit('message', { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] });
+    running[0]?.emit('message', { ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] });
     // Its turn came after 250 ms: 150 ms are left of its 400, not 400 more.
     expect(await pending).toEqual({ ok: false, reason: 'too_complex' });
     expect(Date.now() - started).toBeLessThan(600);

@@ -11,7 +11,7 @@ import {
   type SandboxLog,
 } from '../sandbox.js';
 // Bounds and types only: the readers of documents, and their packages, are never loaded here.
-import { EXTRACTION_LIMITS, type Extraction } from './bounds.js';
+import { EXTRACTION_LIMITS, MEDIA_TYPE_READINGS, MEDIA_TYPES, type Extraction } from './bounds.js';
 import type { DocumentJob } from './extractor.js';
 
 /** The memory of the process that reads a document (old generation of its heap). */
@@ -59,30 +59,36 @@ const countSchema = z.int().min(1).max(1_000_000);
 
 /**
  * What the process may answer, checked: it read what came from outside, and what it says is no
- * more trusted than that. A text a little longer than the limit, for the notes added.
+ * more trusted than that. Its type is one the server serves, its kind one that type may be. A text a little longer than the limit, for the notes added.
  */
-const extractionSchema = z.discriminatedUnion('ok', [
-  z.object({
-    ok: z.literal(true),
-    kind: documentKindSchema,
-    mediaType: z.string().max(100),
-    pages: countSchema.optional(),
-    sheets: countSchema.optional(),
-    parts: z
-      .array(
-        z.object({
-          position: z.int().min(1).max(1_000_000),
-          title: z.string().max(1000).optional(),
-          text: z.string().max(EXTRACTION_LIMITS.maxTextLength + 1000),
-        }),
-      )
-      .max(EXTRACTION_LIMITS.maxPdfPages),
-  }),
-  z.object({
-    ok: z.literal(false),
-    reason: z.enum(['unsupported', 'password', 'unreadable', 'too_complex']),
-  }),
-]);
+const extractionSchema = z
+  .discriminatedUnion('ok', [
+    z.object({
+      ok: z.literal(true),
+      kind: documentKindSchema,
+      mediaType: z.enum(Object.values(MEDIA_TYPES)),
+      pages: countSchema.optional(),
+      sheets: countSchema.optional(),
+      parts: z
+        .array(
+          z.object({
+            position: z.int().min(1).max(1_000_000),
+            title: z.string().max(1000).optional(),
+            text: z.string().max(EXTRACTION_LIMITS.maxTextLength + 1000),
+          }),
+        )
+        .max(EXTRACTION_LIMITS.maxPdfPages),
+    }),
+    z.object({
+      ok: z.literal(false),
+      reason: z.enum(['unsupported', 'password', 'unreadable', 'too_complex']),
+    }),
+  ])
+  // The kind must be one its type may be: a PDF is not a Word document.
+  .refine(
+    (extraction) =>
+      !extraction.ok || MEDIA_TYPE_READINGS[extraction.mediaType].kinds.includes(extraction.kind),
+  );
 
 /** What the server makes of a document: read, refused, or not read yet, too many waiting. */
 export type DocumentExtraction = Extraction | { ok: false; reason: 'busy' };

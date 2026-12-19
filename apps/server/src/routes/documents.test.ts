@@ -287,6 +287,29 @@ describe('POST /documents', () => {
     );
   });
 
+  it('finds unreadable a document read as another format than its bytes say', async () => {
+    const app = Fastify();
+    onTestFinished(() => app.close());
+    await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+    // A text, that the extraction would say is a Word document.
+    const extractor: DocumentExtractor = {
+      extract: () =>
+        Promise.resolve({ ok: true, kind: 'word', mediaType: MEDIA_TYPES.docx, parts: [] }),
+    };
+    await app.register(documentRoutes, { documents: {} as Documents, extractor });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/documents',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/octet-stream',
+      },
+      payload: 'texte',
+    });
+    expect(response.statusCode).toBe(400);
+    expectError(response.json(), 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE);
+  });
+
   it('gives up the reading as soon as the client leaves', async () => {
     const app = Fastify();
     onTestFinished(() => app.close());
