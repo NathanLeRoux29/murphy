@@ -1,3 +1,4 @@
+import { MAX_TRANSCRIPT_CHARS } from '@murphy/shared';
 import { z } from 'zod';
 import type { VoiceConfig } from '../config.js';
 import { systemTimers, type Timers } from '../timers.js';
@@ -32,7 +33,12 @@ interface RequestOptions {
   /** Aborted when the client of Murphy leaves: the request to the service is cut. */
   signal?: AbortSignal;
   timers?: Timers;
+  /** A voice: how long its stream may go without a byte before it is cut and the sound ended. */
+  idleTimeoutMs?: number;
 }
+
+/** A voice that sends nothing for this long froze: its sound ends there. */
+const SPEECH_IDLE_TIMEOUT_MS = 20_000;
 
 /** The largest answer of the recognition read: 2 minutes of speech are about 2 KB of text. */
 const MAX_TRANSCRIPTION_ANSWER_BYTES = 256 * 1024;
@@ -73,6 +79,52 @@ async function guarded<T>(
   }
 }
 
+/** The text cut to `max` characters, never inside a surrogate pair. */
+function atMost(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = /[\ud800-\udbff]/u.test(text.charAt(max - 1)) ? max - 1 : max;
+  return text.slice(0, cut);
+}
+
+/**
+ * The stream of `body`, cut (`stop`) and ended without error when no byte came for `idleMs`: a
+ * voice frozen in the middle of its sound never holds the response open. Another failure of the
+ * voice stays an error.
+ */
+function endedWhenIdle(
+  body: ReadableStream<Uint8Array>,
+  idleMs: number,
+  timers: Timers,
+  stop: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let idle = false;
+  let timer: unknown;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      timer = timers.setTimeout(() => {
+        idle = true;
+        stop();
+      }, idleMs);
+      try {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (error) {
+        if (idle) controller.close();
+        else controller.error(error);
+      } finally {
+        timers.clearTimeout(timer);
+      }
+    },
+    cancel(reason) {
+      timers.clearTimeout(timer);
+      stop();
+      return reader.cancel(reason);
+    },
+  });
+}
+
 async function refused(response: Response): Promise<VoiceServiceError> {
   await response.body?.cancel();
   return new VoiceServiceError('refused', response.status);
@@ -111,20 +163,22 @@ export function transcribe(
     }
     const parsed = transcriptionAnswerSchema.safeParse(answer);
     if (!parsed.success) throw new VoiceServiceError('invalid');
-    return parsed.data.text.trim();
+    return atMost(parsed.data.text.trim(), MAX_TRANSCRIPT_CHARS);
   });
 }
 
 /**
  * The voice reading `text` (vLLM-Omni, `POST /audio/speech`), as a WAV streamed while it is made:
  * 16-bit mono PCM at 24 kHz, behind a header whose sizes are unknown (0xFFFFFFFF). The delay is
- * that of the first byte; then the sound streams until its end, or until the client leaves.
+ * that of the first byte; then the sound streams until its end, until the client leaves, or until
+ * the voice sends nothing for `idleTimeoutMs` (20 s): the sound then ends where it stopped.
  */
 export function openSpeech(
   service: SpeechService,
   input: { text: string; voice: string },
   options: RequestOptions,
 ): Promise<Response> {
+  const frozen = new AbortController();
   return guarded(options, async (signal) => {
     const response = await fetch(`${service.url}/audio/speech`, {
       method: 'POST',
@@ -140,13 +194,24 @@ export function openSpeech(
         stream_format: 'audio',
       }),
       redirect: 'error',
-      signal,
+      signal: AbortSignal.any([signal, frozen.signal]),
     });
     if (!response.ok) throw await refused(response);
-    if (response.headers.get('content-type')?.startsWith('audio/') !== true) {
+    if (
+      response.body === null ||
+      response.headers.get('content-type')?.startsWith('audio/') !== true
+    ) {
       await response.body?.cancel();
       throw new VoiceServiceError('invalid');
     }
-    return response;
+    const body = endedWhenIdle(
+      response.body,
+      options.idleTimeoutMs ?? SPEECH_IDLE_TIMEOUT_MS,
+      options.timers ?? systemTimers,
+      () => {
+        frozen.abort();
+      },
+    );
+    return new Response(body, { status: response.status, headers: response.headers });
   });
 }

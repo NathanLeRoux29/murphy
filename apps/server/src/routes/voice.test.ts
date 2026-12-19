@@ -1,5 +1,6 @@
 import {
   MAX_SPEECH_CHARS,
+  MAX_TRANSCRIPT_CHARS,
   MAX_TRANSCRIPTION_BYTES,
   transcriptionResponseSchema,
   UNCONFIGURED_VOICE_STATUS,
@@ -216,6 +217,16 @@ describe('POST /voice/transcriptions', () => {
     );
   });
 
+  it('cuts a text heard longer than the app takes', async () => {
+    const test = await voiceApp();
+    test.stt.behavior.transcript = `${'a'.repeat(MAX_TRANSCRIPT_CHARS - 1)}😀 et la suite`;
+    const response = await sendRecording(test, m4a({ seconds: 1 }));
+    expect(response.statusCode).toBe(200);
+    const { text } = transcriptionResponseSchema.parse(response.json());
+    // Never half an emoji: the cut falls before it.
+    expect(text).toBe('a'.repeat(MAX_TRANSCRIPT_CHARS - 1));
+  });
+
   it('takes 30 recordings a minute at most (429)', async () => {
     const test = await voiceApp();
     const recording = m4a({ seconds: 1 });
@@ -301,6 +312,39 @@ describe('POST /voice/speech', () => {
     });
     expect(encoded.statusCode).toBe(200);
     expect(speechAsked(test, 1)).toMatchObject({ input: 'Il fera 12 °C & du vent ?' });
+  });
+
+  it('ignores an unknown parameter of the address, and tells an unknown key of the body', async () => {
+    const test = await voiceApp();
+    const response = await test.app.inject({
+      method: 'GET',
+      url: '/voice/speech',
+      query: { text: 'Bonjour.', _: '1734620000' },
+      headers: test.authHeaders,
+    });
+    expect(response.statusCode).toBe(200);
+    expectError(
+      await speak(test, { text: 'Oui.', speed: 2 }),
+      400,
+      'Le texte à lire ne prend que « text » et « voice ».',
+    );
+  });
+
+  it('takes only JSON: a sound sent to read, or as a setting, is refused (415)', async () => {
+    const test = await voiceApp();
+    for (const [method, url] of [
+      ['POST', '/voice/speech'],
+      ['PUT', '/settings/voice'],
+    ] as const) {
+      const response = await test.app.inject({
+        method,
+        url,
+        headers: { ...test.authHeaders, 'content-type': 'audio/wav' },
+        payload: wav({ seconds: 1, sampleRate: 16_000 }),
+      });
+      expect(response.statusCode).toBe(415);
+    }
+    expect(test.tts.bodies).toHaveLength(0);
   });
 
   it('refuses an empty text, one too long, and a voice not offered', async () => {

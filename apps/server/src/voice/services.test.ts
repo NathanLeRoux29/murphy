@@ -255,6 +255,28 @@ describe('openSpeech', () => {
     expect(Buffer.from(await response.arrayBuffer())).toHaveLength(44 + 40);
   });
 
+  it('ends the sound and cuts the voice when it stops sending in the middle of its stream', async () => {
+    const frozen = await fake({ speechChunks: 3, speechChunkBytes: 10, speechChunkGapMs: 60_000 });
+    const response = await openSpeech(
+      { url: frozen.baseUrl, ...TTS },
+      { text: 'Oui.', voice: 'Serena' },
+      { timeoutMs: 5_000, idleTimeoutMs: 100 },
+    );
+    // The header and the first chunk came, then nothing: the sound ends there, without error.
+    expect(Buffer.from(await response.arrayBuffer())).toHaveLength(44 + 10);
+    await expect.poll(() => frozen.requests[0]?.closed).toBe(true);
+  });
+
+  it('keeps streaming a voice that sends within its idle delay', async () => {
+    const slow = await fake({ speechChunks: 4, speechChunkBytes: 10, speechChunkGapMs: 30 });
+    const response = await openSpeech(
+      { url: slow.baseUrl, ...TTS },
+      { text: 'Oui.', voice: 'Serena' },
+      { timeoutMs: 5_000, idleTimeoutMs: 500 },
+    );
+    expect(Buffer.from(await response.arrayBuffer())).toHaveLength(44 + 40);
+  });
+
   it('cuts the voice when the client leaves, even while the sound streams', async () => {
     const service = await fake({ speechChunks: 100, speechChunkBytes: 10, speechChunkGapMs: 20 });
     const client = new AbortController();

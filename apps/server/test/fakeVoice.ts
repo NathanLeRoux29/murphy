@@ -15,6 +15,8 @@ export interface FakeVoiceBehavior {
   status: number;
   /** Never answers: the client's delay is what ends the request. */
   hang: boolean;
+  /** The text the recognition gives: `FAKE_TRANSCRIPT` by default. */
+  transcript: string;
   /** The chunks of PCM the voice streams, each `speechChunkBytes` of silence, apart by `speechChunkGapMs`. */
   speechChunks: number;
   speechChunkBytes: number;
@@ -94,7 +96,7 @@ function streamSilence(res: ServerResponse, behavior: FakeVoiceBehavior, wav: bo
 /**
  * A fake voice service on a free local port, for the tests and the e2e server: never Whisper nor
  * Qwen3-TTS. It speaks the part of the OpenAI API Murphy uses: `GET /v1/models`, `POST
- * /v1/audio/transcriptions` (always `FAKE_TRANSCRIPT`) and `POST /v1/audio/speech` (a short
+ * /v1/audio/transcriptions` (`FAKE_TRANSCRIPT` by default) and `POST /v1/audio/speech` (a short
  * silence in raw PCM, or in a WAV of unknown size when asked for `wav`, streamed in chunks).
  * Plain code, without vitest.
  */
@@ -105,6 +107,7 @@ export async function startFakeVoiceService(
     models: [],
     status: 200,
     hang: false,
+    transcript: FAKE_TRANSCRIPT,
     speechChunks: 3,
     speechChunkBytes: 4_800,
     speechChunkGapMs: 5,
@@ -127,7 +130,7 @@ export async function startFakeVoiceService(
           data: state.models.map((id) => ({ id, object: 'model' })),
         });
       } else if (req.method === 'POST' && path === '/v1/audio/transcriptions') {
-        json(res, 200, { text: FAKE_TRANSCRIPT });
+        json(res, 200, { text: state.transcript });
       } else if (req.method === 'POST' && path === '/v1/audio/speech') {
         streamSilence(res, state, asksForWav(body));
       } else {

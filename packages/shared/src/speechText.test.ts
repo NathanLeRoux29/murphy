@@ -225,6 +225,12 @@ describe('speechChunks: grouping', () => {
     for (const chunk of chunks) expect(/[\ud800-\udfff]/u.test(chunk)).toBe(false);
   });
 
+  it('ends with a target of 1 or less, an emoji kept whole', () => {
+    expect(speechChunks('😀😀', { target: 1 })).toEqual(['😀', '😀', '.']);
+    expect(speechChunks('Oui', { target: 0 })).toEqual(['O', 'u', 'i', '.']);
+    expect(speechChunks('Oui', { target: -5 })).toEqual(['O', 'u', 'i', '.']);
+  });
+
   it('never makes a chunk longer than the speech request allows', () => {
     const text = `${'mot '.repeat(400)}. ${'x'.repeat(2000)}`;
     for (const chunk of speechChunks(text, { target: 10_000 })) {

@@ -215,7 +215,9 @@ function sliced(word: string, target: number): string[] {
   const slices: string[] = [];
   let rest = word;
   while (rest.length > target) {
-    const cut = /[\ud800-\udbff]/u.test(rest.charAt(target - 1)) ? target - 1 : target;
+    let cut = /[\ud800-\udbff]/u.test(rest.charAt(target - 1)) ? target - 1 : target;
+    // A target of 1 on an emoji: the pair whole, a little past the target, rather than no cut.
+    if (cut === 0) cut = 2;
     slices.push(rest.slice(0, cut));
     rest = rest.slice(cut);
   }
@@ -245,7 +247,7 @@ function bySentenceParts(sentence: string, target: number): string[] {
  * between its words. A piece never passes `MAX_SPEECH_CHARS`, what `POST /voice/speech` takes.
  */
 export function speechChunks(text: string, options: { target?: number } = {}): string[] {
-  const target = Math.min(options.target ?? SPEECH_CHUNK_TARGET, MAX_SPEECH_CHARS);
+  const target = Math.max(1, Math.min(options.target ?? SPEECH_CHUNK_TARGET, MAX_SPEECH_CHARS));
   const pieces = speechSentences(text).flatMap((sentence) =>
     sentence.length > target ? bySentenceParts(sentence, target) : [sentence],
   );

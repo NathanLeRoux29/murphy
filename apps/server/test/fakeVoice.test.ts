@@ -74,6 +74,16 @@ describe('startFakeVoiceService', () => {
     expect(wav.subarray(44)).toEqual(Buffer.alloc(20));
   });
 
+  it('transcribes into the text it is told to', async () => {
+    const service = await start();
+    service.behavior.transcript = 'Autre texte.';
+    const response = await fetch(`${service.baseUrl}/audio/transcriptions`, {
+      method: 'POST',
+      body: new FormData(),
+    });
+    expect(await response.json()).toEqual({ text: 'Autre texte.' });
+  });
+
   it('answers the status it is told to, on every route', async () => {
     const service = await start({ models: ['modele'] });
     service.behavior.status = 503;
