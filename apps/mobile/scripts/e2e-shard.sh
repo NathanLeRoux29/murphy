@@ -47,9 +47,39 @@ capture_screen() {
   adb shell dumpsys window | grep -iE "not responding|Application Error" > "$out/fenetres-systeme.txt" || true
 }
 
+# Les fichiers du parcours des documents (e2e/documents-de-test/), dans le dossier Download de
+# l'émulateur, où le sélecteur de fichiers d'Android les montre : Maestro ne range que des images
+# et des vidéos (addMedia). Android les indexe dès leur écriture ; la diffusion le lui redemande
+# au besoin, et l'attente (10 s au plus) laisse l'index les montrer avant les parcours.
+push_test_documents() {
+  local file name names=()
+  for file in apps/mobile/e2e/documents-de-test/*; do
+    name=$(basename "$file")
+    names+=("$name")
+    adb push "$file" "/sdcard/Download/$name" > /dev/null
+    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE \
+      -d "file:///sdcard/Download/$name" > /dev/null || true
+  done
+  for _ in $(seq 20); do
+    if indexed "${names[@]}"; then return 0; fi
+    sleep 0.5
+  done
+  echo "::warning::documents de test absents de l'index de l'émulateur (${names[*]})"
+}
+
+# Vrai quand chacun des noms donnés est dans l'index des fichiers de l'émulateur.
+indexed() {
+  local listed name
+  listed=$(adb shell content query --uri content://media/external/file --projection _display_name || true)
+  for name in "$@"; do
+    if ! grep -qF "_display_name=$name" <<< "$listed"; then return 1; fi
+  done
+}
+
 adb wait-for-device
 hide_error_dialogs
 adb install -r "$APK"
+push_test_documents
 
 if [ "${E2E_COLD_START:-0}" = 1 ]; then
   # Trois lancements après un arrêt forcé, avec 3 s pour que l'appli finisse de s'afficher.

@@ -1,0 +1,72 @@
+# Un document seul, sans texte : choisi par « Ajouter une pièce jointe » › « Choisir un document »
+# dans le sélecteur de fichiers d'Android, envoyé, puis vu en carte dans la bulle, avec la réponse
+# du faux modèle « J’ai lu contrat-de-test.pdf » (e2eDocumentReply, dans
+# apps/server/test/e2eServer.ts). Ensuite, une page web choisie de la même façon est refusée sur le
+# téléphone, avec le message de la maquette des documents (section 7).
+# Les fichiers de test, dans e2e/documents-de-test/ (un PDF d'une page, une page HTML), sont
+# poussés dans le dossier Download de l'émulateur par scripts/e2e-shard.sh avant les parcours :
+# Maestro ne sait ranger que des images et des vidéos (addMedia).
+appId: dev.murphy.app
+name: Document choisi dans les fichiers, puis un type refusé
+tags:
+  - documents
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Ajouter une pièce jointe
+- tapOn: Choisir un document
+# Le sélecteur de fichiers d'Android (système, en anglais sur l'émulateur), limité aux formats
+# pris en charge (et aux textes, dont la page HTML) : il s'ouvre sur les fichiers récents, où les
+# fichiers poussés apparaissent par leur nom. Un toucher choisit un seul fichier.
+- extendedWaitUntil:
+    visible: contrat-de-test\.pdf
+    timeout: 30000
+- tapOn: contrat-de-test\.pdf
+# Le document part au serveur dès le choix : sa vignette perd « en cours d’envoi » quand le serveur
+# l'a lu, et dit alors son type et son poids.
+- extendedWaitUntil:
+    visible:
+      id: pending-document-0
+    timeout: 20000
+- extendedWaitUntil:
+    visible: contrat-de-test\.pdf, PDF, 1 Ko
+    timeout: 20000
+- assertVisible: 1 pièce jointe sur 3
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: chat-screen
+    timeout: 15000
+# La bulle montre la carte du document, sans texte : son nom, son type et ses pages ; la réponse
+# dit le nom du document lu.
+- extendedWaitUntil:
+    visible:
+      id: document-card-0
+    timeout: 20000
+- extendedWaitUntil:
+    visible: .*J’ai lu contrat-de-test\.pdf.*
+    timeout: 20000
+# Envoyé : la carte perd « en cours d’envoi ».
+- extendedWaitUntil:
+    visible: contrat-de-test\.pdf, PDF, 1 page
+    timeout: 10000
+- takeScreenshot: document-dans-la-bulle
+# Une page web : le sélecteur la montre parmi les textes, mais le téléphone la refuse avant tout
+# envoi. Aucune vignette ne s'ajoute, et le message reste sous le champ.
+- tapOn: Ajouter une pièce jointe
+- tapOn: Choisir un document
+- extendedWaitUntil:
+    visible: page-de-test\.html
+    timeout: 30000
+- tapOn: page-de-test\.html
+- extendedWaitUntil:
+    visible: Ce type de fichier n’est pas pris en charge \(PDF, Word, tableur ou texte\)\.
+    timeout: 15000
+- assertNotVisible:
+    id: pending-document-0
+- takeScreenshot: type-de-fichier-refuse
+- assertVisible: .*J’ai lu contrat-de-test\.pdf.*
