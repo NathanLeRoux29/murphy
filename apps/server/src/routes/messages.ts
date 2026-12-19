@@ -216,6 +216,8 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     reply: FastifyReply,
     conversationId: string,
     prepareRows: () => ReplyRows,
+    /** The message was said aloud: the rules of a reply to be heard, for this turn alone. */
+    spoken = false,
   ): Promise<void> {
     requireConversation(db, conversationId);
     const controller = activeReplies.start(conversationId);
@@ -253,6 +255,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         stream,
         log: request.log,
         conversationId,
+        spoken,
         client: clientInfo(request),
         readPhoto: async (photoId) => {
           try {
@@ -288,9 +291,13 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const conversationId = parseId(request.params);
     const body = createMessageRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(invalidMessage(request.body));
-    const { content, photos = [], documents = [] } = body.data;
-    await replyInConversation(request, reply, conversationId, () =>
-      appendExchange(db, conversationId, content, photos, documents),
+    const { content, photos = [], documents = [], spoken = false } = body.data;
+    await replyInConversation(
+      request,
+      reply,
+      conversationId,
+      () => appendExchange(db, conversationId, content, photos, documents),
+      spoken,
     );
   });
 

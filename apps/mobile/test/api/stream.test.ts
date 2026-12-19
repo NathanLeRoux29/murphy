@@ -357,6 +357,22 @@ describe('sendMessage : séquence nominale', () => {
     });
   });
 
+  it('envoie `spoken: true` pour un message dit à voix haute, rien sinon', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    sendMessage(harness.deps, ID, 'Quelle heure ?', rec.handlers, [], [], { spoken: true });
+    await rec.ended;
+    expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({
+      content: 'Quelle heure ?',
+      spoken: true,
+    });
+
+    const written = recorder();
+    sendMessage(harness.deps, ID, 'Salut', written.handlers, [], [], { spoken: false });
+    await written.ended;
+    expect(JSON.parse(harness.calls[1]?.init.body as string)).toEqual({ content: 'Salut' });
+  });
+
   it('envoie des documents sans photo', async () => {
     const harness = setup((call) => sseText(NOMINAL, call));
     const rec = recorder();

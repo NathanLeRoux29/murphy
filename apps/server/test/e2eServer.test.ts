@@ -35,6 +35,8 @@ import {
   E2E_ACTION_OUTAGE_TRIGGER,
   E2E_ACTION_REPLY,
   E2E_ACTION_TRIGGER,
+  E2E_SPOKEN_CARD_REPLY,
+  E2E_SPOKEN_REPLY,
   E2E_BRIEFING_REPLY,
   E2E_ACTION_UNAVAILABLE_TRIGGER,
   E2E_ACTION_REVIEW_GONE_TRIGGER,
@@ -230,6 +232,18 @@ async function sendInNewConversation(url: string, content: string) {
 async function sendIn(url: string, id: string, content: string) {
   const events = await readSse(
     await call(`${url}/conversations/${id}/messages`, { method: 'POST', body: { content } }),
+  );
+  const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+  return { events, text };
+}
+
+/** Sends `content` said aloud (`spoken: true`) in the conversation `id`, and reads the reply. */
+async function sayIn(url: string, id: string, content: string) {
+  const events = await readSse(
+    await call(`${url}/conversations/${id}/messages`, {
+      method: 'POST',
+      body: { content, spoken: true },
+    }),
   );
   const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
   return { events, text };
@@ -1055,6 +1069,25 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
         })
       ).json(),
     ).toMatchObject({ state: 'done', result: { label: 'Événement supprimé' } });
+  });
+
+  it('a message said aloud: a short reply to be heard, and the next written message the usual one', async () => {
+    const { url } = await startWithFake();
+    const { id } = await sendInNewConversation(url, 'Bonjour');
+
+    expect((await sayIn(url, id, 'Bonjour Murphy')).text).toBe(E2E_SPOKEN_REPLY);
+    expect((await sendIn(url, id, 'Et maintenant ?')).text).toBe(E2E_REPLY);
+  });
+
+  it('a note asked aloud: the card, and a reply that sums it up and asks « Je confirme ? »', async () => {
+    const { url } = await startWithFake();
+    const { id } = await sendInNewConversation(url, 'Bonjour');
+
+    const { events, text } = await sayIn(url, id, `Stp, ${E2E_ACTION_TRIGGER}`);
+
+    expect(text).toBe(E2E_SPOKEN_CARD_REPLY);
+    expect(text.endsWith('Je confirme ?')).toBe(true);
+    expect(onlyAction(events).state).toBe('pending');
   });
 
   it('a message asking for a note: Murphy proposes it on a card, nothing done, then the owner confirms it', async () => {
