@@ -36,6 +36,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 
 - **Node.js 24**, installé avec [nvm](https://github.com/nvm-sh/nvm). À la racine du dépôt, `nvm use` lit la version dans `.nvmrc`.
 - **pnpm**, fourni par corepack, qui est livré avec Node : `corepack enable` une fois, puis `pnpm install` à la racine du dépôt.
+- **pdftoppm** (paquet `poppler-utils` de Debian ou d'Ubuntu, dans `/usr/bin`) rend en images les premières pages des PDF scannés ; les tests du serveur le lancent. L'image Docker l'embarque déjà : `sudo apt install poppler-utils` n'est utile qu'en dehors de Docker.
 - **Docker** est facultatif. Il sert à lancer le serveur dans un conteneur et à héberger SearXNG pour la recherche web (voir [Docker](#docker) et [Recherche web avec SearXNG](#recherche-web-avec-searxng)).
 
 ```bash
