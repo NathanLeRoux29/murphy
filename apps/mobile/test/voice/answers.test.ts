@@ -1,4 +1,4 @@
-import { answerOf } from '../../src/voice/answers';
+import { answerOf, isPhantom } from '../../src/voice/answers';
 
 describe('réponse à voix haute à une carte (#415)', () => {
   it.each(['oui', 'oui vas-y', 'vas-y', 'confirme', 'd’accord', 'c’est bon'])(
@@ -45,4 +45,29 @@ describe('réponse à voix haute à une carte (#415)', () => {
     expect(answerOf('non', { strict: true })).toBe('no');
     expect(answerOf('laisse tomber', { strict: true })).toBe('no');
   });
+});
+
+describe('phrases fantômes de la reconnaissance (#415)', () => {
+  it.each([
+    'Sous-titres réalisés par la communauté d’Amara.org',
+    "Sous-titres réalisés para la communauté d'Amara.org",
+    "Sous-titrage ST' 501",
+    'Sous-titrage Société Radio-Canada',
+    'Merci d’avoir regardé !',
+    "Merci d'avoir regardé cette vidéo.",
+    'Abonnez-vous à la chaîne !',
+    'N’oubliez pas de vous abonner.',
+    '...',
+    '♪',
+    '',
+  ])('« %s » est une phrase fantôme', (heard) => {
+    expect(isPhantom(heard)).toBe(true);
+  });
+
+  it.each(['Et demain ?', 'Merci', 'Merci Murphy, c’est parfait.', 'Oui.', 'Ajoute du lait.'])(
+    '« %s » est une vraie phrase',
+    (heard) => {
+      expect(isPhantom(heard)).toBe(false);
+    },
+  );
 });

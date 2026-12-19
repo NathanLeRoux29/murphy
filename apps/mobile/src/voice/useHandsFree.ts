@@ -1,16 +1,17 @@
-import type { Action } from '@murphy/shared';
+import type { Action, ActionState } from '@murphy/shared';
 import { useEffect, useState } from 'react';
 import { Animated, AppState } from 'react-native';
 
 import { voiceApi } from '../api';
 import { deletesSomething } from '../format/actionCard';
-import { actionCardHandlers } from '../state/actionCard';
+import { actionCardHandlers, type ActionCardHandlers } from '../state/actionCard';
 import { useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { deleteRecording, readRecording } from './files';
 import {
   createHandsFree,
   type AskingCard,
+  type DecideOutcome,
   type HandsFreeStore,
   type ReplyOutcome,
   type SpeakOutcome,
@@ -72,19 +73,36 @@ function speak(text: string): Promise<SpeakOutcome> {
   });
 }
 
-/** Confirms or cancels the cards one after the other, as their buttons do. */
-async function decide(
-  ids: readonly string[],
-  decision: 'confirm' | 'cancel',
-): Promise<string | null> {
-  let failure: string | null = null;
-  for (const id of ids) {
-    const outcome = await (decision === 'confirm'
-      ? actionCardHandlers.confirm(id)
-      : actionCardHandlers.cancel(id));
-    if (!outcome.ok) failure ??= outcome.message;
-  }
-  return failure;
+/**
+ * Confirms or cancels cards one after the other, as their buttons do, then looks where they stand
+ * (`stateOf`): a handler answers « ok » for a card decided otherwise meanwhile (a touch whose
+ * decision is under way, another device: a 409 read again), which Murphy must not say done.
+ */
+export function createDecide(
+  handlers: Pick<ActionCardHandlers, 'confirm' | 'cancel'>,
+  stateOf: (id: string) => ActionState | undefined,
+) {
+  return async (ids: readonly string[], decision: 'confirm' | 'cancel'): Promise<DecideOutcome> => {
+    let failure: string | null = null;
+    for (const id of ids) {
+      const outcome = await (decision === 'confirm' ? handlers.confirm(id) : handlers.cancel(id));
+      if (!outcome.ok) failure ??= outcome.message;
+    }
+    if (failure !== null) return { kind: 'failed', notice: failure };
+    const said = decision === 'confirm' ? 'done' : 'cancelled';
+    return ids.every((id) => stateOf(id) === said) ? { kind: 'decided' } : { kind: 'elsewhere' };
+  };
+}
+
+const decide = createDecide(
+  actionCardHandlers,
+  (id) => useMessageStore.getState().shownAction(id)?.state,
+);
+
+/** Whether a card still waits for a decision: not decided, and none under way from its buttons. */
+function stillPending(id: string): boolean {
+  const state = useMessageStore.getState();
+  return state.shownAction(id)?.state === 'pending' && state.sendingActions[id] === undefined;
 }
 
 export interface HandsFree {
@@ -146,7 +164,7 @@ function createAppHandsFree(
       useSpeechStore.getState().stop();
     },
     decide,
-    stillPending: (id) => useMessageStore.getState().shownAction(id)?.state === 'pending',
+    stillPending,
     onLevel: (level) => {
       Animated.timing(rings, {
         toValue: level,

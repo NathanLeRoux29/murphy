@@ -4,7 +4,10 @@ import {
   CARD_CONFIRMED,
   CARD_LEFT,
   createHandsFree,
+  ECHO_GUARD_MS,
+  IGNORED_BEFORE_PAUSE,
   NOT_UNDERSTOOD,
+  type DecideOutcome,
   type HandsFreeDeps,
   type ReplyOutcome,
   type SpeakOutcome,
@@ -55,7 +58,7 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
   const signals: AbortSignal[] = [];
   const replies: Deferred<ReplyOutcome>[] = [];
   const speeches: Deferred<SpeakOutcome>[] = [];
-  const decisions: Deferred<string | null>[] = [];
+  const decisions: Deferred<DecideOutcome>[] = [];
   const pending = new Set<string>();
   const deps = {
     recorder,
@@ -78,8 +81,8 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
       return answer.promise;
     }),
     stopSpeaking: jest.fn(),
-    decide: jest.fn<Promise<string | null>, [readonly string[], 'confirm' | 'cancel']>(() => {
-      const answer = deferred<string | null>();
+    decide: jest.fn<Promise<DecideOutcome>, [readonly string[], 'confirm' | 'cancel']>(() => {
+      const answer = deferred<DecideOutcome>();
       decisions.push(answer);
       return answer.promise;
     }),
@@ -141,11 +144,13 @@ async function reply(
   await jest.advanceTimersByTimeAsync(0);
 }
 
-/** Murphy has finished saying what he says. */
+/** Murphy has finished saying what he says, and the echo of his voice has died away. */
 async function spoken(harness: Harness, outcome: SpeakOutcome = 'done'): Promise<void> {
   last(harness.speeches).resolve(outcome);
-  await jest.advanceTimersByTimeAsync(0);
+  await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
 }
+
+const DECIDED: DecideOutcome = { kind: 'decided' };
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -370,7 +375,7 @@ describe('mains libres : toucher, Pause et Terminer (#415)', () => {
     await reply(harness, 'Demain, jambes.');
 
     harness.store.getState().interrupt();
-    await jest.advanceTimersByTimeAsync(0);
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
 
     expect(harness.deps.stopSpeaking).toHaveBeenCalled();
     expect(harness.store.getState()).toMatchObject({ phase: 'listening', mood: 'ecoute' });
@@ -379,6 +384,51 @@ describe('mains libres : toucher, Pause et Terminer (#415)', () => {
     // La fin de la lecture coupée ne relance rien.
     await spoken(harness, 'stopped');
     expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('après sa voix, le micro attend que l’écho s’éteigne avant de s’ouvrir', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Et demain ?');
+    await reply(harness, 'Demain, jambes.');
+
+    last(harness.speeches).resolve('done');
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS - 1);
+
+    // La fin de sa voix n'est pas enregistrée : elle pourrait s'entendre « oui ».
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().phase).toBe('listening');
+    await jest.advanceTimersByTimeAsync(1);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('coupé au toucher pendant qu’il parle : le micro attend aussi que l’écho s’éteigne', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Et demain ?');
+    await reply(harness, 'Demain, jambes.');
+
+    harness.store.getState().interrupt();
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS - 1);
+
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('Pause pendant l’attente de l’écho : le micro ne s’ouvre pas', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Et demain ?');
+    await reply(harness, 'Demain, jambes.');
+    last(harness.speeches).resolve('done');
+    await jest.advanceTimersByTimeAsync(0);
+
+    harness.store.getState().pause();
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS * 2);
+
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().phase).toBe('paused');
   });
 
   it('un toucher pendant qu’il réfléchit arrête la réponse, et il réécoute', async () => {
@@ -573,7 +623,7 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
 
     expect(harness.deps.send).toHaveBeenCalledTimes(1);
     expect(harness.deps.decide).toHaveBeenCalledWith(['a1'], 'confirm');
-    last(harness.decisions).resolve(null);
+    last(harness.decisions).resolve(DECIDED);
     await jest.advanceTimersByTimeAsync(0);
 
     expect(CARD_CONFIRMED).toBe('C’est noté.');
@@ -596,7 +646,7 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
     await asked(harness);
 
     await say(harness, 'Laisse tomber.');
-    last(harness.decisions).resolve(null);
+    last(harness.decisions).resolve(DECIDED);
     await jest.advanceTimersByTimeAsync(0);
 
     expect(harness.deps.decide).toHaveBeenCalledWith(['a1'], 'cancel');
@@ -651,10 +701,64 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
     await asked(harness);
     harness.pending.delete('a1');
 
-    await say(harness, 'Oui.');
+    await say(harness, 'Et vendredi ?');
 
     expect(harness.deps.decide).not.toHaveBeenCalled();
-    expect(harness.deps.send).toHaveBeenLastCalledWith('Oui.');
+    expect(harness.deps.send).toHaveBeenLastCalledWith('Et vendredi ?');
+  });
+
+  it.each(['Oui.', 'Non.'])(
+    'une carte décidée au toucher entre-temps : « %s » ne décide rien, ne part pas, ne dit rien',
+    async (heard) => {
+      const harness = setup();
+      await asked(harness);
+      harness.pending.delete('a1');
+
+      await say(harness, heard);
+      await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+
+      expect(harness.deps.decide).not.toHaveBeenCalled();
+      expect(harness.deps.send).toHaveBeenCalledTimes(1);
+      expect(harness.deps.speak).toHaveBeenCalledTimes(1);
+      expect(harness.store.getState()).toMatchObject({
+        phase: 'listening',
+        mood: 'ecoute',
+        notice: null,
+        asking: [],
+      });
+      expect(harness.recorder.start).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it('la carte décidée ailleurs pendant la décision à la voix : il ne dit rien de faux', async () => {
+    const harness = setup();
+    await asked(harness);
+    await say(harness, 'Oui.');
+
+    last(harness.decisions).resolve({ kind: 'elsewhere' });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.deps.speak).not.toHaveBeenLastCalledWith(CARD_CONFIRMED);
+    expect(harness.deps.speak).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState()).toMatchObject({
+      phase: 'listening',
+      mood: 'ecoute',
+      notice: null,
+      asking: [],
+    });
+  });
+
+  it('décidée au toucher juste avant la décision à la voix : rien n’est décidé de nouveau', async () => {
+    const harness = setup();
+    await asked(harness);
+    // Le toucher arrive pendant la reconnaissance du « oui ».
+    await speak(harness);
+    harness.pending.delete('a1');
+    last(harness.transcriptions).resolve('Oui.');
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.deps.decide).not.toHaveBeenCalled();
+    expect(harness.deps.speak).toHaveBeenCalledTimes(1);
   });
 
   it('une suppression ne se confirme que par un « oui » franc', async () => {
@@ -688,7 +792,7 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
     await asked(harness);
     await say(harness, 'Oui.');
 
-    last(harness.decisions).resolve('Google Agenda ne répond pas.');
+    last(harness.decisions).resolve({ kind: 'failed', notice: 'Google Agenda ne répond pas.' });
     await jest.advanceTimersByTimeAsync(0);
 
     expect(harness.store.getState()).toMatchObject({
@@ -697,5 +801,53 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
       notice: 'Google Agenda ne répond pas.',
       asking: [],
     });
+  });
+});
+
+describe('mains libres : bruit et phrases fantômes (#415)', () => {
+  it('une phrase fantôme de la reconnaissance : rien ne part, il réécoute', async () => {
+    const harness = setup();
+    await open(harness);
+
+    await say(harness, 'Sous-titres réalisés par la communauté d’Amara.org');
+
+    expect(harness.deps.send).not.toHaveBeenCalled();
+    expect(harness.store.getState()).toMatchObject({ phase: 'listening', notice: NOTHING_HEARD });
+    expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+  });
+
+  it(`${String(IGNORED_BEFORE_PAUSE)} tours ignorés d’affilée : se met en pause, jusqu’à Reprendre`, async () => {
+    const harness = setup();
+    await open(harness);
+
+    await say(harness, '');
+    await say(harness, 'Merci d’avoir regardé !');
+    expect(harness.store.getState().phase).toBe('listening');
+    await say(harness, '   ');
+
+    expect(IGNORED_BEFORE_PAUSE).toBe(3);
+    expect(harness.store.getState()).toMatchObject({ phase: 'paused', notice: null });
+    expect(harness.recorder.start).toHaveBeenCalledTimes(3);
+    expect(harness.deps.send).not.toHaveBeenCalled();
+
+    // Reprendre repart de zéro : un tour ignoré ne remet pas en pause.
+    harness.store.getState().resume();
+    await jest.advanceTimersByTimeAsync(0);
+    await say(harness, '');
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+
+  it('un vrai message remet le compte à zéro', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, '');
+    await say(harness, '');
+    await say(harness, 'Et demain ?');
+    await reply(harness, 'Demain, jambes.');
+    await spoken(harness);
+
+    await say(harness, '');
+
+    expect(harness.store.getState().phase).toBe('listening');
   });
 });

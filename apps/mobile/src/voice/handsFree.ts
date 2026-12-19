@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { MurphyMood } from '../components/Murphy';
-import { answerOf } from './answers';
+import { answerOf, isPhantom } from './answers';
 import { MIC_DENIED, NOTHING_HEARD, RECOGNITION_FAILED, recognitionNotice } from './notices';
 import { MAX_DICTATION_MS } from './recording';
 import { createSilenceDetector } from './silence';
@@ -16,6 +16,19 @@ export const CARD_CANCELLED = 'C’est annulé.';
 export const NOT_UNDERSTOOD = 'Je n’ai pas compris : oui ou non ?';
 /** What Murphy says when the answer is still not understood: the card waits for a touch. */
 export const CARD_LEFT = 'Je laisse la carte à l’écran.';
+
+/**
+ * How long the microphone stays shut once Murphy's voice ends or is cut: the end of his voice,
+ * and its echo in the room, is not recorded, where it could be heard as a « oui ». A first
+ * guess: à ajuster sur vrai téléphone.
+ */
+export const ECHO_GUARD_MS = 500;
+
+/**
+ * How many turns in a row heard nothing worth sending (no word, a phrase the recognition makes up
+ * over noise) before the mode pauses, waiting for « Reprendre »: a noisy room sends nothing.
+ */
+export const IGNORED_BEFORE_PAUSE = 3;
 
 /**
  * Where the hands-free mode stands: it listens, it thinks (the recognition, the reply, a
@@ -38,6 +51,14 @@ export type ReplyOutcome =
 /** How a reading aloud ended. */
 export type SpeakOutcome = 'done' | 'stopped' | 'failed';
 
+/**
+ * How a decision said aloud ended: `decided` as said, `elsewhere` when the cards turned out
+ * decided otherwise meanwhile (a touch, another device: the cards show where they stand), or
+ * `failed` with the message of the failure.
+ */
+export type DecideOutcome =
+  { kind: 'decided' } | { kind: 'elsewhere' } | { kind: 'failed'; notice: string };
+
 export interface HandsFreeDeps {
   /** The microphone of the screen. */
   recorder: Pick<VoiceRecorder, 'start' | 'stop' | 'uri' | 'read'>;
@@ -52,9 +73,9 @@ export interface HandsFreeDeps {
   /** Reads `text` aloud, and waits for its end. */
   speak(text: string): Promise<SpeakOutcome>;
   stopSpeaking(): void;
-  /** Confirms or cancels cards, as their buttons do: the message of a failure, or `null`. */
-  decide(ids: readonly string[], decision: 'confirm' | 'cancel'): Promise<string | null>;
-  /** Whether a card still waits for a decision: one may be touched meanwhile. */
+  /** Confirms or cancels cards, as their buttons do. */
+  decide(ids: readonly string[], decision: 'confirm' | 'cancel'): Promise<DecideOutcome>;
+  /** Whether a card still waits for a decision, none under way: one may be touched meanwhile. */
   stillPending(id: string): boolean;
   /** The level of the microphone, from 0 to 1, at each read: the rings follow it. */
   onLevel?(level: number): void;
@@ -106,6 +127,8 @@ export function createHandsFree(deps: HandsFreeDeps) {
     let replying = false;
     /** The cards waiting were asked about again: the next answer not understood leaves them. */
     let askedAgain = false;
+    /** The turns in a row that heard nothing worth sending (`IGNORED_BEFORE_PAUSE`). */
+    let ignored = 0;
     let closed = false;
     /**
      * What the microphone does, one thing after the other: a start still under way when a pause
@@ -150,13 +173,19 @@ export function createHandsFree(deps: HandsFreeDeps) {
       void onMicrophone(stopAndDiscard);
     }
 
-    /** Opens the microphone, and listens until the end of what is said. */
-    function listen(notice: string | null = null): void {
+    /**
+     * Opens the microphone, and listens until the end of what is said. `afterVoice`: Murphy's voice
+     * just ended, the microphone waits for its echo to die away (`ECHO_GUARD_MS`).
+     */
+    function listen(notice: string | null = null, afterVoice = false): void {
       if (closed) return;
       halt();
       const own = turn;
       set({ phase: 'listening', mood: notice === null ? 'ecoute' : 'desole', notice });
       onMicrophone(async () => {
+        if (afterVoice && own === turn) {
+          await new Promise((resolve) => setTimeout(resolve, ECHO_GUARD_MS));
+        }
         if (own !== turn) return 'stale';
         const result = await deps.recorder.start();
         // Paused, or left, while the microphone was asked for: closed at once.
@@ -209,14 +238,32 @@ export function createHandsFree(deps: HandsFreeDeps) {
         if (recognition === controller) recognition = null;
       }
       if (own !== turn) return;
-      if (text.trim() === '') {
+      if (isPhantom(text)) {
+        ignore();
+        return;
+      }
+      ignored = 0;
+      set({ heard: text, said: null });
+      const asked = get().asking;
+      const asking = asked.filter((card) => deps.stillPending(card.id));
+      if (asking.length > 0) await answer(own, text, asking);
+      else if (asked.length > 0 && answerOf(text) !== null) {
+        // The answer to cards decided meanwhile, by a touch: nothing more to decide, nor to say.
+        set({ asking: [] });
+        listen();
+      } else await converse(own, text);
+    }
+
+    /** Nothing worth sending was heard: listens again, or pauses after too many in a row. */
+    function ignore(): void {
+      ignored += 1;
+      if (ignored < IGNORED_BEFORE_PAUSE) {
         listen(NOTHING_HEARD);
         return;
       }
-      set({ heard: text, said: null });
-      const asking = get().asking.filter((card) => deps.stillPending(card.id));
-      if (asking.length > 0) await answer(own, text, asking);
-      else await converse(own, text);
+      ignored = 0;
+      halt();
+      set({ phase: 'paused', mood: 'content', notice: null });
     }
 
     /** Sends what was said to Murphy, and reads his reply. */
@@ -256,14 +303,23 @@ export function createHandsFree(deps: HandsFreeDeps) {
         }
         return;
       }
+      // Looked at again just before: a touch may have decided them since.
+      const still = asking.filter((card) => deps.stillPending(card.id));
+      if (still.length === 0) {
+        set({ asking: [] });
+        listen();
+        return;
+      }
       set({ phase: 'thinking', mood: 'reflechit' });
-      const failure = await deps.decide(
-        asking.map((card) => card.id),
+      const outcome = await deps.decide(
+        still.map((card) => card.id),
         said === 'yes' ? 'confirm' : 'cancel',
       );
       if (own !== turn) return;
       set({ asking: [] });
-      if (failure !== null) listen(failure);
+      if (outcome.kind === 'failed') listen(outcome.notice);
+      // Decided otherwise meanwhile: the cards say where they stand, Murphy says nothing wrong.
+      else if (outcome.kind === 'elsewhere') listen();
       else if (said === 'yes') await say(own, CARD_CONFIRMED, 'ravi');
       else await say(own, CARD_CANCELLED, 'content');
     }
@@ -273,7 +329,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
       set({ phase: 'speaking', mood, said: text });
       const outcome = await deps.speak(text);
       if (own !== turn) return;
-      listen(outcome === 'failed' ? SPEECH_FAILED : null);
+      listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
     }
 
     return {
@@ -291,7 +347,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
         const { phase } = get();
         if (phase !== 'speaking' && phase !== 'thinking') return;
         if (replying) deps.stopReply();
-        listen();
+        listen(null, phase === 'speaking');
       },
       pause() {
         if (closed) return;
@@ -299,6 +355,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
         set({ phase: 'paused', mood: 'content', notice: null });
       },
       resume() {
+        ignored = 0;
         listen();
       },
       close() {

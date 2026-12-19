@@ -33,3 +33,25 @@ export function answerOf(heard: string, { strict = false } = {}): 'yes' | 'no' |
   if (NO_WORDS.has(said)) return 'no';
   return null;
 }
+
+/**
+ * What the recognition (Whisper) is known to write over noise or silence, taken from the videos
+ * it learnt on: never said by the owner. Compared written plainly, anywhere in what was heard.
+ */
+const PHANTOMS = [
+  'amara.org',
+  'sous-titres réalisés',
+  'sous-titrage',
+  'merci d’avoir regardé',
+  'abonnez-vous',
+  'n’oubliez pas de vous abonner',
+].map(plainWords);
+
+/**
+ * Whether what the recognition heard is nothing worth sending (#415): no word at all, or a phrase
+ * it makes up over noise. The hands-free mode listens again without sending it.
+ */
+export function isPhantom(heard: string): boolean {
+  const said = plainWords(heard);
+  return said === '' || PHANTOMS.some((phantom) => said.includes(phantom));
+}
