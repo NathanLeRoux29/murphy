@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { UNCONFIGURED_VOICE_STATUS, voiceStatusResponseSchema } from './voice';
+import { MAX_VOICES, UNCONFIGURED_VOICE_STATUS, voiceStatusResponseSchema } from './voice';
 
 const READY = {
   transcription: { ready: true, model: 'deepdml/faster-whisper-large-v3-turbo-ct2' },
@@ -44,5 +44,17 @@ describe('voiceStatusResponseSchema', () => {
     ).toBe(false);
     const emptyVoice = { ...READY, speech: { ...READY.speech, voices: [''], voice: '' } };
     expect(voiceStatusResponseSchema.safeParse(emptyVoice).success).toBe(false);
+  });
+
+  it('accepts at most MAX_VOICES voices', () => {
+    const voices = (count: number): string[] =>
+      Array.from({ length: count }, (_, index) => `Voix${String(index)}`);
+    const speech = (count: number) => ({
+      ...READY,
+      speech: { ...READY.speech, voices: voices(count), voice: 'Voix0' },
+    });
+    expect(MAX_VOICES).toBe(50);
+    expect(voiceStatusResponseSchema.safeParse(speech(MAX_VOICES)).success).toBe(true);
+    expect(voiceStatusResponseSchema.safeParse(speech(MAX_VOICES + 1)).success).toBe(false);
   });
 });

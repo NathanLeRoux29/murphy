@@ -2,6 +2,7 @@ import {
   ACCESS_TOKEN_MIN_LENGTH,
   accessTokenProblem,
   type AccessTokenProblem,
+  MAX_VOICES,
 } from '@murphy/shared';
 import { z } from 'zod';
 
@@ -152,6 +153,8 @@ function integer(min: number, max: number) {
 }
 
 const VOICES_RULE = 'doit être une liste de voix séparées par des virgules, sans doublon';
+const VOICE_RULE =
+  'doit être un seul nom de voix : lettres, chiffres, _ ou -, 40 caractères au plus';
 const VOICE_NAME = /^[A-Za-z0-9_-]{1,40}$/;
 
 /** `Serena,Aiden`: names of voices, spaces around the commas ignored, no duplicate. */
@@ -159,6 +162,12 @@ const voiceList = requiredString.transform((raw, ctx) => {
   const voices = raw.split(',').map((voice) => voice.trim());
   if (!voices.every((voice) => VOICE_NAME.test(voice)) || new Set(voices).size !== voices.length) {
     ctx.issues.push({ code: 'custom', message: VOICES_RULE, input: raw });
+    return z.NEVER;
+  }
+  // `GET /voice` gives them all, and the app refuses a longer list.
+  if (voices.length > MAX_VOICES) {
+    const message = `doit compter au plus ${String(MAX_VOICES)} voix`;
+    ctx.issues.push({ code: 'custom', message, input: raw });
     return z.NEVER;
   }
   return voices;
@@ -174,7 +183,7 @@ const voiceShape = {
   VOICE_TTS_URL: baseUrl(trimTrailingSlashes).optional(),
   VOICE_TTS_MODEL: modelName.optional(),
   VOICE_TTS_VOICES: voiceList.optional(),
-  VOICE_TTS_VOICE: text.regex(VOICE_NAME, VOICES_RULE).optional(),
+  VOICE_TTS_VOICE: text.regex(VOICE_NAME, VOICE_RULE).optional(),
 };
 
 type VoiceValues = z.output<z.ZodObject<typeof voiceShape>>;

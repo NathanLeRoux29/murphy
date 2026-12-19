@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+/** The most voices the server may offer: the server refuses a longer `VOICE_TTS_VOICES`. */
+export const MAX_VOICES = 50;
+
 /** A model or a voice, as the voice services name them (`Serena`, `Qwen/Qwen3-TTS-…`). */
 const nameSchema = z.string().min(1).max(200);
 
@@ -21,7 +24,7 @@ const speechStatusSchema = z
   .object({
     ready: z.boolean(),
     model: nameSchema.nullable(),
-    voices: z.array(nameSchema).max(50),
+    voices: z.array(nameSchema).max(MAX_VOICES),
     voice: nameSchema.nullable(),
   })
   .refine((status) => !status.ready || status.model !== null, {

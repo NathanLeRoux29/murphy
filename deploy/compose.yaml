@@ -11,8 +11,8 @@
 # Qwen3-TTS), sur la carte graphique NVIDIA. Voir « Services vocaux » dans le
 # README du serveur :
 #   docker compose -f deploy/compose.yaml --profile voix up -d stt tts
-# Sans carte graphique, la surcharge compose.voix-cpu.yaml ne garde que `stt`,
-# sur le processeur.
+# Sans carte graphique, la surcharge compose.voix-cpu.yaml (Docker Compose 2.24
+# au moins) ne garde que `stt`, sur le processeur.
 
 name: murphy
 

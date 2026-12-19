@@ -917,7 +917,7 @@ La dictée, l'écoute des réponses et le mode mains libres passent par deux ser
 
 Les deux parlent l'API d'OpenAI (`/v1/audio/transcriptions`, `/v1/audio/speech`). Leurs modèles se téléchargent au premier démarrage, dans `~/murphy/voix/stt` et `~/murphy/voix/tts` (environ 1,6 Go et 4,5 Go). La révision du modèle de voix est épinglée (`VOICE_TTS_REVISION`) ; Speaches ne sait pas épingler celle de Whisper.
 
-**Prérequis : une carte graphique NVIDIA visible par Docker.** Il faut le pilote NVIDIA et le [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) (paquet `nvidia-container-toolkit`), puis :
+**Prérequis : Docker Compose 2.24 au moins (`docker compose version`) et une carte graphique NVIDIA visible par Docker.** Il faut le pilote NVIDIA et le [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) (paquet `nvidia-container-toolkit`), puis :
 
 ```bash
 sudo nvidia-ctk runtime configure --runtime=docker
@@ -983,7 +983,7 @@ docker run --rm --gpus all ubuntu nvidia-smi   # doit afficher la carte
 
 Sur une carte plus grande, les réglages restent valables ; sur une plus petite, la voix ne tient pas avec Whisper turbo.
 
-**Sans carte graphique**, la surcharge [`compose.voix-cpu.yaml`](../../deploy/compose.voix-cpu.yaml) ne garde que la reconnaissance, sur le processeur, avec Whisper `small` (environ 3 s de calcul pour 12 s de parole, quelques fautes) ; la voix est absente, l'appli garde la dictée :
+**Sans carte graphique** (Docker Compose 2.24 au moins, pour les balises `!reset` et `!override` de la surcharge : `docker compose version`), la surcharge [`compose.voix-cpu.yaml`](../../deploy/compose.voix-cpu.yaml) ne garde que la reconnaissance, sur le processeur, avec Whisper `small` (environ 3 s de calcul pour 12 s de parole, quelques fautes) ; la voix est absente, l'appli garde la dictée :
 
 ```bash
 mkdir -p ~/murphy/voix/stt

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { MAX_VOICES } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 import { CONFIG_VARIABLES, ConfigError, loadConfig, loadVoiceConfig } from './config.js';
 
@@ -414,6 +415,29 @@ describe('loadConfig', () => {
           messageOf({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICES: voices }),
         ).toBe(
           'Configuration invalide : VOICE_TTS_VOICES (doit être une liste de voix séparées par des virgules, sans doublon)',
+        );
+      },
+    );
+
+    it('caps the voices at MAX_VOICES, the most GET /voice may give', () => {
+      const names = (count: number): string =>
+        Array.from({ length: count }, (_, index) => `Voix${String(index)}`).join(',');
+      const env = { ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICE: 'Voix0' };
+      expect(
+        loadConfig({ ...env, VOICE_TTS_VOICES: names(MAX_VOICES) }).voice.speech?.voices,
+      ).toHaveLength(MAX_VOICES);
+      expect(messageOf({ ...env, VOICE_TTS_VOICES: names(MAX_VOICES + 1) })).toBe(
+        `Configuration invalide : VOICE_TTS_VOICES (doit compter au plus ${String(MAX_VOICES)} voix)`,
+      );
+    });
+
+    it.each(['Séréna', 'Serena,Aiden', 'a'.repeat(41)])(
+      'refuses the voice by default %j',
+      (voice) => {
+        expect(
+          messageOf({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICE: voice }),
+        ).toBe(
+          'Configuration invalide : VOICE_TTS_VOICE (doit être un seul nom de voix : lettres, chiffres, _ ou -, 40 caractères au plus)',
         );
       },
     );

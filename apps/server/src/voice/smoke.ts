@@ -14,7 +14,7 @@ const SILENCE_SAMPLE_RATE = 16_000;
 const DEFAULT_RUNS = 1;
 const MAX_RUNS = 20;
 
-type FailureKind = 'network' | 'aborted' | 'http' | 'empty';
+type FailureKind = 'network' | 'aborted' | 'http' | 'empty' | 'invalid';
 
 interface Failure {
   ok: false;
@@ -197,10 +197,16 @@ async function transcribe(
         await response.body?.cancel();
         throw new HttpError(response.status);
       }
-      const answer: unknown = await response.json();
+      let answer: unknown;
+      try {
+        answer = await response.json();
+      } catch {
+        if (signal.aborted) throw signal.reason;
+        return { ok: false, error: 'invalid' };
+      }
       const text =
         typeof answer === 'object' && answer !== null && 'text' in answer ? answer.text : undefined;
-      if (typeof text !== 'string') return { ok: false, error: 'network' };
+      if (typeof text !== 'string') return { ok: false, error: 'invalid' };
       return { ok: true, ms: Math.round(performance.now() - start), text: text.trim(), audioMs };
     } catch (error) {
       return failure(error, signal);
@@ -243,7 +249,8 @@ export async function runVoiceSmoke(
 }
 
 const FAILURE_LABELS: Record<Exclude<FailureKind, 'http'>, string> = {
-  network: 'réseau ou réponse invalide',
+  network: 'réseau',
+  invalid: 'réponse invalide',
   aborted: 'délai dépassé',
   empty: 'aucun son',
 };

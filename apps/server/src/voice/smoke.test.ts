@@ -5,6 +5,7 @@ import {
   startFakeVoiceService,
   type FakeVoiceService,
 } from '../../test/fakeVoice.js';
+import { startLocalHttpServer } from '../../test/httpServer.js';
 import type { VoiceConfig } from '../config.js';
 import {
   formatVoiceSmokeReport,
@@ -169,6 +170,28 @@ describe('runVoiceSmoke', () => {
     expect(results.transcription).toEqual([{ ok: false, error: 'network' }]);
   });
 
+  it.each([
+    ['without text', JSON.stringify({ texte: 'ailleurs' })],
+    ['that is not JSON', 'pas du json'],
+  ])(
+    'reports an answer of the recognition %s as invalid, not as the network',
+    async (_case, body) => {
+      const server = await startLocalHttpServer((_req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(body);
+      });
+      try {
+        const results = await runVoiceSmoke(voiceConfig(`${server.url}/v1`, null), OPTIONS);
+        expect(results.transcription).toEqual([{ ok: false, error: 'invalid' }]);
+        expect(formatVoiceSmokeReport(results, voiceConfig(`${server.url}/v1`, null))).toContain(
+          'essai 1 : échec (réponse invalide)',
+        );
+      } finally {
+        await server.close();
+      }
+    },
+  );
+
   it('gives up on a service that takes too long', async () => {
     const tts = await fakeService();
     tts.behavior.hang = true;
@@ -213,7 +236,7 @@ describe('formatVoiceSmokeReport', () => {
         `Reconnaissance (${STT_MODEL}) :`,
         '  essai 1 : échec (erreur HTTP 503)',
         '  essai 2 : échec (délai dépassé)',
-        '  essai 3 : échec (réseau ou réponse invalide)',
+        '  essai 3 : échec (réseau)',
       ].join('\n'),
     );
     expect(
