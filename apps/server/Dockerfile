@@ -39,6 +39,12 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+# pdftoppm (poppler) rend en images les premières pages des PDF scannés (src/documents/rendering.ts,
+# qui l'appelle par /usr/bin/pdftoppm). Sans les paquets recommandés, et sans la liste des paquets.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends poppler-utils \
+ && rm -rf /var/lib/apt/lists/*
+
 # Le champ `files` du package limite le dossier déployé à dist/ et drizzle/ ; drizzle/ reste à côté de dist/.
 COPY --from=build /out/package.json ./
 COPY --from=build /out/node_modules ./node_modules

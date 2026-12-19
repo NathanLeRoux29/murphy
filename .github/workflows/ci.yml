@@ -90,6 +90,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # pdftoppm (poppler-utils), que le serveur appelle pour rendre les PDF scannés : ses tests le
+      # lancent pour de vrai, comme l'image Docker l'embarque.
+      - name: pdftoppm
+        if: matrix.part == 'serveur'
+        run: command -v pdftoppm || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends poppler-utils; }
       # Sur une PR, les tests et la couverture ne tournent que pour les paquets touchés et ceux qui
       # en dépendent (`...[HEAD^1]`, sans compter les fichiers Markdown ; `!murphy` écarte la racine,
       # dont le script relancerait tout). Tout tourne sur dev et main, et dès qu'un fichier hors des
