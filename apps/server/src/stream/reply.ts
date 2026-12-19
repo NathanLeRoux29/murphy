@@ -10,7 +10,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
-import { sentDocumentParts } from '../llm/documents.js';
+import { sentDocumentParts, type ScannedPage } from '../llm/documents.js';
 import { selectHistory, shownPhotos } from '../llm/history.js';
 import { documentTitle, generateTitle, photoTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
@@ -228,11 +228,11 @@ export interface ReplyContext extends ReplySettings {
    */
   readPhoto: (photoId: string) => Promise<Buffer | undefined>;
   /**
-   * Reads the images (JPEG, in order) of the first pages of a scanned PDF sent with the message
-   * the reply answers (`sentDocumentParts`); none when it has none, the model then gets the note
-   * that it cannot be read. None by default.
+   * Reads the images (JPEG, in order, each with its page) of the first pages of a scanned PDF sent
+   * with the message the reply answers (`sentDocumentParts`); none when it has none, the model
+   * then gets the note that it cannot be read. None by default.
    */
-  readScannedPages?: (documentId: string) => Promise<readonly Buffer[]>;
+  readScannedPages?: (documentId: string) => Promise<readonly ScannedPage[]>;
   /**
    * What the row held before, when the reply regenerates it (retry): kept as it
    * was if the reply ends without any new text. Absent for a new row.
@@ -364,7 +364,7 @@ function firstQuestionOf(
 }
 
 /** No image for any scanned PDF: the model is told the scan cannot be read yet. */
-function noScannedPages(): Promise<readonly Buffer[]> {
+function noScannedPages(): Promise<readonly ScannedPage[]> {
   return Promise.resolve([]);
 }
 

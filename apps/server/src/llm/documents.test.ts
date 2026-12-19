@@ -10,6 +10,7 @@ import {
   SCANNED_UNREADABLE_NOTE,
   sentDocumentParts,
   type DocumentSource,
+  type ScannedPage,
 } from './documents.js';
 import { DOCUMENT_EARLIER_NOTE, earlierDocumentPart } from './history.js';
 
@@ -47,7 +48,7 @@ interface Part {
 /** A source of the documents' text, and of the images of the scanned ones. */
 function source(
   parts: Record<string, Part[]>,
-  images: Record<string, Buffer[]> = {},
+  images: Record<string, ScannedPage[]> = {},
 ): DocumentSource {
   return {
     parts: (id) => parts[id] ?? [],
@@ -225,27 +226,71 @@ describe('the documents of the message being answered', () => {
     expect(second).not.toMatch(/300 pages/);
   });
 
-  it('sends a scanned PDF as images of its first pages, saying which pages were not read', async () => {
+  it('sends a scanned PDF as images of its first pages, each under its page, saying which pages were not read', async () => {
     const images = [Buffer.from('page 1'), Buffer.from('page 2')];
-    const sent = await sentDocumentParts([SCAN], source({}, { [SCAN.id]: images }));
+    const pages = images.map((image, i) => ({ position: i + 1, image }));
+    const sent = await sentDocumentParts([SCAN], source({}, { [SCAN.id]: pages }));
     const parts = sent.get(SCAN.id) ?? [];
     expect(parts.slice(1)).toEqual([
+      { type: 'text', text: '--- page 1 ---' },
       { type: 'image', image: images[0], mediaType: 'image/jpeg' },
+      { type: 'text', text: '--- page 2 ---' },
       { type: 'image', image: images[1], mediaType: 'image/jpeg' },
     ]);
     const note = textOf(parts[0]);
     expect(note).toContain(SCANNED_IMAGES_NOTE);
-    expect(note).toContain('"type":"scanned PDF","pages":14,"pagesShown":2');
+    expect(note).toContain('"type":"scanned PDF","pages":14,"pagesShown":[1,2]');
     expect(note).toContain(
       '[Server note: pages 3 to 14 of this scanned PDF were not shown to you: never claim to have read them.]',
     );
   });
 
-  it('adds no note of pages left out when every page of the scan is shown', async () => {
-    const short: DocumentFile = { ...SCAN, pages: 2 };
-    const images = [Buffer.from('page 1'), Buffer.from('page 2')];
-    const sent = await sentDocumentParts([short], source({}, { [short.id]: images }));
-    expect(textOf(sent.get(short.id)?.[0])).not.toContain('were not shown');
+  it('names the pages of a scan left out among those shown: without a picture, or unreadable', async () => {
+    const pages = [1, 2, 4, 7, 8, 9].map((position) => ({
+      position,
+      image: Buffer.from(`page ${String(position)}`),
+    }));
+    const sent = await sentDocumentParts([SCAN], source({}, { [SCAN.id]: pages }));
+    const parts = sent.get(SCAN.id) ?? [];
+    const note = textOf(parts[0]);
+    expect(note).toContain('"pagesShown":[1,2,4,7,8,9]');
+    expect(note).toContain(
+      '[Server note: pages 3, 5 to 6, 10 to 14 of this scanned PDF were not shown to you: never claim to have read them.]',
+    );
+    expect(textOf(parts[7])).toBe('--- page 7 ---');
+  });
+
+  it('names a single page left out as a page, and none when every page is shown', async () => {
+    const short: DocumentFile = { ...SCAN, pages: 3 };
+    const image = Buffer.from('page');
+    const gap = await sentDocumentParts(
+      [short],
+      source(
+        {},
+        {
+          [short.id]: [
+            { position: 1, image },
+            { position: 3, image },
+          ],
+        },
+      ),
+    );
+    expect(textOf(gap.get(short.id)?.[0])).toContain(
+      '[Server note: page 2 of this scanned PDF was not shown to you: never claim to have read it.]',
+    );
+    const whole = await sentDocumentParts(
+      [{ ...short, pages: 2 }],
+      source(
+        {},
+        {
+          [short.id]: [
+            { position: 1, image },
+            { position: 2, image },
+          ],
+        },
+      ),
+    );
+    expect(textOf(whole.get(short.id)?.[0])).not.toContain('not shown');
   });
 
   it('sends a scanned PDF without images as unreadable for now', async () => {

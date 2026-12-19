@@ -16,6 +16,7 @@ import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastif
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
+import type { ScannedPage } from '../llm/documents.js';
 import { briefingTurnPrompt } from '../llm/briefingTurn.js';
 import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
 import type { ActionWatchers } from '../actions/watchers.js';
@@ -42,11 +43,11 @@ interface MessageRoutesOptions {
   /** Where the replies read the photos the model sees. */
   photos: Pick<Photos, 'read'>;
   /**
-   * Where the replies read the images of the first pages of a scanned PDF (JPEG, in order), sent
-   * to the model as photos with the message that sent it. None by default: the model is then
-   * told the scan cannot be read yet.
+   * Where the replies read the images of the first pages of a scanned PDF (JPEG, in order, each
+   * with its page), sent to the model as photos with the message that sent it. None by default:
+   * the model is then told the scan cannot be read yet.
    */
-  scannedPages?: (documentId: string) => Promise<readonly Buffer[]>;
+  scannedPages?: (documentId: string) => Promise<readonly ScannedPage[]>;
 }
 
 /** The rows a reply works on, prepared under the conversation's lock. */

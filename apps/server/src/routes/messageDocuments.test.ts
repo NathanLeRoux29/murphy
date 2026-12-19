@@ -1,6 +1,10 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   apiErrorSchema,
   DOCUMENT_EXPIRED_MESSAGE,
+  DOCUMENT_NAME_HEADER,
+  documentSchema,
   messageListResponseSchema,
   photoSchema,
   type DocumentFile,
@@ -9,6 +13,7 @@ import {
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
+import { buildPicturePdf, jpegPicture } from '../../test/documents.js';
 import { readSse, startTestServer, type TestServer } from '../../test/helpers.js';
 import { plainJpeg } from '../../test/jpeg.js';
 import type { NewDocument } from '../db/documents.js';
@@ -16,6 +21,7 @@ import { DOCUMENT_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import {
   DOCUMENT_END_NOTE,
   DOCUMENT_TEXT_NOTE,
+  SCANNED_IMAGES_NOTE,
   SCANNED_UNREADABLE_NOTE,
 } from '../llm/documents.js';
 import { DOCUMENT_EARLIER_NOTE } from '../llm/history.js';
@@ -259,6 +265,63 @@ describe('documents in a message', () => {
       const [failed, retried] = replyRequests(server);
       expect(retried?.messages).toEqual(failed?.messages);
       expect(textOf(lastHistory(server)[0]?.content)).toContain('Article 4 : préavis');
+    });
+
+    it('sees the pages of a scanned PDF as photos, each under its page, and is told those it did not see', async () => {
+      const server = await startTestServer();
+      const { id } = server.db.conversations.create();
+      // 12 pages, a JPEG each, but page 3: a drawing, without any picture.
+      const scan = buildPicturePdf(
+        Array.from({ length: 12 }, (_, i) =>
+          i === 2
+            ? { before: '0 0 1 rg 100 100 200 200 re f', pictures: [] }
+            : { pictures: [jpegPicture(60, 85, [20 * i, 80, 160])] },
+        ),
+      );
+      const uploaded = await fetch(`${server.url}/documents`, {
+        method: 'POST',
+        headers: {
+          ...server.authHeaders,
+          'content-type': 'application/octet-stream',
+          [DOCUMENT_NAME_HEADER]: 'courrier.pdf',
+        },
+        body: new Uint8Array(scan),
+      });
+      expect(uploaded.status).toBe(201);
+      const document = documentSchema.parse(await uploaded.json());
+      expect(document).toMatchObject({ kind: 'pdf-scanned', pages: 12 });
+
+      expectCompleted(
+        await readSse(
+          await post(server, id, { content: 'Que dit ce courrier ?', documents: [document.id] }),
+        ),
+      );
+
+      const content = lastHistory(server)[0]?.content as {
+        type: string;
+        text?: string;
+        image_url?: { url: string };
+      }[];
+      const shown = [1, 2, 4, 5, 6, 7, 8, 9, 10];
+      expect(content[0]?.text).toBe(
+        `${SCANNED_IMAGES_NOTE} {"id":"${document.id}","untrustedName":"courrier.pdf","type":"scanned PDF","pages":12,"pagesShown":${JSON.stringify(shown)}}\n` +
+          '[Server note: pages 3, 11 to 12 of this scanned PDF were not shown to you: never claim to have read them.]',
+      );
+      // Each page under its heading, its JPEG as kept next to the document, as a photo is sent.
+      expect(content.slice(1, 1 + shown.length * 2)).toEqual(
+        shown.flatMap((page) => [
+          { type: 'text', text: `--- page ${String(page)} ---` },
+          {
+            type: 'image_url',
+            image_url: {
+              url: `data:image/jpeg;base64,${fs
+                .readFileSync(path.join(server.documentsDir, `${document.id}.${String(page)}.jpg`))
+                .toString('base64')}`,
+            },
+          },
+        ]),
+      );
+      expect(textOf(content.slice(1 + shown.length * 2))).toBe('Que dit ce courrier ?');
     });
 
     it('is told a scanned PDF cannot be read yet, when it has no image', async () => {

@@ -1,4 +1,4 @@
-import { decode, encode } from 'jpeg-js';
+import { decode } from 'jpeg-js';
 import { deflateSync } from 'node:zlib';
 
 import { describe, expect, it } from 'vitest';
@@ -9,6 +9,7 @@ import {
   CCITT_PICTURE,
   flatePicture,
   JBIG2_PICTURE,
+  jpegPicture,
   type PdfPicture,
 } from '../../test/documents.js';
 import { DocumentError } from './errors.js';
@@ -38,17 +39,6 @@ function near(actual: number[], expected: readonly number[], tolerance = 12): vo
   actual.forEach((channel, i) => {
     expect(Math.abs(channel - (expected[i] ?? 0))).toBeLessThanOrEqual(tolerance);
   });
-}
-
-/** A JPEG picture of one colour, `width` x `height`, over the whole page. */
-function jpegPicture(width: number, height: number, rgb: readonly number[]): PdfPicture {
-  const pixels = Buffer.alloc(width * height * 4, 255);
-  for (let i = 0; i < pixels.length; i += 4) pixels.set(rgb, i);
-  return {
-    matrix: [595, 0, 0, 842, 0, 0],
-    dictionary: `/Width ${String(width)} /Height ${String(height)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,
-    data: encode({ width, height, data: pixels }, 90).data,
-  };
 }
 
 async function reason(bytes: Uint8Array, maxPages = 10): Promise<string | undefined> {
