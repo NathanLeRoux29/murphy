@@ -16,6 +16,7 @@ export * from './personality';
 export * from './photos';
 export * from './readEach';
 export * from './reminders';
+export * from './speechText';
 export * from './streamEvents';
 export * from './text';
 export * from './training';

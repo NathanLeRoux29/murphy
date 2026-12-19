@@ -265,7 +265,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   // The voice services of `config.voice`, asked with a short delay; none when they are unset.
-  await app.register(voiceRoutes, { availability: createVoiceAvailability(deps.config.voice) });
+  await app.register(voiceRoutes, {
+    availability: createVoiceAvailability(deps.config.voice),
+    db: deps.db,
+    voice: deps.config.voice,
+  });
   await app.register(actionRoutes, {
     db: deps.db,
     tools: deps.tools.all(),

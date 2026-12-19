@@ -212,6 +212,8 @@ Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes le
 
 L'envoi d'une photo (`POST /photos`) a sa propre limite, plus basse : **30 photos par minute et par adresse IP**, car chaque photo est écrite sur le disque. Cette route a **son propre compteur, qui remplace le compteur global** pour elle : un envoi de photo ne compte pas dans les 300 requêtes des autres routes, et les autres routes ne comptent pas dans les 30 photos. Les essais avec un mauvais code comptent aussi dans ce compteur.
 
+La dictée et la voix ont aussi leur propre compteur, de la même façon : **30 enregistrements par minute** (`POST /voice/transcriptions`) et **60 textes lus par minute** (`/voice/speech`), par adresse IP.
+
 Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un proxy inverse, toutes les requêtes partageraient la même limite.
 
 ### Routes
@@ -275,6 +277,11 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `GET`    | `/photos/:id`                             | Rend le fichier d'une photo, en `image/jpeg`                                                                                                           | `200`, le fichier                                                         |
 | `GET`    | `/calendar/status`                        | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                                                                       | `200`, `{ "state", … }`                                                   |
 | `GET`    | `/voice`                                  | Ce que peuvent faire les services vocaux (voir [Services vocaux](#services-vocaux-profil-voix))                                                        | `200`, `{ "transcription", "speech" }`                                    |
+| `POST`   | `/voice/transcriptions`                   | Le texte d'un enregistrement, en français : corps brut M4A (AAC), Ogg ou WAV, `Content-Type: audio/…` (voir [Dicter et écouter](#dicter-et-écouter))   | `200`, `{ "text" }`                                                       |
+| `POST`   | `/voice/speech`                           | La voix lit un texte : corps `{ "text", "voice"? }`                                                                                                    | `200`, flux `audio/wav`                                                   |
+| `GET`    | `/voice/speech?text=…&voice=…`            | La même chose, le texte dans l'adresse, pour un lecteur de son qui ne sait que lire une adresse                                                        | `200`, flux `audio/wav`                                                   |
+| `GET`    | `/settings/voice`                         | La voix de Murphy : celle choisie, ou la voix par défaut                                                                                               | `200`, `{ "voice" }`                                                      |
+| `PUT`    | `/settings/voice`                         | Choisit la voix parmi celles proposées : corps `{ "voice" }`                                                                                           | `200`, `{ "voice" }`                                                      |
 | `GET`    | `/greetings?date=AAAA-MM-JJ`              | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil))                                                   | `200`, `{ "greetings": [...] }`                                           |
 | `GET`    | `/exercises?q=&muscle=&equipment=&limit=` | Cherche dans le catalogue d'exercices, sans casse ni accents (voir [Catalogue d'exercices](#catalogue-dexercices))                                     | `200`, `{ "exercises": [...] }`                                           |
 | `GET`    | `/exercises/:id`                          | Une fiche d'exercice : noms, étapes, erreurs à éviter, muscles, matériel, dessins                                                                      | `200`, la fiche                                                           |
@@ -310,6 +317,8 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - Les caractères sont comptés en **points de code Unicode** : un emoji simple compte pour 1, même si JavaScript le compte pour 2.
 - Un corps de plus de 1 Mio est refusé (`413`).
 - **Photo** (`POST /photos`) : 2 Mio au plus (2 097 152 octets, `413` au-delà), 4096 px au plus de chaque côté.
+- **Enregistrement** (`POST /voice/transcriptions`) : 5 Mio au plus (`413` au-delà) et 2 minutes (`400` au-delà).
+- **Texte à lire** (`/voice/speech`) : de 1 à 600 caractères, sur une ligne après nettoyage.
 
 ### Erreurs
 
@@ -967,6 +976,12 @@ docker run --rm --gpus all ubuntu nvidia-smi   # doit afficher la carte
 
    La voix dit une phrase de 78 caractères (délai avant le premier son, durée totale), puis Whisper transcrit ce qu'elle a dit. Sans voix, Whisper transcrit une seconde de silence. Le premier essai attend souvent le chargement des modèles : ce sont les suivants qui comptent. Le script n'affiche jamais d'adresse, et se relance après chaque déménagement du serveur.
 
+   Avec `--via`, la mesure passe par les routes de Murphy, comme l'appli : la voix relayée par `/voice/speech`, puis sa transcription par `/voice/transcriptions`. Le code d'accès se lit dans `ACCESS_TOKEN`, jamais affiché :
+
+   ```bash
+   ACCESS_TOKEN=… pnpm voice:smoke --via http://127.0.0.1:3000 --runs 3
+   ```
+
 **Sans les services**, ou si l'un ne répond pas, `GET /voice` rend `"ready": false` pour lui (délai de 2 s, réponse gardée 15 s), et l'appli masque les boutons qui en dépendent. Sans `VOICE_STT_URL` ni `VOICE_TTS_URL`, la voix est « non configurée ».
 
 **Mémoire graphique.** Les réglages de `tts` sont faits pour une carte de 8 Go (RTX 4060) partagée avec Whisper et le bureau : le modèle de langue de Qwen3-TTS en fp8, une phrase à la fois, 1024 jetons (environ 600 caractères). Mesures sur ce PC (2026-12-19), modèles chargés :
@@ -974,14 +989,23 @@ docker run --rm --gpus all ubuntu nvidia-smi   # doit afficher la carte
 | Mesure                                        | Valeur                                                       |
 | --------------------------------------------- | ------------------------------------------------------------ |
 | Voix : délai avant le premier son (78 car.)   | 40 à 90 ms (1,5 s au premier appel)                          |
+| Voix relayée par Murphy : premier son         | 41 à 45 ms (`voice:smoke --via`)                             |
 | Voix : durée totale pour 4 à 5 s de son       | 1,0 à 1,5 s                                                  |
 | Voix : 580 caractères (31 s de son)           | 8,8 s, premier son en 54 ms                                  |
 | Whisper turbo : 4 à 5 s de son                | 0,35 s (4 s au premier appel)                                |
 | Whisper turbo : 2 min de son                  | 2,2 s                                                        |
+| Dictée par Murphy : 2 min de M4A (1,9 Mo)     | 1,7 s                                                        |
 | Mémoire graphique, les deux chargés           | voix 4,4 Go + Whisper 1,2 Go (6,1 Go en tout avec le bureau) |
 | Pic : 2 min de dictée pendant une longue voix | 7,5 Go sur 8                                                 |
 
 Sur une carte plus grande, les réglages restent valables ; sur une plus petite, la voix ne tient pas avec Whisper turbo.
+
+#### Dicter et écouter
+
+- **Dicter** (`POST /voice/transcriptions`) : l'appli envoie l'enregistrement tel quel, en M4A (AAC) comme l'enregistre `expo-audio` sur Android ; Ogg (Opus, Vorbis) et WAV passent aussi, WebM non (`415`). Le serveur lit la durée dans l'en-tête du fichier (2 minutes au plus), puis l'envoie à Whisper avec `language=fr`. Le son reste en mémoire, jamais écrit sur disque, ni par Murphy ni par Speaches (son `/tmp` est en mémoire). Un enregistrement où rien n'est dit rend `{ "text": "" }`.
+- **Écouter** (`/voice/speech`) : la voix rend un WAV (PCM 16 bits, mono, 24 kHz) dont la taille est inconnue (`0xFFFFFFFF` dans l'en-tête), relayé au fil de sa fabrication : le premier son part avant la fin du calcul. vLLM-Omni ne sait diffuser que du WAV ou du PCM, pas de MP3 ni d'AAC. Le client qui part coupe la voix. La voix est celle des Réglages ; `voice` en essaie une autre (le bouton ▶ de Réglages › Voix).
+- **Découper le texte à lire** : `speechChunks` (dans `@murphy/shared`) retire le Markdown d'une réponse (code, tableaux, images, adresses, citations `[1]` ; un lien garde son texte), puis la coupe en phrases groupées par environ 200 caractères, sans couper « 10 h 30 », « 12 500 », « M. », « etc. » ni « 3.5 ». L'appli lit les morceaux un par un, en demandant le suivant pendant que le précédent joue.
+- **Erreurs** : sans service configuré ou s'il ne répond pas, `503` avec un message en français ; un enregistrement vide, illisible ou trop long, un texte vide ou trop long, une voix inconnue : `400`.
 
 **Sans carte graphique** (Docker Compose 2.24 au moins, pour les balises `!reset` et `!override` de la surcharge : `docker compose version`), la surcharge [`compose.voix-cpu.yaml`](../../deploy/compose.voix-cpu.yaml) ne garde que la reconnaissance, sur le processeur, avec Whisper `small` (environ 3 s de calcul pour 12 s de parole, quelques fautes) ; la voix est absente, l'appli garde la dictée :
 

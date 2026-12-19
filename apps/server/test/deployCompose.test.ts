@@ -121,6 +121,11 @@ describe('deploy/compose.yaml', () => {
       expect(service('tts')).toContain('${VOICE_TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice}');
     });
 
+    it('garde les enregistrements reçus par la reconnaissance en mémoire, jamais sur disque', () => {
+      // Speaches recopie un envoi de plus de 1 Mo dans /tmp : en mémoire, il ne touche pas le disque.
+      expect(service('stt')).toMatch(/tmpfs:\n\s+- \/tmp\b/);
+    });
+
     it('a une surcharge processeur seul : Speaches sur le processeur, sans la voix', () => {
       const cpu = withoutComments(readFileSync(cpuOverride, 'utf8'));
       expect(cpu).toMatch(/image: ghcr\.io\/speaches-ai\/speaches:[\w.-]+-cpu@sha256:[0-9a-f]{64}/);

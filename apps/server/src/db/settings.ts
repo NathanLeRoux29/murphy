@@ -15,6 +15,9 @@ export const PERSONALITY_KEY = 'personality';
 /** The settings of the morning briefing, as JSON (`BriefingSettings`). */
 export const BRIEFING_KEY = 'briefing';
 
+/** The voice Murphy speaks with, as JSON (`VoiceSettings`). */
+export const VOICE_KEY = 'voice';
+
 export function createSettingStore(db: DrizzleDb): SettingStore {
   return {
     get(key) {

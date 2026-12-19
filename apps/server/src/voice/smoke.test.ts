@@ -5,6 +5,7 @@ import {
   startFakeVoiceService,
   type FakeVoiceService,
 } from '../../test/fakeVoice.js';
+import { buildTestApp, TEST_TOKEN } from '../../test/helpers.js';
 import { startLocalHttpServer } from '../../test/httpServer.js';
 import type { VoiceConfig } from '../config.js';
 import {
@@ -12,6 +13,7 @@ import {
   parseVoiceSmokeOptions,
   pcmToWav,
   runVoiceSmoke,
+  runVoiceSmokeViaMurphy,
   SMOKE_SENTENCE,
   VoiceSmokeOptionsError,
   type VoiceSmokeResults,
@@ -203,6 +205,66 @@ describe('runVoiceSmoke', () => {
   });
 });
 
+describe('runVoiceSmokeViaMurphy', () => {
+  async function murphy(env: Record<string, string> = {}) {
+    const stt = await startFakeVoiceService({ models: [STT_MODEL] });
+    const tts = await startFakeVoiceService({ models: [TTS_MODEL] });
+    services.push(stt, tts);
+    const { app } = await buildTestApp({
+      env: {
+        VOICE_STT_URL: stt.baseUrl,
+        VOICE_STT_MODEL: STT_MODEL,
+        VOICE_TTS_URL: tts.baseUrl,
+        VOICE_TTS_VOICES: 'Serena,Aiden',
+        ...env,
+      },
+    });
+    const url = await app.listen({ port: 0, host: '127.0.0.1' });
+    return { stt, tts, url };
+  }
+
+  it('measures the first sound relayed by Murphy, then its transcription of it', async () => {
+    const { stt, tts, url } = await murphy({ VOICE_TTS_VOICE: 'Aiden' });
+
+    const { labels, results } = await runVoiceSmokeViaMurphy(
+      { url, accessToken: TEST_TOKEN },
+      OPTIONS,
+    );
+
+    expect(labels).toEqual({
+      speech: { model: TTS_MODEL, voice: 'Aiden' },
+      transcription: { model: STT_MODEL },
+    });
+    const [speech] = results.speech ?? [];
+    expect(speech).toMatchObject({ ok: true, audioMs: 300 });
+    if (speech?.ok !== true) throw new Error('The voice was expected to speak.');
+    expect(speech.firstAudioMs).toBeLessThanOrEqual(speech.totalMs);
+    expect(JSON.parse(tts.bodies[0]?.toString('utf8') ?? '')).toMatchObject({
+      input: SMOKE_SENTENCE,
+      voice: 'Aiden',
+    });
+    expect(results.transcription).toEqual([
+      { ok: true, ms: expect.any(Number) as number, text: FAKE_TRANSCRIPT, audioMs: 300 },
+    ]);
+    expect(stt.bodies[0]?.includes('RIFF')).toBe(true);
+  });
+
+  it('reports the refusals of Murphy, a wrong access code say', async () => {
+    const { url } = await murphy();
+
+    const { labels, results } = await runVoiceSmokeViaMurphy(
+      { url, accessToken: 'un-mauvais-code-d-acces' },
+      OPTIONS,
+    );
+
+    expect(labels).toEqual({ speech: null, transcription: null });
+    expect(results).toEqual({
+      speech: [{ ok: false, error: 'http', status: 401 }],
+      transcription: [{ ok: false, error: 'http', status: 401 }],
+    });
+  });
+});
+
 describe('formatVoiceSmokeReport', () => {
   const voice = voiceConfig('http://stt.cache.test/v1', 'http://tts.cache.test/v1');
 
@@ -253,6 +315,21 @@ describe('formatVoiceSmokeReport', () => {
     );
   });
 
+  it('reports the failures through a Murphy that did not name its models', () => {
+    const results: VoiceSmokeResults = {
+      speech: [{ ok: false, error: 'http', status: 401 }],
+      transcription: [{ ok: false, error: 'http', status: 401 }],
+    };
+    expect(formatVoiceSmokeReport(results, { speech: null, transcription: null })).toBe(
+      [
+        'Voix :',
+        '  essai 1 : échec (erreur HTTP 401)',
+        'Reconnaissance :',
+        '  essai 1 : échec (erreur HTTP 401)',
+      ].join('\n'),
+    );
+  });
+
   it('never shows the address of a service', () => {
     const results: VoiceSmokeResults = {
       speech: [{ ok: false, error: 'network' }],
@@ -272,12 +349,29 @@ describe('parseVoiceSmokeOptions', () => {
     expect(parseVoiceSmokeOptions(['--runs=20'])).toEqual({ runs: 20 });
   });
 
-  it.each([['--runs', '0'], ['--runs', '21'], ['--runs', 'deux'], ['--autre']])(
-    'refuses %j',
-    (...args) => {
-      expect(() => parseVoiceSmokeOptions(args)).toThrow(VoiceSmokeOptionsError);
-    },
-  );
+  it('reads --via, the address of a Murphy to measure through its routes', () => {
+    expect(parseVoiceSmokeOptions(['--via', 'http://127.0.0.1:3000/'])).toEqual({
+      runs: 1,
+      via: 'http://127.0.0.1:3000',
+    });
+    expect(parseVoiceSmokeOptions(['--via=https://murphy.lan', '--runs', '2'])).toEqual({
+      runs: 2,
+      via: 'https://murphy.lan',
+    });
+  });
+
+  it.each([
+    ['--runs', '0'],
+    ['--runs', '21'],
+    ['--runs', 'deux'],
+    ['--autre'],
+    ['--via', 'pas une adresse'],
+    ['--via', 'ftp://murphy.lan'],
+    ['--via', 'http://moi@murphy.lan'],
+    ['--via', 'http://murphy.lan/?code=1'],
+  ])('refuses %j', (...args) => {
+    expect(() => parseVoiceSmokeOptions(args)).toThrow(VoiceSmokeOptionsError);
+  });
 });
 
 it('uses the sample rate of the fake voice, that of Qwen3-TTS', () => {
