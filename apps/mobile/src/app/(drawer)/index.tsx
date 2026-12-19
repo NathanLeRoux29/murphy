@@ -5,6 +5,7 @@ import {
   useNavigation,
   type NavigationState,
 } from 'expo-router';
+import { useDrawerStatus } from 'expo-router/drawer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -133,8 +134,10 @@ function drawWelcome(): Welcome {
  * stays until it is sent, and so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
-  // Out of sight (Réglages, a conversation), a dictation under way is given up (#413).
-  const focused = useIsFocused();
+  // Out of sight (Réglages, a conversation, the side menu open over the screen, which keeps its
+  // focus), a dictation under way is given up (#413).
+  const drawerClosed = useDrawerStatus() === 'closed';
+  const inSight = useIsFocused() && drawerClosed;
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
   const { offline, checking, retry } = useServerCheck();
@@ -336,7 +339,7 @@ export default function NewConversationScreen() {
       >
         <Composer
           replying={false}
-          focused={focused}
+          focused={inSight}
           onSend={send}
           onStop={stop}
           onTextChange={disarmOpeningRule}

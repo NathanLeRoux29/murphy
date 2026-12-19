@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useDrawerStatus } from 'expo-router/drawer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,6 +17,7 @@ import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
 import { useVoiceStore } from '../../../state/voice';
+import { useSpeechStore } from '../../../voice/speech';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../../theme';
 
 /** How long « Copié » stays on screen. */
@@ -121,6 +123,22 @@ export default function ChatScreen() {
     };
   }, [focused]);
 
+  // In sight: focused, and the side menu closed. The scene keeps its focus under the open menu,
+  // which leads elsewhere: a dictation (#413) and a reading aloud (#414) end there too.
+  const drawerClosed = useDrawerStatus() === 'closed';
+  const inSight = focused && drawerClosed;
+
+  // Leaving the conversation (another one, another screen, the menu, or the screen gone) stops
+  // the reading aloud (#414), and what it said of a failure.
+  useEffect(() => {
+    if (!inSight) return undefined;
+    return () => {
+      const speech = useSpeechStore.getState();
+      speech.stop();
+      speech.clearNotice();
+    };
+  }, [inSight, id]);
+
   useEffect(
     () => () => {
       if (copiedTimer.current !== null) clearTimeout(copiedTimer.current);
@@ -194,7 +212,7 @@ export default function ChatScreen() {
         style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
       >
         {/* One input bar per conversation: a draft does not carry over to the next one. */}
-        <Composer key={id} replying={replying} focused={focused} onSend={send} onStop={stop} />
+        <Composer key={id} replying={replying} focused={inSight} onSend={send} onStop={stop} />
       </View>
     </KeyboardAvoidingView>
   );

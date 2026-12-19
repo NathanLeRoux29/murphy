@@ -15,6 +15,7 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { ACTION_POLL_MS, useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
+import { useSpeechStore } from '../../src/voice/speech';
 import { colors, fontFamily, spacing } from '../../src/theme';
 import {
   ACTION_ID,
@@ -255,6 +256,26 @@ afterEach(() => {
 });
 
 describe('conversation chargée', () => {
+  it('quitter la discussion arrête la lecture à voix haute et efface son message (#414)', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    useSpeechStore.setState({ reading: 'a1', notice: null });
+    const stop = jest.spyOn(useSpeechStore.getState(), 'stop');
+    const clearNotice = jest.spyOn(useSpeechStore.getState(), 'clearNotice');
+
+    // Nouvelle discussion : l’écran de la discussion reste monté sous le menu, hors de vue.
+    await act(() => {
+      router.navigate('/');
+    });
+    await waitFor(() => {
+      expect(screen).toHavePathname('/');
+    });
+
+    expect(stop).toHaveBeenCalled();
+    expect(clearNotice).toHaveBeenCalled();
+  });
+
   it('relit l’état de la voix à l’ouverture, sans attendre la réponse (#413)', async () => {
     startServer((request) =>
       request.path === '/voice' ? new Promise<Response>(() => undefined) : undefined,
@@ -293,6 +314,48 @@ describe('conversation chargée', () => {
       expect(lastRecorder().isRecording).toBe(false);
     });
     expect(countRequests(server, 'POST', '/voice/transcriptions')).toBe(0);
+  });
+
+  it('ouvrir le menu de côté en pleine dictée arrête le micro, sans rien envoyer (#413)', async () => {
+    resetExpoAudio();
+    const server = startServer((request) =>
+      request.path === '/voice' ? new Promise<Response>(() => undefined) : undefined,
+    );
+    await openChat();
+    await waitForHistory();
+    await act(async () => {
+      useVoiceStore.setState({
+        status: {
+          transcription: { ready: true, model: 'whisper-small' },
+          speech: { ready: false, model: null, voices: [], voice: null },
+        },
+      });
+      await Promise.resolve();
+    });
+    await press('Dicter un message');
+    expect(await screen.findByRole('button', { name: 'Terminer la dictée' })).toBeOnTheScreen();
+
+    // La discussion garde le focus sous le menu : c'est son ouverture qui compte.
+    await press('Ouvrir le menu');
+
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(false);
+    });
+    expect(countRequests(server, 'POST', '/voice/transcriptions')).toBe(0);
+  });
+
+  it('ouvrir le menu de côté arrête la lecture à voix haute (#414)', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    useSpeechStore.setState({ reading: 'a1', notice: null });
+    const stop = jest.spyOn(useSpeechStore.getState(), 'stop');
+
+    await press('Ouvrir le menu');
+
+    await waitFor(() => {
+      expect(stop).toHaveBeenCalled();
+    });
   });
 
   it('affiche les messages dans l’ordre, l’utilisateur à droite et Murphy en Markdown', async () => {

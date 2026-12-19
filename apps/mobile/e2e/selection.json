@@ -14,7 +14,7 @@
     "listes": "Listes et rappels : page d’une liste (créer, ajouter, cocher, vider les cochés), cartes des listes dans la discussion (carte d’action, « Voir la liste », suppression confirmée, compteur du menu), cartes des rappels et des minuteurs (« Annuler », « Arrêter », heure demandée), page Rappels (créer, modifier)",
     "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
     "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
-    "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ)"
+    "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai)"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -47,6 +47,7 @@
     "apps/mobile/src/app/memory.tsx": ["memoire"],
     "apps/mobile/src/app/personality.tsx": ["reglages"],
     "apps/mobile/src/app/briefing-settings.tsx": ["reglages", "briefing"],
+    "apps/mobile/src/app/voice-settings.tsx": ["reglages", "voix"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
     "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
     "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages", "entrainement"],
@@ -255,7 +256,8 @@
       "photos",
       "agenda",
       "hors-ligne",
-      "voix"
+      "voix",
+      "reglages"
     ],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
@@ -702,6 +704,7 @@
     "briefing.yaml": 90,
     "conversation.yaml": 95,
     "dicter.yaml": 45,
+    "ecouter.yaml": 60,
     "entrainement-cartes.yaml": 90,
     "entrainement-deplacer.yaml": 100,
     "entrainement-seance.yaml": 150,

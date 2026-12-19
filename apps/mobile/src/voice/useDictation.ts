@@ -54,7 +54,7 @@ interface Session {
  * sound to `POST /voice/transcriptions` and gives the text heard to `onHeard`. The sound is never
  * kept: its file is deleted once heard, given up, or left.
  *
- * `active` is false while the screen is out of sight (Réglages over it, the drawer elsewhere):
+ * `active` is false while the screen is out of sight (Réglages over it, the side menu open):
  * the dictation is then given up, so that no text lands in a hidden conversation. The app sent to
  * the background, or the recording stopped by the system, ends it instead: what was said before
  * is kept, and its text waits in the field.

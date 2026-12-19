@@ -24,6 +24,8 @@ export const audioFake = {
   recorders: [] as FakeRecorder[],
   /** The audio modes asked, in order. */
   modes: [] as unknown[],
+  /** The players created, in order. */
+  players: [] as FakePlayer[],
   nextFile: 1,
 };
 
@@ -33,6 +35,7 @@ export function resetExpoAudio(): void {
   audioFake.prepareError = null;
   audioFake.recorders.length = 0;
   audioFake.modes.length = 0;
+  audioFake.players.length = 0;
   audioFake.nextFile = 1;
 }
 
@@ -133,4 +136,75 @@ export function requestRecordingPermissionsAsync() {
 export function setAudioModeAsync(mode: unknown): Promise<void> {
   audioFake.modes.push(mode);
   return Promise.resolve();
+}
+
+/** What a player tells of its playback: the part the app reads. */
+interface FakeStatus {
+  playing: boolean;
+  didJustFinish: boolean;
+  isLoaded: boolean;
+  error: string | null;
+}
+
+/** A player of `expo-audio`: the test makes it start, finish or fail by hand. */
+export class FakePlayer {
+  readonly source: unknown;
+  readonly options: unknown;
+  plays = 0;
+  pauses = 0;
+  removed = false;
+  private readonly listeners = new Set<(status: FakeStatus) => void>();
+
+  constructor(source: unknown, options: unknown) {
+    this.source = source;
+    this.options = options;
+    audioFake.players.push(this);
+  }
+
+  play(): void {
+    this.plays += 1;
+  }
+
+  pause(): void {
+    this.pauses += 1;
+  }
+
+  remove(): void {
+    this.removed = true;
+    this.listeners.clear();
+  }
+
+  addListener(event: string, listener: (status: FakeStatus) => void) {
+    if (event === 'playbackStatusUpdate') this.listeners.add(listener);
+    return {
+      remove: () => {
+        this.listeners.delete(listener);
+      },
+    };
+  }
+
+  /** Sends a status to the listeners, as the native player does. */
+  emit(status: Partial<FakeStatus>): void {
+    const full = { playing: false, didJustFinish: false, isLoaded: true, error: null, ...status };
+    for (const listener of [...this.listeners]) listener(full);
+  }
+
+  /** The sound started. */
+  start(): void {
+    this.emit({ playing: true });
+  }
+
+  /** The sound played to its end. */
+  finish(): void {
+    this.emit({ playing: false, didJustFinish: true });
+  }
+
+  /** The sound could not be read. */
+  fail(message = 'Source error'): void {
+    this.emit({ error: message, isLoaded: false });
+  }
+}
+
+export function createAudioPlayer(source: unknown, options?: unknown): FakePlayer {
+  return new FakePlayer(source, options);
 }

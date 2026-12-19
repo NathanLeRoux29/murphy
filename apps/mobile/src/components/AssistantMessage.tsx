@@ -22,7 +22,9 @@ import {
   type ChatMemoryEvent,
   type ChatMessageStatus,
 } from '../state/messages';
-import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
+import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing, voiceColors } from '../theme';
+import { Icon } from './Icon';
+import { Square, Volume2 } from './icons';
 import { ActionCards } from './ActionCards';
 import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
@@ -99,6 +101,11 @@ export interface AssistantMessageProps {
    */
   photoCount?: number | undefined;
   /**
+   * The speaker of a finished reply (#414), when the server's voice is ready: whether this reply
+   * is being read, and what a touch does (read it, or stop).
+   */
+  speech?: { reading: boolean; onToggle: () => void } | undefined;
+  /**
    * How many documents that message carries: the status line reads « Murphy lit ton document… »
    * (or « tes documents… ») instead, even beside photos.
    */
@@ -114,6 +121,15 @@ function noteOf(content: string, status: ChatMessageStatus): string | null {
 }
 
 const AVATAR_SIZE = 24;
+
+/** The speaker of a reply (mockup « Voix », section 2): 44 × 36 px, 44 px tall to the touch. */
+const SPEAKER_WIDTH = MIN_TOUCH;
+const SPEAKER_HEIGHT = 36;
+const SPEAKER_ICON = 18;
+const SPEAKER_SLOP = {
+  top: (MIN_TOUCH - SPEAKER_HEIGHT) / 2,
+  bottom: (MIN_TOUCH - SPEAKER_HEIGHT) / 2,
+};
 
 /** Whether Murphy is waiting for the first text: of a reply, or of a retry (old text shown). */
 function isWaiting(content: string, status: ChatMessageStatus): boolean {
@@ -357,6 +373,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   actionHandlers,
   sendingActions,
   photoCount = 0,
+  speech,
   documentCount = 0,
 }: AssistantMessageProps) {
   const live = isLive(status);
@@ -452,52 +469,71 @@ export const AssistantMessage = memo(function AssistantMessage({
 
   return (
     <>
-      <Pressable
-        // Android never drops the accessibility description of an already mounted view: when the
-        // wait or the tool ends, the cell is unmounted and remounted without its label.
-        key={cellLabel === undefined ? 'reponse' : 'attente'}
-        testID="assistant-message"
-        style={styles.message}
-        {...(cellLabel !== undefined && { accessibilityLabel: cellLabel })}
-        accessibilityHint="Appui long pour copier le message"
-        accessibilityActions={sourceActions}
-        onAccessibilityAction={onAccessibilityAction}
-        onLongPress={copy}
-      >
-        <View style={styles.header}>
-          <Murphy mood={mood} accessory={accessory} size={AVATAR_SIZE} accessible={false} />
-          <View style={styles.nameLine}>
-            <Text style={styles.name} numberOfLines={2}>
-              Murphy
-              {current !== undefined && (
-                <>
-                  <Text style={styles.status}>{` ${current.step.label}…`}</Text>
-                  {current.number > 1 && (
-                    <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
-                  )}
-                </>
-              )}
-              {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
-            </Text>
-            {/* What the mascot's mood already says, beside the name and hidden from screen
+      <View>
+        <Pressable
+          // Android never drops the accessibility description of an already mounted view: when the
+          // wait or the tool ends, the cell is unmounted and remounted without its label.
+          key={cellLabel === undefined ? 'reponse' : 'attente'}
+          testID="assistant-message"
+          style={styles.message}
+          {...(cellLabel !== undefined && { accessibilityLabel: cellLabel })}
+          accessibilityHint="Appui long pour copier le message"
+          accessibilityActions={sourceActions}
+          onAccessibilityAction={onAccessibilityAction}
+          onLongPress={copy}
+        >
+          <View style={[styles.header, speech !== undefined && styles.headerWithSpeaker]}>
+            <Murphy mood={mood} accessory={accessory} size={AVATAR_SIZE} accessible={false} />
+            <View style={styles.nameLine}>
+              <Text style={styles.name} numberOfLines={2}>
+                Murphy
+                {current !== undefined && (
+                  <>
+                    <Text style={styles.status}>{` ${current.step.label}…`}</Text>
+                    {current.number > 1 && (
+                      <Text style={styles.count}>{` · étape ${String(current.number)}`}</Text>
+                    )}
+                  </>
+                )}
+                {looking !== undefined && <Text style={styles.status}>{` ${looking}…`}</Text>}
+              </Text>
+              {/* What the mascot's mood already says, beside the name and hidden from screen
             readers — a nested text could be neither animated natively nor hidden (#261). While a
             quiet tool runs, the mascot works: no « réfléchit… » behind its back. */}
-            {mood === 'ecrit' && (
-              <Text
-                style={[styles.status, styles.nameLike, styles.afterName]}
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-              >
-                écrit…
-              </Text>
-            )}
-            {mood === 'reflechit' && looking === undefined && <ThinkingStatus />}
+              {mood === 'ecrit' && (
+                <Text
+                  style={[styles.status, styles.nameLike, styles.afterName]}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                >
+                  écrit…
+                </Text>
+              )}
+              {mood === 'reflechit' && looking === undefined && <ThinkingStatus />}
+            </View>
           </View>
-        </View>
-        {content !== '' && elements}
-        {writing && <Caret />}
-        {note !== null && <Text style={styles.secondary}>{note}</Text>}
-      </Pressable>
+          {content !== '' && elements}
+          {writing && <Caret />}
+          {note !== null && <Text style={styles.secondary}>{note}</Text>}
+        </Pressable>
+        {speech !== undefined && (
+          // Over the right of the header, outside the cell: a screen reader reaches it on its own.
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={speech.reading ? 'Arrêter la lecture' : 'Écouter la réponse'}
+            hitSlop={SPEAKER_SLOP}
+            style={[styles.speaker, speech.reading && styles.speakerOn]}
+            onPress={speech.onToggle}
+          >
+            <Icon
+              testID="speaker-icon"
+              icon={speech.reading ? Square : Volume2}
+              size={SPEAKER_ICON}
+              color={speech.reading ? colors.accent : colors.textSecondary}
+            />
+          </Pressable>
+        )}
+      </View>
       {/* Outside the cell, like « Réessayer »: a screen reader reaches the pill and each source. */}
       <CitedSources
         sources={sources}
@@ -549,6 +585,20 @@ export const AssistantMessage = memo(function AssistantMessage({
 const styles = StyleSheet.create({
   message: { paddingHorizontal: REPLY_PADDING, paddingVertical: spacing[2] },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], marginBottom: spacing[1] },
+  /** Room for the speaker, laid over the right of the header. */
+  headerWithSpeaker: { paddingRight: SPEAKER_WIDTH },
+  speaker: {
+    position: 'absolute',
+    // Centred on the line of the avatar.
+    top: spacing[2] + (AVATAR_SIZE - SPEAKER_HEIGHT) / 2,
+    right: REPLY_PADDING,
+    minWidth: SPEAKER_WIDTH,
+    height: SPEAKER_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
+  },
+  speakerOn: { backgroundColor: voiceColors.speakingBackground },
   /** The name and the status beside it: the animated or hidden statuses need a view of their
    * own, out of the name's text (#261). */
   nameLine: { flexDirection: 'row', flexShrink: 1, alignItems: 'baseline' },
