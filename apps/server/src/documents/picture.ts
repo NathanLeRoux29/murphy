@@ -188,6 +188,63 @@ function draw(canvas: Uint8Array, width: number, height: number, placed: Placed)
   }
 }
 
+/**
+ * The most pixels the pictures of a page may make it read, those it draws over counted too (a
+ * small picture stretched over the page): past this, the page is left out, its drawing would take
+ * too long. 200 million: nearly four pictures as large as one may be (MAX_DECODED_PIXELS, 50
+ * million), a few seconds.
+ */
+export const MAX_PIXELS_READ_PER_PAGE = 200_000_000;
+
+/** How a page is shown: turned clockwise by a quarter, a half or three quarters (`/Rotate`). */
+export type Rotation = 0 | 90 | 180 | 270;
+
+/** A picture turned clockwise by `rotation`. */
+function turned(picture: Picture, rotation: Rotation): Picture {
+  if (rotation === 0) return picture;
+  const { width, height, data } = picture;
+  const sideways = rotation !== 180;
+  const outWidth = sideways ? height : width;
+  const outHeight = sideways ? width : height;
+  const out = new Uint8Array(data.length);
+  for (let y = 0; y < outHeight; y += 1) {
+    for (let x = 0; x < outWidth; x += 1) {
+      // Where the pixel comes from, in the picture as it was.
+      const [fromX, fromY] =
+        rotation === 90
+          ? [y, height - 1 - x]
+          : rotation === 180
+            ? [width - 1 - x, height - 1 - y]
+            : [width - 1 - y, x];
+      const from = (fromY * width + fromX) * 4;
+      out.set(data.subarray(from, from + 4), (y * outWidth + x) * 4);
+    }
+  }
+  return { width: outWidth, height: outHeight, data: out };
+}
+
+/** The same pictures, each drawn once at a place: drawn again at it, it would change nothing. */
+function once(painted: readonly Painted[]): Painted[] {
+  // Its pixels known by their memory: a picture given again may come in another view of them.
+  const seen = new Map<ArrayBufferLike, Set<string>>();
+  return painted.filter(({ bitmap, matrix }) => {
+    const { data } = bitmap;
+    const places = seen.get(data.buffer) ?? new Set<string>();
+    seen.set(data.buffer, places);
+    const place = [
+      bitmap.kind,
+      data.byteOffset,
+      data.length,
+      bitmap.width,
+      bitmap.height,
+      ...matrix,
+    ].join(' ');
+    if (places.has(place)) return false;
+    places.add(place);
+    return true;
+  });
+}
+
 /** Whether a picture lies square with the page: neither turned nor slanted (mirrored at most). */
 function square([, b, c]: Matrix): boolean {
   return b === 0 && c === 0;
@@ -202,18 +259,21 @@ function boxOf([a, , , d, e, f]: Matrix): Box {
  * The picture of a page, made from the pictures it draws, in their order: where they all lie
  * square with the page (strips of a scan, say), put together where the page puts them, cut to
  * what they cover of it, in its proportions (a fax's pixels are higher than wide), at the finest
- * resolution among them; otherwise the largest one alone, as it is
- * (neither turned nor slanted). Brought down to `maxSide` pixels on its long side, each pixel the
- * average of those it covers. White where nothing is drawn. `undefined` when nothing is drawn on
- * the page: no picture, or none with pixels, a size, and a place on it.
+ * resolution among them, then turned as the page is shown (`rotation`); otherwise the largest
+ * one alone, as it is (neither turned nor slanted). Brought down to `maxSide` pixels on its long
+ * side, each pixel the average of those it covers. White where nothing is drawn. A picture drawn
+ * again at the same place is drawn once. `undefined` when nothing is drawn on the page (no
+ * picture, or none with pixels, a size, and a place on it), or when drawing it would read more
+ * than MAX_PIXELS_READ_PER_PAGE pixels.
  */
 export function composePicture(
   painted: readonly Painted[],
   view: Box,
   maxSide: number,
+  rotation: Rotation = 0,
 ): Picture | undefined {
-  const drawn = painted.filter(
-    ({ bitmap, matrix }) => whole(bitmap) && matrix.every(Number.isFinite),
+  const drawn = once(
+    painted.filter(({ bitmap, matrix }) => whole(bitmap) && matrix.every(Number.isFinite)),
   );
   if (drawn.length === 0) return undefined;
   if (!drawn.every(({ matrix }) => square(matrix))) {
@@ -251,9 +311,9 @@ export function composePicture(
   const canvas = new Uint8Array(width * height * 4).fill(255);
   const toX = width / (x1 - x0);
   const toY = height / (y1 - y0);
-  for (const { matrix, bitmap } of onPage) {
+  const placed = onPage.map(({ matrix, bitmap }): Placed => {
     const [left, bottom, right, top] = boxOf(matrix);
-    draw(canvas, width, height, {
+    return {
       bitmap,
       left: (left - x0) * toX,
       right: (right - x0) * toX,
@@ -261,7 +321,16 @@ export function composePicture(
       bottom: (y1 - bottom) * toY,
       flipX: matrix[0] < 0,
       flipY: matrix[3] < 0,
-    });
+    };
+  });
+  // Each picture reads its pixels, and those of the page it covers: counted before any is drawn.
+  let read = 0;
+  for (const { bitmap, left, right, top, bottom } of placed) {
+    const covered = Math.min(right, width) - Math.max(left, 0);
+    const high = Math.min(bottom, height) - Math.max(top, 0);
+    read += bitmap.width * bitmap.height + Math.max(0, covered) * Math.max(0, high);
+    if (read > MAX_PIXELS_READ_PER_PAGE) return undefined;
   }
-  return { width, height, data: canvas };
+  for (const picture of placed) draw(canvas, width, height, picture);
+  return turned({ width, height, data: canvas }, rotation);
 }

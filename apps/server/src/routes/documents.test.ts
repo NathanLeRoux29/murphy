@@ -195,21 +195,29 @@ describe('POST /documents', () => {
     expect(pages?.[0]?.data.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
   });
 
-  it('refuses as unreadable a scan none of whose pages could be drawn', async () => {
+  it('keeps a scan none of whose pages could be drawn, without any picture of a page', async () => {
     for (const pageImages of [[], [{ position: 1, width: 1, height: 1, data: Buffer.from('x') }]]) {
       const { response, save } = await scannedApp(pageImages);
-      expect(response.statusCode).toBe(400);
-      expectError(response.json(), 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE);
-      expect(save).not.toHaveBeenCalled();
+      expect(response.statusCode).toBe(201);
+      const [, document, pages] = save.mock.calls[0] ?? [];
+      expect(document).toMatchObject({ kind: 'pdf-scanned', pages: 3 });
+      expect(pages).toEqual([]);
     }
   });
 
-  it('refuses as unreadable a PDF without text or picture, a drawing alone', async () => {
+  it('keeps a PDF without text or picture, a drawing alone, as a scan without any page drawn', async () => {
     const test = await buildTestApp();
-    const response = await upload(test, buildPdf([[]], { vectorScans: true }), 'dessin.pdf');
-    expect(response.statusCode).toBe(400);
-    expectError(response.json(), 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE);
-    expect(filesIn(test.documentsDir)).toEqual([]);
+    const drawing = buildPdf([[]], { vectorScans: true });
+    const document = await uploaded(test, drawing, 'dessin.pdf');
+    expect(document).toEqual({
+      id: document.id,
+      name: 'dessin.pdf',
+      kind: 'pdf-scanned',
+      bytes: drawing.length,
+      pages: 1,
+    });
+    expect(filesIn(test.documentsDir)).toEqual([document.id]);
+    expect(test.db.documents.pageImages(document.id)).toEqual([]);
   });
 
   it('names a document sent without a name « document »', async () => {

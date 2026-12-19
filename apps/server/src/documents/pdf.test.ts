@@ -1,4 +1,6 @@
 import { decode, encode } from 'jpeg-js';
+import { deflateSync } from 'node:zlib';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -175,6 +177,41 @@ describe('extractPdf, a scan', () => {
     near(page?.at(50, 10) ?? [], [255, 0, 0]);
     near(page?.at(50, 130) ?? [], [0, 0, 255]);
   });
+
+  it('turns a page as it says it is shown (/Rotate 90)', async () => {
+    const [page] = await pictures(
+      buildPicturePdf([
+        {
+          rotate: 90,
+          pictures: [
+            flatePicture(100, 70, [255, 0, 0], [595, 0, 0, 421, 0, 421]),
+            flatePicture(100, 70, [0, 0, 255], [595, 0, 0, 421, 0, 0]),
+          ],
+        },
+      ]),
+    );
+    // Turned a quarter clockwise: its top on the right.
+    expect(page).toMatchObject({ width: 142, height: 100 });
+    near(page?.at(130, 50) ?? [], [255, 0, 0]);
+    near(page?.at(10, 50) ?? [], [0, 0, 255]);
+  });
+
+  it('draws once a picture the page paints again and again at the same place', async () => {
+    // 3000 x 3000 pixels, painted 300 times: 2.7 billion pixels to read, were each drawn.
+    const side = 3000;
+    const picture: PdfPicture = {
+      matrix: [595, 0, 0, 842, 0, 0],
+      dictionary: `/Width ${String(side)} /Height ${String(side)} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode`,
+      data: deflateSync(Buffer.alloc(side * side, 200)),
+    };
+    const started = performance.now();
+    const [page] = await pictures(
+      buildPicturePdf([{ pictures: Array.from({ length: 300 }, () => picture) }]),
+    );
+    expect(page).toMatchObject({ width: 1131, height: 1600 });
+    near(page?.at(500, 800) ?? [], [200, 200, 200]);
+    expect(performance.now() - started).toBeLessThan(15_000);
+  }, 30_000);
 
   it('leaves out a page without any picture, or one it cannot read, the others kept', async () => {
     const broken: PdfPicture = {

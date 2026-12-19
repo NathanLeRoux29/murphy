@@ -164,10 +164,13 @@ async function pageImage(
   try {
     page = await document.getPage(position);
     const [x0, y0, x1, y1] = page.view;
+    // PDF.js gives `/Rotate` as 0, 90, 180 or 270.
+    const rotation = ([0, 90, 180, 270] as const).find((quarter) => quarter === page?.rotate) ?? 0;
     const picture = composePicture(
       await paintedOn(page, deadline),
       [x0 ?? 0, y0 ?? 0, x1 ?? 0, y1 ?? 0],
       RENDERED_PAGE_SIDE,
+      rotation,
     );
     if (picture === undefined) return undefined;
     const { data } = encodeJpeg(picture, RENDERED_PAGE_QUALITY);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { composePicture, type Painted, type Picture } from './picture.js';
+import { composePicture, MAX_PIXELS_READ_PER_PAGE, type Painted, type Picture } from './picture.js';
 
 const A4: readonly [number, number, number, number] = [0, 0, 595, 842];
 
@@ -9,6 +9,16 @@ function plain(width: number, height: number, rgb: readonly number[]): Painted['
   const data = new Uint8Array(width * height * 3);
   for (let i = 0; i < data.length; i += 3) data.set(rgb, i);
   return { kind: 'rgb', width, height, data };
+}
+
+/** A black and white picture, all white, of 1 bit per pixel. */
+function gray1(width: number, height: number): Painted['bitmap'] {
+  return {
+    kind: 'gray1',
+    width,
+    height,
+    data: new Uint8Array(Math.ceil(width / 8) * height).fill(255),
+  };
 }
 
 /** The colour of a pixel of a picture (RGB, its alpha always opaque). */
@@ -232,6 +242,57 @@ describe('composePicture', () => {
     expect(
       composePicture([{ matrix: [595, 0, 0, 842, 0, 0], bitmap: short }], A4, 1600),
     ).toBeUndefined();
+  });
+
+  it(`leaves out a page whose pictures would take more than ${String(MAX_PIXELS_READ_PER_PAGE / 1e6)} million pixels to read`, () => {
+    expect(MAX_PIXELS_READ_PER_PAGE).toBe(200_000_000);
+    // Five pictures of 50 million pixels each (1 bit: 6 MB each), all over the page.
+    const pictures = Array.from({ length: 5 }, () => ({
+      matrix: [595, 0, 0, 842, 0, 0] as const,
+      bitmap: gray1(10_000, 5000),
+    }));
+    const started = performance.now();
+    expect(composePicture(pictures, A4, 1600)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(100);
+  });
+
+  it('draws once a picture painted again at the same place', () => {
+    // 21 million pixels, painted 300 times: 6 billion to read, were each drawn.
+    const bitmap = gray1(10_000, 2100);
+    const again = Array.from({ length: 300 }, () => ({
+      matrix: [595, 0, 0, 842, 0, 0] as const,
+      bitmap: { ...bitmap },
+    }));
+    expect(drawn(again, A4, 1600)).toMatchObject({ width: 1131, height: 1600 });
+  });
+
+  it('turns the page as it says it is shown (/Rotate), clockwise', () => {
+    const strips: Painted[] = [
+      { matrix: [100, 0, 0, 50, 0, 50], bitmap: plain(4, 2, [255, 0, 0]) },
+      { matrix: [100, 0, 0, 50, 0, 0], bitmap: plain(4, 2, [0, 0, 255]) },
+    ];
+    const square = [0, 0, 100, 100] as const;
+    const upright = drawn(strips, square, 1600, 0);
+    expect([upright.width, upright.height]).toEqual([4, 4]);
+    expect(pixel(upright, 0, 0)).toEqual([255, 0, 0]);
+    // Its top on the right.
+    const quarter = drawn(strips, square, 1600, 90);
+    expect(pixel(quarter, 3, 0)).toEqual([255, 0, 0]);
+    expect(pixel(quarter, 0, 0)).toEqual([0, 0, 255]);
+    const half = drawn(strips, square, 1600, 180);
+    expect(pixel(half, 0, 3)).toEqual([255, 0, 0]);
+    expect(pixel(half, 0, 0)).toEqual([0, 0, 255]);
+    const threeQuarters = drawn(strips, square, 1600, 270);
+    expect(pixel(threeQuarters, 0, 0)).toEqual([255, 0, 0]);
+    expect(pixel(threeQuarters, 3, 0)).toEqual([0, 0, 255]);
+    // Wider than high once turned.
+    const page = drawn(
+      [{ matrix: [100, 0, 0, 200, 0, 0], bitmap: plain(10, 20, [0, 0, 0]) }],
+      [0, 0, 100, 200],
+      1600,
+      90,
+    );
+    expect([page.width, page.height]).toEqual([20, 10]);
   });
 
   it('never goes past the long side asked, nor below one pixel, whatever the page', () => {

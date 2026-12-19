@@ -138,9 +138,14 @@ export interface PdfPicturePage {
   before?: string;
   /** `[0 0 595 842]` by default. */
   mediaBox?: readonly number[];
+  /** How the page is shown, turned clockwise (`/Rotate`): not turned by default. */
+  rotate?: number;
 }
 
-/** A PDF whose pages draw pictures, as a scanner writes them; any bytes in their streams. */
+/**
+ * A PDF whose pages draw pictures, as a scanner writes them; any bytes in their streams. A picture
+ * given twice on a page is written once, and drawn twice.
+ */
 export function buildPicturePdf(pages: readonly PdfPicturePage[]): Buffer {
   const objects: (string | Buffer)[] = [];
   const add = (body: string | Buffer): number => objects.push(body);
@@ -153,17 +158,22 @@ export function buildPicturePdf(pages: readonly PdfPicturePage[]): Buffer {
   add('<< /Type /Catalog /Pages 2 0 R >>');
   add('');
   const kids = pages.map((page) => {
-    const names = page.pictures.map((picture, i) => {
+    // A picture given more than once is written once, drawn as many times.
+    const written = new Map<PdfPicture, string>();
+    for (const picture of page.pictures) {
+      if (written.has(picture)) continue;
       const id = add(stream(`/Type /XObject /Subtype /Image ${picture.dictionary}`, picture.data));
-      return `/Im${String(i)} ${String(id)} 0 R`;
-    });
+      written.set(picture, `Im${String(id)}`);
+    }
+    const names = [...written.values()].map((name) => `/${name} ${name.slice(2)} 0 R`);
     const draws = page.pictures.map(
-      (picture, i) => `q ${picture.matrix.join(' ')} cm /Im${String(i)} Do Q`,
+      (picture) => `q ${picture.matrix.join(' ')} cm /${written.get(picture) ?? ''} Do Q`,
     );
     const content = Buffer.from([page.before ?? '', ...draws].join('\n'), 'latin1');
     const contents = add(stream('', content));
     return add(
       `<< /Type /Page /Parent 2 0 R /MediaBox [${(page.mediaBox ?? [0, 0, 595, 842]).join(' ')}] ` +
+        `/Rotate ${String(page.rotate ?? 0)} ` +
         `/Resources << /XObject << ${names.join(' ')} >> >> /Contents ${String(contents)} 0 R >>`,
     );
   });

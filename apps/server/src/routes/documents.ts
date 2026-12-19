@@ -140,7 +140,8 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
       const { kind, mediaType, pages, sheets, parts } = extraction;
       // A scanned PDF has no text: its first pages are read as pictures, drawn by the process.
       // Each one checked as a photo is, copied without anything but its picture (the process
-      // read what came in); none at all, and nothing of it can be read.
+      // read what came in). A scan none of whose pages could be drawn (a plan drawn in lines, a
+      // text turned into outlines) is kept all the same: Murphy says it cannot read it yet.
       const drawn: RenderedPage[] = [];
       for (const { position, data } of extraction.pageImages ?? []) {
         const checked = cleanJpeg(Buffer.from(data), RENDERED_PAGE_SIDE);
@@ -152,7 +153,6 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
             data: checked.data,
           });
       }
-      if (kind === 'pdf-scanned' && drawn.length === 0) throw refusal('unreadable', pdf);
       let id: string;
       try {
         ({ id } = await documents.save(
