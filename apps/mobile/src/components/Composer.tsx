@@ -8,6 +8,7 @@ import { messageContent } from '../state/messageContent';
 import { transcriptionReady, useVoiceStore } from '../state/voice';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { appendDictation } from '../voice/recording';
+import { useSpeechStore } from '../voice/speech';
 import { useDictation } from '../voice/useDictation';
 import { AddPhotoSheet } from './AddPhotoSheet';
 import { announcePolitely } from './announcePolitely';
@@ -68,6 +69,8 @@ export const Composer = memo(function Composer({
     onTextChange?.(next);
   });
   const dictating = dictation.phase === 'recording' || dictation.phase === 'transcribing';
+  // A reply that could not be read aloud (#414) is said here too, under the field.
+  const speechNotice = useSpeechStore((state) => state.notice);
   const offerDictation = !replying && dictationReady && text.trim() === '' && count === 0;
 
   return (
@@ -102,6 +105,7 @@ export const Composer = memo(function Composer({
                 setText(value);
                 draft.clearNotice();
                 dictation.clearNotice();
+                if (speechNotice !== null) useSpeechStore.getState().clearNotice();
                 onTextChange?.(value);
               }}
               placeholder="Écris à Murphy…"
@@ -128,6 +132,8 @@ export const Composer = memo(function Composer({
                 onPress={() => {
                   Keyboard.dismiss();
                   draft.clearNotice();
+                  // The microphone would hear Murphy reading aloud (#414).
+                  useSpeechStore.getState().stop();
                   dictation.start();
                 }}
               >
@@ -172,12 +178,18 @@ export const Composer = memo(function Composer({
           </Pressable>
         </View>
       )}
-      {dictation.notice !== null && (
-        <View style={[styles.notice, styles.noticeBad]}>
-          <Text accessibilityLiveRegion="polite" style={[styles.noticeText, styles.noticeBadText]}>
-            {dictation.notice}
-          </Text>
-        </View>
+      {[dictation.notice, speechNotice].map(
+        (notice) =>
+          notice !== null && (
+            <View key={notice} style={[styles.notice, styles.noticeBad]}>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={[styles.noticeText, styles.noticeBadText]}
+              >
+                {notice}
+              </Text>
+            </View>
+          ),
       )}
       {draft.notice === 'unprepared' && (
         <View style={[styles.notice, styles.noticeBad]}>

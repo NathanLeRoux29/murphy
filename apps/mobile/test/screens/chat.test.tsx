@@ -15,6 +15,7 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { ACTION_POLL_MS, useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
+import { useSpeechStore } from '../../src/voice/speech';
 import { colors, fontFamily, spacing } from '../../src/theme';
 import {
   ACTION_ID,
@@ -253,6 +254,26 @@ afterEach(() => {
 });
 
 describe('conversation chargée', () => {
+  it('quitter la discussion arrête la lecture à voix haute et efface son message (#414)', async () => {
+    startServer();
+    await openChat();
+    await waitForHistory();
+    useSpeechStore.setState({ reading: 'a1', notice: null });
+    const stop = jest.spyOn(useSpeechStore.getState(), 'stop');
+    const clearNotice = jest.spyOn(useSpeechStore.getState(), 'clearNotice');
+
+    // Nouvelle discussion : l’écran de la discussion reste monté sous le menu, hors de vue.
+    await act(() => {
+      router.navigate('/');
+    });
+    await waitFor(() => {
+      expect(screen).toHavePathname('/');
+    });
+
+    expect(stop).toHaveBeenCalled();
+    expect(clearNotice).toHaveBeenCalled();
+  });
+
   it('relit l’état de la voix à l’ouverture, sans attendre la réponse (#413)', async () => {
     startServer((request) =>
       request.path === '/voice' ? new Promise<Response>(() => undefined) : undefined,

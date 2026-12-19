@@ -101,6 +101,15 @@ export const trainingColors = Object.freeze({
   painOrangeBackground: '#2A1C05',
 } as const);
 
+/**
+ * La voix (maquette du 2026-12-19, validée par le propriétaire) : le fond du haut-parleur d'une
+ * réponse pendant sa lecture, et du choix de la voix retenue dans Réglages › Voix, le même violet
+ * très sombre que la ligne du jour de l'entraînement.
+ */
+export const voiceColors = Object.freeze({
+  speakingBackground: trainingColors.todayRow,
+} as const);
+
 export const radii = Object.freeze({
   /** Boutons et champs. */
   control: 8,

@@ -34,6 +34,7 @@ import MessageSquare from 'lucide-react-native/icons/message-square';
 import Mic from 'lucide-react-native/icons/mic';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
+import Play from 'lucide-react-native/icons/play';
 import Plus from 'lucide-react-native/icons/plus';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
@@ -46,6 +47,7 @@ import Sunrise from 'lucide-react-native/icons/sunrise';
 import Target from 'lucide-react-native/icons/target';
 import Timer from 'lucide-react-native/icons/timer';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
+import Volume2 from 'lucide-react-native/icons/volume-2';
 import X from 'lucide-react-native/icons/x';
 
 export {
@@ -79,6 +81,7 @@ export {
   Mic,
   Moon,
   Mountain,
+  Play,
   Plus,
   Redo2,
   Repeat,
@@ -91,5 +94,6 @@ export {
   Target,
   Timer,
   TriangleAlert,
+  Volume2,
   X,
 };

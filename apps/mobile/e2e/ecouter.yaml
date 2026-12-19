@@ -1,0 +1,68 @@
+# Écoute des réponses et Réglages › Voix (#414). Le serveur de bout en bout branche un faux service
+# vocal (apps/server/test/fakeVoice.ts) : la voix lit tout texte comme 0,3 s de silence, dans un WAV
+# en flux dont la taille est inconnue (0xFFFFFFFF), comme le vrai. Le haut-parleur d'une réponse le
+# lit par GET /voice/speech, avec le code d'accès dans l'en-tête : il redevient haut-parleur à la
+# fin, sans message d'erreur. Un lecteur qui ne saurait pas lire ce WAV dirait « Murphy ne peut pas
+# lire cette réponse… », et un lecteur bloqué garderait le carré.
+appId: dev.murphy.app
+name: Écoute d'une réponse et réglage de la voix
+tags:
+  - voix
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Lis-moi ta réponse
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: .*Ceci est une réponse de test.*
+    timeout: 20000
+# Sur la réponse finie, à droite de « Murphy ».
+- extendedWaitUntil:
+    visible: Écouter la réponse
+    timeout: 15000
+- tapOn: Écouter la réponse
+# Le carré violet ne dure que le temps du silence : on attend la fin de la lecture.
+- extendedWaitUntil:
+    visible: Écouter la réponse
+    timeout: 20000
+- assertNotVisible: Arrêter la lecture
+- assertNotVisible: .*voix haute.*
+- takeScreenshot: ecoute-reponse
+
+# Réglages › Voix : les deux services prêts, le choix de la voix et la phrase d'essai.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: voice-row
+    timeout: 5000
+    optional: true
+- tapOn:
+    id: voice-row
+- extendedWaitUntil:
+    visible: Voix de Murphy
+    timeout: 15000
+- assertVisible: 'Reconnaissance : prête · .*'
+- assertVisible: 'Voix : prête · .*'
+- assertVisible: .*le son n’est pas gardé\.
+- tapOn: Aiden, voix d’homme
+- extendedWaitUntil:
+    visible:
+      text: Aiden, voix d’homme
+      checked: true
+    timeout: 10000
+- tapOn: Écouter Aiden
+- extendedWaitUntil:
+    visible: Écouter Aiden
+    timeout: 20000
+- assertNotVisible: .*voix haute.*
+- takeScreenshot: reglages-voix

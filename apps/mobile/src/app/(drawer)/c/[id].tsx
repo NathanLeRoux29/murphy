@@ -16,6 +16,7 @@ import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
 import { useVoiceStore } from '../../../state/voice';
+import { useSpeechStore } from '../../../voice/speech';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../../theme';
 
 /** How long « Copié » stays on screen. */
@@ -120,6 +121,17 @@ export default function ChatScreen() {
       useMessageStore.getState().pauseActionWatch('screen');
     };
   }, [focused]);
+
+  // Leaving the conversation (another one, another screen, or the screen gone) stops the reading
+  // aloud (#414), and what it said of a failure.
+  useEffect(() => {
+    if (!focused) return undefined;
+    return () => {
+      const speech = useSpeechStore.getState();
+      speech.stop();
+      speech.clearNotice();
+    };
+  }, [focused, id]);
 
   useEffect(
     () => () => {

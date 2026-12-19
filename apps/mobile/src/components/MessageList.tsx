@@ -29,7 +29,9 @@ import {
   useMessageStore,
   type ActionDecision,
 } from '../state/messages';
+import { speechReady, useVoiceStore } from '../state/voice';
 import { colors, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { useSpeechStore } from '../voice/speech';
 import { ArrowDown } from './icons';
 import { AssistantMessage } from './AssistantMessage';
 import { Icon } from './Icon';
@@ -146,6 +148,25 @@ const MessageRow = memo(function MessageRow({
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
+  // The speaker of a finished reply (#414), when the server's voice is ready: reads the reply as
+  // it stands, or stops it. One reading at a time in the app.
+  const speechOn = useVoiceStore(speechReady);
+  const reading = useSpeechStore((state) => state.reading === messageKey);
+  const finished =
+    message?.role === 'assistant' && message.status === 'complete' && message.content.trim() !== '';
+  const toggleReading = useCallback(() => {
+    const speech = useSpeechStore.getState();
+    if (speech.reading === messageKey) {
+      speech.stop();
+      return;
+    }
+    const content = useMessageStore.getState().messages[messageKey]?.content;
+    if (content !== undefined) speech.read(messageKey, content);
+  }, [messageKey]);
+  const speech = useMemo(
+    () => (speechOn && finished ? { reading, onToggle: toggleReading } : undefined),
+    [speechOn, finished, reading, toggleReading],
+  );
   // The photos of the message the reply answers: a number, so the cell renders again only when
   // it changes. Read while the reply is coming only: the line « regarde ta photo » shows then.
   const photoCount = useMessageStore((state) =>
@@ -251,6 +272,7 @@ const MessageRow = memo(function MessageRow({
         actionHandlers={actionCardHandlers}
         sendingActions={sendingActions}
         photoCount={photoCount}
+        speech={speech}
       />
     );
   return (
