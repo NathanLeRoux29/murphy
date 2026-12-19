@@ -5,6 +5,14 @@
 # les fichiers d'environnement murphy.env et searxng.env, et l'image construite
 # depuis apps/server/Dockerfile. MURPHY_IMAGE choisit l'étiquette de l'image du
 # serveur (le commit courant pour murphy-update, « latest » sinon).
+#
+# Services vocaux facultatifs (profil `voix`, jamais lancés sans lui) : la
+# reconnaissance `stt` (Speaches, Whisper) et la voix `tts` (vLLM-Omni,
+# Qwen3-TTS), sur la carte graphique NVIDIA. Voir « Services vocaux » dans le
+# README du serveur :
+#   docker compose -f deploy/compose.yaml --profile voix up -d stt tts
+# Sans carte graphique, la surcharge compose.voix-cpu.yaml ne garde que `stt`,
+# sur le processeur.
 
 name: murphy
 
@@ -55,3 +63,100 @@ services:
         read_only: true
         bind:
           create_host_path: false
+
+  # Reconnaissance vocale : Speaches (MIT), API compatible OpenAI
+  # (/v1/audio/transcriptions). Le modèle se télécharge au premier démarrage
+  # dans MURPHY_HOME/voix/stt. En int8_float16, Whisper large-v3-turbo occupe
+  # 1,2 Go de mémoire graphique, et jusqu'à 2,5 Go pendant 2 min de dictée.
+  stt:
+    profiles: [voix]
+    image: ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cuda@sha256:f4eb14d1c53b19c5bd1f76d10ea9fc10288ceaf82dca09506d3f0ef92ee943de
+    container_name: murphy-stt
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8010:8000'
+    security_opt: ['no-new-privileges:true']
+    environment:
+      # Le modèle se télécharge au démarrage, et le contrôle de santé le charge en mémoire.
+      MURPHY_STT_MODEL: ${VOICE_STT_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}
+      PRELOAD_MODELS: '["${VOICE_STT_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}"]'
+      WHISPER__COMPUTE_TYPE: int8_float16
+      # Le modèle reste chargé : sans cela, la première dictée après 5 min attend son rechargement.
+      STT_MODEL_TTL: '-1'
+      ENABLE_UI: 'false'
+      LOG_LEVEL: info
+      DO_NOT_TRACK: '1'
+      HF_HOME: /cache/huggingface
+    volumes:
+      - type: bind
+        source: ${MURPHY_HOME:-$HOME/murphy}/voix/stt
+        target: /cache/huggingface
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Sain une fois le modèle chargé : la première dictée n'attend pas son chargement.
+      test:
+        - CMD-SHELL
+        - >-
+          curl -fsS http://127.0.0.1:8000/api/ps | grep -qF "$$MURPHY_STT_MODEL"
+          || curl -fsS -X POST "http://127.0.0.1:8000/api/ps/$$MURPHY_STT_MODEL"
+      interval: 30s
+      timeout: 60s
+      start_period: 10m
+      start_interval: 5s
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+  # Voix : Qwen3-TTS 1.7B CustomVoice servi par vLLM-Omni (Apache 2.0), API
+  # compatible OpenAI (/v1/audio/speech, en flux). Image et révision du modèle
+  # épinglées. Réglé pour tenir avec Whisper dans les 8 Go d'une RTX 4060 :
+  # l'étage 0 (le modèle de langue) en fp8, une phrase à la fois, 1024 jetons
+  # (environ 600 caractères) et un cache fixe ; l'étage 1 (le décodeur du son)
+  # à 8 % de la carte. La voix occupe ainsi environ 4,4 Go.
+  tts:
+    profiles: [voix]
+    image: vllm/vllm-omni:v0.34.0@sha256:9ebe23bf849e2cc2c0d474db6fbb964ca81ba0cee912b8c21b4bd38b5d1c0791
+    container_name: murphy-tts
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8011:8091'
+    security_opt: ['no-new-privileges:true']
+    shm_size: 2gb
+    command:
+      - vllm
+      - serve
+      - ${VOICE_TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice}
+      - --revision
+      - ${VOICE_TTS_REVISION:-0c0e3051f131929182e2c023b9537f8b1c68adfe}
+      - --omni
+      - --port
+      - '8091'
+      - --stage-overrides
+      - '{"0":{"quantization":"fp8","kv_cache_memory_bytes":167772160,"max_num_seqs":1,"max_model_len":1024},"1":{"gpu_memory_utilization":0.08,"max_num_seqs":1}}'
+    environment:
+      DO_NOT_TRACK: '1'
+      VLLM_NO_USAGE_STATS: '1'
+    volumes:
+      # Les poids (huggingface/) et les graphes compilés (vllm/), qui raccourcissent les redémarrages.
+      - type: bind
+        source: ${MURPHY_HOME:-$HOME/murphy}/voix/tts
+        target: /root/.cache
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8091/v1/models']
+      interval: 30s
+      timeout: 5s
+      start_period: 15m
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

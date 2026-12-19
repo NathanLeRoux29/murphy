@@ -21,3 +21,4 @@ export * from './text';
 export * from './training';
 export * from './trainingCards';
 export * from './trainingTurns';
+export * from './voice';

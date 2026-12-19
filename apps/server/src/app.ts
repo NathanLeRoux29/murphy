@@ -23,6 +23,7 @@ import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { trainingRoutes } from './routes/training.js';
+import { voiceRoutes } from './routes/voice.js';
 import { photoRoutes } from './routes/photos.js';
 import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
@@ -35,6 +36,7 @@ import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
 import { serverVersion } from './version.js';
 import type { ToolRegistry } from './tools/registry.js';
+import { createVoiceAvailability } from './voice/availability.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -251,6 +253,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(greetingRoutes, { greetings });
   await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
+  // The voice services of `config.voice`, asked with a short delay; none when they are unset.
+  await app.register(voiceRoutes, { availability: createVoiceAvailability(deps.config.voice) });
   await app.register(actionRoutes, {
     db: deps.db,
     tools: deps.tools.all(),
