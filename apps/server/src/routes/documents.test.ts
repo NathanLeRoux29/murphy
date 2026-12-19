@@ -27,9 +27,39 @@ import { UNATTACHED_TTL_MS } from '../attachments/service.js';
 import { buildCfb, buildDocx, buildPdf, buildXlsx, buildZip } from '../../test/documents.js';
 import { buildTestApp, TEST_TOKEN, type TestApp } from '../../test/helpers.js';
 import { manualTimers } from '../../test/timers.js';
+import type { PageRenderer } from '../documents/rendering.js';
 import { documentRoutes } from './documents.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
+
+/** A renderer of pages for the routes given no scanned PDF: it is never called. */
+const NO_RENDERER: PageRenderer = {
+  render: () => Promise.reject(new Error('No page to render here.')),
+};
+
+/** A route of documents whose extraction finds a scanned PDF, its pages rendered by `renderer`. */
+async function scannedApp(renderer: PageRenderer) {
+  const app = Fastify();
+  onTestFinished(() => app.close());
+  await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+  const extractor: DocumentExtractor = {
+    extract: () =>
+      Promise.resolve({
+        ok: true,
+        kind: 'pdf-scanned',
+        mediaType: MEDIA_TYPES.pdf,
+        pages: 3,
+        parts: [],
+      }),
+  };
+  await app.register(documentRoutes, { documents: {} as Documents, extractor, renderer });
+  return app.inject({
+    method: 'POST',
+    url: '/documents',
+    headers: { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'application/octet-stream' },
+    payload: buildPdf([[], [], []]),
+  });
+}
 const MINUTE = 60_000;
 
 function expectError(body: unknown, code: string, message: string): void {
@@ -126,6 +156,48 @@ describe('POST /documents', () => {
     const document = await uploaded(test, bytes, name);
     expect(document).toEqual({ id: document.id, name, bytes: bytes.length, ...expected });
   });
+
+  it('renders the first 10 pages of a scanned PDF as pictures, kept next to it, and counts them all', async () => {
+    const test = await buildTestApp();
+    const scan = buildPdf(Array.from({ length: 12 }, () => []));
+    const document = await uploaded(test, scan, 'scan.pdf');
+    expect(document).toEqual({
+      id: document.id,
+      name: 'scan.pdf',
+      kind: 'pdf-scanned',
+      bytes: scan.length,
+      pages: 12,
+    });
+    const pages = Array.from({ length: 10 }, (_, i) => `${document.id}.${String(i + 1)}.jpg`);
+    expect(filesIn(test.documentsDir)).toEqual([document.id, ...pages].sort());
+    for (const name of pages) expect(mode(path.join(test.documentsDir, name))).toBe(0o600);
+    expect(test.db.documents.pageImages(document.id).map(({ position }) => position)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+    expect(test.db.documents.parts(document.id)).toEqual([]);
+  });
+
+  it.each([
+    ['busy', 503, 'unavailable', 'Murphy lit déjà plusieurs documents : réessaie dans un instant.'],
+    ['unreadable', 400, 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE],
+    ['too_complex', 400, 'invalid_request', DOCUMENT_TOO_COMPLEX_MESSAGE],
+  ] as const)(
+    'refuses a scanned PDF whose pages are not rendered (%s)',
+    async (reason, status, code, message) => {
+      let given: AbortSignal | undefined;
+      const response = await scannedApp({
+        render: (_pdf, pageCount, signal) => {
+          expect(pageCount).toBe(3);
+          given = signal;
+          return Promise.resolve({ ok: false, reason });
+        },
+      });
+      expect(response.statusCode).toBe(status);
+      expectError(response.json(), code, message);
+      // The rendering stops with the client, as the reading does.
+      expect(given).toBeInstanceOf(AbortSignal);
+    },
+  );
 
   it('names a document sent without a name « document »', async () => {
     const test = await buildTestApp();
@@ -238,7 +310,7 @@ describe('POST /documents', () => {
       extract: () =>
         Promise.resolve({ ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] }),
     };
-    await app.register(documentRoutes, { documents: full, extractor });
+    await app.register(documentRoutes, { documents: full, extractor, renderer: NO_RENDERER });
     const response = await app.inject({
       method: 'POST',
       url: '/documents',
@@ -266,7 +338,11 @@ describe('POST /documents', () => {
     const extractor: DocumentExtractor = {
       extract: () => Promise.resolve({ ok: false, reason: 'busy' }),
     };
-    await app.register(documentRoutes, { documents: {} as Documents, extractor });
+    await app.register(documentRoutes, {
+      documents: {} as Documents,
+      extractor,
+      renderer: NO_RENDERER,
+    });
     const response = await app.inject({
       method: 'POST',
       url: '/documents',
@@ -296,7 +372,11 @@ describe('POST /documents', () => {
       extract: () =>
         Promise.resolve({ ok: true, kind: 'word', mediaType: MEDIA_TYPES.docx, parts: [] }),
     };
-    await app.register(documentRoutes, { documents: {} as Documents, extractor });
+    await app.register(documentRoutes, {
+      documents: {} as Documents,
+      extractor,
+      renderer: NO_RENDERER,
+    });
     const response = await app.inject({
       method: 'POST',
       url: '/documents',
@@ -324,7 +404,11 @@ describe('POST /documents', () => {
           });
         }),
     };
-    await app.register(documentRoutes, { documents: {} as Documents, extractor });
+    await app.register(documentRoutes, {
+      documents: {} as Documents,
+      extractor,
+      renderer: NO_RENDERER,
+    });
     await app.listen({ port: 0, host: '127.0.0.1' });
     const { port } = app.server.address() as AddressInfo;
     const request = http.request({
@@ -481,5 +565,20 @@ describe('deleting a conversation', () => {
     expect(test.db.documents.ids().sort()).toEqual([elsewhere.id, loose.id].sort());
     expect(test.db.documents.parts(first.id)).toEqual([]);
     expect(filesIn(test.documentsDir)).toEqual([elsewhere.id, loose.id].sort());
+  });
+
+  it('erases the pages rendered of its scanned PDFs', async () => {
+    const test = await buildTestApp();
+    const conversationId = test.db.conversations.create().id;
+    const scan = await uploaded(test, buildPdf([[], []]), 'scan.pdf');
+    test.db.documents.attach(scan.id, userMessage(test, conversationId), 0);
+    expect(filesIn(test.documentsDir)).toHaveLength(3);
+    const response = await test.app.inject({
+      method: 'DELETE',
+      url: `/conversations/${conversationId}`,
+      headers: test.authHeaders,
+    });
+    expect(response.statusCode).toBe(204);
+    expect(filesIn(test.documentsDir)).toEqual([]);
   });
 });

@@ -15,6 +15,7 @@ import type { FastifyPluginCallback, FastifyReply } from 'fastify';
 import { MEDIA_TYPE_READINGS } from '../documents/bounds.js';
 import type { DocumentFailure } from '../documents/errors.js';
 import type { DocumentExtraction, DocumentExtractor } from '../documents/extraction.js';
+import type { PageRenderer, PageRendering, RenderedPage } from '../documents/rendering.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
 import { documentName, sniffDocument } from '../documents/sniff.js';
 import { AppError, invalidRequest, notFound, unavailable } from '../errors.js';
@@ -24,6 +25,8 @@ import { parseId } from './params.js';
 interface DocumentRoutesOptions {
   documents: Documents;
   extractor: DocumentExtractor;
+  /** Renders the first pages of a scanned PDF as pictures. */
+  renderer: PageRenderer;
 }
 
 const CONTENT_TYPE = 'application/octet-stream';
@@ -70,7 +73,7 @@ function contentDisposition(name: string): string {
 
 export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
   app,
-  { documents, extractor },
+  { documents, extractor, renderer },
   done,
 ) => {
   // The raw body is read by this plugin's routes alone: the others still refuse it (415).
@@ -121,14 +124,17 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
       if (sniffed.format === 'empty') throw refusal('unreadable', pdf);
       // Its reading stops as soon as the client leaves, while it waits its turn as well.
       const gone = clientGoneSignal(reply);
+      const abandoned = (): FastifyReply => {
+        // Nobody to answer: nothing more is done, nothing is stored.
+        request.log.info('document abandoned by its client');
+        return reply.code(499).send();
+      };
       let extraction: DocumentExtraction;
       try {
         extraction = await extractor.extract(body, name, gone);
       } catch (error) {
         if (!gone.aborted) throw error;
-        // Nobody to answer: nothing more is done, nothing is stored.
-        request.log.info('document abandoned by its client');
-        return reply.code(499).send();
+        return abandoned();
       }
       if (!extraction.ok) throw refusal(extraction.reason, pdf);
       // Read as another format than its bytes have: not believed (the process read what came in).
@@ -136,17 +142,34 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
         throw refusal('unreadable', pdf);
       }
       const { kind, mediaType, pages, sheets, parts } = extraction;
+      // A scanned PDF has no text: its first pages are read as pictures.
+      let rendered: RenderedPage[] = [];
+      if (kind === 'pdf-scanned') {
+        let rendering: PageRendering;
+        try {
+          rendering = await renderer.render(body, pages, gone);
+        } catch (error) {
+          if (!gone.aborted) throw error;
+          return abandoned();
+        }
+        if (!rendering.ok) throw refusal(rendering.reason, pdf);
+        rendered = rendering.pages;
+      }
       let id: string;
       try {
-        ({ id } = await documents.save(body, {
-          name,
-          kind,
-          mediaType,
-          bytes: body.length,
-          ...(pages === undefined ? {} : { pages }),
-          ...(sheets === undefined ? {} : { sheets }),
-          parts,
-        }));
+        ({ id } = await documents.save(
+          body,
+          {
+            name,
+            kind,
+            mediaType,
+            bytes: body.length,
+            ...(pages === undefined ? {} : { pages }),
+            ...(sheets === undefined ? {} : { sheets }),
+            parts,
+          },
+          rendered,
+        ));
       } catch (error) {
         if (!(error instanceof DocumentFileError) || error.code !== 'ENOSPC') throw error;
         request.log.error({ code: error.code }, 'document not stored');

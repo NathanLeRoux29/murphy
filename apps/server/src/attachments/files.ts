@@ -25,11 +25,14 @@ export interface AttachmentFiles {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** The id a file name holds before `ending` (`.jpg`, `.jpg.tmp`); `undefined` for any other name. */
-function idBefore(name: string, ending: string): string | undefined {
+/**
+ * The id a file name holds before `ending` (`.jpg`, `.jpg.tmp`), when it has the form of `ids`;
+ * `undefined` for any other name.
+ */
+function idBefore(name: string, ending: string, ids: RegExp): string | undefined {
   if (!name.endsWith(ending)) return undefined;
   const id = name.slice(0, name.length - ending.length);
-  return UUID.test(id) ? id : undefined;
+  return ids.test(id) ? id : undefined;
 }
 
 /**
@@ -77,6 +80,11 @@ export function createAttachmentFiles(
   kind: {
     /** What follows the id in the name of a file: `.jpg`, or nothing. */
     suffix: string;
+    /**
+     * The form of the ids, a literal expression anchored at both ends: a file whose name holds
+     * another is none of these attachments (`list` leaves it out). A UUID by default.
+     */
+    ids?: RegExp;
     /** The attachment, as the log names it: `photo`, `document`. */
     label: string;
     /**
@@ -87,7 +95,7 @@ export function createAttachmentFiles(
   },
   options: AttachmentFilesOptions = {},
 ): AttachmentFiles {
-  const { suffix, label, toError } = kind;
+  const { suffix, label, toError, ids = UUID } = kind;
   const sync = options.syncFolder ?? syncFolder;
   const fileOf = (id: string) => path.join(dir, `${id}${suffix}`);
   return {
@@ -147,8 +155,8 @@ export function createAttachmentFiles(
     async list() {
       const names = await fs.readdir(dir);
       return {
-        ids: names.flatMap((name) => idBefore(name, suffix) ?? []),
-        temporary: names.filter((name) => idBefore(name, `${suffix}.tmp`) !== undefined),
+        ids: names.flatMap((name) => idBefore(name, suffix, ids) ?? []),
+        temporary: names.filter((name) => idBefore(name, `${suffix}.tmp`, ids) !== undefined),
       };
     },
     async removeTemporary(name) {

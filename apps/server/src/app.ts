@@ -28,7 +28,12 @@ import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
 import { documentRoutes } from './routes/documents.js';
 import { createDocumentExtractor, type DocumentExtractor } from './documents/extraction.js';
-import { createDocumentFiles, createDocuments } from './documents/service.js';
+import { createPageRenderer, type PageRenderer } from './documents/rendering.js';
+import {
+  createDocumentFiles,
+  createDocumentPageFiles,
+  createDocuments,
+} from './documents/service.js';
 import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
@@ -105,6 +110,8 @@ export interface AppDeps {
   documentTimers?: Timers;
   /** Reads the documents sent; in processes of their own by default. */
   documentExtractor?: DocumentExtractor;
+  /** Renders the pages of scanned PDFs; pdftoppm by default. */
+  pageRenderer?: PageRenderer;
   /**
    * Called on close when the shutdown deadline is reached before every reply, action and greetings'
    * generation has ended.
@@ -179,6 +186,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const documents = createDocuments({
     db: deps.db,
     files: createDocumentFiles(deps.documentsDir, { log: app.log }),
+    pageFiles: createDocumentPageFiles(deps.documentsDir, { log: app.log }),
     timers: deps.documentTimers ?? systemTimers,
     log: app.log,
   });
@@ -223,6 +231,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(documentRoutes, {
     documents,
     extractor: deps.documentExtractor ?? createDocumentExtractor(app.log),
+    renderer: deps.pageRenderer ?? createPageRenderer(app.log),
   });
   await app.register(messageRoutes, {
     db: deps.db,
