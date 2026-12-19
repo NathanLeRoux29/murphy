@@ -18,7 +18,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 20s
     # Filet sous la surveillance de la mémoire des lectures de documents et de pages : le
-    # serveur et ses quatre lectures au plus (2 × 768 Mo, 2 × 512 Mo) tiennent dessous.
+    # serveur, ses quatre lectures au plus (2 × 768 Mo, 2 × 512 Mo) et le rendu d'une page de PDF
+    # scanné (512 Mo) tiennent dessous.
     # memswap_limit égale à mem_limit : pas de swap en plus de la limite.
     mem_limit: 4g
     memswap_limit: 4g
