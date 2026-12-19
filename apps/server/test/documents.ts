@@ -125,6 +125,12 @@ export interface ZipEntryOptions {
    * writers put it, unless `false`), as a writer that streams its output writes them.
    */
   descriptor?: boolean | 'unsigned';
+  /**
+   * Its local header carries the ZIP64 extra field, as a writer that streams an entry whose size
+   * it cannot know yet writes it (Python's `zipfile` with `force_zip64`): the sizes of its data
+   * descriptor are then 8 bytes each.
+   */
+  zip64?: boolean;
   /** Bytes written after its data that no header announces. */
   trailing?: number;
 }
@@ -165,6 +171,13 @@ export function buildZipEntries(entries: readonly ZipEntry[]): Buffer {
     // Bit 11: the name is UTF-8.
     const flags = (entry.encrypted === true ? 1 : 0) | (descriptor === false ? 0 : 0x8) | 0x800;
     const sizes = [u32(crc32(data)), u32(stored.length), u32(entry.claimedSize ?? data.length)];
+    const zip64 = entry.zip64 === true;
+    const u64 = (value: number) => Buffer.concat([u32(value), u32(0)]);
+    const describedSizes = zip64
+      ? [u32(crc32(data)), u64(stored.length), u64(entry.claimedSize ?? data.length)]
+      : sizes;
+    // ID 0x0001, 16 bytes: the two sizes, unknown yet (zero) in a local header written as a stream.
+    const localExtra = zip64 ? Buffer.concat([u16(1), u16(16), Buffer.alloc(16)]) : Buffer.alloc(0);
     const common = (inLocal: boolean) =>
       Buffer.concat([
         u16(20),
@@ -174,16 +187,17 @@ export function buildZipEntries(entries: readonly ZipEntry[]): Buffer {
         u16(0),
         ...(inLocal && descriptor !== false ? [u32(0), u32(0), u32(0)] : sizes),
         u16(nameBytes.length),
-        u16(0),
+        u16(inLocal ? localExtra.length : 0),
       ]);
     const after =
       descriptor === false
         ? []
-        : [...(descriptor === 'unsigned' ? [] : [u32(0x08074b50)]), ...sizes];
+        : [...(descriptor === 'unsigned' ? [] : [u32(0x08074b50)]), ...describedSizes];
     const local = Buffer.concat([
       u32(0x04034b50),
       common(true),
       nameBytes,
+      localExtra,
       stored,
       ...after,
       Buffer.alloc(entry.trailing ?? 0, 0x20),

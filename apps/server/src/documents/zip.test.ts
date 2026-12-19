@@ -96,6 +96,31 @@ describe('openZip', () => {
     }
   });
 
+  it('reads an archive streamed with ZIP64 sizes after the data of its entries', async () => {
+    for (const descriptor of [true, 'unsigned'] as const) {
+      const zip = await openZip(
+        buildZipEntries([
+          { name: 'a.xml', content: '<a/>'.repeat(20), descriptor, zip64: true },
+          { name: 'b.xml', content: 'bé', descriptor, zip64: true },
+        ]),
+        LIMITS,
+      );
+      expect(zip.text('a.xml')).toBe('<a/>'.repeat(20));
+      expect(zip.text('b.xml')).toBe('bé');
+    }
+  });
+
+  it('finds unreadable a ZIP64 data descriptor whose size is not the one announced', async () => {
+    const zip = buildZipEntries([
+      { name: 'a.xml', content: '<a/>', descriptor: true, zip64: true },
+    ]);
+    // The compressed size of the descriptor (8 bytes, after its signature and CRC), one too many.
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    const at = central - 24 + 8;
+    zip.writeUInt32LE(zip.readUInt32LE(at) + 1, at);
+    expect(await failure(zip)).toBe('unreadable');
+  });
+
   it('finds two entries of the same name unreadable: readers do not agree on which one counts', async () => {
     const twice = buildZipEntries([
       { name: 'a.xml', content: '<a/>' },

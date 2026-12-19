@@ -33,6 +33,8 @@ interface Entry {
   flags: number;
   /** Where its local header starts. */
   local: number;
+  /** Its local header carries the ZIP64 extra field: the sizes of its data descriptor are 8 bytes. */
+  zip64: boolean;
   /** Where its compressed data starts, and its length. */
   start: number;
   length: number;
@@ -51,6 +53,8 @@ const DEFLATED = 8;
 const ENCRYPTED = 0x1;
 /** Bit 3: its CRC and sizes follow its data (a data descriptor). */
 const DESCRIBED_AFTER = 0x8;
+/** The ID of the ZIP64 extra field. */
+const ZIP64_EXTRA = 0x0001;
 /** Bit 11: its name is UTF-8. */
 const UTF8_NAME = 0x800;
 
@@ -70,15 +74,30 @@ function findEnd(bytes: Buffer): number {
 /**
  * Where the entry, read from `entry.local`, ends: past its data, and past the data descriptor that
  * follows it when its flags say so (with or without its signature, its compressed size the one
- * of the central directory).
+ * of the central directory; its sizes on 8 bytes when the local header carries the ZIP64 extra
+ * field, as a writer that streams writes them).
  */
 function entryEnd(bytes: Buffer, entry: Entry, limit: number): number {
   const after = entry.start + entry.length;
   if ((entry.flags & DESCRIBED_AFTER) === 0) return after;
   const signed = after + 4 <= limit && bytes.readUInt32LE(after) === DATA_DESCRIPTOR;
   const sizes = signed ? after + 4 : after;
-  if (sizes + 12 > limit || bytes.readUInt32LE(sizes + 4) !== entry.length) throw unreadable();
-  return sizes + 12;
+  // The CRC, then both sizes: 4 bytes each, or 8 when the local header says ZIP64.
+  const length = entry.zip64 ? 20 : 12;
+  if (sizes + length > limit) throw unreadable();
+  const compressed = entry.zip64
+    ? bytes.readBigUInt64LE(sizes + 4)
+    : BigInt(bytes.readUInt32LE(sizes + 4));
+  if (compressed !== BigInt(entry.length)) throw unreadable();
+  return sizes + length;
+}
+
+/** Whether the extra fields of a local header hold the ZIP64 one. */
+function hasZip64Extra(bytes: Buffer, start: number, end: number): boolean {
+  for (let at = start; at + 4 <= end; at += 4 + bytes.readUInt16LE(at + 2)) {
+    if (bytes.readUInt16LE(at) === ZIP64_EXTRA) return true;
+  }
+  return false;
 }
 
 /**
@@ -118,9 +137,11 @@ function readEntries(bytes: Buffer, limits: ZipLimits): Entry[] {
     if ((flags & ENCRYPTED) !== 0) throw new DocumentError('password');
     if (method !== STORED && method !== DEFLATED) throw unreadable();
     if (local + 30 > central || bytes.readUInt32LE(local) !== LOCAL_HEADER) throw unreadable();
-    const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+    const extra = local + 30 + bytes.readUInt16LE(local + 26);
+    const start = extra + bytes.readUInt16LE(local + 28);
     if (start + length > central) throw unreadable();
-    entries.push({ name, method, flags, local, start, length });
+    const zip64 = hasZip64Extra(bytes, extra, start);
+    entries.push({ name, method, flags, local, zip64, start, length });
     at = nameEnd + extraLength + commentLength;
   }
   if (at !== end) throw unreadable();
