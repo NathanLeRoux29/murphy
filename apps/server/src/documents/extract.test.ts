@@ -8,13 +8,8 @@ import {
   buildXlsx,
   buildZip,
 } from '../../test/documents.js';
-import {
-  cleanDocumentText,
-  EXTRACTION_LIMITS,
-  extractDocument,
-  MEDIA_TYPES,
-  type Extraction,
-} from './extract.js';
+import { EXTRACTION_LIMITS, MEDIA_TYPES, type Extraction } from './bounds.js';
+import { cleanDocumentText, extractDocument } from './extract.js';
 
 const utf8 = (text: string) => Buffer.from(text, 'utf8');
 
@@ -105,6 +100,21 @@ describe('extractDocument', () => {
     });
   });
 
+  it('names each sheet on one visible line, a sheet without a name by its place', async () => {
+    const extraction = await extractDocument(
+      buildXlsx([
+        { name: '', rows: [['a']] },
+        { name: `Ann\u202eée ${'x'.repeat(200)}`, rows: [['b']] },
+      ]),
+      'a.xlsx',
+    );
+    if (!extraction.ok) throw new Error('refused');
+    const [first, second] = extraction.parts;
+    expect(first?.title).toBe('Feuille 1');
+    expect(second?.title?.startsWith('Année x')).toBe(true);
+    expect(Array.from(second?.title ?? '')).toHaveLength(100);
+  });
+
   it('reads an OpenDocument spreadsheet', async () => {
     const extraction = await extractDocument(
       buildOds([{ name: 'F', rows: [['a', 'b']] }]),
@@ -147,6 +157,14 @@ describe('extractDocument', () => {
     expect(extraction.parts).toEqual([
       { position: 1, text: `${'a'.repeat(100)}\n\n(Document coupé : la suite n’a pas été lue.)` },
     ]);
+  });
+
+  it('never cuts a character in two', async () => {
+    const extraction = await extractDocument(utf8(`${'a'.repeat(99)}😀😀`), 'emoji.txt', SMALL);
+    if (!extraction.ok) throw new Error('refused');
+    expect(extraction.parts[0]?.text).toBe(
+      `${'a'.repeat(99)}\n\n(Document coupé : la suite n’a pas été lue.)`,
+    );
   });
 
   it('leaves out the parts past the limit of text', async () => {
@@ -211,6 +229,12 @@ describe('extractDocument', () => {
 });
 
 describe('cleanDocumentText', () => {
+  it('goes through a long run of blanks in one pass', () => {
+    const start = performance.now();
+    expect(cleanDocumentText(`a${' '.repeat(200_000)}b\n`)).toBe(`a${' '.repeat(200_000)}b`);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
   it('keeps lines and tabs, and removes what a reader cannot see', () => {
     expect(cleanDocumentText('a\u0000b\u202e\r\nc\td  \u2028e\n\n\n\nf ')).toBe('ab\nc\td\ne\n\nf');
   });

@@ -18,7 +18,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { registerCore } from '../core.js';
 import type { DocumentExtractor } from '../documents/extraction.js';
-import { EXTRACTION_LIMITS, MEDIA_TYPES } from '../documents/extract.js';
+import { EXTRACTION_LIMITS, MEDIA_TYPES } from '../documents/bounds.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
 import { UNATTACHED_TTL_MS } from '../attachments/service.js';
 import { buildCfb, buildDocx, buildPdf, buildXlsx, buildZip } from '../../test/documents.js';

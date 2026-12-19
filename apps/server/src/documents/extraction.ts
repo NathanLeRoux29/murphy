@@ -4,8 +4,8 @@ import { documentKindSchema } from '@murphy/shared';
 import { z } from 'zod';
 
 import { createTurns, runSandboxed, sandboxExecArgv, type SandboxLog } from '../sandbox.js';
-// Types and bounds only: the extraction's code, and its packages, are never run by the server.
-import { EXTRACTION_LIMITS, type Extraction } from './extract.js';
+// Bounds and types only: the readers of documents, and their packages, are never loaded here.
+import { EXTRACTION_LIMITS, type Extraction } from './bounds.js';
 import type { DocumentJob } from './extractor.js';
 
 /** The memory of the process that reads a document (old generation of its heap). */

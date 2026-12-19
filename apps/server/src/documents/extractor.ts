@@ -2,7 +2,8 @@
 // a document built to be slow, huge or harmful never blocks, nor crashes, the server. It always
 // runs from its bundle, `dist/document-extractor.mjs`, its packages included (see
 // tsdown.config.ts): the one file the process may read.
-import { extractDocument, type Extraction } from './extract.js';
+import type { Extraction } from './bounds.js';
+import { extractDocument } from './extract.js';
 
 /** What the extraction sends the process: the bytes of the document, and its name. */
 export interface DocumentJob {

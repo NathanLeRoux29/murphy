@@ -1,6 +1,14 @@
-import type { DocumentKind } from '@murphy/shared';
+import { cleanLine } from '@murphy/shared';
 
-import { DocumentError, type DocumentFailure } from './errors.js';
+import { shortened } from '../text.js';
+import {
+  EXTRACTION_LIMITS,
+  MEDIA_TYPES,
+  type ExtractedPart,
+  type Extraction,
+  type ExtractionLimits,
+} from './bounds.js';
+import { DocumentError } from './errors.js';
 import { officeKind } from './ooxml.js';
 import { extractPdf } from './pdf.js';
 import { readCsv, readOds, readXlsx, sheetMarkdown, type Workbook } from './sheet.js';
@@ -8,62 +16,7 @@ import { sniffDocument, utf8Text, type TextFlavor } from './sniff.js';
 import { extractWord } from './word.js';
 import { openZip, type ZipArchive } from './zip.js';
 
-/** The bounds of an extraction, beyond those of its process (memory, time). */
-export interface ExtractionLimits {
-  /** The pages of a PDF whose text is read; the others are counted. */
-  maxPdfPages: number;
-  /** The characters kept of a document's text, all parts together; a note says the rest is cut. */
-  maxTextLength: number;
-  /** The entries of an archive (Word, workbook). */
-  maxZipEntries: number;
-  /** The bytes all the entries of an archive make once unzipped. */
-  maxUnzippedBytes: number;
-}
-
-export const EXTRACTION_LIMITS: ExtractionLimits = {
-  maxPdfPages: 500,
-  maxTextLength: 2_000_000,
-  maxZipEntries: 2000,
-  maxUnzippedBytes: 128 * 1024 * 1024,
-};
-
-/** The type a document is served with (`GET /documents/:id`), by what it is. */
-export const MEDIA_TYPES = {
-  pdf: 'application/pdf',
-  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ods: 'application/vnd.oasis.opendocument.spreadsheet',
-  csv: 'text/csv; charset=utf-8',
-  tsv: 'text/tab-separated-values; charset=utf-8',
-  text: 'text/plain; charset=utf-8',
-  markdown: 'text/markdown; charset=utf-8',
-} as const;
-
 const ODS_MIMETYPE = 'application/vnd.oasis.opendocument.spreadsheet';
-
-/**
- * A part of a document's text, found and read apart: a page of a PDF (from 1), a sheet of a
- * workbook (from 1, with its name), or the whole text of the others (1).
- */
-interface ExtractedPart {
-  position: number;
-  title?: string | undefined;
-  text: string;
-}
-
-/** What the extraction process answers: the document read, or why it cannot be. */
-export type Extraction =
-  | {
-      ok: true;
-      kind: DocumentKind;
-      mediaType: string;
-      /** A PDF's pages (all, read or not), those Word counted. */
-      pages?: number | undefined;
-      /** A workbook's sheets (all, read or not). */
-      sheets?: number | undefined;
-      parts: ExtractedPart[];
-    }
-  | { ok: false; reason: DocumentFailure };
 
 /**
  * A text as it is kept: line breaks as `\n`, controls, formats (bidi…), private use and unassigned
@@ -71,12 +24,18 @@ export type Extraction =
  * removed, at most one blank line in a row.
  */
 export function cleanDocumentText(text: string): string {
-  return text
-    .replace(/\r\n?|[\u2028\u2029]/gu, '\n')
-    .replace(/[^\P{C}\n\t\u200c\u200d]/gu, '')
-    .replace(/[^\S\n]+$/gmu, '')
-    .replace(/\n{3,}/gu, '\n\n')
-    .trim();
+  return (
+    text
+      .replace(/\r\n?|[\u2028\u2029]/gu, '\n')
+      .replace(/[^\P{C}\n\t\u200c\u200d]/gu, '')
+      // Line by line: a regular expression anchored at the end of lines would go back over each
+      // run of blanks from each of its characters.
+      .split('\n')
+      .map((line) => line.trimEnd())
+      .join('\n')
+      .replace(/\n{3,}/gu, '\n\n')
+      .trim()
+  );
 }
 
 /** A note at the end of a part, apart from its text. */
@@ -96,7 +55,9 @@ function capText(parts: ExtractedPart[], max: number): ExtractedPart[] {
     }
     const note = '(Document coupé : la suite n’a pas été lue.)';
     if (left > 0) {
-      kept.push({ ...part, text: withNote(part.text.slice(0, left).trimEnd(), note) });
+      // Never half of a character outside the basic plane.
+      const head = part.text.slice(0, left).replace(/[\ud800-\udbff]$/u, '');
+      kept.push({ ...part, text: withNote(head.trimEnd(), note) });
     } else {
       const last = kept.pop();
       if (last !== undefined) kept.push({ ...last, text: withNote(last.text, note) });
@@ -128,10 +89,14 @@ async function extractPdfDocument(
   return { ok: true, kind: 'pdf', mediaType: MEDIA_TYPES.pdf, pages: pageCount, parts };
 }
 
+/** The longest name of a sheet kept. */
+const MAX_SHEET_NAME = 100;
+
 function workbookParts({ sheets }: Workbook): ExtractedPart[] {
   return sheets.map((sheet, i) => ({
     position: i + 1,
-    title: sheet.name,
+    // On one visible line; a sheet without a name is named by its place.
+    title: shortened(cleanLine(sheet.name), MAX_SHEET_NAME) || `Feuille ${String(i + 1)}`,
     text: cleanDocumentText(sheetMarkdown(sheet)),
   }));
 }

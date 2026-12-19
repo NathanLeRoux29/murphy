@@ -1,0 +1,62 @@
+import type { DocumentKind } from '@murphy/shared';
+
+import type { DocumentFailure } from './errors.js';
+
+// What the server and the extraction process share: the bounds, the types served, the shape of
+// an answer. Nothing here loads a reader of documents: the server imports it, and the server's
+// bundle holds none of their packages (they are in `dist/document-extractor.mjs`).
+
+/** The bounds of an extraction, beyond those of its process (memory, time). */
+export interface ExtractionLimits {
+  /** The pages of a PDF whose text is read; the others are counted. */
+  maxPdfPages: number;
+  /** The characters kept of a document's text, all parts together; a note says the rest is cut. */
+  maxTextLength: number;
+  /** The entries of an archive (Word, workbook). */
+  maxZipEntries: number;
+  /** The bytes all the entries of an archive make once unzipped. */
+  maxUnzippedBytes: number;
+}
+
+export const EXTRACTION_LIMITS: ExtractionLimits = {
+  maxPdfPages: 500,
+  maxTextLength: 2_000_000,
+  maxZipEntries: 2000,
+  maxUnzippedBytes: 128 * 1024 * 1024,
+};
+
+/** The type a document is served with (`GET /documents/:id`), by what it is. */
+export const MEDIA_TYPES = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  csv: 'text/csv; charset=utf-8',
+  tsv: 'text/tab-separated-values; charset=utf-8',
+  text: 'text/plain; charset=utf-8',
+  markdown: 'text/markdown; charset=utf-8',
+} as const;
+
+/**
+ * A part of a document's text, found and read apart: a page of a PDF (from 1), a sheet of a
+ * workbook (from 1, with its name), or the whole text of the others (1).
+ */
+export interface ExtractedPart {
+  position: number;
+  title?: string | undefined;
+  text: string;
+}
+
+/** What the extraction process answers: the document read, or why it cannot be. */
+export type Extraction =
+  | {
+      ok: true;
+      kind: DocumentKind;
+      mediaType: string;
+      /** A PDF's pages (all, read or not), those Word counted. */
+      pages?: number | undefined;
+      /** A workbook's sheets (all, read or not). */
+      sheets?: number | undefined;
+      parts: ExtractedPart[];
+    }
+  | { ok: false; reason: DocumentFailure };
