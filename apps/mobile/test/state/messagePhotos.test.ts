@@ -1,4 +1,9 @@
-import { MAX_PHOTOS_PER_MESSAGE, PHOTO_EXPIRED_MESSAGE, type Message } from '@murphy/shared';
+import {
+  MAX_PHOTOS_PER_MESSAGE,
+  PHOTO_EXPIRED_MESSAGE,
+  type DocumentFile,
+  type Message,
+} from '@murphy/shared';
 import { waitFor } from '@testing-library/react-native';
 
 import { createApiClient, type Settings } from '../../src/api/client';
@@ -560,5 +565,137 @@ describe('copies réduites des photos', () => {
 
     await harness.store.getState().open(OTHER_CONVERSATION_ID);
     expect(harness.files.has(PHOTO_A.uri)).toBe(false);
+  });
+});
+
+describe('envoi d’un message avec des documents', () => {
+  function document(n: number): DocumentFile {
+    return {
+      id: `00000000-0000-4000-8000-0000000000d${String(n)}`,
+      name: `doc-${String(n)}.pdf`,
+      kind: 'pdf',
+      bytes: 1200,
+      pages: 2,
+    };
+  }
+
+  it('montre les documents dans la bulle et envoie leurs ids après les photos', async () => {
+    const harness = setup();
+    await openConversation(harness);
+
+    expect(harness.store.getState().send('Lis', [PHOTO_A], [document(1), document(2)])).toBe(true);
+
+    expect(lastUser(harness.store)).toMatchObject({
+      content: 'Lis',
+      documents: [document(1), document(2)],
+    });
+    await waitForStreams(harness, 1);
+    expect(messagePosts(harness)[0]?.body).toEqual({
+      content: 'Lis',
+      photos: [photoId(1)],
+      documents: [document(1).id, document(2).id],
+    });
+  });
+
+  it('un document seul, sans texte ni photo, part tout de suite', async () => {
+    const harness = setup();
+    await openConversation(harness);
+
+    expect(harness.store.getState().send('  ', [], [document(1)])).toBe(true);
+
+    expect(lastUser(harness.store)).toMatchObject({ content: '', status: 'complete' });
+    await waitForStreams(harness, 1);
+    expect(photoUploads(harness)).toHaveLength(0);
+    expect(messagePosts(harness)[0]?.body).toEqual({
+      content: '',
+      documents: [document(1).id],
+    });
+  });
+
+  it('refuse plus de 3 pièces jointes, photos et documents ensemble', async () => {
+    const harness = setup();
+    await openConversation(harness);
+
+    expect(
+      harness.store.getState().send('Trop', [PHOTO_A, PHOTO_B], [document(1), document(2)]),
+    ).toBe(false);
+    expect(harness.store.getState().keys).toHaveLength(0);
+  });
+
+  it('sendFirst envoie aussi les documents', async () => {
+    const harness = setup();
+
+    expect(harness.store.getState().sendFirst(CONVERSATION_ID, '', [], [document(1)])).toBe(true);
+
+    await waitForStreams(harness, 1);
+    expect(messagePosts(harness)[0]?.body).toEqual({ content: '', documents: [document(1).id] });
+  });
+
+  it('« Réessayer » renvoie les mêmes documents', async () => {
+    const harness = setup((request) =>
+      request.method === 'POST' && request.path === MESSAGES_PATH
+        ? envelope(400, 'invalid_request', 'Refusé.')
+        : undefined,
+    );
+    await openConversation(harness);
+    harness.store.getState().send('Lis', [], [document(1)]);
+    await waitFor(() => {
+      expect(lastUser(harness.store)?.status).toBe('unsent');
+    });
+    const key = lastUser(harness.store)?.key ?? '';
+
+    expect(harness.store.getState().resend(key)).toBe(true);
+
+    await waitFor(() => {
+      expect(messagePosts(harness)).toHaveLength(2);
+    });
+    expect(messagePosts(harness)[1]?.body).toEqual({
+      content: 'Lis',
+      documents: [document(1).id],
+    });
+    expect(lastUser(harness.store)?.documents).toEqual([document(1)]);
+  });
+
+  it('« Arrêter » avant « start » : reçu si le serveur a le message avec ses documents', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.store.getState().send('Lis', [], [document(1)]);
+    await waitForStreams(harness, 1);
+    harness.serverMessages.push({ ...message('user', 'Lis'), documents: [document(1)] });
+
+    harness.store.getState().stop();
+
+    await waitFor(() => {
+      expect(harness.store.getState().keys).toEqual([harness.serverMessages[0]?.id]);
+    });
+  });
+
+  it('« Arrêter » avant « start » : non envoyé si le serveur l’a sans ses documents', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.store.getState().send('Lis', [], [document(1)]);
+    await waitForStreams(harness, 1);
+    harness.serverMessages.push(message('user', 'Lis'));
+
+    harness.store.getState().stop();
+
+    await waitFor(() => {
+      expect(lastUser(harness.store)?.status).toBe('unsent');
+    });
+    expect(lastUser(harness.store)?.documents).toEqual([document(1)]);
+  });
+
+  it('une photo disparue du téléphone garde le message et ses documents', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    harness.files.delete(PHOTO_A.uri);
+
+    harness.store.getState().send('', [PHOTO_A], [document(1)]);
+
+    await waitFor(() => {
+      expect(lastUser(harness.store)?.status).toBe('unsent');
+    });
+    expect(lastUser(harness.store)?.documents).toEqual([document(1)]);
+    expect(lastUser(harness.store)).not.toHaveProperty('localPhotos');
   });
 });

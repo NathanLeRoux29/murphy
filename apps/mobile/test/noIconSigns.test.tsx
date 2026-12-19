@@ -415,7 +415,7 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
       kind: 'picked',
       uris: ['file:///cache/origine-a.jpg', 'file:///cache/origine-b.jpg'],
     });
-    await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une photo' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une pièce jointe' }));
     await fireEvent.press(
       within(screen.getByTestId('add-photo-sheet')).getByText('Choisir dans la galerie'),
     );
@@ -458,7 +458,7 @@ describe('aucun signe ni emoji rendu comme icône (#273)', () => {
     startServer();
     await open(`/c/${CONVERSATION_ID}`);
     await screen.findByText('Une recette de crêpes ?');
-    await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une photo' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une pièce jointe' }));
     await within(screen.getByTestId('add-photo-sheet')).findByText('Choisir dans la galerie');
     expectNoIconSign();
   });

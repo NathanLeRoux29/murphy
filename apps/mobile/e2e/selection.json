@@ -295,6 +295,30 @@
       "hors-ligne",
       "voix"
     ],
+    "apps/mobile/src/components/useDocumentDraft.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/components/documentIcons.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne",
+      "voix"
+    ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
       "sources",
@@ -386,8 +410,11 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
+    "apps/mobile/src/documents/accepted.ts": ["*"],
+    "apps/mobile/src/share/": ["*"],
     "apps/mobile/src/format/documents.ts": [
       "discussion",
       "sources",
@@ -397,7 +424,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/PhotoGrid.tsx": [
       "discussion",

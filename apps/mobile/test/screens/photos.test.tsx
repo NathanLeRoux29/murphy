@@ -81,7 +81,7 @@ async function press(label: string): Promise<void> {
 
 /** Adds a photo from the gallery, and waits until it is ready. */
 async function addPhoto(): Promise<void> {
-  await press('Ajouter une photo');
+  await press('Ajouter une pièce jointe');
   await press('Choisir dans la galerie');
   expect(
     await screen.findByRole('button', { name: 'Photo 1 sur 1, la voir en grand' }),

@@ -1,3 +1,4 @@
+import type { DocumentFile } from '@murphy/shared';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { AccessibilityInfo, Linking } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -75,7 +76,7 @@ beforeEach(() => {
 });
 
 async function renderComposer(
-  onSend = jest.fn<boolean, [string, readonly LocalPhoto[]]>(() => true),
+  onSend = jest.fn<boolean, [string, readonly LocalPhoto[], readonly DocumentFile[]]>(() => true),
 ) {
   const view = await render(
     <SafeAreaProvider initialMetrics={METRICS}>
@@ -86,7 +87,7 @@ async function renderComposer(
 }
 
 function addButton() {
-  return screen.getByRole('button', { name: 'Ajouter une photo' });
+  return screen.getByRole('button', { name: 'Ajouter une pièce jointe' });
 }
 
 function thumbnail(name: string) {
@@ -118,8 +119,8 @@ describe('ajout d’une photo', () => {
     await fireEvent.press(addButton());
 
     const sheet = within(screen.getByTestId('add-photo-sheet'));
-    expect(sheet.getByRole('header', { name: 'Ajouter une photo' })).toBeOnTheScreen();
-    expect(sheet.getByText('Tu peux encore en ajouter 3 à ce message.')).toBeOnTheScreen();
+    expect(sheet.getByRole('header', { name: 'Ajouter une pièce jointe' })).toBeOnTheScreen();
+    expect(sheet.getByText('Encore 3 pièces jointes')).toBeOnTheScreen();
     expect(sheet.getByRole('button', { name: 'Prendre une photo' })).toBeOnTheScreen();
     expect(sheet.getByRole('button', { name: 'Choisir dans la galerie' })).toBeOnTheScreen();
   });
@@ -160,26 +161,26 @@ describe('ajout d’une photo', () => {
     expect(thumbnail('Photo 1 sur 1')).toBeOnTheScreen();
   });
 
-  it('compte les photos : « 1/3 », lu « 1 photo sur 3 », puis « 2 photos sur 3 »', async () => {
+  it('compte les photos : « 1/3 », lu « 1 pièce jointe sur 3 », puis « 2 pièces jointes sur 3 »', async () => {
     await renderComposer();
     jest.mocked(pickFromGallery).mockResolvedValue(picked('a', 'b'));
 
     await add('Choisir dans la galerie');
 
-    const counter = screen.getByLabelText('2 photos sur 3');
+    const counter = screen.getByLabelText('2 pièces jointes sur 3');
     expect(counter).toHaveTextContent('2/3');
     expect(announced()).toEqual(['Photo ajoutée, 1 sur 3', 'Photo ajoutée, 2 sur 3']);
   });
 
-  it('à 3 photos, « + » est grisé et une ligne dit « 3 photos au plus. »', async () => {
+  it('à 3 photos, « + » est grisé et une ligne dit « 3 pièces jointes au plus. »', async () => {
     await renderComposer();
     jest.mocked(pickFromGallery).mockResolvedValue(picked('a', 'b', 'c'));
 
     await add('Choisir dans la galerie');
 
     expect(addButton()).toBeDisabled();
-    expect(addButton()).toHaveProp('accessibilityHint', '3 photos au plus');
-    expect(screen.getByText('3 photos au plus.')).toBeOnTheScreen();
+    expect(addButton()).toHaveProp('accessibilityHint', '3 pièces jointes au plus');
+    expect(screen.getByText('3 pièces jointes au plus.')).toBeOnTheScreen();
   });
 
   it('un sélecteur qui ignore la limite : garde les premières, efface les copies des autres', async () => {
@@ -286,8 +287,8 @@ describe('envoi avec des photos', () => {
 
     await fireEvent.press(sendButton());
 
-    expect(onSend).toHaveBeenCalledWith('', [prepared('file:///cache/origine-a.jpg')]);
-    expect(announced()).toContain('Envoi des photos');
+    expect(onSend).toHaveBeenCalledWith('', [prepared('file:///cache/origine-a.jpg')], []);
+    expect(announced()).toContain('Envoi de la photo');
     expect(screen.queryByRole('button', { name: /la voir en grand/ })).toBeNull();
     // Le message garde ses photos : leurs copies ne sont pas effacées.
     expect(deletePhotoFile).not.toHaveBeenCalled();
@@ -295,7 +296,7 @@ describe('envoi avec des photos', () => {
 
   it('envoi refusé : le texte et les photos restent', async () => {
     const { onSend } = await renderComposer(
-      jest.fn<boolean, [string, readonly LocalPhoto[]]>(() => false),
+      jest.fn<boolean, [string, readonly LocalPhoto[], readonly DocumentFile[]]>(() => false),
     );
     await add('Choisir dans la galerie');
     await finishPreparations();
@@ -303,8 +304,8 @@ describe('envoi avec des photos', () => {
 
     await fireEvent.press(sendButton());
 
-    expect(onSend).toHaveBeenCalledWith('Regarde', [prepared('file:///cache/origine-a.jpg')]);
-    expect(announced()).not.toContain('Envoi des photos');
+    expect(onSend).toHaveBeenCalledWith('Regarde', [prepared('file:///cache/origine-a.jpg')], []);
+    expect(announced().filter((text) => text.startsWith('Envoi'))).toEqual([]);
     expect(thumbnail('Photo 1 sur 1')).toBeOnTheScreen();
     expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('Regarde');
   });
@@ -433,7 +434,7 @@ describe('quand ça coince', () => {
     expect(screen.getByText('Cette photo n’a pas pu être préparée.')).toBeOnTheScreen();
     expect(announced()).toContain('Cette photo n’a pas pu être préparée.');
     expect(thumbnail('Photo 1 sur 1')).toBeOnTheScreen();
-    expect(screen.getByLabelText('1 photo sur 3')).toBeOnTheScreen();
+    expect(screen.getByLabelText('1 pièce jointe sur 3')).toBeOnTheScreen();
   });
 
   it('sélecteur en échec : même message, rien n’est ajouté', async () => {

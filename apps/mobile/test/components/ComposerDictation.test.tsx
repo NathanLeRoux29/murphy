@@ -130,7 +130,7 @@ describe('micro de la barre de saisie', () => {
     jest.mocked(preparePhoto).mockReturnValue(new Promise(() => undefined));
     await renderComposer();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une photo' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Ajouter une pièce jointe' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Choisir dans la galerie' }));
     await settle();
 
@@ -164,7 +164,7 @@ describe('dictée', () => {
     await dictate();
 
     expect(screen.queryByLabelText('Message pour Murphy')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Ajouter une photo' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ajouter une pièce jointe' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Abandonner la dictée' })).toBeOnTheScreen();
     expect(screen.getByTestId('dictation-dot')).toHaveStyle({ backgroundColor: colors.danger });
     expect(screen.getByText('0:00')).toBeOnTheScreen();

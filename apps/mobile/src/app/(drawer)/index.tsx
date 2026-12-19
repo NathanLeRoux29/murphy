@@ -1,3 +1,4 @@
+import type { DocumentFile } from '@murphy/shared';
 import {
   router,
   useFocusEffect,
@@ -33,6 +34,7 @@ import {
   pickGreeting,
   type Greeting,
 } from '../../format/greetings';
+import { useSharedFilesStore } from '../../share/store';
 import { useConversationStore, type ActionResult } from '../../state/conversations';
 import { messageContent } from '../../state/messageContent';
 import { useOpeningScreenStore } from '../../state/openingScreen';
@@ -45,16 +47,24 @@ const MASCOT_SIZE = 96;
 /** A failed creation: its French message, and the failure behind it. */
 type FailedCreation = Extract<ActionResult<unknown>, { ok: false }>;
 
+/** What a message carries besides its text. */
+interface Attachments {
+  photos: readonly LocalPhoto[];
+  /** Already on the server: sent as soon as chosen. */
+  documents: readonly DocumentFile[];
+}
+
 /**
- * The first message, before it reaches a conversation, with its photos: `sending` while the
- * conversation is being created; `unsent` when the creation failed (`failed`, cleared once the
- * screen is left), or when the user left the screen meanwhile (`conversationId`, the conversation
- * created for it).
+ * The first message, before it reaches a conversation, with its photos and its documents:
+ * `sending` while the conversation is being created; `unsent` when the creation failed (`failed`,
+ * cleared once the screen is left), or when the user left the screen meanwhile (`conversationId`,
+ * the conversation created for it).
  */
-type FirstMessage = { text: string; photos: readonly LocalPhoto[] } & (
-  | { status: 'sending' }
-  | { status: 'unsent'; conversationId: string | null; failed: FailedCreation | null }
-);
+type FirstMessage = { text: string } & Attachments &
+  (
+    | { status: 'sending' }
+    | { status: 'unsent'; conversationId: string | null; failed: FailedCreation | null }
+  );
 
 function stop(): void {
   // No reply comes on this screen: the input bar never shows its stop button here.
@@ -148,6 +158,13 @@ export default function NewConversationScreen() {
   // after it does not bring the user back.
   const leaves = useRef(0);
   const disarmOpeningRule = useOpeningRule();
+  // « Partager vers Murphy »: the files shared wait here, in the input bar, for a new
+  // conversation; the app opened by a share stays on this screen.
+  const shared = useSharedFilesStore((state) => state.pending);
+  const takeShared = useCallback(() => {
+    useSharedFilesStore.getState().take();
+    disarmOpeningRule();
+  }, [disarmOpeningRule]);
   // The initializer draws for the visit at hand: the first focus must not draw again.
   const drewThisVisit = useRef(true);
   const [welcome, setWelcome] = useState(drawWelcome);
@@ -202,12 +219,12 @@ export default function NewConversationScreen() {
   );
 
   /**
-   * Sends `text` and its photos to the conversation just created through the message store (its
-   * stream starts before the conversation is on screen, so no event is lost), then opens it.
+   * Sends `text` and its attachments to the conversation just created through the message store
+   * (its stream starts before the conversation is on screen, so no event is lost), then opens it.
    */
   const deliver = useCallback(
-    (conversationId: string, text: string, photos: readonly LocalPhoto[]) => {
-      useMessageStore.getState().sendFirst(conversationId, text, photos);
+    (conversationId: string, text: string, { photos, documents }: Attachments) => {
+      useMessageStore.getState().sendFirst(conversationId, text, photos, documents);
       setFirst(null);
       router.navigate({ pathname: '/c/[id]', params: { id: conversationId } });
     },
@@ -222,28 +239,34 @@ export default function NewConversationScreen() {
    * `false`, doing nothing, while a creation is under way.
    */
   const begin = useCallback(
-    (text: string, photos: readonly LocalPhoto[]): boolean => {
+    (text: string, attachments: Attachments): boolean => {
       if (creating.current) return false;
       creating.current = true;
       const leavesAtStart = leaves.current;
-      setFirst({ text, photos, status: 'sending' });
+      setFirst({ text, ...attachments, status: 'sending' });
       void useConversationStore
         .getState()
         .create()
         .then((created) => {
           creating.current = false;
           if (!created.ok) {
-            setFirst({ text, photos, status: 'unsent', conversationId: null, failed: created });
+            setFirst({
+              text,
+              ...attachments,
+              status: 'unsent',
+              conversationId: null,
+              failed: created,
+            });
           } else if (leaves.current !== leavesAtStart) {
             setFirst({
               text,
-              photos,
+              ...attachments,
               status: 'unsent',
               conversationId: created.value.id,
               failed: null,
             });
           } else {
-            deliver(created.value.id, text, photos);
+            deliver(created.value.id, text, attachments);
           }
         });
       return true;
@@ -252,12 +275,17 @@ export default function NewConversationScreen() {
   );
 
   const send = useCallback(
-    (content: string, photos: readonly LocalPhoto[]): boolean => {
-      // A message not sent waits for « Réessayer »: the new text and photos stay in the input bar.
+    (
+      content: string,
+      photos: readonly LocalPhoto[],
+      documents: readonly DocumentFile[],
+    ): boolean => {
+      // A message not sent waits for « Réessayer »: the new text and attachments stay in the
+      // input bar.
       if (first?.status === 'unsent') return false;
       // The bubble shows the text as sent: trimmed.
-      const text = messageContent(content, photos.length);
-      return text !== null && begin(text, photos);
+      const text = messageContent(content, photos.length + documents.length);
+      return text !== null && begin(text, { photos, documents });
     },
     [begin, first],
   );
@@ -317,12 +345,15 @@ export default function NewConversationScreen() {
           content={first.text}
           onCopy={ignoreCopy}
           photos={first.photos}
+          documents={first.documents}
           sending={first.status === 'sending'}
           onResend={
             first.status === 'unsent'
               ? () => {
-                  if (first.conversationId === null) begin(first.text, first.photos);
-                  else deliver(first.conversationId, first.text, first.photos);
+                  // Only the attachments: not the status of the message left unsent.
+                  const { photos, documents } = first;
+                  if (first.conversationId === null) begin(first.text, { photos, documents });
+                  else deliver(first.conversationId, first.text, { photos, documents });
                 }
               : undefined
           }
@@ -343,6 +374,8 @@ export default function NewConversationScreen() {
           onSend={send}
           onStop={stop}
           onTextChange={disarmOpeningRule}
+          incoming={shared}
+          onIncomingTaken={takeShared}
         />
       </View>
     </KeyboardAvoidingView>
