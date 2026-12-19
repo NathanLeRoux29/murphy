@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { voiceApi } from '../api';
 import { failureOf } from '../api/errors';
@@ -28,10 +29,16 @@ export interface Dictation {
   clearNotice: () => void;
 }
 
-/** A recording that the server could not read (empty, or too short to decode) is heard as nothing. */
+/**
+ * A sound the server refused (unreadable, too long, too heavy: a 4xx) is told in its own French
+ * words; anything else means the recognition does not answer.
+ */
 function noticeOf(error: unknown): string {
   const failure = failureOf(error);
-  return failure.kind === 'server' && failure.status === 400 ? NOTHING_HEARD : RECOGNITION_FAILED;
+  if (failure.kind === 'server' && failure.status < 500 && failure.message.trim() !== '') {
+    return failure.message;
+  }
+  return RECOGNITION_FAILED;
 }
 
 /** What a dictation under way holds, outside the renders. */
@@ -46,9 +53,18 @@ interface Session {
  * The dictation of the input bar (#413): records the microphone (no cut on silence), sends the
  * sound to `POST /voice/transcriptions` and gives the text heard to `onHeard`. The sound is never
  * kept: its file is deleted once heard, given up, or left.
+ *
+ * `active` is false while the screen is out of sight (Réglages over it, the drawer elsewhere):
+ * the dictation is then given up, so that no text lands in a hidden conversation. The app sent to
+ * the background, or the recording stopped by the system, ends it instead: what was said before
+ * is kept, and its text waits in the field.
  */
-export function useDictation(onHeard: (text: string) => void): Dictation {
-  const recorder = useVoiceRecorder();
+export function useDictation(onHeard: (text: string) => void, active = true): Dictation {
+  const recorder = useVoiceRecorder({
+    onInterrupted: () => {
+      finish();
+    },
+  });
   const [phase, setPhase] = useState<DictationPhase>('idle');
   const [notice, setNotice] = useState<string | null>(null);
   const session = useRef<Session>({ phase: 'idle', timer: null, controller: null, mounted: true });
@@ -87,7 +103,8 @@ export function useDictation(onHeard: (text: string) => void): Dictation {
       const uri = await recorder.stop();
       if (uri === null) throw new Error('Aucun enregistrement.');
       const bytes = await readRecording(uri);
-      const text = await voiceApi.transcribe(bytes, controller.signal);
+      // No byte recorded: nothing was heard, no need to ask the server.
+      const text = bytes.length === 0 ? '' : await voiceApi.transcribe(bytes, controller.signal);
       if (controller.signal.aborted) return;
       if (text.trim() === '') setNotice(NOTHING_HEARD);
       else heard.current(text);
@@ -149,6 +166,29 @@ export function useDictation(onHeard: (text: string) => void): Dictation {
     }
     enter('idle');
   }
+
+  // The screen out of sight: the dictation is given up.
+  const latest = useRef({ finish, cancel });
+  useEffect(() => {
+    latest.current = { finish, cancel };
+  });
+  useEffect(() => {
+    if (!active) latest.current.cancel();
+  }, [active]);
+
+  // The app in the background (another app, a call): the microphone would only hear silence and
+  // the 2-minute timer would stand still. The dictation ends, and keeps what was said. Listened
+  // to only while recording.
+  const recording = phase === 'recording';
+  useEffect(() => {
+    if (!recording) return undefined;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') latest.current.finish();
+    });
+    return () => {
+      subscription.remove();
+    };
+  }, [recording]);
 
   // Left during a dictation: the microphone stops, the recognition is dropped, the file deleted.
   useEffect(() => {

@@ -41,6 +41,7 @@ import {
   type FakeStream,
   type Request,
 } from '../fakeServer';
+import { lastRecorder, resetExpoAudio } from '../expoAudioStandIn';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
@@ -251,6 +252,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  useVoiceStore.setState({ status: null });
 });
 
 describe('conversation chargée', () => {
@@ -284,6 +286,34 @@ describe('conversation chargée', () => {
     await waitForHistory();
 
     expect(refresh).toHaveBeenCalledWith();
+  });
+
+  it('Réglages ouverts en pleine dictée : le micro s’arrête, rien n’est envoyé (#413)', async () => {
+    resetExpoAudio();
+    const server = startServer((request) =>
+      request.path === '/voice' ? new Promise<Response>(() => undefined) : undefined,
+    );
+    await openChat();
+    await waitForHistory();
+    await act(async () => {
+      useVoiceStore.setState({
+        status: {
+          transcription: { ready: true, model: 'whisper-small' },
+          speech: { ready: false, model: null, voices: [], voice: null },
+        },
+      });
+      await Promise.resolve();
+    });
+    await press('Dicter un message');
+    expect(await screen.findByRole('button', { name: 'Terminer la dictée' })).toBeOnTheScreen();
+    expect(lastRecorder().isRecording).toBe(true);
+
+    await openSettings();
+
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(false);
+    });
+    expect(countRequests(server, 'POST', '/voice/transcriptions')).toBe(0);
   });
 
   it('affiche les messages dans l’ordre, l’utilisateur à droite et Murphy en Markdown', async () => {

@@ -120,6 +120,62 @@ describe('useVoiceRecorder', () => {
   });
 });
 
+describe('useVoiceRecorder interrompu par le système', () => {
+  async function renderWatched() {
+    const onInterrupted = jest.fn();
+    const view = await renderHook(() => useVoiceRecorder({ onInterrupted }));
+    return { ...view, onInterrupted, recorder: () => view.result.current };
+  }
+
+  it('prévient quand le système arrête l’enregistrement, et rend quand même le fichier', async () => {
+    const { recorder, onInterrupted } = await renderWatched();
+    await act(async () => {
+      await recorder().start();
+    });
+
+    await act(async () => {
+      lastRecorder().emitStatus({ isFinished: true, hasError: true, error: 'coupé', url: null });
+      await Promise.resolve();
+    });
+
+    expect(onInterrupted).toHaveBeenCalledTimes(1);
+    let file: string | null = null;
+    await act(async () => {
+      file = await recorder().stop();
+    });
+    expect(file).toBe('file:///cache/Audio/recording-1.m4a');
+    // Le micro est déjà arrêté par le système : on ne l'arrête pas une seconde fois.
+    expect(lastRecorder().stops).toBe(0);
+    expect(audioFake.modes.at(-1)).toEqual({ allowsRecording: false });
+  });
+
+  it('la fin demandée par l’appli n’est pas une interruption', async () => {
+    const { recorder, onInterrupted } = await renderWatched();
+    await act(async () => {
+      await recorder().start();
+      await recorder().stop();
+    });
+
+    await act(async () => {
+      lastRecorder().emitStatus({ isFinished: true, hasError: false, error: null, url: 'x' });
+      await Promise.resolve();
+    });
+
+    expect(onInterrupted).not.toHaveBeenCalled();
+  });
+
+  it('sans enregistrement en cours, un état du système ne prévient pas', async () => {
+    const { onInterrupted } = await renderWatched();
+
+    await act(async () => {
+      lastRecorder().emitStatus({ isFinished: true, hasError: true, error: 'coupé', url: null });
+      await Promise.resolve();
+    });
+
+    expect(onInterrupted).not.toHaveBeenCalled();
+  });
+});
+
 describe('useRecorderLevels', () => {
   function fakeRecorder(reads: { durationMs: number; level: number }[]): VoiceRecorder {
     let last = { durationMs: 0, level: 0 };

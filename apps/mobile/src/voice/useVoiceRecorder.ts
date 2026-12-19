@@ -40,17 +40,42 @@ function leaveRecordingMode(): Promise<void> {
   return setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
 }
 
-export function useVoiceRecorder(options: RecordingOptions = DICTATION_RECORDING): VoiceRecorder {
-  const recorder = useAudioRecorder(options);
+interface VoiceRecorderOptions {
+  /** The recording's settings: the dictation's by default. */
+  options?: RecordingOptions;
+  /**
+   * The system ended the recording by itself (a recorder error, the media server gone, a file
+   * too big): `stop` then only gives the file.
+   */
+  onInterrupted?: () => void;
+}
+
+export function useVoiceRecorder({
+  options = DICTATION_RECORDING,
+  onInterrupted,
+}: VoiceRecorderOptions = {}): VoiceRecorder {
   const recording = useRef(false);
+  /** The system stopped the recording under way: there is no microphone left to stop. */
+  const ended = useRef(false);
   const file = useRef<string | null>(null);
+  const interrupted = useRef(onInterrupted);
+  // `expo-audio` keeps the first listener it is given: it reads the latest callback here.
+  const recorder = useAudioRecorder(options, (status) => {
+    if (!recording.current || !status.isFinished || ended.current) return;
+    ended.current = true;
+    interrupted.current?.();
+  });
+
+  useEffect(() => {
+    interrupted.current = onInterrupted;
+  }, [onInterrupted]);
 
   // Left while recording: the microphone stops (the file is the caller's to delete).
   useEffect(
     () => () => {
       if (!recording.current) return;
       recording.current = false;
-      recorder.stop().catch(() => undefined);
+      if (!ended.current) recorder.stop().catch(() => undefined);
     },
     [recorder],
   );
@@ -64,6 +89,7 @@ export function useVoiceRecorder(options: RecordingOptions = DICTATION_RECORDING
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         try {
           await recorder.prepareToRecordAsync();
+          ended.current = false;
           file.current = recorder.uri;
           recorder.record();
         } catch (error) {
@@ -77,7 +103,7 @@ export function useVoiceRecorder(options: RecordingOptions = DICTATION_RECORDING
         if (!recording.current) return null;
         recording.current = false;
         try {
-          await recorder.stop();
+          if (!ended.current) await recorder.stop();
         } finally {
           await leaveRecordingMode();
         }

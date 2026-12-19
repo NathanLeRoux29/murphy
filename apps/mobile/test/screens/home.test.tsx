@@ -20,6 +20,7 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { useMessageStore } from '../../src/state/messages';
+import { useVoiceStore } from '../../src/state/voice';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import {
   CONVERSATION_ID,
@@ -35,6 +36,7 @@ import {
   type FakeStream,
   type Request,
 } from '../fakeServer';
+import { lastRecorder, resetExpoAudio } from '../expoAudioStandIn';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
@@ -211,6 +213,37 @@ describe('écran Nouvelle discussion', () => {
     await openMenu();
 
     expect(screen.getByTestId('drawer-content')).toBeOnTheScreen();
+  });
+});
+
+describe('dictée sur Nouvelle discussion (#413)', () => {
+  afterEach(() => {
+    useVoiceStore.setState({ status: null });
+  });
+
+  it('Réglages ouverts en pleine dictée : le micro s’arrête, rien n’est envoyé', async () => {
+    resetExpoAudio();
+    const server = startServer(undefined, (request) =>
+      request.method === 'GET' && request.path === '/voice'
+        ? json({
+            transcription: { ready: true, model: 'whisper-small' },
+            speech: { ready: false, model: null, voices: [], voice: null },
+          })
+        : undefined,
+    );
+    await openApp();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Dicter un message' }));
+    expect(await screen.findByRole('button', { name: 'Terminer la dictée' })).toBeOnTheScreen();
+    expect(lastRecorder().isRecording).toBe(true);
+
+    await act(() => {
+      router.push('/settings');
+    });
+
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(false);
+    });
+    expect(count(server.requests, 'POST', '/voice/transcriptions')).toBe(0);
   });
 });
 

@@ -206,7 +206,7 @@ export default function ChatScreen() {
         style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
       >
         {/* One input bar per conversation: a draft does not carry over to the next one. */}
-        <Composer key={id} replying={replying} onSend={send} onStop={stop} />
+        <Composer key={id} replying={replying} focused={focused} onSend={send} onStop={stop} />
       </View>
     </KeyboardAvoidingView>
   );

@@ -57,6 +57,8 @@ export class FakeRecorder {
   metering: number | undefined = -160;
   released = false;
   stops = 0;
+  /** The first `statusListener` given to `useAudioRecorder`, as the real hook keeps it. */
+  statusListener: ((status: unknown) => void) | undefined;
 
   constructor(options: unknown) {
     this.options = options;
@@ -95,11 +97,29 @@ export class FakeRecorder {
   release(): void {
     this.released = true;
   }
+
+  /** The recorder tells its status, as `recordingStatusUpdate` does (an end, an error). */
+  emitStatus(status: {
+    isFinished: boolean;
+    hasError: boolean;
+    error: string | null;
+    url: string | null;
+  }): void {
+    this.statusListener?.({ id: '1', ...status });
+  }
 }
 
 /** One recorder per component, kept between renders, as the real hook does. */
-export function useAudioRecorder(options: unknown): FakeRecorder {
-  const [recorder] = useState(() => new FakeRecorder(options));
+export function useAudioRecorder(
+  options: unknown,
+  statusListener?: (status: unknown) => void,
+): FakeRecorder {
+  // Like the real hook, the recorder keeps the first listener it is given.
+  const [recorder] = useState(() => {
+    const created = new FakeRecorder(options);
+    created.statusListener = statusListener;
+    return created;
+  });
   return recorder;
 }
 
