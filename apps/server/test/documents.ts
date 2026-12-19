@@ -3,7 +3,7 @@
  * Their structure is that of real files, as small as they can be; no real document is used, and
  * none holds anything personal.
  */
-import { crc32, deflateRawSync } from 'node:zlib';
+import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 
 /** A literal string of PDF: its parentheses and backslashes escaped. */
 function pdfString(text: string): string {
@@ -64,6 +64,46 @@ export function buildPdf(pages: readonly (readonly string[])[], options: PdfOpti
   body += `trailer\n<< /Size ${String(objects.length + 1)} /Root ${String(catalog)} 0 R${encryption} >>\n`;
   body += `startxref\n${String(xref)}\n%%EOF\n`;
   return Buffer.from(body, 'latin1');
+}
+
+/**
+ * A PDF of one page whose content is `size` blanks, compressed (FlateDecode): a few hundred
+ * kilobytes that a reader unzips whole, the trap of a document small to send, huge to read.
+ */
+export function buildFlatePdf(size: number): Buffer {
+  const content = deflateSync(Buffer.alloc(size, 0x20), { level: 9 });
+  const parts: Buffer[] = [];
+  const offsets: number[] = [];
+  let length = 0;
+  const push = (part: string | Buffer): void => {
+    const bytes = typeof part === 'string' ? Buffer.from(part, 'latin1') : part;
+    parts.push(bytes);
+    length += bytes.length;
+  };
+  const object = (body: string | Buffer[]): void => {
+    offsets.push(length);
+    push(`${String(offsets.length)} 0 obj\n`);
+    for (const part of typeof body === 'string' ? [body] : body) push(part);
+    push('\nendobj\n');
+  };
+  push('%PDF-1.4\n');
+  object('<< /Type /Catalog /Pages 2 0 R >>');
+  object('<< /Type /Pages /Kids [3 0 R] /Count 1 >>');
+  object(
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << >> >>',
+  );
+  object([
+    `<< /Length ${String(content.length)} /Filter /FlateDecode >>\nstream\n`,
+    content,
+    '\nendstream',
+  ]);
+  const xref = length;
+  push(`xref\n0 ${String(offsets.length + 1)}\n0000000000 65535 f \n`);
+  push(offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join(''));
+  push(
+    `trailer\n<< /Size ${String(offsets.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xref)}\n%%EOF\n`,
+  );
+  return Buffer.concat(parts);
 }
 
 /** An entry of a test archive, as `buildZip` writes it in both its headers. */

@@ -3,11 +3,12 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
-import { buildDocx, buildPdf, buildXlsx } from '../../test/documents.js';
+import { buildDocx, buildFlatePdf, buildPdf, buildXlsx } from '../../test/documents.js';
 import {
   createDocumentExtractor,
   DOCUMENT_EXTRACTION_TIMEOUT_MS,
   DOCUMENT_EXTRACTOR_MEMORY_MB,
+  DOCUMENT_EXTRACTOR_RSS_MB,
   MAX_CONCURRENT_DOCUMENT_EXTRACTIONS,
 } from './extraction.js';
 
@@ -91,6 +92,24 @@ describe('createDocumentExtractor', () => {
     expect(execArgv.filter((flag) => flag.startsWith('--allow-'))).toEqual([
       `--allow-fs-read=${String(file)}`,
     ]);
+  });
+
+  it(`refuses as too complex a document whose reading takes more than ${String(DOCUMENT_EXTRACTOR_RSS_MB)} MiB, Buffers counted`, async () => {
+    expect(DOCUMENT_EXTRACTOR_RSS_MB).toBe(768);
+    // 128 MiB of blanks, about 130 kB sent: pdf.js holds them, and more, outside its heap. A bound
+    // of 250 MiB here, for the test to stay light; the trap goes past it as it would past 768.
+    const trap = buildFlatePdf(128 * 1024 * 1024);
+    expect(trap.length).toBeLessThan(200_000);
+    const log = silentLog();
+    const extraction = await createDocumentExtractor(log, { maxRssMb: 250 }).extract(
+      trap,
+      'piège.pdf',
+    );
+    expect(extraction).toEqual({ ok: false, reason: 'too_complex' });
+    expect(log.warn).toHaveBeenCalledWith(
+      { rssMb: expect.any(Number) as number, maxRssMb: 250 },
+      'document extraction process failed',
+    );
   });
 
   it('refuses as too complex a document whose process ends without an answer', async () => {

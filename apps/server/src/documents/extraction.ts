@@ -11,6 +11,12 @@ import type { DocumentJob } from './extractor.js';
 /** The memory of the process that reads a document (old generation of its heap). */
 export const DOCUMENT_EXTRACTOR_MEMORY_MB = 512;
 
+/**
+ * The resident memory of that process, all of it (Buffers and zlib included, which the bound of
+ * its heap does not see): past this, it is killed and the document refused as too complex.
+ */
+export const DOCUMENT_EXTRACTOR_RSS_MB = 768;
+
 /** How long a document may take to be read: past this, it is refused as too complex. */
 export const DOCUMENT_EXTRACTION_TIMEOUT_MS = 60_000;
 
@@ -78,7 +84,8 @@ const takeTurn = createTurns(MAX_CONCURRENT_DOCUMENT_EXTRACTIONS);
 const NEVER = new AbortController().signal;
 
 /**
- * Reads documents in processes of their own (see `runSandboxed`): bounded memory, an empty
+ * Reads documents in processes of their own (see `runSandboxed`): bounded memory (heap and
+ * resident, `maxRssMb`), an empty
  * environment, read access to the bundle alone, killed after `timeoutMs`. A process killed for
  * its time, or that ends without an answer (out of memory, say), refuses the document as too
  * complex; an answer that is not one, as unreadable. The log says how a process ended, never
@@ -86,9 +93,10 @@ const NEVER = new AbortController().signal;
  */
 export function createDocumentExtractor(
   log: SandboxLog,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; maxRssMb?: number } = {},
 ): DocumentExtractor {
   const timeoutMs = options.timeoutMs ?? DOCUMENT_EXTRACTION_TIMEOUT_MS;
+  const maxRssMb = options.maxRssMb ?? DOCUMENT_EXTRACTOR_RSS_MB;
   return {
     async extract(bytes, name) {
       const free = await takeTurn(NEVER);
@@ -103,6 +111,7 @@ export function createDocumentExtractor(
           failureMessage: 'document extraction process failed',
           // The bytes as they are, not as a JSON array of numbers.
           serialization: 'advanced',
+          maxRssMb,
         });
         if (reply === undefined) return { ok: false, reason: 'too_complex' };
         const checked = extractionSchema.safeParse(reply);

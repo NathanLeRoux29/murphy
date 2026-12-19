@@ -18,6 +18,9 @@ export const MAX_ELEMENTS = 20_000;
 /** The memory of the process that goes through a page (old generation of its heap). */
 export const EXTRACTOR_MEMORY_MB = 256;
 
+/** Its resident memory, all of it (Buffers included): past this, it is killed (see `maxRssMb`). */
+export const EXTRACTOR_RSS_MB = 512;
+
 /**
  * How many pages are gone through at once, across the whole server (every extractor shares the
  * turns: the limit is on the machine's memory and processors): the others wait their turn.
@@ -116,6 +119,7 @@ async function runExtraction(
     signal,
     log,
     failureMessage: 'page extraction process failed',
+    maxRssMb: EXTRACTOR_RSS_MB,
   });
   return isRawArticle(reply) ? cleanArticle(reply) : null;
 }

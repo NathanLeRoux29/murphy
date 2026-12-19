@@ -1,4 +1,5 @@
 import { type ChildProcess, fork } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 
 /**
  * The processes that go through what came from outside (a web page, a document), so that one
@@ -16,10 +17,28 @@ export interface SandboxLog {
  * Node's permission model: the process may read its own file, a bundle with its packages, and
  * nothing else (not the server's `.env` nor its database, even through the links pnpm makes); it
  * may not write, nor start a process or a worker, nor load a native addon. Its heap (old
- * generation) is bounded.
+ * generation) is bounded; the rest of its memory (Buffers, zlib) is not: see `maxRssMb`.
+ *
+ * Node 24 has no `--allow-net`: the permission model does not cover the network, and the process
+ * keeps its access to it. What it runs never opens a connection of its own accord (no fetch of
+ * a font, a picture or a file named in what it reads).
  */
 export function sandboxExecArgv(file: string, memoryMb: number): string[] {
   return [`--max-old-space-size=${String(memoryMb)}`, '--permission', `--allow-fs-read=${file}`];
+}
+
+/** How often the resident memory of a process is read, when it is bounded (`maxRssMb`). */
+export const SANDBOX_MEMORY_CHECK_MS = 100;
+
+/** The resident memory of a process (`VmRSS`, Linux), in MiB; `undefined` where it cannot be read. */
+async function residentMb(pid: number): Promise<number | undefined> {
+  try {
+    const status = await readFile(`/proc/${String(pid)}/status`, 'utf8');
+    const kb = /^VmRSS:\s+(\d+) kB$/m.exec(status)?.[1];
+    return kb === undefined ? undefined : Number(kb) / 1024;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The processes running, killed with the server. */
@@ -82,22 +101,30 @@ export interface SandboxRun {
   failureMessage: string;
   /** `advanced` sends bytes as they are (structured clone), rather than through JSON. */
   serialization?: 'json' | 'advanced';
+  /**
+   * The resident memory (heap, Buffers, zlib: all of it) past which the process is killed, read
+   * every SANDBOX_MEMORY_CHECK_MS: it then fails. Unbounded when not given, or where the system
+   * does not tell it (`/proc`, Linux only).
+   */
+  maxRssMb?: number;
 }
 
 /**
  * Runs the job in a process of its own, with an empty environment (no secret of the server):
  * resolves with its first answer, or with `undefined` when it fails (could not start, crashed,
- * out of memory...), the log then saying how it ended, never what it read. The process is killed
+ * out of memory, past `maxRssMb`...), the log then saying how it ended, never what it read. The process is killed
  * once it answered, failed, or the signal aborted.
  */
 export function runSandboxed(run: SandboxRun): Promise<unknown> {
   const { file, execArgv, job, signal, log, failureMessage } = run;
   return new Promise((resolve, reject) => {
     let child: ChildProcess | undefined;
+    let watch: NodeJS.Timeout | undefined;
     let settled = false;
     const settle = (finish: () => void): void => {
       if (settled) return;
       settled = true;
+      clearInterval(watch);
       signal.removeEventListener('abort', onAbort);
       if (child !== undefined) {
         live.delete(child);
@@ -133,6 +160,18 @@ export function runSandboxed(run: SandboxRun): Promise<unknown> {
       return;
     }
     live.add(child);
+    const { pid } = child;
+    const { maxRssMb } = run;
+    if (maxRssMb !== undefined && pid !== undefined) {
+      watch = setInterval(() => {
+        void residentMb(pid).then((rssMb) => {
+          if (rssMb !== undefined && rssMb > maxRssMb) {
+            fail({ rssMb: Math.round(rssMb), maxRssMb });
+          }
+        });
+      }, SANDBOX_MEMORY_CHECK_MS);
+      watch.unref();
+    }
     // Could not start (EAGAIN, ENOMEM…), or could not be sent the job: without a listener,
     // Node would throw, and the server end.
     child.on('error', failWith);

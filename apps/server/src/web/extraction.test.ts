@@ -1,6 +1,7 @@
 import { type ChildProcess, execFileSync, fork } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
@@ -9,6 +10,7 @@ import {
   countOpeningTags,
   createExtractor,
   EXTRACTOR_MEMORY_MB,
+  EXTRACTOR_RSS_MB,
   type ExtractionLog,
   killLiveExtractions,
   MAX_CONCURRENT_EXTRACTIONS,
@@ -21,6 +23,12 @@ vi.mock(import('node:child_process'), async (importOriginal) => {
   const original = await importOriginal();
   // A cast: `vi.fn` keeps only one of the overloads of `fork`.
   return { ...original, fork: vi.fn(original.fork) as unknown as typeof original.fork };
+});
+
+// The real `readFile`, watched: the memory of a fake child is read from a fake `/proc`.
+vi.mock(import('node:fs/promises'), async (importOriginal) => {
+  const original = await importOriginal();
+  return { ...original, readFile: vi.fn(original.readFile) as unknown as typeof original.readFile };
 });
 
 const SIGNAL = new AbortController().signal;
@@ -138,6 +146,28 @@ describe('createExtractor', () => {
     expect(execArgv.filter((flag) => flag.startsWith('--allow-'))).toEqual([
       `--allow-fs-read=${String(file)}`,
     ]);
+  });
+
+  it(`kills its process past ${String(EXTRACTOR_RSS_MB)} MiB of resident memory, Buffers counted`, async () => {
+    expect(EXTRACTOR_RSS_MB).toBe(512);
+    const child = Object.assign(new FakeChild(), { pid: 424_242 });
+    forkFakes(child);
+    vi.mocked(readFile).mockImplementation((path) =>
+      Promise.resolve(
+        path === '/proc/424242/status' ? `Name:\tnode\nVmRSS:\t  ${String(600 * 1024)} kB\n` : '',
+      ),
+    );
+    const log = silentLog();
+    try {
+      expect(await createExtractor(log).extractArticle(articlePage(), SIGNAL)).toBeNull();
+    } finally {
+      vi.mocked(readFile).mockReset();
+    }
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(log.warn).toHaveBeenCalledWith(
+      { rssMb: 600, maxRssMb: EXTRACTOR_RSS_MB },
+      'page extraction process failed',
+    );
   });
 
   it("cannot read the server's files, not even through the links pnpm makes", async () => {

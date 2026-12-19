@@ -17,6 +17,9 @@ services:
     container_name: murphy
     restart: unless-stopped
     stop_grace_period: 20s
+    # Filet sous la surveillance de la mémoire des lectures de documents et de pages : le
+    # serveur et ses quatre lectures au plus (2 × 768 Mo, 2 × 512 Mo) tiennent dessous.
+    mem_limit: 4g
     env_file:
       - ${MURPHY_HOME:-$HOME/murphy}/murphy.env
     ports:
