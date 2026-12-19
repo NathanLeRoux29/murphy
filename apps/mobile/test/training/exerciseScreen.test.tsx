@@ -370,7 +370,30 @@ describe('fiche d’exercice', () => {
     expect(screen.queryByTestId('exercise-drawings')).toBeNull();
     expect(screen.queryByText('À éviter')).toBeNull();
     expect(screen.queryByText(/Everkinetic/u)).toBeNull();
+    expect(screen.getByText('Pas de dessin pour cet exercice.')).toBeOnTheScreen();
     expect(requests.some((request) => request.path.includes('/images/'))).toBe(false);
+  });
+
+  it('dit qu’un exercice du catalogue n’a pas de dessin, son crédit gardé (#394)', async () => {
+    const requests = catalog((request) =>
+      request.path === `/exercises/${EXERCISE_ID}` ? json(squat({ images: null })) : undefined,
+    );
+    await open();
+
+    expect(screen.getByText('Pas de dessin pour cet exercice.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('exercise-drawings')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Étapes : Everkinetic, CC BY-SA 4.0' }),
+    ).toBeOnTheScreen();
+    expect(requests.some((request) => request.path.includes('/images/'))).toBe(false);
+  });
+
+  it('ne dit rien de tel pour un exercice qui a ses dessins (#394)', async () => {
+    catalog();
+    await open();
+
+    expect(await screen.findByTestId('exercise-drawings')).toBeOnTheScreen();
+    expect(screen.queryByText('Pas de dessin pour cet exercice.')).toBeNull();
   });
 
   it('dit qu’un exercice n’est pas encore traduit', async () => {
