@@ -6,6 +6,8 @@ import { AccessibilityInfo } from 'react-native';
 import { MessageList } from '../../src/components/MessageList';
 import { useSettingsStore } from '../../src/settings/store';
 import { useMessageStore, type ActivityStep, type ChatMessage } from '../../src/state/messages';
+import { useVoiceStore } from '../../src/state/voice';
+import { useSpeechStore } from '../../src/voice/speech';
 import { MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 import { TEST_SETTINGS } from '../secureStore';
@@ -1002,6 +1004,69 @@ describe('photos des messages', () => {
         headers: { Authorization: 'Bearer nouveau-code-de-test' },
       },
     });
+  });
+});
+
+describe('haut-parleur des réponses (#414)', () => {
+  const READY = {
+    transcription: { ready: true, model: 'whisper' },
+    speech: { ready: true, model: 'tts', voices: ['Serena', 'Aiden'], voice: 'Serena' },
+  };
+  const read = jest.fn();
+  const stop = jest.fn();
+
+  beforeEach(() => {
+    read.mockClear();
+    stop.mockClear();
+    useVoiceStore.setState({ status: READY });
+    useSpeechStore.setState({ reading: null, read, stop });
+  });
+
+  afterEach(() => {
+    useVoiceStore.setState({ status: null });
+  });
+
+  it('sur chaque réponse finie : la lit en entier au toucher', async () => {
+    showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Il fait **beau**.'));
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Écouter la réponse' }));
+
+    expect(read).toHaveBeenCalledWith('a1', 'Il fait **beau**.');
+  });
+
+  it('pendant sa lecture : le carré l’arrête', async () => {
+    useSpeechStore.setState({ reading: 'a1' });
+    showMessages(chat('a1', 'assistant', 'Réponse'), chat('a2', 'assistant', 'Une autre'));
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Arrêter la lecture' }));
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    // L'autre réponse garde son haut-parleur : une seule lecture à la fois.
+    expect(screen.getByRole('button', { name: 'Écouter la réponse' })).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['qui s’écrit encore', chat('a1', 'assistant', 'Il fait', 'streaming')],
+    ['interrompue', chat('a1', 'assistant', 'Il fait', 'interrupted')],
+    ['en erreur', chat('a1', 'assistant', '', 'error')],
+  ])('pas de haut-parleur sur une réponse %s', async (_case, reply) => {
+    showMessages(chat('u1', 'user', 'Question'), reply);
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Question')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Écouter la réponse' })).toBeNull();
+  });
+
+  it('pas de haut-parleur sur les messages de l’utilisateur, ni quand la voix n’est pas prête', async () => {
+    useVoiceStore.setState({ status: { ...READY, speech: { ...READY.speech, ready: false } } });
+    showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Réponse'));
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Réponse')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Écouter la réponse' })).toBeNull();
   });
 });
 

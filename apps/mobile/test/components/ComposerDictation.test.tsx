@@ -11,6 +11,7 @@ import { preparePhoto } from '../../src/photos/prepare';
 import { useVoiceStore } from '../../src/state/voice';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import { deleteRecording, readRecording } from '../../src/voice/files';
+import { SPEECH_FAILED, useSpeechStore } from '../../src/voice/speech';
 import { LEVEL_POLL_MS } from '../../src/voice/useVoiceRecorder';
 import { audioFake, lastRecorder, resetExpoAudio } from '../expoAudioStandIn';
 
@@ -232,6 +233,16 @@ describe('dictée', () => {
     expect(field()).toHaveDisplayValue('Ajoute du pain à la liste de courses.');
   });
 
+  it('dicter arrête la lecture à voix haute en cours (#414)', async () => {
+    const stop = jest.spyOn(useSpeechStore.getState(), 'stop');
+    await renderComposer();
+
+    await dictate();
+
+    expect(stop).toHaveBeenCalled();
+    stop.mockRestore();
+  });
+
   it('✕ abandonne : le champ revient, vide, sans rien envoyer', async () => {
     await renderComposer();
     await dictate();
@@ -297,5 +308,23 @@ describe('dictée', () => {
       screen.getByText('La reconnaissance vocale ne répond pas. Réessaie ou écris ton message.'),
     ).toBeOnTheScreen();
     expect(micButton()).toBeOnTheScreen();
+  });
+});
+
+describe('lecture à voix haute impossible (#414)', () => {
+  afterEach(() => {
+    useSpeechStore.setState({ notice: null });
+  });
+
+  it('le dit sous le champ, et le message part dès qu’on écrit', async () => {
+    await renderComposer();
+
+    await act(() => {
+      useSpeechStore.setState({ notice: SPEECH_FAILED });
+    });
+
+    expect(screen.getByText(SPEECH_FAILED)).toHaveStyle({ color: colors.dangerSoft });
+    await fireEvent.changeText(field(), 'B');
+    expect(screen.queryByText(SPEECH_FAILED)).toBeNull();
   });
 });

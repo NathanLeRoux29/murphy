@@ -251,6 +251,27 @@ describe('dictée sur Nouvelle discussion (#413)', () => {
     });
     expect(count(server.requests, 'POST', '/voice/transcriptions')).toBe(0);
   });
+  it('ouvrir le menu de côté en pleine dictée arrête le micro, sans rien envoyer', async () => {
+    resetExpoAudio();
+    const server = startServer(undefined, (request) =>
+      request.method === 'GET' && request.path === '/voice'
+        ? json({
+            transcription: { ready: true, model: 'whisper-small' },
+            speech: { ready: false, model: null, voices: [], voice: null },
+          })
+        : undefined,
+    );
+    await openApp();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Dicter un message' }));
+    expect(await screen.findByRole('button', { name: 'Terminer la dictée' })).toBeOnTheScreen();
+
+    await openMenu();
+
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(false);
+    });
+    expect(count(server.requests, 'POST', '/voice/transcriptions')).toBe(0);
+  });
 });
 
 describe('phrase d’accueil selon le moment', () => {

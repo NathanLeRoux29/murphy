@@ -305,6 +305,18 @@ export default function SettingsScreen() {
       </Pressable>
 
       <Pressable
+        testID="voice-row"
+        accessibilityRole="button"
+        accessibilityLabel="Voix"
+        style={styles.linkButton}
+        onPress={() => {
+          router.push('/voice-settings');
+        }}
+      >
+        <Text style={styles.linkButtonText}>Voix</Text>
+      </Pressable>
+
+      <Pressable
         accessibilityRole="button"
         accessibilityLabel="Crédits"
         style={styles.linkButton}
