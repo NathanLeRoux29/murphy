@@ -153,6 +153,17 @@ let responseListener: ((response: unknown) => void) | undefined;
 
 describe('le démarrage des rappels', () => {
   it('crée les canaux et les catégories, et écoute les touches', async () => {
+    // Une sonnerie de fin de série restée d'un lancement tué en pleine série (#407), et un rappel.
+    await ExpoNotifications.scheduleNotificationAsync({
+      identifier: 'training-work',
+      content: { title: 'Gainage : série 1 finie', body: '', data: { murphy: 'training-work' } },
+      trigger: null,
+    });
+    await ExpoNotifications.scheduleNotificationAsync({
+      identifier: 'other',
+      content: { title: 'Autre', body: '', data: { murphy: 'reminder' } },
+      trigger: null,
+    });
     startReminders();
     await flush();
     expect([...expoNotificationsMemory.channels.keys()]).toContain('rappels');
@@ -161,6 +172,12 @@ describe('le démarrage des rappels', () => {
       { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
     ]);
     expect(expoNotificationsMemory.handler).not.toBeNull();
+    // Aucun minuteur ne vit au démarrage : la sonnerie orpheline part, le reste demeure.
+    expect(
+      [...expoNotificationsMemory.scheduled.values()].map(
+        (request) => (request.content as { data: { murphy: string } }).data.murphy,
+      ),
+    ).toEqual(['reminder']);
     expect(expoNotificationsMemory.responses.some((one) => 'listener' in (one as object))).toBe(
       true,
     );

@@ -89,6 +89,8 @@ describe('minuteur d’une série en temps', () => {
     store.getState().startWork(SESSION, PLANK, onEnd);
 
     expect(timer()).toMatchObject({ kind: 'countdown', remaining: 3, set: PLANK });
+    // Dit une fois au lancement, pas à chaque seconde.
+    expect(deps.announce.mock.calls).toEqual([['Décompte : 3.']]);
     advance(1_000);
     expect(timer()).toMatchObject({ kind: 'countdown', remaining: 2 });
     advance(1_000);
@@ -188,6 +190,54 @@ describe('minuteur d’une série en temps', () => {
     store.getState().startWork(SESSION, PLANK, jest.fn());
 
     expect(timer()).toMatchObject({ kind: 'countdown' });
+  });
+
+  it('une série chronométrée en cours n’est pas remplacée par une autre : elle reste notée', () => {
+    const onEnd = jest.fn<undefined, [number]>();
+    const other = jest.fn<undefined, [number]>();
+    store.getState().startWork(SESSION, PLANK, onEnd);
+    advance(5_000);
+
+    store.getState().startWork(SESSION, { ...PLANK, setNumber: 3 }, other);
+
+    expect(timer()).toMatchObject({ kind: 'work', set: PLANK });
+    expect(deps.cancelRing).not.toHaveBeenCalled();
+    advance(45_000);
+    expect(onEnd).toHaveBeenCalledWith(45);
+    expect(other).not.toHaveBeenCalled();
+  });
+});
+
+describe('sonnerie orpheline', () => {
+  it.each([
+    ['sans minuteur', () => undefined],
+    [
+      'pendant un repos',
+      () => {
+        store.getState().startRest(SESSION, 60);
+      },
+    ],
+    [
+      'pendant le décompte',
+      () => {
+        store.getState().startWork(SESSION, PLANK, jest.fn());
+      },
+    ],
+  ])('%s, une sonnerie restée d’un lancement précédent est retirée', (_name, before) => {
+    before();
+
+    store.getState().dropStaleRing();
+
+    expect(deps.cancelRing).toHaveBeenCalledTimes(1);
+  });
+
+  it('pendant une série chronométrée, sa sonnerie reste', () => {
+    store.getState().startWork(SESSION, PLANK, jest.fn());
+    advance(3_000);
+
+    store.getState().dropStaleRing();
+
+    expect(deps.cancelRing).not.toHaveBeenCalled();
   });
 });
 

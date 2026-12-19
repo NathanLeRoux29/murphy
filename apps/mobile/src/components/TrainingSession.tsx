@@ -395,19 +395,21 @@ function SessionBody({
   const startRest = useSessionTimer((state) => state.startRest);
   const startWork = useSessionTimer((state) => state.startWork);
   const clearTimer = useSessionTimer((state) => state.clear);
+  const dropStaleRing = useSessionTimer((state) => state.dropStaleRing);
   const timing = useSessionTimer(
     (state) => state.timer?.sessionId === session.id && state.timer.kind !== 'rest',
   );
   const bandShown = useSessionTimerShown(session.id);
   const openFeeling = useOpenFeeling(session.id);
 
-  // The session left: its timer goes with it, nothing noted.
-  useEffect(
-    () => () => {
+  // The session opened: a ring left by a launch killed during a set goes; the session left, its
+  // timer goes with it, nothing noted.
+  useEffect(() => {
+    dropStaleRing();
+    return () => {
       clearTimer(session.id);
-    },
-    [clearTimer, session.id],
-  );
+    };
+  }, [dropStaleRing, clearTimer, session.id]);
 
   // The session read again: the queue may have been replayed meanwhile.
   const [seenSession, setSeenSession] = useState(session);

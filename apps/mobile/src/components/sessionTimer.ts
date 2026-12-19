@@ -40,13 +40,19 @@ export interface SessionTimerState {
   startRest: (sessionId: string, seconds: number) => void;
   /**
    * Times a set: 3-2-1, then its seconds. At the end, or stopped before it, `onEnd` gets the
-   * seconds held, rounded to the second; a stop before the first second notes nothing.
+   * seconds held, rounded to the second; a stop before the first second notes nothing. A set
+   * being timed keeps the band: it is never dropped without being noted.
    */
   startWork: (sessionId: string, set: TimedSet, onEnd: (heldSeconds: number) => void) => void;
   /** « Passer » the rest, « Annuler » the countdown, « Arrêter » the set timed. */
   stop: () => void;
   /** The session left: its timer goes, nothing noted. */
   clear: (sessionId: string) => void;
+  /**
+   * Removes the ring of a set timed left by a launch killed during it, unless a set is being
+   * timed now: a timer alive schedules its own.
+   */
+  dropStaleRing: () => void;
 }
 
 export interface SessionTimerDeps {
@@ -155,7 +161,7 @@ export function createSessionTimerStore(
         deps.announce(`Repos : ${formatRest(seconds)}.`);
       },
       startWork(sessionId, timed, whenDone) {
-        if (get().timer?.kind === 'work') deps.cancelRing();
+        if (get().timer?.kind === 'work') return;
         onEnd = whenDone;
         set({
           timer: {
@@ -167,6 +173,8 @@ export function createSessionTimerStore(
           },
         });
         startBeat();
+        // Said once, not each second: the start of the set is said in its turn.
+        deps.announce(`Décompte : ${String(COUNTDOWN_SECONDS)}.`);
       },
       stop() {
         const timer = get().timer;
@@ -183,6 +191,9 @@ export function createSessionTimerStore(
         if (timer?.sessionId !== sessionId) return;
         end();
         if (timer.kind === 'work') deps.cancelRing();
+      },
+      dropStaleRing() {
+        if (get().timer?.kind !== 'work') deps.cancelRing();
       },
     };
   });

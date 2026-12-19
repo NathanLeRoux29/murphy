@@ -1,6 +1,7 @@
 import type { TrainingActiveProgramResponse, TrainingSessionDetail } from '@murphy/shared';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
+import { scheduleNotificationAsync } from 'expo-notifications';
 import { AccessibilityInfo, Vibration } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
@@ -1178,6 +1179,33 @@ describe('minuteur d’un exercice en temps (#407)', () => {
       name: `Lancer 30 s pour la série ${String(setNumber)} de « ${WALL_SIT} »`,
     });
   }
+
+  it('à l’ouverture de la séance, une sonnerie orpheline d’une série d’avant est retirée', async () => {
+    await scheduleNotificationAsync({
+      identifier: 'training-work',
+      content: {
+        title: `${WALL_SIT} : série 1 finie`,
+        body: '',
+        data: { murphy: 'training-work' },
+      },
+      trigger: null,
+    });
+
+    await openSession();
+    await settle();
+
+    expect(workRings()).toEqual([]);
+  });
+
+  it('le décompte est annoncé une fois au lancement', async () => {
+    await openSession();
+    announce.mockClear();
+
+    await fireEvent.press(launch(1));
+    await wait(2_000);
+
+    expect(announced()).toEqual(['Décompte : 3.']);
+  });
 
   it('un exercice en répétitions n’en a pas ; un exercice en temps, pour sa série en cours', async () => {
     await openSession();

@@ -292,15 +292,18 @@ export function respondDeps(): RespondDeps {
 let started = false;
 
 /**
- * The one-time start: the channels, the categories of the buttons, the behaviour when a
- * notification arrives while the app is on the fore (shown, with its sound), and the handling of
- * the touches on the notifications while the app is alive.
+ * The one-time start: the channels, the categories of the buttons, the ring of a set timed left
+ * by a launch killed during it removed (#407), the behaviour when a notification arrives while
+ * the app is on the fore (shown, with its sound), and the handling of the touches on the
+ * notifications while the app is alive.
  */
 export function startReminders(): void {
   if (started) return;
   started = true;
   void ensureChannels({ notifications });
   void ensureCategories({ notifications });
+  // No set is timed at the start: the ring of a launch killed during one would sound for nothing.
+  void cancelTrainingWorkRing();
   ExpoNotifications.setNotificationHandler({
     handleNotification: () =>
       Promise.resolve({
