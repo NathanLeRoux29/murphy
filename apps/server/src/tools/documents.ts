@@ -79,6 +79,12 @@ const parameters = z
       `read: the last one, included. At most ${String(MAX_READ_PAGES)} pages, ` +
         `${String(MAX_READ_SHEETS)} sheets or ${String(MAX_READ_LINES)} lines at once.`,
     ),
+    offset: z
+      .preprocess(absentIfBlank, z.int().min(0).max(100_000_000).nullish())
+      .describe(
+        'read: the characters to skip at the start of the first page, sheet or line, to read on ' +
+          'inside one that was cut: the offset a note gives. 0 when absent.',
+      ),
     query: z
       .preprocess(absentIfBlank, searchQueryParameters.shape.query.nullish())
       .describe(
@@ -107,6 +113,7 @@ const parameters = z
       documentId: args.documentId,
       from: args.from ?? null,
       to: args.to ?? null,
+      offset: args.offset ?? 0,
     };
   });
 
@@ -176,6 +183,25 @@ function readOn(unit: Unit, next: number): string {
   return `Read on from ${unit} ${String(next)} with another call when needed.`;
 }
 
+/** A page, sheet or line cut at `offset` characters, to read on inside with that offset. */
+function cutInside(unit: Unit, position: number, offset: number): string {
+  return (
+    `${unit} ${String(position)} is cut after ${String(offset)} characters: read on from ` +
+    `${unit} ${String(position)} with offset ${String(offset)}.`
+  );
+}
+
+/** Why the offset asked cannot be read in the first page, sheet or line: past its end. */
+function pastOffset(unit: Unit, position: number, text: string | undefined, offset: number) {
+  const holds = text === undefined ? 'has no text' : `has ${String(text.length)} characters`;
+  return `${unit} ${String(position)} ${holds}: nothing from offset ${String(offset)}.`;
+}
+
+/** The range read, with the offset in its first part when there is one. */
+function rangeValue(from: number, to: number, offset: number) {
+  return { from, to, ...(offset === 0 ? {} : { offset }) };
+}
+
 /** The pages of a PDF or the sheets of a spreadsheet, from `from` to `to`, within the bound. */
 function readParts(
   document: StoredDocument,
@@ -189,28 +215,35 @@ function readParts(
     Math.max(0, ...parts.map(({ position }) => position));
   const range = rangeOf(args, unit, total);
   if ('error' in range) return { ok: false, error: range.error };
+  const first = parts.find(({ position }) => position === range.from)?.text;
+  if (args.offset > 0 && (first === undefined || args.offset >= first.length)) {
+    return { ok: false, error: pastOffset(unit, range.from, first, args.offset) };
+  }
   const read: Record<string, JSONValue>[] = [];
   let used = 0;
   let to = range.to;
   let cut: string | undefined;
   for (const part of parts) {
     if (part.position < range.from || part.position > range.to) continue;
+    // The offset skips the start of the first part only, read before.
+    const skipped = part.position === range.from ? args.offset : 0;
+    const rest = part.text.slice(skipped);
     const room = MAX_READ_CHARACTERS - used;
-    if (part.text.length > room && read.length > 0) {
+    if (rest.length > room && read.length > 0) {
       to = part.position - 1;
       cut = readOn(unit, part.position);
       break;
     }
-    const text = within(part.text, room);
+    const text = within(rest, room);
     used += text.length;
     read.push({
       [unit]: part.position,
       ...(unit === 'sheet' ? { untrustedSheetName: part.title ?? '' } : {}),
       untrustedText: text,
     });
-    if (text.length < part.text.length) {
+    if (text.length < rest.length) {
       to = part.position;
-      cut = `${unit} ${String(part.position)} is cut. ${readOn(unit, part.position + 1)}`;
+      cut = cutInside(unit, part.position, skipped + text.length);
       break;
     }
   }
@@ -223,8 +256,7 @@ function readParts(
     value: {
       document: describedDocument(asFile(document)),
       unit,
-      from: range.from,
-      to,
+      ...rangeValue(range.from, to, args.offset),
       total,
       parts: read,
       notice: UNTRUSTED_TEXT,
@@ -242,18 +274,25 @@ function readLines(document: StoredDocument, args: ReadArgs, db: Db): ToolResult
     .split('\n');
   const range = rangeOf(args, 'line', lines.length);
   if ('error' in range) return { ok: false, error: range.error };
+  const first = lines[range.from - 1] ?? '';
+  if (args.offset > 0 && args.offset >= first.length) {
+    return { ok: false, error: pastOffset('line', range.from, first, args.offset) };
+  }
   const kept: string[] = [];
   let used = 0;
   let cut: string | undefined;
   for (let index = range.from; index <= range.to; index += 1) {
-    const line = lines[index - 1] ?? '';
+    // The offset skips the start of the first line only, read before.
+    const skipped = index === range.from ? args.offset : 0;
+    const line = (lines[index - 1] ?? '').slice(skipped);
     const room = MAX_READ_CHARACTERS - used;
     if (line.length + 1 > room) {
       if (kept.length > 0) {
         cut = readOn('line', index);
       } else {
-        kept.push(within(line, room));
-        cut = `line ${String(index)} is cut. ${readOn('line', index + 1)}`;
+        const text = within(line, room);
+        kept.push(text);
+        cut = cutInside('line', index, skipped + text.length);
       }
       break;
     }
@@ -267,8 +306,7 @@ function readLines(document: StoredDocument, args: ReadArgs, db: Db): ToolResult
     value: {
       document: describedDocument(asFile(document)),
       unit: 'line',
-      from: range.from,
-      to,
+      ...rangeValue(range.from, to, args.offset),
       total: lines.length,
       untrustedText: kept.join('\n'),
       notice: UNTRUSTED_TEXT,
@@ -381,7 +419,21 @@ const WORDINGS: ToolWording[] = [
  * The documents the owner sent in the conversation in progress, for Murphy to read again or to
  * search: never those of another conversation. A read tool: it writes nothing.
  */
-export function createDocumentsTool(): ToolDefinition<typeof parameters> {
+/** Where a breakdown of the tool is told; satisfied by Fastify's logger. */
+interface DocumentsToolLog {
+  warn(details: object, message: string): void;
+}
+
+/** The code of an error (`SQLITE_CORRUPT`…), never its message, which may hold the owner's text. */
+function codeOf(error: unknown): string | undefined {
+  if (typeof error !== 'object' || error === null) return undefined;
+  const { code } = error as { code?: unknown };
+  return typeof code === 'string' ? code : undefined;
+}
+
+export function createDocumentsTool(
+  options: { log?: DocumentsToolLog | undefined } = {},
+): ToolDefinition<typeof parameters> {
   return {
     name: DOCUMENTS_TOOL_NAME,
     description:
@@ -402,8 +454,9 @@ export function createDocumentsTool(): ToolDefinition<typeof parameters> {
             ? read(args, db, conversationId)
             : search(args, db, conversationId),
         );
-      } catch {
-        // SQLite broke down: the bubble shows the failure.
+      } catch (error) {
+        // SQLite broke down, or a bug: the bubble shows the failure, the log its code alone.
+        options.log?.warn({ code: codeOf(error) }, 'documents tool failed');
         return Promise.resolve({ ok: false, error: UNAVAILABLE, outage: true });
       }
     },

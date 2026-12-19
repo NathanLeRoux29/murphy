@@ -38,6 +38,8 @@ export interface ToolServices {
   issues?: IssueTracker | undefined;
   calendar?: WritableCalendarClient | undefined;
   rates?: CurrencyRatesService | undefined;
+  /** Where a breakdown of a tool that relies on the base alone is told (`documents`). */
+  log?: { warn(details: object, message: string): void } | undefined;
 }
 
 /**
@@ -52,13 +54,14 @@ export function createProductionTools({
   issues,
   calendar,
   rates,
+  log,
 }: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
     createCalculateTool({ ...(rates === undefined ? {} : { rates }) }),
     createSearchConversationsTool(),
     // Offered only in a conversation that holds documents (`streamAssistantReply`).
-    createDocumentsTool(),
+    createDocumentsTool({ log }),
     createMemoryTool(),
     createListsTool(),
     createListsDeleteTool(),

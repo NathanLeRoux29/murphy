@@ -150,7 +150,9 @@ describe('the documents of the message being answered', () => {
     );
     expect(text).toContain('--- page 300 ---\nPage 300.');
     expect(text).not.toContain('--- page 301 ---');
-    expect(text).toMatch(/cut here.*Never claim to have read.*from page 301/s);
+    expect(text).toMatch(
+      /cut here, after its first 300 pages.*Never claim to have read.*from page 301\)/s,
+    );
     expect(text.endsWith(DOCUMENT_END_NOTE)).toBe(true);
   });
 
@@ -169,8 +171,41 @@ describe('the documents of the message being answered', () => {
     // 6 000 lines of 100 characters, newline included, make the bound.
     expect(text).toContain(`${line}\n`.repeat(5999));
     expect(text).not.toContain(`${line}\n`.repeat(6001));
-    expect(text).toMatch(/from line 6001/);
+    expect(text).toMatch(/600000 characters at most.*from line 6001\)/s);
+    expect(text).not.toMatch(/300 pages/);
     expect(text.length).toBeLessThan(MAX_SENT_CHARACTERS + 2_000);
+  });
+
+  it('says a line without end is cut, and the offset to read on inside it', async () => {
+    const giant: DocumentFile = { ...NOTES, bytes: 900_000 };
+    const before = 'Début.\nSuite.\n';
+    const text = textOf(
+      (
+        await sentDocumentParts(
+          [giant],
+          source({ [giant.id]: [{ position: 1, title: null, text: 'z'.repeat(700_000) }] }),
+        )
+      ).get(giant.id)?.[0],
+    );
+    expect(text).toContain('z'.repeat(MAX_SENT_CHARACTERS));
+    expect(text).toMatch(/from line 1 with offset 600000: that line is cut\)/);
+
+    const third = textOf(
+      (
+        await sentDocumentParts(
+          [giant],
+          source({
+            [giant.id]: [{ position: 1, title: null, text: `${before}${'z'.repeat(700_000)}` }],
+          }),
+        )
+      ).get(giant.id)?.[0],
+    );
+    // The window ends past the two first lines: they are whole, the third is cut.
+    expect(third).toMatch(
+      new RegExp(
+        `from line 3 with offset ${String(MAX_SENT_CHARACTERS - before.length)}: that line is cut\\)`,
+      ),
+    );
   });
 
   it('shares the bound between the documents of the message: one beyond it gets the note alone', async () => {
@@ -186,7 +221,8 @@ describe('the documents of the message being answered', () => {
     expect(textOf(sent.get(first.id)?.[0])).toContain(half);
     const second = textOf(sent.get(CONTRACT.id)?.[0]);
     expect(second).not.toContain('Contrat.');
-    expect(second).toMatch(/from page 1/);
+    expect(second).toMatch(/600000 characters at most.*from page 1\)/s);
+    expect(second).not.toMatch(/300 pages/);
   });
 
   it('sends a scanned PDF as images of its first pages, saying which pages were not read', async () => {

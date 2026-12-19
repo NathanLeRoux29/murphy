@@ -189,4 +189,23 @@ describe('createProductionTools', () => {
     expect(result).toMatchObject({ ok: false });
     expect(result !== undefined && !result.ok ? result.error : '').toMatch(/unknown symbol "USD"/);
   });
+
+  it('tells the log given the code of a breakdown of the documents tool', async () => {
+    const warn = vi.fn();
+    const tools = createProductionTools({ log: { warn } }).all();
+    const documents = tools.find((tool) => tool.name === 'documents');
+    const broken = {
+      documents: {
+        search: () => {
+          throw Object.assign(new Error('texte'), { code: 'SQLITE_BUSY' });
+        },
+      },
+    } as never;
+    const result = await documents?.execute(
+      { action: 'search', query: 'préavis', documentId: null },
+      toolContext({ db: broken }),
+    );
+    expect(result).toMatchObject({ ok: false, outage: true });
+    expect(warn).toHaveBeenCalledWith({ code: 'SQLITE_BUSY' }, 'documents tool failed');
+  });
 });

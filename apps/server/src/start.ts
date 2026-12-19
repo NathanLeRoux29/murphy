@@ -120,6 +120,7 @@ export async function startServer(
           issues: repositoryIssues(config, options.githubApiUrl),
           calendar,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
+          log,
         }).all(),
         ...(options.extraTools ?? []),
       ]),

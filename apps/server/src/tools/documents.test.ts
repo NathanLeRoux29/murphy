@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
@@ -210,7 +210,7 @@ describe('the documents tool', () => {
       expect(value['note']).toMatch(/read on from page 3/i);
     });
 
-    it('cuts a page longer than the bound itself, and says to read on from the next', async () => {
+    it('cuts a page longer than the bound itself, and reads on inside it with an offset', async () => {
       const id = sent({
         ...CONTRACT,
         pages: 2,
@@ -222,8 +222,66 @@ describe('the documents tool', () => {
       const value = await valueOf({ action: 'read', documentId: id });
       const parts = value['parts'] as { untrustedText: string }[];
       expect(parts).toHaveLength(1);
-      expect(parts[0]?.untrustedText.length).toBeLessThanOrEqual(MAX_READ_CHARACTERS);
-      expect(value['note']).toMatch(/page 1 is cut.*read on from page 2/is);
+      expect(parts[0]?.untrustedText).toHaveLength(MAX_READ_CHARACTERS);
+      expect(value['note']).toBe(
+        `page 1 is cut after ${String(MAX_READ_CHARACTERS)} characters: read on from page 1 ` +
+          `with offset ${String(MAX_READ_CHARACTERS)}.`,
+      );
+
+      const rest = await valueOf({
+        action: 'read',
+        documentId: id,
+        from: 1,
+        offset: MAX_READ_CHARACTERS,
+      });
+      expect(rest).toMatchObject({ from: 1, to: 1, offset: MAX_READ_CHARACTERS });
+      expect((rest['parts'] as { untrustedText: string }[])[0]?.untrustedText).toHaveLength(
+        MAX_READ_CHARACTERS,
+      );
+      expect(rest['note']).toMatch(/read on from page 2/i);
+    });
+
+    it('reads on inside a long line with an offset, until its end', async () => {
+      const line = `${'a'.repeat(MAX_READ_CHARACTERS)}${'b'.repeat(MAX_READ_CHARACTERS)}${'c'.repeat(100)}`;
+      const id = sent({ ...notes(1), parts: [{ position: 1, text: `${line}\nFin` }] });
+
+      const first = await valueOf({ action: 'read', documentId: id });
+      expect(first).toMatchObject({
+        from: 1,
+        to: 1,
+        untrustedText: 'a'.repeat(MAX_READ_CHARACTERS),
+      });
+      expect(first['note']).toBe(
+        `line 1 is cut after ${String(MAX_READ_CHARACTERS)} characters: read on from line 1 ` +
+          `with offset ${String(MAX_READ_CHARACTERS)}.`,
+      );
+      const second = await valueOf({
+        action: 'read',
+        documentId: id,
+        offset: MAX_READ_CHARACTERS,
+      });
+      expect(second['untrustedText']).toBe('b'.repeat(MAX_READ_CHARACTERS));
+      expect(second['note']).toMatch(
+        new RegExp(`from line 1 with offset ${String(MAX_READ_CHARACTERS * 2)}`),
+      );
+      const last = await valueOf({
+        action: 'read',
+        documentId: id,
+        offset: MAX_READ_CHARACTERS * 2,
+      });
+      expect(last).toMatchObject({ from: 1, to: 2, untrustedText: `${'c'.repeat(100)}\nFin` });
+      expect(last).not.toHaveProperty('note');
+    });
+
+    it('refuses an offset past the end of the first page or line', async () => {
+      const id = sent(notes(3));
+      expect(await errorOf({ action: 'read', documentId: id, from: 2, offset: 7 })).toBe(
+        'line 2 has 7 characters: nothing from offset 7.',
+      );
+      const contract = sent(CONTRACT);
+      expect(await errorOf({ action: 'read', documentId: contract, from: 3, offset: 1 })).toBe(
+        'page 3 has no text: nothing from offset 1.',
+      );
     });
 
     it('refuses a range past the end, or reversed', async () => {
@@ -348,15 +406,23 @@ describe('the documents tool', () => {
         documents: {
           ...db.documents,
           search: () => {
-            throw new Error('SQLITE_CORRUPT');
+            throw Object.assign(new Error('préavis : texte du propriétaire'), {
+              code: 'SQLITE_CORRUPT',
+            });
           },
         },
       } as Db;
-      expect(await run({ action: 'search', query: 'préavis' }, context({ db: broken }))).toEqual({
-        ok: false,
-        error: 'Documents unavailable.',
-        outage: true,
-      });
+      const warn = vi.fn();
+      const logged = createDocumentsTool({ log: { warn } });
+      const result = (await toSdkTools([logged], context({ db: broken }))[
+        DOCUMENTS_TOOL_NAME
+      ]?.execute?.({ action: 'search', query: 'préavis' }, NO_OPTIONS)) as ToolResult;
+      expect(result).toEqual({ ok: false, error: 'Documents unavailable.', outage: true });
+      // The code of the error alone, never its message, which may hold the owner's text.
+      expect(warn).toHaveBeenCalledWith({ code: 'SQLITE_CORRUPT' }, 'documents tool failed');
+      expect(await run({ action: 'search', query: 'préavis' }, context({ db: broken }))).toEqual(
+        result,
+      );
     });
   });
 

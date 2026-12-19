@@ -54,11 +54,21 @@ function textPart(text: string): ChatContentPart {
   return { type: 'text', text };
 }
 
+/** Why the text of a document stops: a PDF past its first pages, or the bound of the message. */
+type CutReason = 'pages' | 'characters';
+
+const CUT_REASONS: Record<CutReason, string> = {
+  pages: `cut here, after its first ${String(MAX_SENT_PAGES)} pages: the rest`,
+  characters:
+    `cut here: the documents of one message get ${String(MAX_SENT_CHARACTERS)} characters at ` +
+    'most together, and the rest',
+};
+
 /** Where the model reads on, past what it got: a page, a sheet, or a line. */
-function cutNote(from: string): string {
+function cutNote(reason: CutReason, from: string): string {
   return (
-    '[Server note: the text of this document is cut here, past about 300 pages: the rest was not ' +
-    'sent to you. Never claim to have read it; read it with the documents tool (read, ' +
+    `[Server note: the text of this document is ${CUT_REASONS[reason]} was not sent to you. ` +
+    'Never claim to have read it; read it with the documents tool (read, ' +
     `${from}) when needed.]`
   );
 }
@@ -70,24 +80,37 @@ function headingOf(kind: DocumentKind, { position, title }: DocumentPart): strin
   return undefined;
 }
 
+/** Where a text read by lines stops: the next line, or a line cut inside, with its offset. */
+interface LineCut {
+  line: number;
+  offset: number;
+}
+
 /** Where to read on from a part not sent, or cut inside: its page, its sheet, or its line. */
-function readOnFrom(kind: DocumentKind, position: number, line: number): string {
+function readOnFrom(kind: DocumentKind, position: number, { line, offset }: LineCut): string {
   if (kind === 'pdf') return `from page ${String(position)}`;
   if (kind === 'sheet') return `from sheet ${String(position)}`;
-  return `from line ${String(line)}`;
+  if (offset === 0) return `from line ${String(line)}`;
+  return `from line ${String(line)} with offset ${String(offset)}: that line is cut`;
 }
 
 /**
- * The start of `text` that holds in `room` characters, cut after a whole line when there is one,
- * never inside a surrogate pair; and the line to read on from.
+ * The start of `text` that holds in `room` characters, never inside a surrogate pair: cut after a
+ * whole line when one ends in the second half of the room, inside the last line otherwise (a
+ * line longer than the room is read on with an offset); and where to read on.
  */
-function head(text: string, room: number): { kept: string; nextLine: number } {
+function head(text: string, room: number): { kept: string; next: LineCut } {
   const slice = text.slice(0, room).replace(/[\ud800-\udbff]$/u, '');
   const end = slice.lastIndexOf('\n');
-  const kept = end > 0 ? slice.slice(0, end) : slice;
-  const lines = kept.split('\n').length;
-  return { kept, nextLine: end > 0 ? lines + 1 : lines };
+  if (end > room / 2) {
+    const kept = slice.slice(0, end);
+    return { kept, next: { line: kept.split('\n').length + 1, offset: 0 } };
+  }
+  const lines = slice.split('\n');
+  return { kept: slice, next: { line: lines.length, offset: lines.at(-1)?.length ?? 0 } };
 }
+
+const FIRST_LINE: LineCut = { line: 1, offset: 0 };
 
 /**
  * The text of a document as the model gets it with its message, `room` characters at most: its
@@ -101,10 +124,10 @@ function documentText(
 ): { text: string; used: number } {
   const lines: string[] = [];
   let used = 0;
-  let cut: string | undefined;
+  let cut: { reason: CutReason; from: string } | undefined;
   for (const part of parts) {
     if (document.kind === 'pdf' && part.position > MAX_SENT_PAGES) {
-      cut = readOnFrom(document.kind, part.position, 1);
+      cut = { reason: 'pages', from: readOnFrom(document.kind, part.position, FIRST_LINE) };
       break;
     }
     const heading = headingOf(document.kind, part);
@@ -116,13 +139,14 @@ function documentText(
       continue;
     }
     if (left >= MIN_PART_CHARACTERS) {
-      const { kept, nextLine } = head(block, left);
+      const { kept, next } = head(block, left);
       lines.push(kept);
       used += kept.length;
-      // The line counts only for a text without heading, read by lines (`readOnFrom`).
-      cut = readOnFrom(document.kind, part.position, nextLine);
+      // The line counts only for a text without heading, read by lines (`readOnFrom`); a page
+      // or a sheet cut inside is read again whole.
+      cut = { reason: 'characters', from: readOnFrom(document.kind, part.position, next) };
     } else {
-      cut = readOnFrom(document.kind, part.position, 1);
+      cut = { reason: 'characters', from: readOnFrom(document.kind, part.position, FIRST_LINE) };
     }
     break;
   }
@@ -131,7 +155,7 @@ function documentText(
     text: [
       `${DOCUMENT_TEXT_NOTE} ${JSON.stringify(describedDocument(document))}`,
       ...(body === '' ? [] : [body]),
-      ...(cut === undefined ? [] : [cutNote(cut)]),
+      ...(cut === undefined ? [] : [cutNote(cut.reason, cut.from)]),
       DOCUMENT_END_NOTE,
     ].join('\n'),
     used,

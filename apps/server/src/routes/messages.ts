@@ -111,11 +111,6 @@ function appendExchange(
   });
 }
 
-/** No image for any scanned PDF: the model is told the scan cannot be read yet. */
-function noScannedPages(): Promise<readonly Buffer[]> {
-  return Promise.resolve([]);
-}
-
 /**
  * What the app says of itself in its two headers, each read only when valid: absent, repeated or
  * invalid, it is ignored, and the message goes on.
@@ -267,15 +262,23 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
             return undefined;
           }
         },
-        readScannedPages: async (documentId) => {
-          try {
-            return await (scannedPages ?? noScannedPages)(documentId);
-          } catch (error) {
-            // The model gets the note that the scan cannot be read; the log, the code alone.
-            request.log.warn({ documentId, code: errorCode(error) }, 'scanned pages not read');
-            return [];
-          }
-        },
+        // Without the images of the scans, the reply's own default: none.
+        ...(scannedPages === undefined
+          ? {}
+          : {
+              readScannedPages: async (documentId: string) => {
+                try {
+                  return await scannedPages(documentId);
+                } catch (error) {
+                  // The model gets the note that the scan cannot be read; the log, its code alone.
+                  request.log.warn(
+                    { documentId, code: errorCode(error) },
+                    'scanned pages not read',
+                  );
+                  return [];
+                }
+              },
+            }),
       }),
     );
   }
