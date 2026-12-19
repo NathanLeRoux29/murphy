@@ -36,7 +36,9 @@ function entry(id: string, slug: string, name: string, english: string, drawn = 
       source: 'everkinetic' as const,
       steps: [],
       mistakes: [],
-      images: drawn ? { start: `exercises/${slug}-0.svg`, end: `exercises/${slug}-1.svg` } : null,
+      images: drawn
+        ? { start: `exercises/${slug}-start.svg`, end: `exercises/${slug}-end.svg` }
+        : null,
       license: 'CC BY-SA 4.0',
     },
     english: { name: english, primaryMuscles: [], secondaryMuscles: [], equipment: [] },
