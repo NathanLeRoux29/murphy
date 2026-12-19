@@ -216,6 +216,11 @@ export interface ReplyContext extends ReplySettings {
   stream: SseStream;
   log: Pick<FastifyBaseLogger, 'info' | 'error'>;
   conversationId: string;
+  /**
+   * The owner said the message aloud (#412): the reply is short, to be heard. For this turn
+   * alone: never stored, a retry or the next message gets the usual reply.
+   */
+  spoken?: boolean | undefined;
   /** The message of the owner the reply answers; absent for a turn the app launched (#333). */
   userMessageId?: string | undefined;
   /** The row to fill, created or reused by the caller. */
@@ -553,6 +558,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           photos: holdsPhotos,
           documents: offered(DOCUMENTS_TOOL_NAME),
           training: offered(TRAINING_READ_TOOL_NAME),
+          spoken: context.spoken,
         }),
         messages,
         signal: controller.signal,

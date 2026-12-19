@@ -120,6 +120,8 @@ export function sendMessage(
   photoIds: readonly string[] = [],
   /** The documents the message carries, sent beforehand (`POST /documents`), by id, in order. */
   documentIds: readonly string[] = [],
+  /** `spoken`: the message was said aloud, Murphy answers short, to be heard (#412). */
+  options: { spoken?: boolean } = {},
 ): StreamControl {
   return openStream(
     deps,
@@ -130,6 +132,7 @@ export function sendMessage(
         content,
         ...(photoIds.length > 0 && { photos: photoIds }),
         ...(documentIds.length > 0 && { documents: documentIds }),
+        ...(options.spoken === true && { spoken: true }),
       },
       headers: clientHeaders(deps.clientInfo ?? {}),
     },

@@ -1,3 +1,4 @@
+import type { DocumentFile } from '@murphy/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 import { AccessibilityInfo } from 'react-native';
@@ -298,5 +299,90 @@ describe('bulle de l’utilisateur avec des photos', () => {
 
     expect(announced()).toEqual(['Nouvel essai']);
     expect(onResend).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('bulle de l’utilisateur avec des documents', () => {
+  const PHOTO: PhotoSource = { uri: 'http://h:3000/photos/p1' };
+
+  function doc(index: number, fields: Partial<DocumentFile> = {}): DocumentFile {
+    return {
+      id: `00000000-0000-4000-8000-00000000000${String(index)}`,
+      name: `document-${String(index)}.pdf`,
+      kind: 'pdf',
+      bytes: 1200,
+      pages: 12,
+      ...fields,
+    };
+  }
+
+  it('les photos, puis une carte par document, puis le texte, dans la même bulle', async () => {
+    await render(
+      <MessageBubble
+        content="Résume-moi ce contrat"
+        onCopy={jest.fn()}
+        photos={[PHOTO]}
+        documents={[doc(1), doc(2)]}
+      />,
+    );
+
+    const bubble = screen.getByTestId('user-message');
+    const tree = JSON.stringify(screen.toJSON());
+    expect(within(bubble).getByTestId('photo-grid')).toBeOnTheScreen();
+    expect(tree.indexOf('photo-grid')).toBeLessThan(tree.indexOf('document-1.pdf'));
+    expect(tree.indexOf('document-1.pdf')).toBeLessThan(tree.indexOf('document-2.pdf'));
+    expect(tree.indexOf('document-2.pdf')).toBeLessThan(tree.indexOf('Résume-moi ce contrat'));
+    // 4 px between the pieces, as in the mockup of the documents.
+    expect(bubble).toHaveStyle({ width: '85%', gap: spacing[1] });
+  });
+
+  it('un document seul, sans texte : la carte seule, à 85 % de large', async () => {
+    await render(<MessageBubble content="" onCopy={jest.fn()} documents={[doc(1)]} />);
+
+    const bubble = screen.getByTestId('user-message');
+    expect(bubble).toHaveStyle({ width: '85%', paddingHorizontal: spacing[1] });
+    expect(within(bubble).getByText('document-1.pdf')).toBeOnTheScreen();
+    expect(screen.queryByTestId('photo-grid')).toBeNull();
+  });
+
+  it('toucher une carte l’ouvre avec ce que donne la liste', async () => {
+    const onOpenDocument = jest.fn(() => Promise.resolve('opened' as const));
+    await render(
+      <MessageBubble
+        content="Lis"
+        onCopy={jest.fn()}
+        documents={[doc(1)]}
+        onOpenDocument={onOpenDocument}
+      />,
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'document-1.pdf, PDF, 12 pages' }));
+
+    expect(onOpenDocument).toHaveBeenCalledWith(doc(1));
+  });
+
+  it('pendant l’envoi, une roue sur chaque carte', async () => {
+    await render(
+      <MessageBubble content="" onCopy={jest.fn()} documents={[doc(1), doc(2)]} sending />,
+    );
+
+    expect(screen.getAllByTestId('document-busy')).toHaveLength(2);
+  });
+
+  it('un appui long sur le texte le copie ; sur une carte, rien', async () => {
+    const onCopy = jest.fn();
+    await render(<MessageBubble content="Lis" onCopy={onCopy} documents={[doc(1)]} />);
+
+    await fireEvent(screen.getByTestId('document-card-0'), 'longPress');
+    expect(onCopy).not.toHaveBeenCalled();
+
+    await fireEvent(screen.getByText('Lis'), 'longPress');
+    expect(onCopy).toHaveBeenCalledWith('Lis');
+  });
+
+  it('une bulle de photos seules garde son écart d’avant', async () => {
+    await render(<MessageBubble content="Lis" onCopy={jest.fn()} photos={[PHOTO]} />);
+
+    expect(screen.getByTestId('user-message')).not.toHaveStyle({ gap: spacing[1] });
   });
 });

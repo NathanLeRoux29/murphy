@@ -107,6 +107,11 @@ export const createMessageRequestSchema = z
     content: z.string().trim().max(MAX_MESSAGE_LENGTH).default(''),
     photos: attachmentIdsSchema(MAX_PHOTOS_PER_MESSAGE),
     documents: attachmentIdsSchema(MAX_ATTACHMENTS_PER_MESSAGE),
+    /**
+     * The message was said aloud (dictation, hands-free): the reply of this turn alone is short,
+     * without Markdown, to be heard (#412).
+     */
+    spoken: z.boolean().optional(),
   })
   .refine(
     ({ photos = [], documents = [] }) =>

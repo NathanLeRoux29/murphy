@@ -516,6 +516,22 @@ describe('photos of a message', () => {
   const photo = (n: number) => ({ id: photoId(n), width: 1600, height: 1200 });
 
   describe('createMessageRequestSchema', () => {
+    it('takes `spoken`, a message said aloud: the reply is short, to be heard', () => {
+      expect(createMessageRequestSchema.parse({ content: 'Salut', spoken: true })).toEqual({
+        content: 'Salut',
+        spoken: true,
+      });
+      expect(createMessageRequestSchema.parse({ content: 'Salut', spoken: false })).toEqual({
+        content: 'Salut',
+        spoken: false,
+      });
+      for (const spoken of ['oui', 1, null]) {
+        expect(createMessageRequestSchema.safeParse({ content: 'Salut', spoken }).success).toBe(
+          false,
+        );
+      }
+    });
+
     it('pins the most photos of a message', () => {
       expect(MAX_PHOTOS_PER_MESSAGE).toBe(3);
     });

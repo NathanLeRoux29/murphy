@@ -30,6 +30,12 @@ jest.mock('../../src/components/markdown', () => {
 /** The props of each FlashList render; the real FlashList still renders the cells. */
 const flashListProps: FlashListProps<string>[] = [];
 /** What the list asks of the FlashList it holds through its ref. */
+const mockOpenDocument = jest.fn();
+jest.mock('../../src/documents/open', () => ({
+  ...jest.requireActual<typeof import('../../src/documents/open')>('../../src/documents/open'),
+  openDocument: (...args: unknown[]) => mockOpenDocument(...args) as unknown,
+}));
+
 const mockScrollToEnd = jest.fn();
 const mockScrollToIndex = jest.fn(() => Promise.resolve());
 /** Where FlashList laid out each cell: none by default, as before any layout. */
@@ -1061,5 +1067,55 @@ describe('haut-parleur des réponses (#414)', () => {
 
     expect(await screen.findByText('Réponse')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Écouter la réponse' })).toBeNull();
+  });
+});
+
+describe('documents des messages', () => {
+  const document = (n: number) => ({
+    id: `00000000-0000-4000-8000-0000000000d${String(n)}`,
+    name: `contrat-${String(n)}.pdf`,
+    kind: 'pdf' as const,
+    bytes: 1200,
+    pages: 12,
+  });
+
+  const initialSettings = useSettingsStore.getState().settings;
+
+  beforeEach(() => {
+    mockOpenDocument.mockReset();
+    mockOpenDocument.mockResolvedValue('opened');
+    useSettingsStore.setState({ settings: TEST_SETTINGS });
+  });
+
+  afterEach(() => {
+    useSettingsStore.setState({ settings: initialSettings });
+  });
+
+  it('montre une carte par document dans la bulle du propriétaire', async () => {
+    showMessages({ ...chat('u1', 'user', 'Résume'), documents: [document(1), document(2)] });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('contrat-1.pdf')).toBeOnTheScreen();
+    expect(screen.getByText('contrat-2.pdf')).toBeOnTheScreen();
+    expect(screen.getAllByText('PDF · 12 pages')).toHaveLength(2);
+  });
+
+  it('toucher une carte ouvre le document avec les réglages de l’appli', async () => {
+    showMessages({ ...chat('u1', 'user', ''), documents: [document(1)] });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.press(await screen.findByTestId('document-card-0'));
+
+    expect(mockOpenDocument).toHaveBeenCalledWith(TEST_SETTINGS, document(1));
+  });
+
+  it('la réponse qui attend dit « Murphy lit tes documents… »', async () => {
+    showMessages(
+      { ...chat('u1', 'user', ''), documents: [document(1), document(2)] },
+      chat('a1', 'assistant', '', 'streaming'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Murphy lit tes documents…')).toBeOnTheScreen();
   });
 });

@@ -5,6 +5,7 @@ import {
   type Action,
   type ActionState,
   type ActivityEntry,
+  type DocumentFile,
   type MemoryEvent,
   type MemoryOrigin,
   type MessageRole,
@@ -106,6 +107,11 @@ export interface ChatMessage {
    * a message without any, and for a message read from the server.
    */
   localPhotos?: readonly LocalPhoto[];
+  /**
+   * The documents of a message of the owner, in the order sent, after its photos: a card each in
+   * the bubble. Absent for a message without any.
+   */
+  documents?: readonly DocumentFile[];
 }
 
 interface MessagesState {
@@ -447,7 +453,12 @@ function fromServer(message: ServerMessage): ChatMessage {
     message.actions ?? [],
   );
   const photos = message.photos ?? [];
-  return photos.length > 0 ? { ...item, photos } : item;
+  const documents = message.documents ?? [];
+  return {
+    ...item,
+    ...(photos.length > 0 && { photos }),
+    ...(documents.length > 0 && { documents }),
+  };
 }
 
 /** A message sent here whose request failed `offline`: the server may hold it or not. */
@@ -506,24 +517,36 @@ export function isLive(status: ChatMessageStatus | undefined): boolean {
   return status === 'streaming' || status === 'retrying';
 }
 
+interface Conversation {
+  keys: readonly string[];
+  messages: Readonly<Record<string, ChatMessage>>;
+}
+
 /**
- * How many photos the message of the owner that a reply answers carries: the message just before
- * it. 0 for a key that is not a reply, or a reply to a message without any.
+ * The message of the owner a reply answers: the message just before it. `undefined` for a key
+ * that is not a reply, or a reply that follows no message of the owner.
  */
-export function photosAnswered(
-  {
-    keys,
-    messages,
-  }: {
-    keys: readonly string[];
-    messages: Readonly<Record<string, ChatMessage>>;
-  },
-  replyKey: string,
-): number {
-  if (messages[replyKey]?.role !== 'assistant') return 0;
+function answeredBy({ keys, messages }: Conversation, replyKey: string): ChatMessage | undefined {
+  if (messages[replyKey]?.role !== 'assistant') return undefined;
   const index = keys.lastIndexOf(replyKey);
   const answered = index > 0 ? messages[keys[index - 1] ?? ''] : undefined;
-  return answered?.role === 'user' ? (answered.photos?.length ?? 0) : 0;
+  return answered?.role === 'user' ? answered : undefined;
+}
+
+/**
+ * How many photos the message of the owner that a reply answers carries. 0 for a key that is not
+ * a reply, or a reply to a message without any.
+ */
+export function photosAnswered(conversation: Conversation, replyKey: string): number {
+  return answeredBy(conversation, replyKey)?.photos?.length ?? 0;
+}
+
+/**
+ * How many documents the message of the owner that a reply answers carries. 0 for a key that is
+ * not a reply, or a reply to a message without any.
+ */
+export function documentsAnswered(conversation: Conversation, replyKey: string): number {
+  return answeredBy(conversation, replyKey)?.documents?.length ?? 0;
 }
 
 /** The answer of a read still current: the messages, or a failure and the conversation read. */

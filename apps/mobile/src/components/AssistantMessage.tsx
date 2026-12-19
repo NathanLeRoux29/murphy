@@ -105,6 +105,11 @@ export interface AssistantMessageProps {
    * is being read, and what a touch does (read it, or stop).
    */
   speech?: { reading: boolean; onToggle: () => void } | undefined;
+  /**
+   * How many documents that message carries: the status line reads « Murphy lit ton document… »
+   * (or « tes documents… ») instead, even beside photos.
+   */
+  documentCount?: number | undefined;
 }
 
 /** What a reply that did not end well says after its text, or instead of it. */
@@ -207,16 +212,21 @@ function useStepAnnouncements(
   }, [steps, live, startedKey, label, messageKey]);
 }
 
-/** What Murphy does while he waits for the first text of a reply to photos, after « Murphy ». */
-function lookingLabel(photoCount: number): string {
-  return photoCount > 1 ? 'regarde tes photos' : 'regarde ta photo';
+/**
+ * What Murphy does while he waits for the first text of a reply to attachments, after « Murphy »:
+ * a document wins over photos (mockup of the documents, section 3). `undefined` without any.
+ */
+function lookingLabel(photoCount: number, documentCount: number): string | undefined {
+  if (documentCount > 0) return documentCount > 1 ? 'lit tes documents' : 'lit ton document';
+  if (photoCount > 0) return photoCount > 1 ? 'regarde tes photos' : 'regarde ta photo';
+  return undefined;
 }
 
 /**
- * Says « Murphy regarde ta photo » once per reply coming, like the start of a tool: when the cell
- * of a reply just sent shows the line, be it a new cell or one recycled from another message (as
- * FlashList often does for the last one), or when « Réessayer » starts; not again when the line
- * comes back after a tool.
+ * Says « Murphy regarde ta photo » (or « lit ton document ») once per reply coming, like the start
+ * of a tool: when the cell of a reply just sent shows the line, be it a new cell or one recycled
+ * from another message (as FlashList often does for the last one), or when « Réessayer » starts;
+ * not again when the line comes back after a tool.
  */
 function useLookingAnnouncement(
   label: string | undefined,
@@ -364,6 +374,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   sendingActions,
   photoCount = 0,
   speech,
+  documentCount = 0,
 }: AssistantMessageProps) {
   const live = isLive(status);
   // The step of the status line, and the step the mascot works for: the date and the time are
@@ -429,10 +440,10 @@ export const AssistantMessage = memo(function AssistantMessage({
   }, [activity]);
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
-  // While Murphy thinks before the first text of a reply to photos: no tool at work, not even one
-  // too quick to name.
+  // While Murphy thinks before the first text of a reply to photos or documents: no tool at work,
+  // not even one too quick to name.
   const looking =
-    waiting && working === undefined && photoCount > 0 ? lookingLabel(photoCount) : undefined;
+    waiting && working === undefined ? lookingLabel(photoCount, documentCount) : undefined;
   useLookingAnnouncement(looking, live, messageKey);
   // While there is no new text to read: the tool at work, the photos he looks at, or the mood of
   // Murphy (he thinks, or works for a tool too quick to name). Once the text has come, the cell
