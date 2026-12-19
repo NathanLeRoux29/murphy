@@ -27,6 +27,21 @@ const serverBundle = {
   },
 } satisfies UserConfig;
 
+/**
+ * The bundle of a process that may read its own file and nothing else: every package in it,
+ * Node's own modules alone imported.
+ */
+const isolatedBundle = {
+  ...common,
+  fixedExtension: true,
+  deps: {
+    alwaysBundle: [/./],
+    onlyBundle: false,
+    // Node's own modules only: anything else could not be read.
+    onlyImport: [],
+  },
+} satisfies UserConfig;
+
 export default defineConfig([
   { ...serverBundle, name: 'server', entry: { server: 'src/server.ts' } },
   // The commands of the Google Calendar, run where the server runs, in the image too
@@ -42,19 +57,15 @@ export default defineConfig([
     name: 'google-disconnect',
     entry: { 'google-disconnect': 'src/google/disconnectCli.ts' },
   },
+  // The page extraction runs in a process of its own, which may read one file and nothing else
+  // (src/web/extraction.ts): `dist/extractor.mjs`, its packages bundled in. `.mjs`, so that Node
+  // needs no `package.json` to know it is a module.
+  { ...isolatedBundle, name: 'extractor', entry: { extractor: 'src/web/extractor.ts' } },
+  // The documents are read the same way (src/documents/extraction.ts): PDF.js, mammoth and Papa
+  // Parse bundled in `dist/document-extractor.mjs`.
   {
-    ...common,
-    // The page extraction runs in a process of its own, which may read one file and nothing
-    // else (src/web/extraction.ts): `dist/extractor.mjs`, its packages bundled in. `.mjs`, so
-    // that Node needs no `package.json` to know it is a module.
-    name: 'extractor',
-    entry: { extractor: 'src/web/extractor.ts' },
-    fixedExtension: true,
-    deps: {
-      alwaysBundle: [/./],
-      onlyBundle: false,
-      // Node's own modules only: anything else could not be read.
-      onlyImport: [],
-    },
+    ...isolatedBundle,
+    name: 'document-extractor',
+    entry: { 'document-extractor': 'src/documents/extractor.ts' },
   },
 ]);

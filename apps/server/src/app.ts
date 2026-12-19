@@ -26,6 +26,9 @@ import { trainingRoutes } from './routes/training.js';
 import { photoRoutes } from './routes/photos.js';
 import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
+import { documentRoutes } from './routes/documents.js';
+import { createDocumentExtractor, type DocumentExtractor } from './documents/extraction.js';
+import { createDocumentFiles, createDocuments } from './documents/service.js';
 import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
@@ -67,6 +70,11 @@ export interface AppDeps {
    */
   photosDir: string;
   /**
+   * The folder of the documents' files (`murphy.documents/` next to `murphy.sqlite` in
+   * production): created at startup, readable by the server alone.
+   */
+  documentsDir: string;
+  /**
    * The data folder of the server, the folder of the base (`/data` in the image): the drawings of
    * the catalog lie in its `exercises/`, written by `exercises:import`.
    */
@@ -93,6 +101,10 @@ export interface AppDeps {
    * tests of the replies count their own timers only.
    */
   photoTimers?: Timers;
+  /** The timer of the documents' purge; the global ones by default, apart for the same reason. */
+  documentTimers?: Timers;
+  /** Reads the documents sent; in processes of their own by default. */
+  documentExtractor?: DocumentExtractor;
   /**
    * Called on close when the shutdown deadline is reached before every reply, action and greetings'
    * generation has ended.
@@ -164,6 +176,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     timers: deps.photoTimers ?? systemTimers,
     log: app.log,
   });
+  const documents = createDocuments({
+    db: deps.db,
+    files: createDocumentFiles(deps.documentsDir, { log: app.log }),
+    timers: deps.documentTimers ?? systemTimers,
+    log: app.log,
+  });
   const activeReplies = new ActiveReplies();
   // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
   const titles = new TitleGenerations();
@@ -181,6 +199,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       greetingsPending = false;
     });
     photos.close();
+    documents.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
     await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
@@ -193,8 +212,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       deps.onShutdownDeadline?.();
     }
   });
-  await app.register(conversationRoutes, { db: deps.db, activeReplies, titles, photos });
+  await app.register(conversationRoutes, {
+    db: deps.db,
+    activeReplies,
+    titles,
+    photos,
+    documents,
+  });
   await app.register(photoRoutes, { photos });
+  await app.register(documentRoutes, {
+    documents,
+    extractor: deps.documentExtractor ?? createDocumentExtractor(app.log),
+  });
   await app.register(messageRoutes, {
     db: deps.db,
     llm: deps.llm,
@@ -229,8 +258,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     watchers: actionWatchers,
     timers,
   });
-  // Last, once the close hook that stops its purge is in place, and before any request: the files
-  // without a row, the photos attached to nothing for an hour, and so on, are erased.
+  // Last, once the close hook that stops their purge is in place, and before any request: the
+  // files without a row, the photos and documents attached to nothing for an hour, and so on, are
+  // erased.
   await photos.start();
+  await documents.start();
   return app;
 }
