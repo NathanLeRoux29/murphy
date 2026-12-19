@@ -14,6 +14,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { ACTION_POLL_MS, useMessageStore } from '../../src/state/messages';
+import { useVoiceStore } from '../../src/state/voice';
 import { colors, fontFamily, spacing } from '../../src/theme';
 import {
   ACTION_ID,
@@ -252,6 +253,18 @@ afterEach(() => {
 });
 
 describe('conversation chargée', () => {
+  it('relit l’état de la voix à l’ouverture, sans attendre la réponse (#413)', async () => {
+    startServer((request) =>
+      request.path === '/voice' ? new Promise<Response>(() => undefined) : undefined,
+    );
+    const refresh = jest.spyOn(useVoiceStore.getState(), 'refresh');
+
+    await openChat();
+    await waitForHistory();
+
+    expect(refresh).toHaveBeenCalledWith();
+  });
+
   it('affiche les messages dans l’ordre, l’utilisateur à droite et Murphy en Markdown', async () => {
     startServer();
 

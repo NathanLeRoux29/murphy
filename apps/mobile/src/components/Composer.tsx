@@ -1,17 +1,21 @@
 import { MAX_PHOTOS_PER_MESSAGE } from '@murphy/shared';
 import { memo, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { LocalPhoto } from '../photos/files';
 import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../photos/notices';
 import { messageContent } from '../state/messageContent';
+import { transcriptionReady, useVoiceStore } from '../state/voice';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { appendDictation } from '../voice/recording';
+import { useDictation } from '../voice/useDictation';
 import { AddPhotoSheet } from './AddPhotoSheet';
 import { announcePolitely } from './announcePolitely';
+import { DictationBar } from './DictationBar';
 import { Icon } from './Icon';
 import { PendingPhotos } from './PendingPhotos';
 import { PhotoViewer } from './PhotoViewer';
-import { ArrowUp, Plus, Square } from './icons';
+import { ArrowUp, Mic, Plus, Square } from './icons';
 import { usePhotoDraft } from './usePhotoDraft';
 
 export interface ComposerProps {
@@ -38,7 +42,9 @@ const MAX_INPUT_HEIGHT = 160;
  * with the photos waiting above them. Typing and adding photos stay possible during a reply, to
  * prepare the next message; sending comes back with `done`. The text and the photos live here:
  * typing renders only this bar. A message may be photos without text; it leaves once every photo
- * is prepared.
+ * is prepared. An empty field, without photo, offers the dictation in place of the send button
+ * (#413), when the server's recognition is ready: the text heard joins the field, to read again
+ * before sending.
  */
 export const Composer = memo(function Composer({
   replying,
@@ -55,6 +61,14 @@ export const Composer = memo(function Composer({
   const full = count >= MAX_PHOTOS_PER_MESSAGE;
   // Same rule as the server: up to 20 000 code points once trimmed, not empty without a photo.
   const canSend = draft.allReady && messageContent(text, count) !== null;
+  const dictationReady = useVoiceStore(transcriptionReady);
+  const dictation = useDictation((heard) => {
+    const next = appendDictation(text, heard);
+    setText(next);
+    onTextChange?.(next);
+  });
+  const dictating = dictation.phase === 'recording' || dictation.phase === 'transcribing';
+  const offerDictation = !replying && dictationReady && text.trim() === '' && count === 0;
 
   return (
     <View style={styles.composer}>
@@ -62,61 +76,83 @@ export const Composer = memo(function Composer({
         {count > 0 && (
           <PendingPhotos photos={draft.photos} onRemove={draft.remove} onOpen={setShown} />
         )}
-        <View style={styles.line}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ajouter une photo"
-            accessibilityHint={full ? `${MAX_PHOTOS} photos au plus` : undefined}
-            accessibilityState={{ disabled: full }}
-            disabled={full}
-            style={[styles.add, full && styles.disabled]}
-            onPress={() => {
-              draft.clearNotice();
-              setSheetOpen(true);
-            }}
-          >
-            <Icon icon={Plus} size={iconSize.medium} color={colors.text} />
-          </Pressable>
-          <TextInput
-            accessibilityLabel="Message pour Murphy"
-            style={styles.input}
-            value={text}
-            onChangeText={(value) => {
-              setText(value);
-              draft.clearNotice();
-              onTextChange?.(value);
-            }}
-            placeholder="Écris à Murphy…"
-            placeholderTextColor={colors.textSecondary}
-            multiline
-          />
-          {replying ? (
+        {dictating ? (
+          <DictationBar dictation={dictation} />
+        ) : (
+          <View style={styles.line}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Arrêter la réponse"
-              style={styles.button}
-              onPress={onStop}
-            >
-              <Icon icon={Square} size={iconSize.medium} color={colors.onPrimaryButton} />
-            </Pressable>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Envoyer"
-              accessibilityState={{ disabled: !canSend }}
-              disabled={!canSend}
-              style={[styles.button, !canSend && styles.disabled]}
+              accessibilityLabel="Ajouter une photo"
+              accessibilityHint={full ? `${MAX_PHOTOS} photos au plus` : undefined}
+              accessibilityState={{ disabled: full }}
+              disabled={full}
+              style={[styles.add, full && styles.disabled]}
               onPress={() => {
-                if (!onSend(text, draft.ready)) return;
-                if (draft.ready.length > 0) announcePolitely('Envoi des photos');
-                setText('');
-                draft.handOver();
+                draft.clearNotice();
+                setSheetOpen(true);
               }}
             >
-              <Icon icon={ArrowUp} size={iconSize.medium} color={colors.onPrimaryButton} />
+              <Icon icon={Plus} size={iconSize.medium} color={colors.text} />
             </Pressable>
-          )}
-        </View>
+            <TextInput
+              accessibilityLabel="Message pour Murphy"
+              style={styles.input}
+              value={text}
+              onChangeText={(value) => {
+                setText(value);
+                draft.clearNotice();
+                dictation.clearNotice();
+                onTextChange?.(value);
+              }}
+              placeholder="Écris à Murphy…"
+              placeholderTextColor={colors.textSecondary}
+              multiline
+            />
+            {replying && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Arrêter la réponse"
+                style={styles.button}
+                onPress={onStop}
+              >
+                <Icon icon={Square} size={iconSize.medium} color={colors.onPrimaryButton} />
+              </Pressable>
+            )}
+            {offerDictation && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dicter un message"
+                accessibilityState={{ disabled: dictation.phase === 'starting' }}
+                disabled={dictation.phase === 'starting'}
+                style={styles.mic}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  draft.clearNotice();
+                  dictation.start();
+                }}
+              >
+                <Icon icon={Mic} size={iconSize.medium} color={colors.text} />
+              </Pressable>
+            )}
+            {!replying && !offerDictation && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Envoyer"
+                accessibilityState={{ disabled: !canSend }}
+                disabled={!canSend}
+                style={[styles.button, !canSend && styles.disabled]}
+                onPress={() => {
+                  if (!onSend(text, draft.ready)) return;
+                  if (draft.ready.length > 0) announcePolitely('Envoi des photos');
+                  setText('');
+                  draft.handOver();
+                }}
+              >
+                <Icon icon={ArrowUp} size={iconSize.medium} color={colors.onPrimaryButton} />
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
       {full && <Text style={styles.hint}>{MAX_PHOTOS} photos au plus.</Text>}
       {draft.notice === 'camera-denied' && (
@@ -134,6 +170,13 @@ export const Composer = memo(function Composer({
           >
             <Text style={styles.settingsText}>Ouvrir les réglages</Text>
           </Pressable>
+        </View>
+      )}
+      {dictation.notice !== null && (
+        <View style={[styles.notice, styles.noticeBad]}>
+          <Text accessibilityLiveRegion="polite" style={[styles.noticeText, styles.noticeBadText]}>
+            {dictation.notice}
+          </Text>
         </View>
       )}
       {draft.notice === 'unprepared' && (
@@ -201,6 +244,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radii.control,
     backgroundColor: colors.primaryButton,
+  },
+  /** The microphone of the dictation: an icon on the bar, no background (mockup « Voix »). */
+  mic: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
   },
   disabled: { opacity: 0.4 },
   hint: {

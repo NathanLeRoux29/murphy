@@ -11,7 +11,7 @@ import {
 import { AccessibilityInfo } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
-import type { Greeting } from '@murphy/shared';
+import { UNCONFIGURED_VOICE_STATUS, type Greeting } from '@murphy/shared';
 
 import { localDateOf, momentOf, pickGreeting } from '../../src/format/greetings';
 import { loadCachedGreetings, saveCachedGreetings } from '../../src/greetings/cache';
@@ -97,6 +97,9 @@ function startServer(
     const answer = override?.(request);
     if (answer !== undefined) return answer;
     if (request.method === 'GET' && request.path === '/conversations') return list(request);
+    // Un serveur sans service vocal (#413) : la barre de saisie garde sa flèche.
+    if (request.method === 'GET' && request.path === '/voice')
+      return json(UNCONFIGURED_VOICE_STATUS);
     if (request.method === 'POST' && request.path === '/conversations')
       return json(conversation(NEW_ID, null), 201);
     if (request.method === 'GET' && request.path.endsWith('/messages'))
@@ -470,6 +473,8 @@ describe('ouverture de l’appli', () => {
       'GET /training/program',
       'GET /training/profile',
       'GET /briefing/settings',
+      // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
+      'GET /voice',
       'GET /reminders',
       'GET /timers',
     ]);
@@ -637,13 +642,15 @@ describe('premier envoi', () => {
       'GET /training/profile',
       // Le briefing du matin (#385) suit ses réglages.
       'GET /briefing/settings',
+      // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
+      'GET /voice',
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[7]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[8]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -760,6 +767,8 @@ describe('échec de la création', () => {
       'GET /training/program',
       'GET /training/profile',
       'GET /briefing/settings',
+      // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
+      'GET /voice',
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
@@ -781,7 +790,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(6)).toEqual([
+    expect(summary(server.requests).slice(7)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

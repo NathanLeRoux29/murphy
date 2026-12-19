@@ -1,0 +1,136 @@
+import {
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  type RecordingOptions,
+} from 'expo-audio';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { DICTATION_RECORDING, levelOf } from './recording';
+
+/** How a start ended: recording, or the microphone refused. */
+type RecorderStart = 'recording' | 'denied';
+
+/** What the microphone hears now: the time recorded and the level, from 0 to 1. */
+interface RecorderReading {
+  durationMs: number;
+  level: number;
+}
+
+/**
+ * The microphone of a screen (#413), on `expo-audio`: the dictation uses it, and the hands-free
+ * mode will (#415). One recording at a time.
+ */
+export interface VoiceRecorder {
+  /**
+   * Asks for the microphone, then records. `denied` when it is refused; rejects when the
+   * recorder does not start (the normal audio mode is then back).
+   */
+  start(): Promise<RecorderStart>;
+  /** Stops the recording and gives its file, or `null` when nothing was recording. */
+  stop(): Promise<string | null>;
+  /** The file of the recording under way or just stopped, known once it started. */
+  uri(): string | null;
+  /** The time recorded and the level heard, now. */
+  read(): RecorderReading;
+}
+
+/** Back to the audio mode of the app: playing, not recording. Best effort. */
+function leaveRecordingMode(): Promise<void> {
+  return setAudioModeAsync({ allowsRecording: false }).catch(() => undefined);
+}
+
+export function useVoiceRecorder(options: RecordingOptions = DICTATION_RECORDING): VoiceRecorder {
+  const recorder = useAudioRecorder(options);
+  const recording = useRef(false);
+  const file = useRef<string | null>(null);
+
+  // Left while recording: the microphone stops (the file is the caller's to delete).
+  useEffect(
+    () => () => {
+      if (!recording.current) return;
+      recording.current = false;
+      recorder.stop().catch(() => undefined);
+    },
+    [recorder],
+  );
+
+  // One object per recorder: the bar reads it on a timer that a new object would restart.
+  return useMemo<VoiceRecorder>(
+    () => ({
+      async start() {
+        const permission = await requestRecordingPermissionsAsync();
+        if (!permission.granted) return 'denied';
+        await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+        try {
+          await recorder.prepareToRecordAsync();
+          file.current = recorder.uri;
+          recorder.record();
+        } catch (error) {
+          await leaveRecordingMode();
+          throw error;
+        }
+        recording.current = true;
+        return 'recording';
+      },
+      async stop() {
+        if (!recording.current) return null;
+        recording.current = false;
+        try {
+          await recorder.stop();
+        } finally {
+          await leaveRecordingMode();
+        }
+        return recorder.uri ?? file.current;
+      },
+      uri: () => file.current,
+      read() {
+        const status = recorder.getStatus();
+        return { durationMs: status.durationMillis, level: levelOf(status.metering) };
+      },
+    }),
+    [recorder],
+  );
+}
+
+/** How often the bar reads the microphone, in ms. */
+export const LEVEL_POLL_MS = 100;
+
+/** What the recording bar shows: the time recorded, and the last levels heard (newest last). */
+export interface RecorderLevels {
+  durationMs: number;
+  levels: readonly number[];
+}
+
+function silence(bars: number): RecorderLevels {
+  return { durationMs: 0, levels: Array.from({ length: bars }, () => 0) };
+}
+
+/**
+ * Reads the microphone every `LEVEL_POLL_MS` while `active`: the time recorded and the last
+ * `bars` levels. Starts again from silence at each recording.
+ */
+export function useRecorderLevels(
+  recorder: VoiceRecorder,
+  active: boolean,
+  bars: number,
+): RecorderLevels {
+  const [state, setState] = useState(() => silence(bars));
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const timer = setInterval(() => {
+      const { durationMs, level } = recorder.read();
+      setState((previous) => ({
+        durationMs,
+        levels: [...previous.levels.slice(previous.levels.length - bars + 1), level],
+      }));
+    }, LEVEL_POLL_MS);
+    return () => {
+      clearInterval(timer);
+      setState(silence(bars));
+    };
+  }, [recorder, active, bars]);
+
+  return state;
+}

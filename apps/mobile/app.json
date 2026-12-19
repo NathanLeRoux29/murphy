@@ -66,7 +66,16 @@
         {
           "cameraPermission": "Murphy utilise l’appareil photo pour que tu lui envoies une photo.",
           "photosPermission": false,
-          "microphonePermission": false
+          "microphonePermission": "Murphy utilise le micro pour que tu lui dictes un message."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Murphy utilise le micro pour que tu lui dictes un message.",
+          "recordAudioAndroid": true,
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       "@react-native-community/datetimepicker"

@@ -15,6 +15,7 @@ import type { LocalPhoto } from '../../../photos/files';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
+import { useVoiceStore } from '../../../state/voice';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../../theme';
 
 /** How long « Copié » stays on screen. */
@@ -104,6 +105,8 @@ export default function ChatScreen() {
 
   useEffect(() => {
     void useMessageStore.getState().open(id);
+    // Le micro suit l'état des services vocaux (#413), relu sans attendre, avec un cache court.
+    void useVoiceStore.getState().refresh();
   }, [id]);
 
   // A running action is read again only while the conversation is on show: not under Réglages,
