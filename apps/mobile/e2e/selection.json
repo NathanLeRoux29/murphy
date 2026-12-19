@@ -291,6 +291,8 @@
     "apps/mobile/src/voice/silence.ts": ["voix"],
     "apps/mobile/src/voice/useHandsFree.ts": ["voix"],
     "apps/mobile/src/voice/useSpeechMouth.ts": ["voix"],
+    "apps/mobile/src/voice/useVoiceRecorder.ts": ["*"],
+    "apps/mobile/src/voice/recording.ts": ["*"],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
       "sources",
