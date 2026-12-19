@@ -334,6 +334,39 @@
       "photos",
       "agenda"
     ],
+    "apps/mobile/src/components/DocumentCards.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/documents/": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/format/documents.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ],
     "apps/mobile/src/components/PhotoGrid.tsx": [
       "discussion",
       "sources",
