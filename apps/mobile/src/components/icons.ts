@@ -9,6 +9,7 @@ import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
+import AudioLines from 'lucide-react-native/icons/audio-lines';
 import Ban from 'lucide-react-native/icons/ban';
 import Bell from 'lucide-react-native/icons/bell';
 import Bookmark from 'lucide-react-native/icons/bookmark';
@@ -34,6 +35,7 @@ import MapPin from 'lucide-react-native/icons/map-pin';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
 import Mic from 'lucide-react-native/icons/mic';
+import MicOff from 'lucide-react-native/icons/mic-off';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
 import Play from 'lucide-react-native/icons/play';
@@ -59,6 +61,7 @@ export {
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  AudioLines,
   Ban,
   Bell,
   Bookmark,
@@ -84,6 +87,7 @@ export {
   Menu,
   MessageSquare,
   Mic,
+  MicOff,
   Moon,
   Mountain,
   Play,

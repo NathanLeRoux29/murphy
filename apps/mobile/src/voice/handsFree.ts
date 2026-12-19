@@ -1,0 +1,313 @@
+import { createStore } from 'zustand/vanilla';
+
+import type { MurphyMood } from '../components/Murphy';
+import { answerOf } from './answers';
+import { MIC_DENIED, NOTHING_HEARD, RECOGNITION_FAILED, recognitionNotice } from './notices';
+import { MAX_DICTATION_MS } from './recording';
+import { createSilenceDetector } from './silence';
+import { SPEECH_FAILED } from './speech';
+import { LEVEL_POLL_MS, type VoiceRecorder } from './useVoiceRecorder';
+
+/** What Murphy says once a card is confirmed aloud (mockup, section 4). */
+export const CARD_CONFIRMED = 'C’est noté.';
+/** What Murphy says once a card is cancelled aloud. */
+export const CARD_CANCELLED = 'C’est annulé.';
+/** What Murphy asks, once, when the answer to a card is neither « oui » nor « non ». */
+export const NOT_UNDERSTOOD = 'Je n’ai pas compris : oui ou non ?';
+/** What Murphy says when the answer is still not understood: the card waits for a touch. */
+export const CARD_LEFT = 'Je laisse la carte à l’écran.';
+
+/**
+ * Where the hands-free mode stands: it listens, it thinks (the recognition, the reply, a
+ * decision), it speaks, or it waits (Pause, or a microphone that cannot open).
+ */
+export type HandsFreePhase = 'listening' | 'thinking' | 'speaking' | 'paused';
+
+/** A card waiting for « oui » or « non »; `strict`: it deletes, only a plain « oui » goes. */
+export interface AskingCard {
+  id: string;
+  strict: boolean;
+}
+
+/** How a reply to what was said ended. */
+export type ReplyOutcome =
+  | { kind: 'reply'; text: string; pending: readonly AskingCard[] }
+  | { kind: 'stopped' }
+  | { kind: 'failed'; notice: string };
+
+/** How a reading aloud ended. */
+export type SpeakOutcome = 'done' | 'stopped' | 'failed';
+
+export interface HandsFreeDeps {
+  /** The microphone of the screen. */
+  recorder: Pick<VoiceRecorder, 'start' | 'stop' | 'uri' | 'read'>;
+  /** The text heard in a recording; `signal` gives it up. */
+  transcribe(uri: string, signal: AbortSignal): Promise<string>;
+  /** Deletes a recording: the sound is never kept. */
+  discard(uri: string): void;
+  /** Sends what was said, as said aloud, and waits for the end of Murphy's reply. */
+  send(text: string): Promise<ReplyOutcome>;
+  /** Stops the reply under way, as the square of the input bar does. */
+  stopReply(): void;
+  /** Reads `text` aloud, and waits for its end. */
+  speak(text: string): Promise<SpeakOutcome>;
+  stopSpeaking(): void;
+  /** Confirms or cancels cards, as their buttons do: the message of a failure, or `null`. */
+  decide(ids: readonly string[], decision: 'confirm' | 'cancel'): Promise<string | null>;
+  /** Whether a card still waits for a decision: one may be touched meanwhile. */
+  stillPending(id: string): boolean;
+  /** The level of the microphone, from 0 to 1, at each read: the rings follow it. */
+  onLevel?(level: number): void;
+  /** The time, in ms; `Date.now` by default. */
+  now?: () => number;
+}
+
+export interface HandsFreeState {
+  phase: HandsFreePhase;
+  /** The face of the mascot. */
+  mood: MurphyMood;
+  /** What the owner said last, as heard. */
+  heard: string | null;
+  /** What Murphy says, or said last. */
+  said: string | null;
+  /** Why the last turn went wrong, in French, in place of « Je t'écoute… ». */
+  notice: string | null;
+  /** The cards waiting for « oui » or « non ». */
+  asking: readonly AskingCard[];
+  /** The cards of the last reply, by id: on screen, decided or not, until the next message. */
+  cards: readonly string[];
+  /** Opens the microphone: the loop starts. */
+  start(): void;
+  /** A touch of the screen: Murphy stops speaking, or his reply stops, and he listens again. */
+  interrupt(): void;
+  /** Stops the microphone and what goes on, without leaving. */
+  pause(): void;
+  /** Listens again after a pause. */
+  resume(): void;
+  /** Leaves: everything stops for good. */
+  close(): void;
+}
+
+/**
+ * The hands-free mode (#415): listens until the owner stops speaking (about 1.5 s of silence),
+ * has what was said written by the recognition, sends it as said aloud, reads the reply, and
+ * listens again. A card proposed waits for « oui » or « non », asked again once.
+ */
+export function createHandsFree(deps: HandsFreeDeps) {
+  const now = deps.now ?? (() => Date.now());
+
+  return createStore<HandsFreeState>()((set, get) => {
+    /** Bumped by each stop of what goes on: the answers of an older turn are ignored. */
+    let turn = 0;
+    let poll: ReturnType<typeof setInterval> | null = null;
+    let recognition: AbortController | null = null;
+    let recording = false;
+    /** A reply streams: a touch stops it. */
+    let replying = false;
+    /** The cards waiting were asked about again: the next answer not understood leaves them. */
+    let askedAgain = false;
+    let closed = false;
+    /**
+     * What the microphone does, one thing after the other: a start still under way when a pause
+     * comes is closed before the next start begins, never over it.
+     */
+    let microphone: Promise<unknown> = Promise.resolve();
+
+    function onMicrophone<T>(task: () => Promise<T>): Promise<T> {
+      const next = microphone.then(task, task);
+      microphone = next.catch(() => undefined);
+      return next;
+    }
+
+    /** Stops what goes on: its answers will be ignored, the microphone and its file are gone. */
+    function halt(): void {
+      turn += 1;
+      if (poll !== null) clearInterval(poll);
+      poll = null;
+      recognition?.abort();
+      recognition = null;
+      replying = false;
+      if (recording) {
+        recording = false;
+        discardRecording();
+      }
+      deps.stopSpeaking();
+    }
+
+    /** Stops the microphone and deletes its file. */
+    async function stopAndDiscard(): Promise<void> {
+      const file = deps.recorder.uri();
+      try {
+        await deps.recorder.stop();
+      } catch {
+        // Already stopped: its file goes all the same.
+      } finally {
+        if (file !== null) deps.discard(file);
+      }
+    }
+
+    function discardRecording(): void {
+      void onMicrophone(stopAndDiscard);
+    }
+
+    /** Opens the microphone, and listens until the end of what is said. */
+    function listen(notice: string | null = null): void {
+      if (closed) return;
+      halt();
+      const own = turn;
+      set({ phase: 'listening', mood: notice === null ? 'ecoute' : 'desole', notice });
+      onMicrophone(async () => {
+        if (own !== turn) return 'stale';
+        const result = await deps.recorder.start();
+        // Paused, or left, while the microphone was asked for: closed at once.
+        if (own !== turn && result === 'recording') await stopAndDiscard();
+        return result;
+      }).then(
+        (result) => {
+          if (own !== turn) return;
+          if (result === 'denied') {
+            set({ phase: 'paused', mood: 'desole', notice: MIC_DENIED });
+            return;
+          }
+          recording = true;
+          const detector = createSilenceDetector();
+          poll = setInterval(() => {
+            const { level, durationMs } = deps.recorder.read();
+            deps.onLevel?.(level);
+            const state = detector.feed(level, now());
+            if (state === 'speaking' && get().notice !== null)
+              set({ notice: null, mood: 'ecoute' });
+            // Nobody spoke for long: the recording starts afresh, rather than growing.
+            if (state === 'nothing') listen(get().notice);
+            else if (state === 'ended' || durationMs >= MAX_DICTATION_MS) void hear(own);
+          }, LEVEL_POLL_MS);
+        },
+        () => {
+          if (own === turn) set({ phase: 'paused', mood: 'desole', notice: RECOGNITION_FAILED });
+        },
+      );
+    }
+
+    /** What was said is over: the recognition writes it, then it goes to Murphy. */
+    async function hear(own: number): Promise<void> {
+      if (poll !== null) clearInterval(poll);
+      poll = null;
+      recording = false;
+      set({ phase: 'thinking', mood: 'reflechit', notice: null });
+      const controller = new AbortController();
+      recognition = controller;
+      const file = deps.recorder.uri();
+      let text: string;
+      try {
+        const uri = await onMicrophone(() => deps.recorder.stop());
+        text = uri === null || own !== turn ? '' : await deps.transcribe(uri, controller.signal);
+      } catch (error) {
+        if (own === turn) listen(recognitionNotice(error));
+        return;
+      } finally {
+        if (file !== null) deps.discard(file);
+        if (recognition === controller) recognition = null;
+      }
+      if (own !== turn) return;
+      if (text.trim() === '') {
+        listen(NOTHING_HEARD);
+        return;
+      }
+      set({ heard: text, said: null });
+      const asking = get().asking.filter((card) => deps.stillPending(card.id));
+      if (asking.length > 0) await answer(own, text, asking);
+      else await converse(own, text);
+    }
+
+    /** Sends what was said to Murphy, and reads his reply. */
+    async function converse(own: number, text: string): Promise<void> {
+      set({ phase: 'thinking', mood: 'reflechit', asking: [], cards: [] });
+      replying = true;
+      const reply = await deps.send(text);
+      if (own !== turn) return;
+      replying = false;
+      if (reply.kind === 'stopped') {
+        listen();
+        return;
+      }
+      if (reply.kind === 'failed') {
+        listen(reply.notice);
+        return;
+      }
+      askedAgain = false;
+      set({ asking: reply.pending, cards: reply.pending.map((card) => card.id) });
+      if (reply.text.trim() === '') {
+        listen();
+        return;
+      }
+      await say(own, reply.text, 'parle');
+    }
+
+    /** The answer to the cards waiting: confirmed, cancelled, or asked again once. */
+    async function answer(own: number, text: string, asking: readonly AskingCard[]) {
+      const said = answerOf(text, { strict: asking.some((card) => card.strict) });
+      if (said === null) {
+        if (askedAgain) {
+          set({ asking: [] });
+          await say(own, CARD_LEFT, 'content');
+        } else {
+          askedAgain = true;
+          await say(own, NOT_UNDERSTOOD, 'perplexe');
+        }
+        return;
+      }
+      set({ phase: 'thinking', mood: 'reflechit' });
+      const failure = await deps.decide(
+        asking.map((card) => card.id),
+        said === 'yes' ? 'confirm' : 'cancel',
+      );
+      if (own !== turn) return;
+      set({ asking: [] });
+      if (failure !== null) listen(failure);
+      else if (said === 'yes') await say(own, CARD_CONFIRMED, 'ravi');
+      else await say(own, CARD_CANCELLED, 'content');
+    }
+
+    /** Murphy says `text` with the face `mood`, then listens again. */
+    async function say(own: number, text: string, mood: MurphyMood): Promise<void> {
+      set({ phase: 'speaking', mood, said: text });
+      const outcome = await deps.speak(text);
+      if (own !== turn) return;
+      listen(outcome === 'failed' ? SPEECH_FAILED : null);
+    }
+
+    return {
+      phase: 'paused',
+      mood: 'content',
+      heard: null,
+      said: null,
+      notice: null,
+      asking: [],
+      cards: [],
+      start() {
+        listen();
+      },
+      interrupt() {
+        const { phase } = get();
+        if (phase !== 'speaking' && phase !== 'thinking') return;
+        if (replying) deps.stopReply();
+        listen();
+      },
+      pause() {
+        if (closed) return;
+        halt();
+        set({ phase: 'paused', mood: 'content', notice: null });
+      },
+      resume() {
+        listen();
+      },
+      close() {
+        halt();
+        closed = true;
+      },
+    };
+  });
+}
+
+/** The loop of the hands-free mode, as `createHandsFree` makes it. */
+export type HandsFreeStore = ReturnType<typeof createHandsFree>;

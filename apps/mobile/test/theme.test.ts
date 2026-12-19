@@ -74,6 +74,12 @@ describe('couleurs du thème (spec §3.2)', () => {
       /** Liseré du bouton « Supprimer » d'une carte de suppression. */
       dangerBorderSoft: '#5A2323',
       gaugeTrack: '#1A1A1A',
+      ringStrong: '#A78BFA99',
+      ring: '#A78BFA55',
+      ringFaint: '#A78BFA22',
+      ringCalm: '#FFFFFF14',
+      endBackground: '#3A1212',
+      endBorder: '#5A1D1D',
     });
   });
 
@@ -186,6 +192,7 @@ describe('couleurs de la mascotte (spec §3.1)', () => {
       tool: '#EDEDED',
       toolFill: '#000000',
       thought: '#A1A1A1',
+      shine: '#FFFFFF',
       pencil: '#EDEDED',
     });
   });

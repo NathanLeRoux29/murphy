@@ -42,6 +42,15 @@ export const colors = Object.freeze({
   dangerBorderSoft: '#5A2323',
   /** Rail de la jauge de la mémoire, sous sa partie remplie. */
   gaugeTrack: '#1A1A1A',
+  /** Les anneaux autour de Murphy en mains libres (#415), du plus net au plus léger. */
+  ringStrong: '#A78BFA99',
+  ring: '#A78BFA55',
+  ringFaint: '#A78BFA22',
+  /** L'anneau calme, quand il réfléchit ou attend. */
+  ringCalm: '#FFFFFF14',
+  /** Le bouton « Terminer » des mains libres : fond rouge sombre, liseré. */
+  endBackground: '#3A1212',
+  endBorder: '#5A1D1D',
 } as const);
 
 /** Couleurs de la mascotte (spec §3.1), provisoire comme elle. */
@@ -61,6 +70,8 @@ export const mascotColors = Object.freeze({
   thought: colors.textSecondary,
   /** Le corps du crayon de « ecrit » : un trait clair, comme un accessoire (#261). */
   pencil: colors.text,
+  /** Le reflet blanc des grands yeux de « ecoute », en mains libres (#415). */
+  shine: colors.textStrong,
 } as const);
 
 /**

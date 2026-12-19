@@ -233,6 +233,11 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="hands-free"
+            // Plein écran par-dessus la discussion (#415) : il dessine tout, sans bandeau natif.
+            options={{ headerShown: false, animation: 'fade' }}
+          />
+          <Stack.Screen
             name="credits"
             options={{
               title: 'Crédits',

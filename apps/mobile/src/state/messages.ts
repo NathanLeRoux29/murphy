@@ -153,14 +153,20 @@ interface MessagesState {
    * their ids. The store owns the files of the photos from then on, and deletes them once they are
    * no longer needed. Returns `false`, sending nothing, when the text is empty without a photo or
    * too long, there are too many photos, the conversation is not loaded yet, or a reply is coming.
+   * `spoken`: the message was said aloud in the hands-free mode, Murphy answers short (#415).
    */
-  send(content: string, photos?: readonly LocalPhoto[]): boolean;
+  send(content: string, photos?: readonly LocalPhoto[], options?: SendOptions): boolean;
   /**
    * Opens a conversation just created here, known to be empty (nothing is read), and sends its
    * first message, like `send`. The reply in progress elsewhere is stopped, as by `open`. Returns
    * `false`, opening and sending nothing, when `send` would refuse the text and the photos.
    */
-  sendFirst(conversationId: string, content: string, photos?: readonly LocalPhoto[]): boolean;
+  sendFirst(
+    conversationId: string,
+    content: string,
+    photos?: readonly LocalPhoto[],
+    options?: SendOptions,
+  ): boolean;
   /**
    * Sends an `unsent` message again, as a new message at the end, all its photos sent again (the
    * server purges those a message never took). Returns `false`, sending nothing, when `key` is not
@@ -554,6 +560,11 @@ type ReadResult =
   | { ok: true; messages: ServerMessage[]; seq: number }
   | { ok: false; failure: ApiFailure; conversationId: string };
 
+/** How a message is sent: `spoken`, said aloud in the hands-free mode (#415). */
+export interface SendOptions {
+  spoken?: boolean;
+}
+
 /** A message of the user sent here, from its photos to its reply. */
 interface OutgoingMessage {
   conversationId: string;
@@ -565,6 +576,8 @@ interface OutgoingMessage {
   localPhotos: readonly LocalPhoto[];
   /** The ids of the messages shown when it was sent (`PendingCheck`). */
   knownIds: ReadonlySet<string>;
+  /** Said aloud: Murphy answers short, to be heard (#415). */
+  spoken: boolean;
 }
 
 /** The bubble a reply stream writes to. */
@@ -1218,6 +1231,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       conversationId: string,
       text: string,
       localPhotos: readonly LocalPhoto[] = [],
+      spoken = false,
     ): void {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
@@ -1240,7 +1254,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           },
         },
       });
-      const message = { conversationId, userKey, replyKey, text, localPhotos, knownIds };
+      const message = { conversationId, userKey, replyKey, text, localPhotos, knownIds, spoken };
       if (withPhotos) uploadPhotos(message, false);
       else startReply(message, [], false);
     }
@@ -1353,7 +1367,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       photoIds: readonly string[],
       retried: boolean,
     ): void {
-      const { conversationId, userKey, replyKey, text, knownIds } = message;
+      const { conversationId, userKey, replyKey, text, knownIds, spoken } = message;
       const check: PendingCheck = { text, photoIds, knownIds };
       set({
         keys: [...get().keys, replyKey],
@@ -1391,7 +1405,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             }
           },
         },
-        (handlers) => sendMessage(deps.stream, conversationId, text, handlers, photoIds),
+        (handlers) =>
+          sendMessage(deps.stream, conversationId, text, handlers, photoIds, [], { spoken }),
       );
     }
 
@@ -1425,20 +1440,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return read();
       },
 
-      sendFirst(conversationId, content, photos = []) {
+      sendFirst(conversationId, content, photos = [], options = {}) {
         const text = messageContent(content, photos.length);
         if (text === null) return false;
         // Created here a moment ago: it has no messages to read.
         leave(conversationId, true);
-        sendText(conversationId, text, photos);
+        sendText(conversationId, text, photos, options.spoken === true);
         return true;
       },
 
-      send(content, photos = []) {
+      send(content, photos = [], options = {}) {
         const { conversationId } = get();
         const text = messageContent(content, photos.length);
         if (conversationId === null || !canSend() || text === null) return false;
-        sendText(conversationId, text, photos);
+        sendText(conversationId, text, photos, options.spoken === true);
         return true;
       },
 

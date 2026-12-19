@@ -1,14 +1,26 @@
 import { memo, useEffect, useState, type ReactElement, type ReactNode } from 'react';
 import { Animated, View, type ViewStyle } from 'react-native';
-import Svg, { Circle, G, Path } from 'react-native-svg';
+import Svg, { Circle, Ellipse, G, Path } from 'react-native-svg';
 
 import type { MurphyAccessory } from '../format/activity';
 import { mascotColors } from '../theme';
 import { useReducedMotion } from './useReducedMotion';
 
-/** The moods of the mascot (spec §3.1), `travaille` while a tool works (#103) and `ecrit` while
- * the reply comes in (#261). */
-export type MurphyMood = 'content' | 'reflechit' | 'ecrit' | 'oups' | 'dodo' | 'travaille';
+/** The moods of the mascot (spec §3.1), `travaille` while a tool works (#103), `ecrit` while
+ * the reply comes in (#261), and the faces of the hands-free mode (#415): `ecoute`, `parle`,
+ * `ravi` (a card confirmed), `perplexe` (an answer not understood) and `desole` (an error). */
+export type MurphyMood =
+  | 'content'
+  | 'reflechit'
+  | 'ecrit'
+  | 'oups'
+  | 'dodo'
+  | 'travaille'
+  | 'ecoute'
+  | 'parle'
+  | 'ravi'
+  | 'perplexe'
+  | 'desole';
 
 export interface MurphyProps {
   mood: MurphyMood;
@@ -21,6 +33,11 @@ export interface MurphyProps {
   accessible?: boolean;
   /** What it holds while it works (`travaille` only): a magnifier by default. */
   accessory?: MurphyAccessory | undefined;
+  /**
+   * How far the mouth of `parle` opens, from 0 (closed) to 1 (wide open): the volume of the
+   * sound played, driven outside (#415). Without it, the mouth stays half open.
+   */
+  mouth?: Animated.Value | undefined;
 }
 
 /** What a screen reader says of the mascot, by mood. */
@@ -31,6 +48,11 @@ export const MURPHY_LABELS: Readonly<Record<MurphyMood, string>> = Object.freeze
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
   travaille: 'Murphy travaille',
+  ecoute: 'Murphy écoute',
+  parle: 'Murphy parle',
+  ravi: 'Murphy est ravi',
+  perplexe: 'Murphy est perplexe',
+  desole: 'Murphy est désolé',
 });
 
 // Drawn on a 100 × 100 grid: a rounded bubble with a tail at the bottom left, centred, its face
@@ -110,6 +132,51 @@ const bubble = (
   </>
 );
 
+/** The sad eyebrows of `desole`, over the eyes of `oups`. */
+const SAD_BROWS = (
+  <Path
+    d="M30 31 L44 26 M70 31 L56 26"
+    stroke={mascotColors.face}
+    strokeWidth={5}
+    strokeLinecap="round"
+    fill="none"
+  />
+);
+
+/**
+ * The faces of the hands-free mode that blink (#415): their eyes are drawn apart, by `BlinkingEyes`,
+ * which closes them a moment now and then. `y` is the line of the eyes on the grid, where they
+ * close.
+ */
+const BLINKING_EYES: Partial<Record<MurphyMood, { eyes: ReactElement; y: number }>> = {
+  // Big attentive eyes, with a white shine.
+  ecoute: {
+    eyes: (
+      <G>
+        <Circle cx={37} cy={37} r={8} fill={mascotColors.face} />
+        <Circle cx={63} cy={37} r={8} fill={mascotColors.face} />
+        <Circle cx={39.5} cy={34.5} r={2.2} fill={mascotColors.shine} />
+        <Circle cx={65.5} cy={34.5} r={2.2} fill={mascotColors.shine} />
+      </G>
+    ),
+    y: 37,
+  },
+  parle: { eyes: eyes(38, 37, 7), y: 37 },
+  // One eye wide, the other narrowed under a raised eyebrow.
+  perplexe: {
+    eyes: (
+      <G>
+        <Circle cx={38} cy={39} r={7} fill={mascotColors.face} />
+        <Circle cx={63} cy={38} r={5} fill={mascotColors.face} />
+      </G>
+    ),
+    y: 38.5,
+  },
+};
+
+/** The mouth of `parle`, wide open: `TalkingMouth` closes it more or less with the sound. */
+const TALKING_MOUTH = <Ellipse cx={50} cy={54} rx={9} ry={9} fill={mascotColors.face} />;
+
 const FACES: Record<MurphyMood, ReactElement> = {
   content: (
     <G>
@@ -151,6 +218,50 @@ const FACES: Record<MurphyMood, ReactElement> = {
         strokeLinejoin="round"
         fill="none"
       />
+    </G>
+  ),
+  // The eyes are drawn by `BlinkingEyes`, the mouth of `parle` by `TalkingMouth`.
+  ecoute: (
+    <G>
+      <Path d="M43 51 Q50 57 57 51" {...STROKE} />
+      {cheeks}
+    </G>
+  ),
+  parle: cheeks,
+  // Eyes squinted with pleasure, mouth wide open.
+  ravi: (
+    <G>
+      <Path d="M30 40 Q38 31 46 40 M54 40 Q62 31 70 40" {...STROKE} />
+      <Path
+        d="M38 50 Q50 66 62 50 Z"
+        fill={mascotColors.face}
+        stroke={mascotColors.face}
+        strokeWidth={4}
+        strokeLinejoin="round"
+      />
+      {cheeks}
+    </G>
+  ),
+  // A raised eyebrow, and a wavy mouth.
+  perplexe: (
+    <G>
+      <Path
+        d="M55 27 L70 23"
+        stroke={mascotColors.face}
+        strokeWidth={5}
+        strokeLinecap="round"
+        fill="none"
+      />
+      <Path d="M40 55 Q45 50 50 55 Q55 60 60 55" {...STROKE} strokeWidth={6} />
+      {cheeks}
+    </G>
+  ),
+  // `oups`, with sad eyebrows: sorry.
+  desole: (
+    <G>
+      {eyes(38, 40, 6)}
+      {SAD_BROWS}
+      <Path d="M41 57 Q50 48 59 57" {...STROKE} />
     </G>
   ),
 };
@@ -309,15 +420,20 @@ function Overlay({
   size,
   viewBox,
   style,
+  testID,
   children,
 }: {
   size: number;
   viewBox: string;
   style: Animated.WithAnimatedValue<ViewStyle>;
+  testID?: string;
   children: ReactElement;
 }) {
   return (
-    <Animated.View style={{ position: 'absolute', width: size, height: size, ...style }}>
+    <Animated.View
+      testID={testID}
+      style={{ position: 'absolute', width: size, height: size, ...style }}
+    >
       <Svg width={size} height={size} viewBox={viewBox}>
         {children}
       </Svg>
@@ -493,6 +609,83 @@ function ScribblingPencil({ size }: { size: number }) {
   );
 }
 
+/** How often the eyes blink in the hands-free mode (#415), and how long they take to close and
+ * to open again: about every four seconds, as in the mockup. */
+const BLINK_EVERY_MS = 3600;
+const BLINK_CLOSE_MS = 80;
+const BLINK_OPEN_MS = 100;
+/** How far closed eyes stay open: a thin line. */
+const BLINK_SHUT = 0.12;
+
+/** The eyes of a face of the hands-free mode: they close a moment now and then. Still (open)
+ * when the system asks for fewer animations, and stopped when the mascot unmounts. */
+function BlinkingEyes({ size, eyes: drawn, y }: { size: number; eyes: ReactElement; y: number }) {
+  const reduceMotion = useReducedMotion();
+  const [open] = useState(() => new Animated.Value(1));
+  useEffect(() => {
+    open.setValue(1);
+    if (reduceMotion) return undefined;
+    const animation = Animated.loop(
+      Animated.sequence([
+        Animated.delay(BLINK_EVERY_MS),
+        Animated.timing(open, {
+          toValue: BLINK_SHUT,
+          duration: BLINK_CLOSE_MS,
+          useNativeDriver: true,
+        }),
+        Animated.timing(open, { toValue: 1, duration: BLINK_OPEN_MS, useNativeDriver: true }),
+      ]),
+    );
+    animation.start();
+    return () => {
+      animation.stop();
+    };
+  }, [open, reduceMotion]);
+  return (
+    <Overlay
+      size={size}
+      viewBox={VIEW_BOX}
+      testID="murphy-eyes"
+      // The eyes close on their own line, not on the middle of the drawing.
+      style={{ transform: [{ scaleY: open }], transformOrigin: `50% ${String(y)}%` }}
+    >
+      {drawn}
+    </Overlay>
+  );
+}
+
+/** How open the mouth of `parle` is when closed (a thin line), and without any sound given. */
+const MOUTH_CLOSED = 2 / 9;
+const MOUTH_HALF_OPEN = 0.4;
+
+/** The mouth of `parle`: it opens with `mouth`, from 0 (closed) to 1, on the native thread. */
+function TalkingMouth({ size, mouth }: { size: number; mouth: Animated.Value | undefined }) {
+  const [still] = useState(() => new Animated.Value(MOUTH_HALF_OPEN));
+  const opening = mouth ?? still;
+  return (
+    <Overlay
+      size={size}
+      viewBox={VIEW_BOX}
+      testID="murphy-mouth"
+      style={{
+        transform: [
+          {
+            scaleY: opening.interpolate({
+              inputRange: [0, 1],
+              outputRange: [MOUTH_CLOSED, 1],
+              extrapolate: 'clamp',
+            }),
+          },
+        ],
+        // Around the middle of the mouth.
+        transformOrigin: '50% 54%',
+      }}
+    >
+      {TALKING_MOUTH}
+    </Overlay>
+  );
+}
+
 /**
  * The mascot: a purple speech bubble with a face for each mood. It is provisional (spec §3.1):
  * everything about it stays in this component, so it can be redrawn without touching the screens.
@@ -504,7 +697,9 @@ export const Murphy = memo(function Murphy({
   size,
   accessible = true,
   accessory = 'magnifier',
+  mouth,
 }: MurphyProps) {
+  const blinking = BLINKING_EYES[mood];
   const viewBox =
     mood === 'dodo' ? DODO_VIEW_BOX : mood === 'reflechit' ? REFLECHIT_VIEW_BOX : VIEW_BOX;
   const drawing = (
@@ -538,6 +733,8 @@ export const Murphy = memo(function Murphy({
         {mood === 'reflechit' && <LookingEyes size={size} />}
         {mood === 'reflechit' && <ThoughtDots size={size} />}
         {mood === 'ecrit' && <ScribblingPencil size={size} />}
+        {blinking !== undefined && <BlinkingEyes size={size} eyes={blinking.eyes} y={blinking.y} />}
+        {mood === 'parle' && <TalkingMouth size={size} mouth={mouth} />}
       </View>
     </View>
   );

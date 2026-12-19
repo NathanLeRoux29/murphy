@@ -48,6 +48,7 @@
     "apps/mobile/src/app/personality.tsx": ["reglages"],
     "apps/mobile/src/app/briefing-settings.tsx": ["reglages", "briefing"],
     "apps/mobile/src/app/voice-settings.tsx": ["reglages", "voix"],
+    "apps/mobile/src/app/hands-free.tsx": ["voix"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
     "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
     "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages", "entrainement"],
@@ -83,7 +84,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/ActionCards.tsx": [
       "discussion",
@@ -93,7 +95,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/common.ts": ["*"],
     "apps/mobile/src/components/CountedField.tsx": [
@@ -106,7 +109,8 @@
       "photos",
       "agenda",
       "listes",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
@@ -116,7 +120,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/useSender.ts": [
       "discussion",
@@ -128,7 +133,8 @@
       "photos",
       "agenda",
       "listes",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
@@ -139,7 +145,8 @@
       "outils",
       "photos",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
@@ -259,6 +266,11 @@
       "voix",
       "reglages"
     ],
+    "apps/mobile/src/voice/answers.ts": ["voix"],
+    "apps/mobile/src/voice/handsFree.ts": ["voix"],
+    "apps/mobile/src/voice/silence.ts": ["voix"],
+    "apps/mobile/src/voice/useHandsFree.ts": ["voix"],
+    "apps/mobile/src/voice/useSpeechMouth.ts": ["voix"],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
       "sources",
@@ -451,7 +463,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/format/conversationSources.ts": [
       "discussion",
@@ -471,7 +484,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/format/memoryLine.ts": [
       "discussion",
@@ -504,7 +518,8 @@
       "photos",
       "agenda",
       "listes",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/CalendarCardBody.tsx": [
       "discussion",
@@ -514,7 +529,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/CalendarRow.tsx": ["*"],
     "apps/mobile/src/components/CalendarPanel.tsx": ["*"],
@@ -526,7 +542,8 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/format/calendarCard.ts": [
       "discussion",
@@ -537,7 +554,8 @@
       "outils",
       "photos",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/TrainingCardBody.tsx": [
       "discussion",
@@ -548,7 +566,8 @@
       "outils",
       "photos",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/format/trainingCard.ts": [
       "discussion",
@@ -559,7 +578,8 @@
       "outils",
       "photos",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/Icon.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/lists.tsx": [
