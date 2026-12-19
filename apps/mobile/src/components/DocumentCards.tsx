@@ -3,7 +3,12 @@ import { useRecyclingState } from '@shopify/flash-list';
 import { memo, useCallback, useEffect, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { DOWNLOAD_FAILED_MESSAGE, NO_APP_MESSAGE, type OpenOutcome } from '../documents/open';
+import {
+  DOWNLOAD_FAILED_MESSAGE,
+  NO_APP_MESSAGE,
+  OPEN_FAILED_MESSAGE,
+  type OpenOutcome,
+} from '../documents/open';
 import { documentDetails, documentLabel } from '../format/documents';
 import {
   colors,
@@ -35,6 +40,7 @@ export interface DocumentCardsProps {
 const MESSAGES: Readonly<Partial<Record<OpenOutcome, string>>> = Object.freeze({
   'no-app': NO_APP_MESSAGE,
   failed: DOWNLOAD_FAILED_MESSAGE,
+  'open-failed': OPEN_FAILED_MESSAGE,
 });
 
 function ignore(): void {
