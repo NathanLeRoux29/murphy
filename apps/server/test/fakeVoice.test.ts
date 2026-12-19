@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { FAKE_TRANSCRIPT, startFakeVoiceService, type FakeVoiceService } from './fakeVoice.js';
+import {
+  FAKE_SPEECH_SAMPLE_RATE,
+  FAKE_TRANSCRIPT,
+  startFakeVoiceService,
+  type FakeVoiceService,
+} from './fakeVoice.js';
 
 const services: FakeVoiceService[] = [];
 
@@ -50,6 +55,23 @@ describe('startFakeVoiceService', () => {
     expect(response.headers.get('content-type')).toBe('audio/pcm');
     expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.alloc(20));
     expect(JSON.parse(service.bodies[0]?.toString('utf8') ?? '')).toEqual({ input: 'Bonjour.' });
+  });
+
+  it('speaks a WAV of unknown size, as the voice streams it, when asked for wav', async () => {
+    const service = await start({ speechChunks: 2, speechChunkBytes: 10 });
+    const response = await fetch(`${service.baseUrl}/audio/speech`, {
+      method: 'POST',
+      body: JSON.stringify({ input: 'Bonjour.', response_format: 'wav' }),
+    });
+    expect(response.headers.get('content-type')).toBe('audio/wav');
+    const wav = Buffer.from(await response.arrayBuffer());
+    expect(wav.length).toBe(44 + 20);
+    expect(wav.toString('latin1', 0, 4)).toBe('RIFF');
+    expect(wav.readUInt32LE(4)).toBe(0xffffffff);
+    expect(wav.readUInt32LE(24)).toBe(FAKE_SPEECH_SAMPLE_RATE);
+    expect(wav.toString('latin1', 36, 40)).toBe('data');
+    expect(wav.readUInt32LE(40)).toBe(0xffffffff);
+    expect(wav.subarray(44)).toEqual(Buffer.alloc(20));
   });
 
   it('answers the status it is told to, on every route', async () => {

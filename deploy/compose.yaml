@@ -87,6 +87,10 @@ services:
       LOG_LEVEL: info
       DO_NOT_TRACK: '1'
       HF_HOME: /cache/huggingface
+    # Speaches recopie un enregistrement de plus de 1 Mo dans /tmp : en mémoire, la dictée ne
+    # touche jamais le disque.
+    tmpfs:
+      - /tmp:size=64m
     volumes:
       - type: bind
         source: ${MURPHY_HOME:-$HOME/murphy}/voix/stt

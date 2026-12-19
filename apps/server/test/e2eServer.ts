@@ -56,6 +56,7 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
+import { startFakeVoiceService, type FakeVoiceService } from './fakeVoice.js';
 import {
   createTestWriteTool,
   TEST_CHANGED_WORD,
@@ -66,6 +67,10 @@ import {
   TEST_UNAVAILABLE_WORD,
   TEST_WRITE_TOOL_NAME,
 } from './testWriteTool.js';
+
+/** The models the fake voice services list, as the real ones would. */
+const E2E_STT_MODEL = 'faux-whisper';
+const E2E_TTS_MODEL = 'faux-qwen3-tts';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -1250,9 +1255,10 @@ export interface E2eServer extends RunningServer {
  * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
- * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose
- * connection is stored in the base, connected or lost (`googleDisconnected`) and whose listings
- * of events take `calendarDelayMs`, so that the flows see the reading at work. Each scenario of
+ * reader, fake voice services (`startFakeVoiceService`), a fake GitHub (`startFakeGithub`) and a
+ * fake Google (`startFakeGoogle`), whose connection is stored in the base, connected or lost
+ * (`googleDisconnected`) and whose listings of events take `calendarDelayMs`, so that the flows
+ * see the reading at work. Each scenario of
  * the agenda restarts from its own fixtures when its trigger comes (`resetAgendaScenarios`): the
  * flows do not depend on the order they run in, nor on what their own previous pass left on the
  * same server. Its environment is built here, never read from `process.env`: no real model
@@ -1286,9 +1292,10 @@ export async function startE2eServer({
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   let github: FakeGithub | undefined;
+  let voice: FakeVoiceService | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
-      await Promise.all([fake.close(), github?.close(), google?.close()]);
+      await Promise.all([fake.close(), github?.close(), google?.close(), voice?.close()]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -1297,6 +1304,9 @@ export async function startE2eServer({
   try {
     github = await startFakeGithub();
     google = await startFakeGoogle({ eventsDelayMs: calendarDelayMs });
+    // One fake for both voice services: the recognition hears `FAKE_TRANSCRIPT` in any sound, the
+    // voice reads any text as a short silence, in a WAV streamed as the real one.
+    voice = await startFakeVoiceService({ models: [E2E_STT_MODEL, E2E_TTS_MODEL] });
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1338,6 +1348,11 @@ export async function startE2eServer({
         GITHUB_REPO: FAKE_GITHUB_REPO,
         GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
+        VOICE_STT_URL: voice.baseUrl,
+        VOICE_STT_MODEL: E2E_STT_MODEL,
+        VOICE_TTS_URL: voice.baseUrl,
+        VOICE_TTS_MODEL: E2E_TTS_MODEL,
+        VOICE_TTS_VOICES: 'Serena,Aiden',
       },
       // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
       // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool

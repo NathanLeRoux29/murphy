@@ -45,8 +45,38 @@ function json(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
-function streamSilence(res: ServerResponse, behavior: FakeVoiceBehavior): void {
-  res.writeHead(200, { 'content-type': 'audio/pcm' });
+/** The header of a WAV streamed by the voice: 16-bit mono PCM, its sizes unknown (0xFFFFFFFF). */
+function streamedWavHeader(): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(0xffffffff, 4);
+  header.write('WAVEfmt ', 8, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(FAKE_SPEECH_SAMPLE_RATE, 24);
+  header.writeUInt32LE(FAKE_SPEECH_SAMPLE_RATE * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(0xffffffff, 40);
+  return header;
+}
+
+/** The format the request asks for, `wav` or else raw PCM, as vLLM-Omni streams them. */
+function asksForWav(body: Buffer): boolean {
+  try {
+    return (
+      (JSON.parse(body.toString('utf8')) as { response_format?: unknown }).response_format === 'wav'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function streamSilence(res: ServerResponse, behavior: FakeVoiceBehavior, wav: boolean): void {
+  res.writeHead(200, { 'content-type': wav ? 'audio/wav' : 'audio/pcm' });
+  if (wav) res.write(streamedWavHeader());
   let sent = 0;
   const next = (): void => {
     if (res.destroyed) return;
@@ -65,7 +95,8 @@ function streamSilence(res: ServerResponse, behavior: FakeVoiceBehavior): void {
  * A fake voice service on a free local port, for the tests and the e2e server: never Whisper nor
  * Qwen3-TTS. It speaks the part of the OpenAI API Murphy uses: `GET /v1/models`, `POST
  * /v1/audio/transcriptions` (always `FAKE_TRANSCRIPT`) and `POST /v1/audio/speech` (a short
- * silence in raw PCM, streamed in chunks). Plain code, without vitest.
+ * silence in raw PCM, or in a WAV of unknown size when asked for `wav`, streamed in chunks).
+ * Plain code, without vitest.
  */
 export async function startFakeVoiceService(
   behavior: Partial<FakeVoiceBehavior> = {},
@@ -82,7 +113,8 @@ export async function startFakeVoiceService(
   const bodies: Buffer[] = [];
   const server = await startLocalHttpServer((req, res) => {
     void (async () => {
-      if (req.method === 'POST') bodies.push(await readBody(req));
+      const body = req.method === 'POST' ? await readBody(req) : Buffer.alloc(0);
+      if (req.method === 'POST') bodies.push(body);
       if (state.hang) return;
       if (state.status !== 200) {
         json(res, state.status, { error: { message: 'Service en panne.' } });
@@ -97,7 +129,7 @@ export async function startFakeVoiceService(
       } else if (req.method === 'POST' && path === '/v1/audio/transcriptions') {
         json(res, 200, { text: FAKE_TRANSCRIPT });
       } else if (req.method === 'POST' && path === '/v1/audio/speech') {
-        streamSilence(res, state);
+        streamSilence(res, state, asksForWav(body));
       } else {
         json(res, 404, { error: { message: 'Inconnu.' } });
       }
