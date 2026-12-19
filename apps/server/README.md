@@ -100,6 +100,7 @@ Toutes les commandes se lancent depuis `apps/server`. Depuis la racine du dépô
 | `pnpm test`              | Lance les tests du serveur. Ils utilisent un faux modèle local : ils n'appellent jamais le vrai modèle et n'ont pas besoin de `.env`.                                                                                                                                                                                | `pnpm test` (tous les packages)                  |
 | `pnpm perf`              | Mesure le délai que le serveur ajoute avant le premier mot, face au faux modèle. Échoue si la médiane dépasse 50 ms. Mesure aussi l'index de la recherche dans les discussions sur 20 000 messages : échoue si la suppression d'une discussion de 100 messages dépasse 50 ms, ou une fin de réponse 2 ms en médiane. | `pnpm --filter @murphy/server perf`              |
 | `pnpm smoke`             | Teste le **vrai** modèle configuré dans `.env` (voir la section suivante). À lancer à la main seulement.                                                                                                                                                                                                             | `pnpm smoke`                                     |
+| `pnpm voice:smoke`       | Mesure les **vrais** services vocaux (le délai avant le premier son, la transcription) : voir [Services vocaux](#services-vocaux-profil-voix). À lancer à la main seulement.                                                                                                                                         | `pnpm --filter @murphy/server voice:smoke`       |
 | `pnpm e2e:serve`         | Lance le serveur des tests de bout en bout de l'appli, sur le faux modèle, avec une base temporaire et un code d'accès de test, sur `127.0.0.1:3000`. Ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement (voir [`apps/mobile/README.md`](../mobile/README.md#tests-de-bout-en-bout-maestro)).  | `pnpm --filter @murphy/server e2e:serve`         |
 | `pnpm build`             | Construit `dist/server.js`, un seul fichier prêt à lancer, et les commandes de l'agenda (`dist/google-connect.js`, `dist/google-disconnect.js`).                                                                                                                                                                     | `pnpm --filter @murphy/server build`             |
 | `pnpm start`             | Lance le serveur construit (`dist/server.js`). Lit `.env` s'il existe ; sinon, les variables doivent être dans l'environnement. Le dossier `drizzle/` doit rester à côté de `dist/`.                                                                                                                                 | `pnpm --filter @murphy/server start`             |
@@ -273,6 +274,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/photos`                                 | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))                                                                | `201`, `{ "id", "width", "height" }`                                      |
 | `GET`    | `/photos/:id`                             | Rend le fichier d'une photo, en `image/jpeg`                                                                                                           | `200`, le fichier                                                         |
 | `GET`    | `/calendar/status`                        | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                                                                       | `200`, `{ "state", … }`                                                   |
+| `GET`    | `/voice`                                  | Ce que peuvent faire les services vocaux (voir [Services vocaux](#services-vocaux-profil-voix))                                                        | `200`, `{ "transcription", "speech" }`                                    |
 | `GET`    | `/greetings?date=AAAA-MM-JJ`              | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil))                                                   | `200`, `{ "greetings": [...] }`                                           |
 | `GET`    | `/exercises?q=&muscle=&equipment=&limit=` | Cherche dans le catalogue d'exercices, sans casse ni accents (voir [Catalogue d'exercices](#catalogue-dexercices))                                     | `200`, `{ "exercises": [...] }`                                           |
 | `GET`    | `/exercises/:id`                          | Une fiche d'exercice : noms, étapes, erreurs à éviter, muscles, matériel, dessins                                                                      | `200`, la fiche                                                           |
@@ -903,6 +905,95 @@ read -rs GOOGLE_CLIENT_ID && export GOOGLE_CLIENT_ID
 read -rs GOOGLE_CLIENT_SECRET && export GOOGLE_CLIENT_SECRET
 DB_PATH="$HOME/murphy/data/murphy.sqlite" pnpm google:connect
 ```
+
+#### Services vocaux (profil `voix`)
+
+La dictée, l'écoute des réponses et le mode mains libres passent par deux services à part, dans `deploy/compose.yaml`, sous le profil `voix`. **Sans ce profil, rien ne change** : `murphy-update` ne relance que `murphy`, et les commandes sans `--profile voix` ne voient ni `stt` ni `tts`.
+
+| Service | Rôle                                              | Image (épinglée)                               | Port local       | Modèle par défaut                                               |
+| ------- | ------------------------------------------------- | ---------------------------------------------- | ---------------- | --------------------------------------------------------------- |
+| `stt`   | Reconnaissance : Whisper servi par Speaches (MIT) | `ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cuda` | `127.0.0.1:8010` | `deepdml/faster-whisper-large-v3-turbo-ct2` (`VOICE_STT_MODEL`) |
+| `tts`   | Voix : Qwen3-TTS servi par vLLM-Omni (Apache 2.0) | `vllm/vllm-omni:v0.34.0`                       | `127.0.0.1:8011` | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` (`VOICE_TTS_MODEL`)      |
+
+Les deux parlent l'API d'OpenAI (`/v1/audio/transcriptions`, `/v1/audio/speech`). Leurs modèles se téléchargent au premier démarrage, dans `~/murphy/voix/stt` et `~/murphy/voix/tts` (environ 1,6 Go et 4,5 Go). La révision du modèle de voix est épinglée (`VOICE_TTS_REVISION`) ; Speaches ne sait pas épingler celle de Whisper.
+
+**Prérequis : Docker Compose 2.24 au moins (`docker compose version`) et une carte graphique NVIDIA visible par Docker.** Il faut le pilote NVIDIA et le [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) (paquet `nvidia-container-toolkit`), puis :
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker   # murphy et searxng s'arrêtent puis repartent seuls
+docker run --rm --gpus all ubuntu nvidia-smi   # doit afficher la carte
+```
+
+**Activer la voix**, depuis le clone du déploiement :
+
+1. Les dossiers des modèles, à toi (Speaches tourne sous l'utilisateur 1000) :
+
+   ```bash
+   mkdir -p ~/murphy/voix/stt ~/murphy/voix/tts
+   ```
+
+2. Les services. Le premier démarrage télécharge les modèles et compile la voix : compter 5 à 10 minutes, puis environ 1 minute aux démarrages suivants.
+
+   ```bash
+   docker compose -f ~/murphy/src/deploy/compose.yaml --profile voix up -d stt tts
+   docker compose -f ~/murphy/src/deploy/compose.yaml --profile voix ps stt tts   # « healthy » quand ils sont prêts
+   ```
+
+3. Leurs adresses dans `~/murphy/murphy.env` (le serveur les joint par le réseau de compose) :
+
+   ```bash
+   VOICE_STT_URL=http://stt:8000/v1
+   VOICE_TTS_URL=http://tts:8091/v1
+   ```
+
+   Facultatif : `VOICE_STT_MODEL`, `VOICE_TTS_MODEL`, `VOICE_TTS_VOICES` (les voix proposées, `Serena,Aiden` par défaut) et `VOICE_TTS_VOICE` (la voix par défaut, `Serena`). Un modèle changé ici doit l'être aussi pour le service : `VOICE_STT_MODEL=… docker compose … up -d stt`.
+
+4. Relancer le serveur sur l'image en place, pour qu'il lise ces variables :
+
+   ```bash
+   MURPHY_IMAGE="$(cat ~/murphy/.update-state)" \
+     docker compose -f ~/murphy/src/deploy/compose.yaml up -d --no-build --force-recreate murphy
+   ```
+
+5. Vérifier : `GET /voice` rend `"ready": true` pour les deux services, et `voice:smoke` mesure les vrais services depuis le PC (par les ports locaux) :
+
+   ```bash
+   cd ~/murphy/src/apps/server
+   pnpm install --frozen-lockfile   # la première fois : le clone sert au déploiement
+   VOICE_STT_URL=http://127.0.0.1:8010/v1 VOICE_TTS_URL=http://127.0.0.1:8011/v1 \
+     pnpm voice:smoke --runs 3
+   ```
+
+   La voix dit une phrase de 78 caractères (délai avant le premier son, durée totale), puis Whisper transcrit ce qu'elle a dit. Sans voix, Whisper transcrit une seconde de silence. Le premier essai attend souvent le chargement des modèles : ce sont les suivants qui comptent. Le script n'affiche jamais d'adresse, et se relance après chaque déménagement du serveur.
+
+**Sans les services**, ou si l'un ne répond pas, `GET /voice` rend `"ready": false` pour lui (délai de 2 s, réponse gardée 15 s), et l'appli masque les boutons qui en dépendent. Sans `VOICE_STT_URL` ni `VOICE_TTS_URL`, la voix est « non configurée ».
+
+**Mémoire graphique.** Les réglages de `tts` sont faits pour une carte de 8 Go (RTX 4060) partagée avec Whisper et le bureau : le modèle de langue de Qwen3-TTS en fp8, une phrase à la fois, 1024 jetons (environ 600 caractères). Mesures sur ce PC (2026-12-19), modèles chargés :
+
+| Mesure                                        | Valeur                                                       |
+| --------------------------------------------- | ------------------------------------------------------------ |
+| Voix : délai avant le premier son (78 car.)   | 40 à 90 ms (1,5 s au premier appel)                          |
+| Voix : durée totale pour 4 à 5 s de son       | 1,0 à 1,5 s                                                  |
+| Voix : 580 caractères (31 s de son)           | 8,8 s, premier son en 54 ms                                  |
+| Whisper turbo : 4 à 5 s de son                | 0,35 s (4 s au premier appel)                                |
+| Whisper turbo : 2 min de son                  | 2,2 s                                                        |
+| Mémoire graphique, les deux chargés           | voix 4,4 Go + Whisper 1,2 Go (6,1 Go en tout avec le bureau) |
+| Pic : 2 min de dictée pendant une longue voix | 7,5 Go sur 8                                                 |
+
+Sur une carte plus grande, les réglages restent valables ; sur une plus petite, la voix ne tient pas avec Whisper turbo.
+
+**Sans carte graphique** (Docker Compose 2.24 au moins, pour les balises `!reset` et `!override` de la surcharge : `docker compose version`), la surcharge [`compose.voix-cpu.yaml`](../../deploy/compose.voix-cpu.yaml) ne garde que la reconnaissance, sur le processeur, avec Whisper `small` (environ 3 s de calcul pour 12 s de parole, quelques fautes) ; la voix est absente, l'appli garde la dictée :
+
+```bash
+mkdir -p ~/murphy/voix/stt
+docker compose -f ~/murphy/src/deploy/compose.yaml -f ~/murphy/src/deploy/compose.voix-cpu.yaml \
+  --profile voix up -d stt
+```
+
+Puis, dans `murphy.env`, `VOICE_STT_URL=http://stt:8000/v1` et `VOICE_STT_MODEL=Systran/faster-whisper-small`, sans `VOICE_TTS_URL`, et la relance de l'étape 4.
+
+**Arrêter la voix** : `docker compose -f ~/murphy/src/deploy/compose.yaml --profile voix stop stt tts`, puis retirer les deux adresses de `murphy.env` et relancer le serveur (étape 4). Les modèles restent dans `~/murphy/voix`. Journaux : `docker logs -f murphy-stt` et `docker logs -f murphy-tts`.
 
 #### Revenir en arrière à la main
 

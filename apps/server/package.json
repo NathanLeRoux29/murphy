@@ -17,6 +17,7 @@
     "test:coverage": "vitest run --coverage",
     "perf": "vitest run --config vitest.perf.config.ts",
     "smoke": "tsx --env-file=.env scripts/smoke.ts",
+    "voice:smoke": "tsx --env-file-if-exists=.env scripts/voiceSmoke.ts",
     "e2e:serve": "tsx scripts/e2e-serve.ts",
     "google:connect": "tsx --env-file-if-exists=.env src/google/connectCli.ts",
     "google:disconnect": "tsx --env-file-if-exists=.env src/google/disconnectCli.ts",
