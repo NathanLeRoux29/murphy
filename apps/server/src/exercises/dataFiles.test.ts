@@ -5,7 +5,6 @@ import { describe, expect, it } from 'vitest';
 import {
   EVERKINETIC_LICENSE,
   catalogLockSchema,
-  everkineticLockSchema,
   exerciseIdFor,
   exerciseTranslationsSchema,
 } from './everkinetic';
@@ -26,7 +25,7 @@ const length = (text: string) => Array.from(text).length;
 
 describe('data/everkinetic.lock.json', () => {
   it('pins a commit and a sum for the catalog and for each drawing, under dist/ only', () => {
-    const lock = everkineticLockSchema.parse(readData('everkinetic.lock.json'));
+    const lock = catalogLockSchema.parse(readData('everkinetic.lock.json'));
     expect(lock.repository).toBe('everkinetic/data');
     expect(lock.files['dist/exercises.json']).toMatch(/^[0-9a-f]{64}$/);
     const drawings = Object.keys(lock.files).filter((file) => file !== 'dist/exercises.json');

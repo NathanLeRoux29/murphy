@@ -8,7 +8,7 @@ import type { FetchFile } from './download';
 import {
   ImportError,
   exerciseIdFor,
-  type EverkineticLock,
+  type CatalogLock,
   type ExerciseTranslations,
 } from './everkinetic';
 import { fakeEverkineticFile, fakeEverkineticLock, sha256 } from '../../test/fakeEverkinetic.js';
@@ -75,7 +75,7 @@ describe('importCatalog', () => {
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
 
-  function run(overrides: { lock?: EverkineticLock; fetchFile?: FetchFile } = {}) {
+  function run(overrides: { lock?: CatalogLock; fetchFile?: FetchFile } = {}) {
     return importCatalog({
       db,
       dataDir,
@@ -257,9 +257,9 @@ describe('importCatalog', () => {
 
     function runBoth(
       overrides: {
-        lock?: EverkineticLock;
+        lock?: CatalogLock;
         fetchFile?: FetchFile;
-        stretchLock?: EverkineticLock;
+        stretchLock?: CatalogLock;
         stretchFetch?: FetchFile;
       } = {},
     ) {

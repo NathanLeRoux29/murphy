@@ -10,7 +10,7 @@ export interface CatalogFiles {
 }
 
 /** Everkinetic: its catalog and its drawings. */
-export const EVERKINETIC_FILES: CatalogFiles = {
+const EVERKINETIC_FILES: CatalogFiles = {
   label: 'Everkinetic',
   pattern: /^dist\/(?:exercises\.json|svg\/\d{4}-(?:relaxation|tension)\.svg)$/,
 };

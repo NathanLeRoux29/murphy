@@ -90,11 +90,6 @@ export const catalogLockSchema = z.strictObject({
 
 export type CatalogLock = z.infer<typeof catalogLockSchema>;
 
-/** `data/everkinetic.lock.json`. */
-export const everkineticLockSchema = catalogLockSchema;
-
-export type EverkineticLock = CatalogLock;
-
 /**
  * An image to fetch (`source`, in the repository) and where it goes (`target`, in the data): a
  * drawing of Everkinetic, or a photo of free-exercise-db.

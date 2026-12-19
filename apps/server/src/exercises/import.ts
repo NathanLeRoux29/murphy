@@ -46,7 +46,7 @@ interface PinnedSource {
 }
 
 /** The stretches of free-exercise-db: their lock, their French and their fetcher. */
-export interface StretchSource {
+interface StretchSource {
   lock: CatalogLock;
   translations: StretchTranslations;
   fetchFile: FetchFile;

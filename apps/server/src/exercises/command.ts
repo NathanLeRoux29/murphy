@@ -6,12 +6,7 @@ import { DEFAULT_DB_PATH } from '../config.js';
 import { createDb, type Db } from '../db/client.js';
 import { MIGRATIONS_FOLDER } from '../migrations.js';
 import { FREE_EXERCISE_DB_FILES, rawGithubFetcher, type FetchFile } from './download.js';
-import {
-  ImportError,
-  catalogLockSchema,
-  everkineticLockSchema,
-  exerciseTranslationsSchema,
-} from './everkinetic.js';
+import { ImportError, catalogLockSchema, exerciseTranslationsSchema } from './everkinetic.js';
 import { stretchTranslationsSchema } from './freeExerciseDb.js';
 import { importCatalog } from './import.js';
 
@@ -57,7 +52,7 @@ export async function runExerciseImport(
   print: (line: string) => void,
   seams: ImportSeams = {},
 ): Promise<number> {
-  const lock = readDataFile(seams.lockFile ?? LOCK_FILE, everkineticLockSchema);
+  const lock = readDataFile(seams.lockFile ?? LOCK_FILE, catalogLockSchema);
   if (lock === undefined) {
     print("Le fichier data/everkinetic.lock.json est invalide : rien n'est importé.");
     return 1;

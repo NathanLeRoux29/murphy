@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { EverkineticLock } from '../src/exercises/everkinetic.js';
+import type { CatalogLock } from '../src/exercises/everkinetic.js';
 
 /*
  * A small fake Everkinetic, in `fixtures/everkinetic/`: what the repository holds under `dist/`
@@ -32,7 +32,7 @@ export function sha256(data: Buffer): string {
 }
 
 /** The lock of the fake catalog: the right sums of its files. */
-export function fakeEverkineticLock(): EverkineticLock {
+export function fakeEverkineticLock(): CatalogLock {
   return {
     repository: 'everkinetic/data',
     commit: '446bb9a3d0c3beb6b84f7c9d77dfc8af707a2ab6',
