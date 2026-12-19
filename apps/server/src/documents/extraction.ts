@@ -31,7 +31,7 @@ export const DOCUMENT_EXTRACTOR_RSS_MB = 768;
 
 /**
  * How long a document may take to be read, its wait for a turn included: past this, it is
- * refused as too complex.
+ * refused as too complex while read, and answered busy while it still waited its turn.
  */
 export const DOCUMENT_EXTRACTION_TIMEOUT_MS = 60_000;
 
@@ -119,9 +119,9 @@ const NEVER = new AbortController().signal;
 /**
  * Reads documents in processes of their own (see `runSandboxed`): bounded memory (heap and
  * resident, `maxRssMb`), an empty environment, read access to the bundle alone, killed
- * `timeoutMs` after the call, its wait for a turn included. A process killed for its time, or
- * that ends without an answer (out of memory, say), refuses the document as too complex; an
- * answer that is not one, as unreadable. The log says how a process ended, never what it read.
+ * `timeoutMs` after the call, its wait for a turn included (busy, when its turn has not come
+ * by then). A process killed for its time, or that ends without an answer (out of memory, say),
+ * refuses the document as too complex; an answer that is not one, as unreadable. The log says how a process ended, never what it read.
  */
 export function createDocumentExtractor(
   log: SandboxLog,
@@ -134,18 +134,16 @@ export function createDocumentExtractor(
       // From the call on: the wait for a turn counts.
       const deadline = AbortSignal.timeout(timeoutMs);
       const stop = AbortSignal.any([signal, deadline]);
-      const tooLong = (): DocumentExtraction => {
-        // The time is up: the process, if any, is already killed.
-        log.warn({ timeoutMs }, 'document extraction timed out');
-        return { ok: false, reason: 'too_complex' };
-      };
       let free: () => void;
       try {
         free = await takeTurn(stop);
       } catch (error) {
+        // Too many before it, or its time out before its turn came: the server is busy, the
+        // document is not too complex.
         if (error instanceof TurnsFullError) return { ok: false, reason: 'busy' };
         if (signal.aborted) throw signal.reason as Error;
-        return tooLong();
+        log.warn({ timeoutMs }, 'document extraction waited too long for its turn');
+        return { ok: false, reason: 'busy' };
       }
       try {
         const job: DocumentJob = { bytes, name };
@@ -165,7 +163,9 @@ export function createDocumentExtractor(
         return checked.success ? checked.data : { ok: false, reason: 'unreadable' };
       } catch {
         if (signal.aborted) throw signal.reason as Error;
-        return tooLong();
+        // The time is up while it was read: the process is already killed.
+        log.warn({ timeoutMs }, 'document extraction timed out');
+        return { ok: false, reason: 'too_complex' };
       } finally {
         free();
       }

@@ -245,7 +245,30 @@ describe('createDocumentExtractor', () => {
     expect(child.kill).toHaveBeenCalledWith('SIGKILL');
   });
 
-  it('counts the time spent waiting its turn in the time a document may take', async () => {
+  it('answers busy to a document whose time runs out before its turn comes', async () => {
+    const running = [new FakeChild(), new FakeChild()];
+    forkFakes(...running);
+    // The turns are the server's: two documents read by one extractor hold them both.
+    const first = running.map(() =>
+      createDocumentExtractor(silentLog()).extract(Buffer.from('x'), 'a.txt'),
+    );
+    await vi.waitFor(() => {
+      expect(fork).toHaveBeenCalledTimes(2);
+    });
+    const log = silentLog();
+    const waiting = createDocumentExtractor(log, { timeoutMs: 50 }).extract(
+      Buffer.from('x'),
+      'a.txt',
+    );
+    // Not read, too many before it: the server is busy, the document is not too complex.
+    expect(await waiting).toEqual({ ok: false, reason: 'busy' });
+    expect(fork).toHaveBeenCalledTimes(2);
+    const done = { ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] };
+    for (const child of running) child.emit('message', done);
+    await Promise.all(first);
+  });
+
+  it('counts the time spent waiting its turn in the time a document may take, too complex past it while read', async () => {
     const running = [new FakeChild(), new FakeChild()];
     const late = new FakeChild();
     forkFakes(...running, late);
