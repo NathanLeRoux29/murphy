@@ -31,8 +31,8 @@ export interface ComposerProps {
   /** Called with the text each time the user changes it. */
   onTextChange?: (text: string) => void;
   /**
-   * The screen is in sight; `false` while another screen covers it (Réglages, another
-   * conversation): a dictation under way is then given up. True by default.
+   * The screen is in sight; `false` while another screen or the side menu covers it (Réglages,
+   * another conversation, the open menu): a dictation under way is then given up. True by default.
    */
   focused?: boolean;
 }

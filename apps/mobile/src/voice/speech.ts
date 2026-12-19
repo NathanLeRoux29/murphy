@@ -1,5 +1,6 @@
 import { speechChunks } from '@murphy/shared';
 import { createAudioPlayer, setAudioModeAsync } from 'expo-audio';
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 
 import { currentSettings } from '../api';
@@ -23,9 +24,19 @@ interface SpeechState {
   clearNotice: () => void;
 }
 
+/** The part of React Native's `AppState` the reading listens to. */
+interface AppStateSource {
+  addEventListener(type: 'change', listener: (state: string) => void): unknown;
+}
+
 export interface SpeechDeps {
   /** Where the player reads a piece from (`GET /voice/speech`); throws without settings. */
   source(text: string, voice?: string): SpeechSource;
+  /**
+   * The app's state: in the background, the reading stops, with the next pieces it was
+   * fetching. The store lives as long as the app, so it never stops listening.
+   */
+  appState?: AppStateSource;
 }
 
 /** The part of a player of `expo-audio` the reading uses. */
@@ -45,7 +56,7 @@ interface Piece {
  * One reading at a time; the hands-free mode will use it too (#415).
  */
 export function createSpeechStore(deps: SpeechDeps) {
-  return create<SpeechState>()((set, get) => {
+  const store = create<SpeechState>()((set, get) => {
     /** The reading under way; a new one, or a stop, makes the older one's events moot. */
     let session = 0;
     let current: Piece | null = null;
@@ -138,9 +149,14 @@ export function createSpeechStore(deps: SpeechDeps) {
       },
     };
   });
+  deps.appState?.addEventListener('change', (state) => {
+    if (state === 'background') store.getState().stop();
+  });
+  return store;
 }
 
 /** The voice of the app, on its settings: the address of the server and the access code. */
 export const useSpeechStore = createSpeechStore({
   source: (text, voice) => speechSource(currentSettings(), text, voice),
+  appState: AppState,
 });

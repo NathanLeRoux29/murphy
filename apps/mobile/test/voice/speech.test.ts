@@ -234,3 +234,47 @@ describe('lecture d’une réponse', () => {
     expect(store.getState().reading).toBeNull();
   });
 });
+
+describe('lecture et arrière-plan', () => {
+  /** An `AppState` the test moves by hand. */
+  function fakeAppState() {
+    const listeners = new Set<(state: string) => void>();
+    return {
+      addEventListener: (_type: 'change', listener: (state: string) => void) => {
+        listeners.add(listener);
+        return { remove: () => listeners.delete(listener) };
+      },
+      move: (state: string) => {
+        for (const listener of listeners) listener(state);
+      },
+    };
+  }
+
+  it('l’appli passe en arrière-plan : la lecture s’arrête, sans précharger la suite', async () => {
+    const appState = fakeAppState();
+    const store = createSpeechStore({ source: sourceOf, appState });
+    store.getState().read('m1', LONG);
+    await settle();
+    player(0).start();
+    expect(audioFake.players).toHaveLength(2);
+
+    appState.move('background');
+    await settle();
+
+    expect(store.getState().reading).toBeNull();
+    // Le morceau joué et le suivant, déjà demandé, sont libérés.
+    expect(audioFake.players.map((found) => found.removed)).toEqual([true, true]);
+    expect(store.getState().notice).toBeNull();
+  });
+
+  it('un simple passage « inactive » ne coupe pas la lecture', async () => {
+    const appState = fakeAppState();
+    const store = createSpeechStore({ source: sourceOf, appState });
+    store.getState().read('m1', LONG);
+    await settle();
+
+    appState.move('inactive');
+
+    expect(store.getState().reading).toBe('m1');
+  });
+});
