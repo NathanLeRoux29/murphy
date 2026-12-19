@@ -22,7 +22,7 @@ export function documentSize(bytes: number): string {
 }
 
 /** The type of a document, as its card names it. */
-const TYPE_NAMES: Readonly<Record<DocumentKind, string>> = Object.freeze({
+export const TYPE_NAMES: Readonly<Record<DocumentKind, string>> = Object.freeze({
   pdf: 'PDF',
   'pdf-scanned': 'PDF scanné',
   word: 'Word',
@@ -89,4 +89,24 @@ export function documentMediaType({ kind, name }: DocumentFile): string {
     case 'text':
       return 'text/plain';
   }
+}
+
+/** The longest extension kept whole by `middleCut`, its dot included. */
+const MAX_EXTENSION_LENGTH = 8;
+
+/**
+ * A name shortened to `max` characters, cut in the middle so that its end and its extension stay
+ * (« releve-de-compte-banca…bre.pdf »): the waiting thumbnail of a document shows two lines of
+ * it. A name short enough is kept whole; no character is cut in two.
+ */
+export function middleCut(name: string, max: number): string {
+  const characters = Array.from(name);
+  if (characters.length <= max) return name;
+  const dot = characters.lastIndexOf('.');
+  const extensionLength = dot > 0 ? characters.length - dot : 0;
+  const kept = extensionLength > 0 && extensionLength <= MAX_EXTENSION_LENGTH ? extensionLength : 0;
+  // The last characters of the name itself: 3 before an extension, 4 without one.
+  const tail = kept + (kept > 0 ? 3 : 4);
+  const head = max - 1 - tail;
+  return `${characters.slice(0, head).join('')}…${characters.slice(-tail).join('')}`;
 }

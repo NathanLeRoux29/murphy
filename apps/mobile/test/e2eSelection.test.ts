@@ -319,6 +319,28 @@ describe('la table et les parcours du dépôt', () => {
   });
 
   it.each([
+    'apps/mobile/src/components/Composer.tsx',
+    'apps/mobile/src/components/AddPhotoSheet.tsx',
+    'apps/mobile/src/components/PendingPhotos.tsx',
+    'apps/mobile/src/components/MessageBubble.tsx',
+    'apps/mobile/src/components/DocumentCards.tsx',
+    'apps/mobile/src/components/useDocumentDraft.ts',
+    'apps/mobile/src/documents/picker.ts',
+    'apps/mobile/src/documents/upload.ts',
+    'apps/mobile/src/format/documents.ts',
+    'apps/mobile/e2e/documents-de-test/contrat-de-test.pdf',
+    'apps/mobile/e2e/documents-de-test/page-de-test.html',
+  ])('une PR sur %s joue le parcours des documents', (file) => {
+    expect(flowsOf(file)).toContain('apps/mobile/e2e/documents.yaml');
+  });
+
+  it('les fichiers de test du parcours des documents ne jouent que lui', () => {
+    expect(flowsOf('apps/mobile/e2e/documents-de-test/contrat-de-test.pdf')).toEqual([
+      'apps/mobile/e2e/documents.yaml',
+    ]);
+  });
+
+  it.each([
     'apps/mobile/perf/drawer.perf-test.tsx',
     'apps/mobile/perf/app.tsx',
     'apps/mobile/perf/report.ts',

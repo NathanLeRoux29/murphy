@@ -100,6 +100,28 @@ describe('app.json', () => {
     ]);
   });
 
+  it('déclare expo-share-intent : « Partager vers Murphy » pour les documents lus et les images, Android seul', () => {
+    // Les formats que le serveur lit (sauf `text/plain`, que le module traite comme un texte
+    // partagé, sans fichier) et les images, qui deviennent des photos en attente. Un seul fichier
+    // comme plusieurs à la fois.
+    const types = [
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.oasis.opendocument.spreadsheet',
+      'text/csv',
+      'text/comma-separated-values',
+      'text/tab-separated-values',
+      'text/markdown',
+      'text/x-markdown',
+      'image/*',
+    ];
+    expect(expo.plugins).toContainEqual([
+      'expo-share-intent',
+      { androidIntentFilters: types, androidMultiIntentFilters: types, disableIOS: true },
+    ]);
+  });
+
   it('demande sur Android l’affichage des notifications et les alarmes exactes', () => {
     // POST_NOTIFICATIONS est demandé à la première création d'un rappel. Les alarmes exactes
     // passent par SCHEDULE_EXACT_ALARM : USE_EXACT_ALARM est réservé par le Play Store aux

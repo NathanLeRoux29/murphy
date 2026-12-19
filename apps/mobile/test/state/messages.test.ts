@@ -393,7 +393,7 @@ describe('envoi d’un message', () => {
     const harness = setup();
     await openConversation(harness);
 
-    expect(harness.store.getState().send('Et demain ?', [], { spoken: true })).toBe(true);
+    expect(harness.store.getState().send('Et demain ?', [], [], { spoken: true })).toBe(true);
     await waitFor(() => {
       expect(harness.streams).toHaveLength(1);
     });
@@ -405,7 +405,7 @@ describe('envoi d’un message', () => {
   it('le premier message d’une conversation peut aussi être dit à voix haute (#415)', async () => {
     const harness = setup();
 
-    harness.store.getState().sendFirst(OTHER_CONVERSATION_ID, 'Bonjour', [], { spoken: true });
+    harness.store.getState().sendFirst(OTHER_CONVERSATION_ID, 'Bonjour', [], [], { spoken: true });
     await waitFor(() => {
       expect(harness.streams).toHaveLength(1);
     });

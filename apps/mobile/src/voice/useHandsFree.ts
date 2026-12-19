@@ -129,8 +129,8 @@ function createAppHandsFree(
         if (!created.ok) return { kind: 'failed', notice: created.message };
         conversation = created.value.id;
         onConversation(conversation);
-        useMessageStore.getState().sendFirst(conversation, text, [], { spoken: true });
-      } else if (!useMessageStore.getState().send(text, [], { spoken: true })) {
+        useMessageStore.getState().sendFirst(conversation, text, [], [], { spoken: true });
+      } else if (!useMessageStore.getState().send(text, [], [], { spoken: true })) {
         return { kind: 'failed', notice: useMessageStore.getState().error ?? REPLY_FAILED };
       }
       // The reply's bubble, added with the message.

@@ -1,6 +1,5 @@
-import type { DocumentFile, DocumentKind } from '@murphy/shared';
+import type { DocumentFile } from '@murphy/shared';
 import { useRecyclingState } from '@shopify/flash-list';
-import type { LucideIcon } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useRef } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -22,8 +21,8 @@ import {
   spacing,
 } from '../theme';
 import { announcePolitely } from './announcePolitely';
+import { DOCUMENT_ICONS } from './documentIcons';
 import { Icon } from './Icon';
-import { FileSpreadsheet, FileText, ScanText } from './icons';
 
 export interface DocumentCardsProps {
   /** The documents of a message, in the order sent. */
@@ -36,15 +35,6 @@ export interface DocumentCardsProps {
   /** The message is being sent: a wheel on each card, which does not open. */
   busy?: boolean | undefined;
 }
-
-/** The icon of a type (mockup of the documents, section 4), with the name its testID gives. */
-const ICONS: Readonly<Record<DocumentKind, { icon: LucideIcon; name: string }>> = Object.freeze({
-  pdf: { icon: FileText, name: 'file-text' },
-  word: { icon: FileText, name: 'file-text' },
-  text: { icon: FileText, name: 'file-text' },
-  sheet: { icon: FileSpreadsheet, name: 'file-spreadsheet' },
-  'pdf-scanned': { icon: ScanText, name: 'scan-text' },
-});
 
 /** What a touch that did not open the document says under its card. */
 const MESSAGES: Readonly<Partial<Record<OpenOutcome, string>>> = Object.freeze({
@@ -99,7 +89,7 @@ const DocumentCard = memo(function DocumentCard({
       if (message !== undefined) announcePolitely(message);
     });
   }, [onOpen, busy, opening, document, setOpening, setOutcome]);
-  const { icon, name } = ICONS[document.kind];
+  const { icon, name } = DOCUMENT_ICONS[document.kind];
   const waiting = busy || opening;
   const label = busy ? `${documentLabel(document)}, en cours d’envoi` : documentLabel(document);
   const message = outcome === null ? undefined : MESSAGES[outcome];

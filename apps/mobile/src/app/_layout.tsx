@@ -11,6 +11,7 @@ import { offlineBannerLayout } from '../components/OfflineBanner';
 import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
+import { useShareReceiver } from '../share/useShareReceiver';
 import {
   handleInitialResponse,
   setBriefingOpener,
@@ -140,6 +141,9 @@ export default function RootLayout() {
   useRefresh(settings);
   // The stack is rendered once ready, and with the settings: the redirect to Réglages comes first.
   useFailureRedirects(ready && !settingsMissing);
+  // « Partager vers Murphy » (#400): the files shared lead to « Nouvelle discussion » once the
+  // screens are there, settings included.
+  useShareReceiver(ready && !settingsMissing);
   // The touch that opened the app (the body of a notification) is answered once the screens are
   // ready to receive the navigation.
   useEffect(() => {

@@ -5,6 +5,7 @@ import {
   documentLabel,
   documentMediaType,
   documentSize,
+  middleCut,
 } from '../../src/format/documents';
 
 function doc(fields: Partial<DocumentFile>): DocumentFile {
@@ -99,5 +100,31 @@ describe('type de fichier donné à l’appli qui l’ouvre', () => {
     ['un Markdown, lu comme un texte', { name: 'idees.md', kind: 'text' }, 'text/plain'],
   ])('%s', (_case, fields, expected) => {
     expect(documentMediaType(doc(fields))).toBe(expected);
+  });
+});
+
+describe('nom coupé au milieu', () => {
+  it('garde un nom assez court', () => {
+    expect(middleCut('contrat-location-2026.pdf', 30)).toBe('contrat-location-2026.pdf');
+    expect(middleCut('a'.repeat(26) + '.pdf', 30)).toBe('a'.repeat(26) + '.pdf');
+  });
+
+  it('coupe un nom trop long au milieu, en gardant la fin et l’extension', () => {
+    expect(middleCut('releve-de-compte-bancaire-novembre-decembre.pdf', 30)).toBe(
+      'releve-de-compte-banca…bre.pdf',
+    );
+    expect(middleCut('releve-de-compte-bancaire-novembre-decembre.pdf', 30)).toHaveLength(30);
+  });
+
+  it('sans extension, garde la fin du nom', () => {
+    expect(middleCut('un-nom-sans-extension-beaucoup-trop-long', 20)).toBe('un-nom-sans-ext…long');
+  });
+
+  it('une extension trop longue compte comme une partie du nom', () => {
+    expect(middleCut(`nom.${'x'.repeat(40)}`, 20)).toBe('nom.xxxxxxxxxxx…xxxx');
+  });
+
+  it('ne coupe pas un caractère en deux', () => {
+    expect(middleCut('😀'.repeat(40) + '.pdf', 20)).toBe('😀'.repeat(12) + '…😀😀😀.pdf');
   });
 });
