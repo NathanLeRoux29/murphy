@@ -183,6 +183,15 @@ describe('cartes des documents d’un message', () => {
     expect(await screen.findByText('Ce document n’a pas pu être téléchargé.')).toBeOnTheScreen();
   });
 
+  it('l’appli qui ouvre échoue : « Ce document n’a pas pu être ouvert. »', async () => {
+    const onOpen = jest.fn(() => Promise.resolve<OpenOutcome>('open-failed'));
+    await render(<DocumentCards documents={[doc(1)]} onOpen={onOpen} />);
+
+    await fireEvent.press(screen.getByTestId('document-card-0'));
+
+    expect(await screen.findByText('Ce document n’a pas pu être ouvert.')).toBeOnTheScreen();
+  });
+
   it('le message s’en va au toucher suivant', async () => {
     const onOpen = jest
       .fn<Promise<OpenOutcome>, [DocumentFile]>()
