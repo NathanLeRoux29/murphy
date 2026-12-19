@@ -10,6 +10,7 @@ import {
   DOCUMENT_EXTRACTOR_MEMORY_MB,
   DOCUMENT_EXTRACTOR_RSS_MB,
   MAX_CONCURRENT_DOCUMENT_EXTRACTIONS,
+  MAX_WAITING_DOCUMENT_EXTRACTIONS,
 } from './extraction.js';
 
 // The real `fork`, watched, and replaced by a fake child where a test needs one.
@@ -174,5 +175,84 @@ describe('createDocumentExtractor', () => {
     children[1]?.emit('message', done);
     children[2]?.emit('message', done);
     expect(await Promise.all(pending)).toEqual([done, done, done]);
+  });
+
+  it(`lets ${String(MAX_WAITING_DOCUMENT_EXTRACTIONS)} documents wait their turn, and answers busy to the next ones`, async () => {
+    expect(MAX_WAITING_DOCUMENT_EXTRACTIONS).toBe(4);
+    const running = [new FakeChild(), new FakeChild()];
+    const waiting = [new FakeChild(), new FakeChild(), new FakeChild(), new FakeChild()];
+    forkFakes(...running, ...waiting);
+    const extractor = createDocumentExtractor(silentLog());
+    const pending = [...running, ...waiting].map(() =>
+      extractor.extract(Buffer.from('x'), 'a.txt'),
+    );
+    await vi.waitFor(() => {
+      expect(fork).toHaveBeenCalledTimes(2);
+    });
+    expect(await extractor.extract(Buffer.from('x'), 'a.txt')).toEqual({
+      ok: false,
+      reason: 'busy',
+    });
+    const done = { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] };
+    for (const child of [...running, ...waiting]) {
+      await sent(child);
+      child.emit('message', done);
+    }
+    expect(await Promise.all(pending)).toEqual(Array.from({ length: 6 }, () => done));
+  });
+
+  it('stops waiting its turn as soon as the caller gives up, and never starts', async () => {
+    const running = [new FakeChild(), new FakeChild()];
+    forkFakes(...running);
+    const extractor = createDocumentExtractor(silentLog());
+    const first = running.map(() => extractor.extract(Buffer.from('x'), 'a.txt'));
+    await vi.waitFor(() => {
+      expect(fork).toHaveBeenCalledTimes(2);
+    });
+    const caller = new AbortController();
+    const abandoned = extractor.extract(Buffer.from('x'), 'a.txt', caller.signal);
+    const reason = new Error('The client left.');
+    caller.abort(reason);
+    await expect(abandoned).rejects.toBe(reason);
+    const done = { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] };
+    for (const child of running) child.emit('message', done);
+    await Promise.all(first);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fork).toHaveBeenCalledTimes(2);
+  });
+
+  it('kills the reading as soon as the caller gives up', async () => {
+    const child = new FakeChild();
+    forkFakes(child);
+    const caller = new AbortController();
+    const pending = createDocumentExtractor(silentLog()).extract(
+      Buffer.from('x'),
+      'a.txt',
+      caller.signal,
+    );
+    await sent(child);
+    caller.abort(new Error('The client left.'));
+    await expect(pending).rejects.toThrow('The client left.');
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+  });
+
+  it('counts the time spent waiting its turn in the time a document may take', async () => {
+    const running = [new FakeChild(), new FakeChild()];
+    const late = new FakeChild();
+    forkFakes(...running, late);
+    const extractor = createDocumentExtractor(silentLog(), { timeoutMs: 400 });
+    const first = running.map(() => extractor.extract(Buffer.from('x'), 'a.txt'));
+    await vi.waitFor(() => {
+      expect(fork).toHaveBeenCalledTimes(2);
+    });
+    const started = Date.now();
+    const pending = extractor.extract(Buffer.from('x'), 'a.txt');
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    running[0]?.emit('message', { ok: true, kind: 'text', mediaType: 'text/plain', parts: [] });
+    // Its turn came after 250 ms: 150 ms are left of its 400, not 400 more.
+    expect(await pending).toEqual({ ok: false, reason: 'too_complex' });
+    expect(Date.now() - started).toBeLessThan(600);
+    expect(late.kill).toHaveBeenCalledWith('SIGKILL');
+    await Promise.all(first);
   });
 });

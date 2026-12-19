@@ -51,16 +51,32 @@ export function killLiveSandboxes(): void {
 
 process.on('exit', killLiveSandboxes);
 
+/** Every turn taken, and as many callers waiting as allowed: the caller is told at once. */
+export class TurnsFullError extends Error {
+  constructor() {
+    super('Too many callers wait their turn.');
+    this.name = 'TurnsFullError';
+  }
+}
+
 /**
- * Turns shared by the callers of one kind of work: at most `max` at once, the others waiting.
- * The function given waits for a turn, and rejects with the signal's reason if it aborts first,
- * the turn then going to the next; it resolves with the function that frees the turn.
+ * Turns shared by the callers of one kind of work: at most `max` at once, at most `maxWaiting`
+ * others waiting (the next ones rejected with TurnsFullError). The function given waits for a
+ * turn, and rejects with the signal's reason if it aborts first (or had already), the turn then
+ * going to the next; it resolves with the function that frees the turn.
  */
-export function createTurns(max: number): (signal: AbortSignal) => Promise<() => void> {
+export function createTurns(
+  max: number,
+  maxWaiting = Infinity,
+): (signal: AbortSignal) => Promise<() => void> {
   let running = 0;
   const waiting: (() => void)[] = [];
   return (signal) =>
     new Promise((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason as Error);
+        return;
+      }
       const start = (): void => {
         running += 1;
         let freed = false;
@@ -73,6 +89,10 @@ export function createTurns(max: number): (signal: AbortSignal) => Promise<() =>
       };
       if (running < max) {
         start();
+        return;
+      }
+      if (waiting.length >= maxWaiting) {
+        reject(new TurnsFullError());
         return;
       }
       const onAbort = (): void => {
@@ -118,6 +138,11 @@ export interface SandboxRun {
 export function runSandboxed(run: SandboxRun): Promise<unknown> {
   const { file, execArgv, job, signal, log, failureMessage } = run;
   return new Promise((resolve, reject) => {
+    // Aborted already (its time spent waiting a turn, say): nothing is started.
+    if (signal.aborted) {
+      reject(signal.reason as Error);
+      return;
+    }
     let child: ChildProcess | undefined;
     let watch: NodeJS.Timeout | undefined;
     let settled = false;

@@ -5,17 +5,19 @@ import {
   DOCUMENT_TOO_LARGE_MESSAGE,
   DOCUMENT_UNREADABLE_MESSAGE,
   DOCUMENT_UNSUPPORTED_MESSAGE,
+  DOCUMENTS_BUSY_MESSAGE,
   MAX_DOCUMENT_BYTES,
   PDF_PASSWORD_MESSAGE,
   type DocumentFile,
 } from '@murphy/shared';
-import type { FastifyPluginCallback } from 'fastify';
+import type { FastifyPluginCallback, FastifyReply } from 'fastify';
 
 import type { DocumentFailure } from '../documents/errors.js';
-import type { DocumentExtractor } from '../documents/extraction.js';
+import type { DocumentExtraction, DocumentExtractor } from '../documents/extraction.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
 import { documentName, sniffDocument } from '../documents/sniff.js';
-import { AppError, invalidRequest, notFound } from '../errors.js';
+import { AppError, invalidRequest, notFound, unavailable } from '../errors.js';
+import { clientGoneSignal } from './actions.js';
 import { parseId } from './params.js';
 
 interface DocumentRoutesOptions {
@@ -33,9 +35,14 @@ const DOCUMENT_RATE_LIMIT_MAX = 30;
 /** The file never changes under its id: the app may keep it as long as it likes, for itself. */
 const CACHE_CONTROL = 'private, max-age=31536000, immutable';
 
-/** The answer of each refusal: 415 for a kind Murphy does not read, 400 for the others. */
-function refusal(reason: DocumentFailure, pdf: boolean): AppError {
+/**
+ * The answer of each refusal: 415 for a kind Murphy does not read, 503 when too many documents
+ * wait their turn, 400 for the others.
+ */
+function refusal(reason: DocumentFailure | 'busy', pdf: boolean): AppError {
   switch (reason) {
+    case 'busy':
+      return unavailable(DOCUMENTS_BUSY_MESSAGE);
     case 'unsupported':
       return new AppError(415, 'invalid_request', DOCUMENT_UNSUPPORTED_MESSAGE);
     case 'password':
@@ -97,46 +104,60 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
     config: { rateLimit: { max: DOCUMENT_RATE_LIMIT_MAX, timeWindow: '1 minute' } },
   };
 
-  app.post('/documents', uploadOptions, async (request, reply): Promise<DocumentFile> => {
-    const body = request.body;
-    // No body, or one read by another parser (JSON): not sent as raw bytes.
-    if (!Buffer.isBuffer(body)) throw new AppError(415, 'invalid_request', NOT_OCTET_STREAM);
-    const name = documentName(request.headers[DOCUMENT_NAME_HEADER]);
-    // What the bytes say first: nothing is started for a file Murphy does not read.
-    const sniffed = sniffDocument(body, name);
-    const pdf = sniffed.format === 'pdf';
-    if (sniffed.format === 'unknown') throw refusal('unsupported', pdf);
-    if (sniffed.format === 'encrypted-office') throw refusal('password', pdf);
-    if (sniffed.format === 'empty') throw refusal('unreadable', pdf);
-    const extraction = await extractor.extract(body, name);
-    if (!extraction.ok) throw refusal(extraction.reason, pdf);
-    const { kind, mediaType, pages, sheets, parts } = extraction;
-    let id: string;
-    try {
-      ({ id } = await documents.save(body, {
+  app.post(
+    '/documents',
+    uploadOptions,
+    async (request, reply): Promise<DocumentFile | FastifyReply> => {
+      const body = request.body;
+      // No body, or one read by another parser (JSON): not sent as raw bytes.
+      if (!Buffer.isBuffer(body)) throw new AppError(415, 'invalid_request', NOT_OCTET_STREAM);
+      const name = documentName(request.headers[DOCUMENT_NAME_HEADER]);
+      // What the bytes say first: nothing is started for a file Murphy does not read.
+      const sniffed = sniffDocument(body, name);
+      const pdf = sniffed.format === 'pdf';
+      if (sniffed.format === 'unknown') throw refusal('unsupported', pdf);
+      if (sniffed.format === 'encrypted-office') throw refusal('password', pdf);
+      if (sniffed.format === 'empty') throw refusal('unreadable', pdf);
+      // Its reading stops as soon as the client leaves, while it waits its turn as well.
+      const gone = clientGoneSignal(reply);
+      let extraction: DocumentExtraction;
+      try {
+        extraction = await extractor.extract(body, name, gone);
+      } catch (error) {
+        if (!gone.aborted) throw error;
+        // Nobody to answer: nothing more is done, nothing is stored.
+        request.log.info('document abandoned by its client');
+        return reply.code(499).send();
+      }
+      if (!extraction.ok) throw refusal(extraction.reason, pdf);
+      const { kind, mediaType, pages, sheets, parts } = extraction;
+      let id: string;
+      try {
+        ({ id } = await documents.save(body, {
+          name,
+          kind,
+          mediaType,
+          bytes: body.length,
+          ...(pages === undefined ? {} : { pages }),
+          ...(sheets === undefined ? {} : { sheets }),
+          parts,
+        }));
+      } catch (error) {
+        if (!(error instanceof DocumentFileError) || error.code !== 'ENOSPC') throw error;
+        request.log.error({ code: error.code }, 'document not stored');
+        throw new AppError(507, 'internal', DISK_FULL);
+      }
+      void reply.code(201);
+      return {
+        id,
         name,
         kind,
-        mediaType,
         bytes: body.length,
         ...(pages === undefined ? {} : { pages }),
         ...(sheets === undefined ? {} : { sheets }),
-        parts,
-      }));
-    } catch (error) {
-      if (!(error instanceof DocumentFileError) || error.code !== 'ENOSPC') throw error;
-      request.log.error({ code: error.code }, 'document not stored');
-      throw new AppError(507, 'internal', DISK_FULL);
-    }
-    void reply.code(201);
-    return {
-      id,
-      name,
-      kind,
-      bytes: body.length,
-      ...(pages === undefined ? {} : { pages }),
-      ...(sheets === undefined ? {} : { sheets }),
-    };
-  });
+      };
+    },
+  );
 
   app.get('/documents/:id', async (request, reply) => {
     const id = parseId(request.params, 'Identifiant de document invalide.');

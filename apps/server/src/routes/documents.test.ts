@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -9,6 +11,7 @@ import {
   DOCUMENT_TOO_LARGE_MESSAGE,
   DOCUMENT_UNREADABLE_MESSAGE,
   DOCUMENT_UNSUPPORTED_MESSAGE,
+  DOCUMENTS_BUSY_MESSAGE,
   documentSchema,
   MAX_DOCUMENT_BYTES,
   PDF_PASSWORD_MESSAGE,
@@ -254,6 +257,73 @@ describe('POST /documents', () => {
     expect(lines.map((line) => JSON.parse(line) as Record<string, unknown>)).toContainEqual(
       expect.objectContaining({ msg: 'document not stored', code: 'ENOSPC' }),
     );
+  });
+
+  it('asks to try again in a while when too many documents wait their turn (503)', async () => {
+    const app = Fastify();
+    onTestFinished(() => app.close());
+    await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+    const extractor: DocumentExtractor = {
+      extract: () => Promise.resolve({ ok: false, reason: 'busy' }),
+    };
+    await app.register(documentRoutes, { documents: {} as Documents, extractor });
+    const response = await app.inject({
+      method: 'POST',
+      url: '/documents',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/octet-stream',
+      },
+      payload: 'texte',
+    });
+    expect(response.statusCode).toBe(503);
+    expectError(
+      response.json(),
+      'unavailable',
+      'Murphy lit déjà plusieurs documents : réessayez dans un instant.',
+    );
+    expect(DOCUMENTS_BUSY_MESSAGE).toBe(
+      'Murphy lit déjà plusieurs documents : réessayez dans un instant.',
+    );
+  });
+
+  it('gives up the reading as soon as the client leaves', async () => {
+    const app = Fastify();
+    onTestFinished(() => app.close());
+    await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+    let given: AbortSignal | undefined;
+    const extractor: DocumentExtractor = {
+      extract: (_bytes, _name, signal) =>
+        new Promise((_resolve, reject) => {
+          given = signal;
+          signal?.addEventListener('abort', () => {
+            reject(signal.reason as Error);
+          });
+        }),
+    };
+    await app.register(documentRoutes, { documents: {} as Documents, extractor });
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const { port } = app.server.address() as AddressInfo;
+    const request = http.request({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/documents',
+      headers: {
+        authorization: `Bearer ${TEST_TOKEN}`,
+        'content-type': 'application/octet-stream',
+      },
+    });
+    request.on('error', () => undefined);
+    request.end('texte');
+    await vi.waitFor(() => {
+      expect(given).toBeDefined();
+    });
+    expect(given?.aborted).toBe(false);
+    request.destroy();
+    await vi.waitFor(() => {
+      expect(given?.aborted).toBe(true);
+    });
   });
 
   it('writes nothing of the document in the log', async () => {

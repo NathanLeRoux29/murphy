@@ -80,7 +80,7 @@ export function buildFlatePdf(size: number): Buffer {
     parts.push(bytes);
     length += bytes.length;
   };
-  const object = (body: string | Buffer[]): void => {
+  const object = (body: string | (string | Buffer)[]): void => {
     offsets.push(length);
     push(`${String(offsets.length)} 0 obj\n`);
     for (const part of typeof body === 'string' ? [body] : body) push(part);

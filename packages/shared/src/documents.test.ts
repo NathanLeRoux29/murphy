@@ -7,6 +7,7 @@ import {
   DOCUMENT_TOO_LARGE_MESSAGE,
   DOCUMENT_UNREADABLE_MESSAGE,
   DOCUMENT_UNSUPPORTED_MESSAGE,
+  DOCUMENTS_BUSY_MESSAGE,
   documentKindSchema,
   documentSchema,
   MAX_DOCUMENT_BYTES,
@@ -42,6 +43,9 @@ describe('document limits and messages', () => {
     );
     expect(DOCUMENT_TOO_COMPLEX_MESSAGE).toBe(
       'Ce document est trop complexe : Murphy ne peut pas le lire.',
+    );
+    expect(DOCUMENTS_BUSY_MESSAGE).toBe(
+      'Murphy lit déjà plusieurs documents : réessayez dans un instant.',
     );
   });
 });

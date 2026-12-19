@@ -3,7 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { documentKindSchema } from '@murphy/shared';
 import { z } from 'zod';
 
-import { createTurns, runSandboxed, sandboxExecArgv, type SandboxLog } from '../sandbox.js';
+import {
+  createTurns,
+  runSandboxed,
+  sandboxExecArgv,
+  TurnsFullError,
+  type SandboxLog,
+} from '../sandbox.js';
 // Bounds and types only: the readers of documents, and their packages, are never loaded here.
 import { EXTRACTION_LIMITS, type Extraction } from './bounds.js';
 import type { DocumentJob } from './extractor.js';
@@ -17,11 +23,20 @@ export const DOCUMENT_EXTRACTOR_MEMORY_MB = 512;
  */
 export const DOCUMENT_EXTRACTOR_RSS_MB = 768;
 
-/** How long a document may take to be read: past this, it is refused as too complex. */
+/**
+ * How long a document may take to be read, its wait for a turn included: past this, it is
+ * refused as too complex.
+ */
 export const DOCUMENT_EXTRACTION_TIMEOUT_MS = 60_000;
 
 /** How many documents are read at once, across the whole server: the others wait their turn. */
 export const MAX_CONCURRENT_DOCUMENT_EXTRACTIONS = 2;
+
+/**
+ * How many documents may wait their turn: the next ones are refused at once (`busy`), rather than
+ * held in memory, each up to 20 MiB, behind readings of a minute each.
+ */
+export const MAX_WAITING_DOCUMENT_EXTRACTIONS = 4;
 
 /**
  * The extraction, bundled with its packages into one file by tsdown: `dist/document-extractor.mjs`,
@@ -69,27 +84,31 @@ const extractionSchema = z.discriminatedUnion('ok', [
   }),
 ]);
 
+/** What the server makes of a document: read, refused, or not read yet, too many waiting. */
+export type DocumentExtraction = Extraction | { ok: false; reason: 'busy' };
+
 export interface DocumentExtractor {
   /**
    * Reads a document in a process of its own: its kind, pages or sheets, and the text of its
-   * parts; or why it cannot be read. Never throws.
+   * parts; or why it cannot be read; or `busy`, when too many documents wait their turn. Never
+   * throws, but rejects with the reason of `signal` (the caller gave up) as soon as it aborts,
+   * while waiting its turn as well.
    */
-  extract(bytes: Uint8Array, name: string): Promise<Extraction>;
+  extract(bytes: Uint8Array, name: string, signal?: AbortSignal): Promise<DocumentExtraction>;
 }
 
 /** A turn among MAX_CONCURRENT_DOCUMENT_EXTRACTIONS, shared by every extractor of the server. */
-const takeTurn = createTurns(MAX_CONCURRENT_DOCUMENT_EXTRACTIONS);
+const takeTurn = createTurns(MAX_CONCURRENT_DOCUMENT_EXTRACTIONS, MAX_WAITING_DOCUMENT_EXTRACTIONS);
 
-/** Never aborts: a turn is always waited for, each extraction before it being bounded in time. */
+/** The caller never gives up. */
 const NEVER = new AbortController().signal;
 
 /**
  * Reads documents in processes of their own (see `runSandboxed`): bounded memory (heap and
- * resident, `maxRssMb`), an empty
- * environment, read access to the bundle alone, killed after `timeoutMs`. A process killed for
- * its time, or that ends without an answer (out of memory, say), refuses the document as too
- * complex; an answer that is not one, as unreadable. The log says how a process ended, never
- * what it read.
+ * resident, `maxRssMb`), an empty environment, read access to the bundle alone, killed
+ * `timeoutMs` after the call, its wait for a turn included. A process killed for its time, or
+ * that ends without an answer (out of memory, say), refuses the document as too complex; an
+ * answer that is not one, as unreadable. The log says how a process ended, never what it read.
  */
 export function createDocumentExtractor(
   log: SandboxLog,
@@ -98,15 +117,30 @@ export function createDocumentExtractor(
   const timeoutMs = options.timeoutMs ?? DOCUMENT_EXTRACTION_TIMEOUT_MS;
   const maxRssMb = options.maxRssMb ?? DOCUMENT_EXTRACTOR_RSS_MB;
   return {
-    async extract(bytes, name) {
-      const free = await takeTurn(NEVER);
+    async extract(bytes, name, signal = NEVER) {
+      // From the call on: the wait for a turn counts.
+      const deadline = AbortSignal.timeout(timeoutMs);
+      const stop = AbortSignal.any([signal, deadline]);
+      const tooLong = (): DocumentExtraction => {
+        // The time is up: the process, if any, is already killed.
+        log.warn({ timeoutMs }, 'document extraction timed out');
+        return { ok: false, reason: 'too_complex' };
+      };
+      let free: () => void;
+      try {
+        free = await takeTurn(stop);
+      } catch (error) {
+        if (error instanceof TurnsFullError) return { ok: false, reason: 'busy' };
+        if (signal.aborted) throw signal.reason as Error;
+        return tooLong();
+      }
       try {
         const job: DocumentJob = { bytes, name };
         const reply = await runSandboxed({
           file: EXTRACTOR,
           execArgv: EXEC_ARGV,
           job,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: stop,
           log,
           failureMessage: 'document extraction process failed',
           // The bytes as they are, not as a JSON array of numbers.
@@ -117,9 +151,8 @@ export function createDocumentExtractor(
         const checked = extractionSchema.safeParse(reply);
         return checked.success ? checked.data : { ok: false, reason: 'unreadable' };
       } catch {
-        // The time is up: the process is already killed.
-        log.warn({ timeoutMs }, 'document extraction timed out');
-        return { ok: false, reason: 'too_complex' };
+        if (signal.aborted) throw signal.reason as Error;
+        return tooLong();
       } finally {
         free();
       }
