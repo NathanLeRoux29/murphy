@@ -20,23 +20,21 @@ env:
     timeout: 15000
 - assertNotVisible: Envoyer
 - tapOn: Dicter un message
-# La première fois, Android demande l'accès au micro (fenêtre du système, en anglais sur l'émulateur).
-- extendedWaitUntil:
-    visible: While using the app
-    timeout: 10000
-    optional: true
+# launchApp accorde déjà les permissions ; si Android demande quand même l'accès au micro (fenêtre
+# du système, en anglais sur l'émulateur), on l'accorde.
 - runFlow:
     when:
       visible: While using the app
     commands:
       - tapOn: While using the app
-# Le champ devient l'enregistrement : la durée avance, le silence ne coupe pas.
+# Le champ devient l'enregistrement : la durée avance (2 s ou plus, quelle que soit la lenteur de
+# l'émulateur), le silence ne coupe pas.
 - extendedWaitUntil:
     visible: Terminer la dictée
     timeout: 10000
 - assertVisible: Abandonner la dictée
 - extendedWaitUntil:
-    visible: Enregistrement en cours, 0:0[2-9]
+    visible: Enregistrement en cours, (0:0[2-9]|0:[1-5][0-9]|1:[0-5][0-9])
     timeout: 15000
 - takeScreenshot: dictee-enregistrement
 - tapOn: Terminer la dictée
