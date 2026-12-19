@@ -13,6 +13,10 @@ function pdfString(text: string): string {
 export interface PdfOptions {
   /** A password asked to open it: an `/Encrypt` dictionary whose key the empty password misses. */
   encrypted?: boolean;
+  /** The pages the page tree claims (`/Count`): as many as it holds by default. */
+  claimedPages?: number;
+  /** Its pages point at objects that do not exist: no page can be opened. */
+  missingPages?: boolean;
 }
 
 /**
@@ -43,7 +47,7 @@ export function buildPdf(pages: readonly (readonly string[])[], options: PdfOpti
   });
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${String(pageTree)} 0 R >>`;
   objects[pageTree - 1] =
-    `<< /Type /Pages /Kids [${kids.map((kid) => `${String(kid)} 0 R`).join(' ')}] /Count ${String(kids.length)} >>`;
+    `<< /Type /Pages /Kids [${kids.map((kid) => `${String(options.missingPages === true ? kid + 1000 : kid)} 0 R`).join(' ')}] /Count ${String(options.claimedPages ?? kids.length)} >>`;
   const hex32 = (byte: string) => `<${byte.repeat(32)}>`;
   const encrypt = options.encrypted
     ? add(`<< /Filter /Standard /V 1 /R 2 /O ${hex32('ab')} /U ${hex32('cd')} /P -44 >>`)

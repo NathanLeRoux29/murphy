@@ -41,10 +41,15 @@ export async function extractPdf(bytes: Uint8Array, maxPages: number): Promise<P
       throw new DocumentError(name === 'PasswordException' ? 'password' : 'unreadable');
     }
     const pages: string[] = [];
+    let opened = 0;
     const read = Math.min(document.numPages, maxPages);
     for (let number = 1; number <= read; number += 1) {
-      pages.push(await pageText(document, number));
+      const text = await pageText(document, number);
+      if (text !== undefined) opened += 1;
+      pages.push(text ?? '');
     }
+    // Not a page opened (or none at all): nothing says it is a scan, it is unreadable.
+    if (opened === 0) throw new DocumentError('unreadable');
     return { pageCount: document.numPages, pages };
   } finally {
     await task.destroy();
@@ -53,8 +58,8 @@ export async function extractPdf(bytes: Uint8Array, maxPages: number): Promise<P
 
 type PdfDocument = Awaited<ReturnType<typeof getDocument>['promise']>;
 
-/** The text of one page; a page PDF.js cannot read gives none, the others are still read. */
-async function pageText(document: PdfDocument, number: number): Promise<string> {
+/** The text of one page; `undefined` for a page PDF.js cannot open, the others still read. */
+async function pageText(document: PdfDocument, number: number): Promise<string | undefined> {
   try {
     const page = await document.getPage(number);
     try {
@@ -70,6 +75,6 @@ async function pageText(document: PdfDocument, number: number): Promise<string> 
       page.cleanup();
     }
   } catch {
-    return '';
+    return undefined;
   }
 }

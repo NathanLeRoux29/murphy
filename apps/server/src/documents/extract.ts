@@ -3,6 +3,7 @@ import { cleanLine } from '@murphy/shared';
 import { shortened } from '../text.js';
 import {
   EXTRACTION_LIMITS,
+  MAX_DOCUMENT_COUNT,
   MEDIA_TYPES,
   type ExtractedPart,
   type Extraction,
@@ -151,6 +152,11 @@ function extractText(bytes: Uint8Array, name: string, flavor: TextFlavor): Extra
   };
 }
 
+/** A count of pages or sheets worth giving: at least one, at most MAX_DOCUMENT_COUNT. */
+function plausible(count: number | undefined): count is number {
+  return count !== undefined && count >= 1 && count <= MAX_DOCUMENT_COUNT;
+}
+
 async function extractOrThrow(
   bytes: Uint8Array,
   name: string,
@@ -191,7 +197,13 @@ export async function extractDocument(
   try {
     const extraction = await extractOrThrow(bytes, name, limits);
     if (!extraction.ok) return extraction;
-    return { ...extraction, parts: capText(extraction.parts, limits.maxTextLength) };
+    const { pages, sheets, ...read } = extraction;
+    return {
+      ...read,
+      ...(plausible(pages) ? { pages } : {}),
+      ...(plausible(sheets) ? { sheets } : {}),
+      parts: capText(extraction.parts, limits.maxTextLength),
+    };
   } catch (error) {
     return { ok: false, reason: error instanceof DocumentError ? error.reason : 'unreadable' };
   }

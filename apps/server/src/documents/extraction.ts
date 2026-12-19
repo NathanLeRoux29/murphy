@@ -11,7 +11,13 @@ import {
   type SandboxLog,
 } from '../sandbox.js';
 // Bounds and types only: the readers of documents, and their packages, are never loaded here.
-import { EXTRACTION_LIMITS, MEDIA_TYPE_READINGS, MEDIA_TYPES, type Extraction } from './bounds.js';
+import {
+  EXTRACTION_LIMITS,
+  MAX_DOCUMENT_COUNT,
+  MEDIA_TYPE_READINGS,
+  MEDIA_TYPES,
+  type Extraction,
+} from './bounds.js';
 import type { DocumentJob } from './extractor.js';
 
 /** The memory of the process that reads a document (old generation of its heap). */
@@ -55,7 +61,7 @@ const EXTRACTOR = fileURLToPath(
 const EXEC_ARGV = sandboxExecArgv(EXTRACTOR, DOCUMENT_EXTRACTOR_MEMORY_MB);
 
 /** A count of pages or sheets, as a document may have. */
-const countSchema = z.int().min(1).max(1_000_000);
+const countSchema = z.int().min(1).max(MAX_DOCUMENT_COUNT);
 
 /**
  * What the process may answer, checked: it read what came from outside, and what it says is no

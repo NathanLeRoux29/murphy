@@ -8,7 +8,7 @@ import {
   buildXlsx,
   buildZip,
 } from '../../test/documents.js';
-import { EXTRACTION_LIMITS, MEDIA_TYPES, type Extraction } from './bounds.js';
+import { EXTRACTION_LIMITS, MAX_DOCUMENT_COUNT, MEDIA_TYPES, type Extraction } from './bounds.js';
 import { cleanDocumentText, extractDocument } from './extract.js';
 
 const utf8 = (text: string) => Buffer.from(text, 'utf8');
@@ -52,6 +52,34 @@ describe('extractDocument', () => {
     expect(extraction.parts.map(({ position }) => position)).toEqual([1, 2, 3]);
     expect(extraction.parts.at(-1)?.text).toBe(
       'p3\n\n(Document coupé : seules les 3 premières pages ont été lues.)',
+    );
+  });
+
+  it('keeps the text of a PDF that claims absurdly many pages, without their count', async () => {
+    const extraction = await extractDocument(
+      buildPdf([['Bonjour']], { claimedPages: 2_000_000_000 }),
+      'a.pdf',
+      SMALL,
+    );
+    expect(extraction).toMatchObject({ ok: true, kind: 'pdf' });
+    expect(extraction.ok && extraction.pages).toBeLessThanOrEqual(MAX_DOCUMENT_COUNT);
+    expect(extraction.ok && extraction.parts[0]?.text).toMatch(/^Bonjour/);
+  });
+
+  it('keeps the text of a Word document that claims absurdly many pages, without their count', async () => {
+    const extraction = await extractDocument(
+      buildDocx(['Bonjour'], { pages: 5_000_000 }),
+      'a.docx',
+    );
+    expect(extraction).toMatchObject({ ok: true, kind: 'word', parts: [{ text: 'Bonjour' }] });
+    expect(extraction.ok && 'pages' in extraction).toBe(false);
+    expect(MAX_DOCUMENT_COUNT).toBe(100_000);
+  });
+
+  it('finds a PDF none of whose pages opens unreadable, not scanned', async () => {
+    expectRefused(
+      await extractDocument(buildPdf([['a'], ['b']], { missingPages: true }), 'a.pdf'),
+      'unreadable',
     );
   });
 

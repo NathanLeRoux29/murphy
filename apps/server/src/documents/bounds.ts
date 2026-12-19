@@ -25,6 +25,12 @@ export const EXTRACTION_LIMITS: ExtractionLimits = {
   maxUnzippedBytes: 128 * 1024 * 1024,
 };
 
+/**
+ * The most pages or sheets a document is believed to have: a count it claims beyond this (in a
+ * header nothing checks) is left out, its text still read.
+ */
+export const MAX_DOCUMENT_COUNT = 100_000;
+
 /** The type a document is served with (`GET /documents/:id`), by what it is. */
 export const MEDIA_TYPES = {
   pdf: 'application/pdf',
