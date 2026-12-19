@@ -1,13 +1,17 @@
 import type { TrainingActiveProgramResponse, TrainingSessionDetail } from '@murphy/shared';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
-import { AccessibilityInfo } from 'react-native';
+import { scheduleNotificationAsync } from 'expo-notifications';
+import { AccessibilityInfo, Vibration } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { queuedTrainingRun, queuedTrainingSets } from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
+import { useSessionTimer } from '../../src/components/sessionTimer';
+import { spacing } from '../../src/theme';
+import { expoNotificationsMemory, resetExpoNotifications } from '../expoNotificationsStandIn';
 import { drawing, squat, svgResponse } from '../exerciseFixtures';
 import { CONVERSATION_ID, conversation, envelope, json, serve, type Request } from '../fakeServer';
 import { mockGivenTime } from '../mockDateTimePicker';
@@ -17,6 +21,7 @@ import {
   SQUAT_ID,
   SQUAT_ROW_ID,
   SQUAT_TIP,
+  WALL_SIT_ROW_ID,
   WALL_SIT_TIP,
   activeProgram,
   fridayIntervals,
@@ -29,6 +34,11 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 jest.mock('@react-native-community/datetimepicker', () => ({
   __esModule: true,
   default:
@@ -192,6 +202,7 @@ beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
   resetSecureStore();
+  resetExpoNotifications();
   seedSettings();
   fetchMock.mockReset();
   announce.mockClear();
@@ -204,6 +215,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  useSessionTimer.getState().clear(wednesdayGym.id);
 });
 
 function announced(): unknown[] {
@@ -485,7 +497,7 @@ describe('écran de séance', () => {
   it('un exercice libre n’a pas de fiche : son conseil est sous lui', async () => {
     await openSession();
 
-    expect(screen.queryByRole('button', { name: /Chaise contre le mur/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: `${WALL_SIT}, ouvrir la fiche` })).toBeNull();
     expect(screen.getByText(WALL_SIT_TIP)).toBeOnTheScreen();
   });
 
@@ -1071,5 +1083,236 @@ describe('sortie de course (#332)', () => {
     expect(screen.queryByRole('button', { name: 'Noter ma sortie' })).toBeNull();
     // Its feeling not given yet: it can be.
     expect(screen.getByRole('button', { name: 'Mon ressenti' })).toBeOnTheScreen();
+  });
+});
+
+/** The body of a set of the wall sit, as the screen sends it. */
+function wallSitBody(setNumber: number, durationSeconds: number): unknown {
+  return {
+    sessionExerciseId: WALL_SIT_ROW_ID,
+    setNumber,
+    reps: null,
+    loadKg: null,
+    durationSeconds,
+    at: expect.any(String) as unknown,
+  };
+}
+
+/** The sounds scheduled at the end of a set timed. */
+function workRings(): unknown[] {
+  return [...expoNotificationsMemory.scheduled.values()]
+    .map((request) => request.content as { title: unknown; data: { murphy?: unknown } })
+    .filter((content) => content.data.murphy === 'training-work')
+    .map((content) => content.title);
+}
+
+async function wait(ms: number): Promise<void> {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
+describe('bandeau du repos (#406)', () => {
+  it('reste fixé en bas de l’écran, hors de la liste qui défile, au-dessus de la barre de gestes', async () => {
+    await openSession();
+    const content = screen.getByTestId('session-content');
+    expect(content).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ paddingBottom: INSETS.bottom + spacing[4] }]),
+    );
+
+    await fireEvent.press(checkbox(SQUAT, 1));
+    const band = await screen.findByTestId('session-rest');
+
+    expect(within(content).queryByTestId('session-rest')).toBeNull();
+    expect(within(band).getByText('Repos')).toBeOnTheScreen();
+    expect(within(band).getByText('1:30')).toBeOnTheScreen();
+    expect(within(band).getByRole('button', { name: 'Passer le repos' })).toBeOnTheScreen();
+    expect(band).toHaveStyle({ paddingBottom: INSETS.bottom });
+    // Le bandeau couvre la barre de gestes : la liste s'arrête au-dessus de lui.
+    expect(screen.getByTestId('session-content')).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ paddingBottom: spacing[4] }]),
+    );
+  });
+
+  it('suit dans la fiche d’un exercice ouverte depuis la séance, et « Passer » l’y arrête', async () => {
+    await openSession();
+    await fireEvent.press(checkbox(SQUAT, 1));
+    await screen.findByTestId('session-rest');
+
+    await press(`${SQUAT}, ouvrir la fiche`);
+    const sheet = await screen.findByTestId('exercise-screen');
+    await screen.findByTestId('exercise-content');
+    await wait(18_000);
+
+    const band = within(sheet).getByTestId('session-rest');
+    expect(within(band).getByText('1:12')).toBeOnTheScreen();
+    expect(within(sheet).getByTestId('exercise-content')).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ paddingBottom: spacing[4] }]),
+    );
+
+    await fireEvent.press(within(band).getByRole('button', { name: 'Passer le repos' }));
+    expect(within(sheet).queryByTestId('session-rest')).toBeNull();
+    await act(() => {
+      router.back();
+    });
+    expect(screen.queryByTestId('session-rest')).toBeNull();
+  });
+
+  it('la séance quittée, le repos s’arrête avec elle', async () => {
+    await openSession();
+    await fireEvent.press(checkbox(SQUAT, 1));
+    await screen.findByTestId('session-rest');
+
+    await press('Retour');
+    await screen.findByTestId('training-content');
+
+    expect(useSessionTimer.getState().timer).toBeNull();
+  });
+});
+
+describe('minuteur d’un exercice en temps (#407)', () => {
+  function launch(setNumber: number) {
+    return screen.getByRole('button', {
+      name: `Lancer 30 s pour la série ${String(setNumber)} de « ${WALL_SIT} »`,
+    });
+  }
+
+  it('à l’ouverture de la séance, une sonnerie orpheline d’une série d’avant est retirée', async () => {
+    await scheduleNotificationAsync({
+      identifier: 'training-work',
+      content: {
+        title: `${WALL_SIT} : série 1 finie`,
+        body: '',
+        data: { murphy: 'training-work' },
+      },
+      trigger: null,
+    });
+
+    await openSession();
+    await settle();
+
+    expect(workRings()).toEqual([]);
+  });
+
+  it('le décompte est annoncé une fois au lancement', async () => {
+    await openSession();
+    announce.mockClear();
+
+    await fireEvent.press(launch(1));
+    await wait(2_000);
+
+    expect(announced()).toEqual(['Décompte : 3.']);
+  });
+
+  it('un exercice en répétitions n’en a pas ; un exercice en temps, pour sa série en cours', async () => {
+    await openSession();
+
+    expect(screen.getAllByRole('button', { name: /^Lancer / })).toHaveLength(1);
+    expect(within(launch(1)).getByText('Lancer 30 s')).toBeOnTheScreen();
+  });
+
+  it('décompte 3-2-1, le temps descend dans le bandeau ; à la fin, vibre, sonne, note la série et lance le repos', async () => {
+    // Le preset de React Native en fait déjà une fonction factice, partagée par tous les tests.
+    const vibrate = jest.spyOn(Vibration, 'vibrate');
+    vibrate.mockClear();
+    const requests = await openSession();
+
+    await fireEvent.press(launch(1));
+
+    const countdown = screen.getByTestId('session-work');
+    expect(within(countdown).getByText(WALL_SIT)).toBeOnTheScreen();
+    expect(within(countdown).getByText('3')).toBeOnTheScreen();
+    expect(
+      within(countdown).getByRole('button', { name: 'Annuler le minuteur' }),
+    ).toBeOnTheScreen();
+    await wait(1_000);
+    expect(within(screen.getByTestId('session-work')).getByText('2')).toBeOnTheScreen();
+
+    await wait(2_000);
+    const work = screen.getByTestId('session-work');
+    expect(within(work).getByText('0:30')).toBeOnTheScreen();
+    expect(within(work).getByRole('button', { name: 'Arrêter le minuteur' })).toBeOnTheScreen();
+    expect(within(work).getByText('Arrêter')).toBeOnTheScreen();
+    expect(workRings()).toEqual([`${WALL_SIT} : série 1 finie`]);
+    // Un seul minuteur à la fois.
+    expect(launch(1)).toBeDisabled();
+
+    await wait(12_000);
+    expect(within(screen.getByTestId('session-work')).getByText('0:18')).toBeOnTheScreen();
+
+    await wait(18_000);
+    expect(screen.queryByTestId('session-work')).toBeNull();
+    expect(vibrate).toHaveBeenCalledTimes(1);
+    expect(posts(requests, '/sets')).toEqual([wallSitBody(1, 30)]);
+    expect(checkbox(WALL_SIT, 1)).toBeChecked();
+    const rest = await screen.findByTestId('session-rest');
+    expect(within(rest).getByText('1:00')).toBeOnTheScreen();
+    expect(announced()).toContain('Repos : 1 min.');
+    // La série suivante devient celle du bouton.
+    expect(launch(2)).toBeEnabled();
+  });
+
+  it('« Arrêter » avant la fin note le temps tenu, et retire la sonnerie', async () => {
+    // Le preset de React Native en fait déjà une fonction factice, partagée par tous les tests.
+    const vibrate = jest.spyOn(Vibration, 'vibrate');
+    vibrate.mockClear();
+    const requests = await openSession();
+    await fireEvent.press(launch(1));
+    await wait(3_000 + 12_000);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Arrêter le minuteur' }));
+
+    expect(screen.queryByTestId('session-work')).toBeNull();
+    expect(workRings()).toEqual([]);
+    expect(vibrate).not.toHaveBeenCalled();
+    expect(await screen.findByTestId('session-rest')).toBeOnTheScreen();
+    expect(posts(requests, '/sets')).toEqual([wallSitBody(1, 12)]);
+    expect(
+      screen.getByLabelText(`${WALL_SIT}, durée de la série 1, en secondes`),
+    ).toHaveDisplayValue('12');
+  });
+
+  it('« Annuler » pendant le décompte ne note rien', async () => {
+    const requests = await openSession();
+    await fireEvent.press(launch(1));
+    await wait(1_000);
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Annuler le minuteur' }));
+    await wait(40_000);
+
+    expect(screen.queryByTestId('session-work')).toBeNull();
+    expect(posts(requests, '/sets')).toEqual([]);
+    expect(checkbox(WALL_SIT, 1)).not.toBeChecked();
+  });
+
+  it('la durée tapée dans la série est celle du minuteur', async () => {
+    await openSession();
+    const duration = screen.getByLabelText(`${WALL_SIT}, durée de la série 1, en secondes`);
+    await fireEvent.changeText(duration, '45');
+    await fireEvent(duration, 'endEditing');
+
+    expect(
+      screen.getByRole('button', { name: `Lancer 45 s pour la série 1 de « ${WALL_SIT} »` }),
+    ).toBeOnTheScreen();
+  });
+
+  it('sans réseau, la série chronométrée part en file, et le repos démarre quand même', async () => {
+    await openSession({ ...defaultServer(), logSet: offline });
+    await fireEvent.press(launch(1));
+
+    await wait(33_000);
+
+    expect(await screen.findByText('en attente d’envoi')).toBeOnTheScreen();
+    expect([...queuedTrainingSets(wednesdayGym.id).keys()]).toEqual([`${WALL_SIT_ROW_ID}#1`]);
+    expect(screen.getByTestId('session-rest')).toBeOnTheScreen();
+  });
+
+  it('une séance faite ou sautée n’a pas de minuteur', async () => {
+    await openSession({ ...defaultServer(), session: { ...wednesdayGym, status: 'done' } });
+
+    expect(screen.queryByRole('button', { name: /^Lancer / })).toBeNull();
   });
 });

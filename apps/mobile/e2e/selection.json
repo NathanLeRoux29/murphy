@@ -150,6 +150,7 @@
       "agenda",
       "hors-ligne",
       "listes",
+      "reglages",
       "entrainement"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
@@ -590,7 +591,9 @@
     "apps/mobile/src/components/TrainingSessionMenu.tsx": ["listes", "entrainement"],
     "apps/mobile/src/app/feeling/": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingFeeling.tsx": ["listes", "entrainement"],
-    "apps/mobile/src/format/trainingSession.ts": ["listes", "entrainement"],
+    "apps/mobile/src/format/trainingSession.ts": ["listes", "reglages", "entrainement"],
+    "apps/mobile/src/components/sessionTimer.ts": ["listes", "reglages", "entrainement"],
+    "apps/mobile/src/components/SessionTimerBar.tsx": ["listes", "reglages", "entrainement"],
     "apps/mobile/src/format/trainingRun.ts": ["listes", "entrainement"],
     "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement"],
     "apps/mobile/src/format/reminders.ts": [
