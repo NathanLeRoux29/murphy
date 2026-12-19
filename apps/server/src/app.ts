@@ -29,7 +29,11 @@ import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
 import { documentRoutes } from './routes/documents.js';
 import { createDocumentExtractor, type DocumentExtractor } from './documents/extraction.js';
-import { createDocumentFiles, createDocuments } from './documents/service.js';
+import {
+  createDocumentFiles,
+  createDocumentPageFiles,
+  createDocuments,
+} from './documents/service.js';
 import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
@@ -181,6 +185,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const documents = createDocuments({
     db: deps.db,
     files: createDocumentFiles(deps.documentsDir, { log: app.log }),
+    pageFiles: createDocumentPageFiles(deps.documentsDir, { log: app.log }),
     timers: deps.documentTimers ?? systemTimers,
     log: app.log,
   });
@@ -233,6 +238,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     titles,
     actionWatchers,
     photos,
+    // The pages of a scanned PDF drawn at its sending (`pdf-scanned`), each with its place.
+    scannedPages: async (documentId) =>
+      (await documents.pageImages(documentId)).map(({ position, data }) => ({
+        position,
+        image: data,
+      })),
     replySettings: {
       idleTimeoutMs: deps.config.llm.idleTimeoutMs,
       pingIntervalMs: options.pingIntervalMs,
@@ -254,7 +265,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   // The voice services of `config.voice`, asked with a short delay; none when they are unset.
-  await app.register(voiceRoutes, { availability: createVoiceAvailability(deps.config.voice) });
+  await app.register(voiceRoutes, {
+    availability: createVoiceAvailability(deps.config.voice),
+    db: deps.db,
+    voice: deps.config.voice,
+  });
   await app.register(actionRoutes, {
     db: deps.db,
     tools: deps.tools.all(),

@@ -322,6 +322,27 @@ export const documentParts = sqliteTable(
 );
 
 /**
+ * The first pages of a scanned PDF (`pdf-scanned`), rendered as JPEG pictures to be read as
+ * photos: their files live next to the document's, in the documents folder, named
+ * `<document id>.<position>.jpg`; gone with the document (the files erased by the server).
+ */
+export const documentPageImages = sqliteTable(
+  'document_page_images',
+  {
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    /** The page (from 1). */
+    position: integer('position').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    /** The size of its JPEG. */
+    bytes: integer('bytes').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.documentId, table.position] })],
+);
+
+/**
  * The connection to the owner's Google Calendar, one row at most (`id` is always 1), written by
  * the `google:connect` command and read by the server. The refresh token never leaves the server:
  * no log, no route, no error, no message to the model holds it; only the body of the requests to

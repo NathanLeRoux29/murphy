@@ -26,6 +26,7 @@ import { listenForeground, useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
 import { openTrainingTurn } from '../state/trainingTurn';
+import { useVoiceStore } from '../state/voice';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
 
 // Appelés hors du composant, comme le recommande Expo : sinon l'écran de démarrage peut déjà être caché.
@@ -55,6 +56,9 @@ function useRefresh(settings: Settings | null | undefined): void {
       void syncAppReminders();
       void syncTrainingReview();
       void syncBriefing();
+      // Le micro et le haut-parleur suivent les services vocaux du serveur (#413) : relus sans le
+      // cache, le serveur a pu changer avec les réglages.
+      void useVoiceStore.getState().refresh({ force: true });
     }
   }, [settings]);
   useEffect(() => {
@@ -71,6 +75,7 @@ function useRefresh(settings: Settings | null | undefined): void {
           void syncAppReminders();
           void syncTrainingReview();
           void syncBriefing();
+          void useVoiceStore.getState().refresh();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {

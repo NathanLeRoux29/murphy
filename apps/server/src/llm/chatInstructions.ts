@@ -260,6 +260,21 @@ export const DOCUMENT_INSTRUCTIONS = [
   "- Si une note dit qu'un PDF scanné ne peut pas être lu pour l'instant, dis-le simplement au propriétaire, sans rien inventer de son contenu.",
 ].join('\n');
 
+/**
+ * The rules of a reply to be heard (#412), sent last, after every other block, when the owner
+ * said the message aloud (`spoken: true`): for this turn alone, the next written message gets the
+ * usual reply. The text shown is the same short text the voice reads.
+ */
+export const SPOKEN_INSTRUCTIONS = [
+  "Consignes pour une réponse à l'oral :",
+  "- Le propriétaire t'a parlé à voix haute, pour ce message seulement, et il écoute ta réponse : une voix la lit. Réponds court, comme on parle, en une à trois phrases en général ; le texte affiché dans la discussion est ce même texte court.",
+  "- N'écris ni liste, ni tableau, ni Markdown (gras, titres, code), ni emoji : des phrases simples seulement.",
+  "- Dis les heures, les dates, les nombres et les unités comme à l'oral, en toutes lettres : « dix heures trente » et non « 10 h 30 », « le vingt décembre » et non « 20/12 », « douze degrés » et non « 12 °C ».",
+  '- Ne donne ni lien ni adresse : dis la source simplement, par exemple « selon Météo-France ».',
+  "- Pour une réponse longue par nature (une recette, un programme), donne l'essentiel et propose de l'écrire en entier.",
+  "- Quand tu proposes une carte (agenda, entraînement, suppression d'une liste, issue), ta dernière phrase la résume en quelques mots et demande « Je confirme ? », par exemple : « J'ajoute le dentiste demain à dix heures trente. Je confirme ? ». Pour plusieurs cartes, une seule phrase les résume toutes.",
+].join('\n');
+
 /** The one line sent instead when `report_issue` is not offered: GitHub is not configured. */
 export const REPORT_ISSUE_UNAVAILABLE =
   "Signaler un bug ou une idée sur Murphy : cette fonction n'est pas branchée sur ce serveur. Si le propriétaire le demande, dis-le simplement.";
@@ -311,6 +326,8 @@ export interface InstructionBlocks {
   documents?: boolean | undefined;
   /** Whether the model is offered the training tools: their rules then. Not when not given. */
   training?: boolean | undefined;
+  /** Whether the owner said the message aloud: the rules of a reply to be heard, last. */
+  spoken?: boolean | undefined;
 }
 
 /**
@@ -323,7 +340,8 @@ export interface InstructionBlocks {
  * photos, then the document rules when it holds documents, then the web search rules when it is offered `web_search`, then those of the search in
  * the conversations when it is offered `search_conversations` (without the rule against a list
  * of the sources when the web ones hold it), then those of `report_issue` (or
- * the line saying it is not wired). Defensive against values written outside the API (empty or
+ * the line saying it is not wired), then, last, those of a reply to be heard when the owner said
+ * the message aloud. Defensive against values written outside the API (empty or
  * oversized): they are not sent.
  */
 export function chatInstructions(
@@ -337,6 +355,7 @@ export function chatInstructions(
     photos,
     documents,
     training,
+    spoken,
   }: InstructionBlocks,
 ): string {
   const personality = storedPersonality(db) ?? DEFAULT_PERSONALITY;
@@ -357,6 +376,7 @@ export function chatInstructions(
     ...(reportIssue === undefined
       ? []
       : [reportIssue ? REPORT_ISSUE_INSTRUCTIONS : REPORT_ISSUE_UNAVAILABLE]),
+    ...(spoken === true ? [SPOKEN_INSTRUCTIONS] : []),
   ].join('\n\n');
 }
 

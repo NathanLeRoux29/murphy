@@ -5,7 +5,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RunningServer } from '../src/start.js';
 import { serverVersion } from '../src/version.js';
 import { localDateTime, serverTimeZone } from '../src/tools/date.js';
-import { MAX_MEMORY_FACTS, type Action, type MemoryFact, type StreamEvent } from '@murphy/shared';
+import {
+  MAX_MEMORY_FACTS,
+  type Action,
+  type MemoryFact,
+  type StreamEvent,
+  type VoiceStatusResponse,
+} from '@murphy/shared';
 import {
   CALENDAR_CREATE_TOOL_NAME,
   CALENDAR_DELETE_TOOL_NAME,
@@ -29,6 +35,8 @@ import {
   E2E_ACTION_OUTAGE_TRIGGER,
   E2E_ACTION_REPLY,
   E2E_ACTION_TRIGGER,
+  E2E_SPOKEN_CARD_REPLY,
+  E2E_SPOKEN_REPLY,
   E2E_BRIEFING_REPLY,
   E2E_ACTION_UNAVAILABLE_TRIGGER,
   E2E_ACTION_REVIEW_GONE_TRIGGER,
@@ -96,6 +104,8 @@ import {
   startE2eServer,
 } from './e2eServer.js';
 import { FAKE_GITHUB_OUTAGE_WORD } from './fakeGithub.js';
+import { FAKE_TRANSCRIPT } from './fakeVoice.js';
+import { m4a } from './recordings.js';
 import { closedPortUrl, startFakeLlm, type FakeLlm, type FakeLlmOptions } from './fakeLlm.js';
 import { FAKE_SEARCH_RESULTS } from './fakeSearxng.js';
 import { readSse } from './helpers.js';
@@ -222,6 +232,18 @@ async function sendInNewConversation(url: string, content: string) {
 async function sendIn(url: string, id: string, content: string) {
   const events = await readSse(
     await call(`${url}/conversations/${id}/messages`, { method: 'POST', body: { content } }),
+  );
+  const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+  return { events, text };
+}
+
+/** Sends `content` said aloud (`spoken: true`) in the conversation `id`, and reads the reply. */
+async function sayIn(url: string, id: string, content: string) {
+  const events = await readSse(
+    await call(`${url}/conversations/${id}/messages`, {
+      method: 'POST',
+      body: { content, spoken: true },
+    }),
   );
   const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
   return { events, text };
@@ -357,6 +379,33 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       model: 'faux-modele',
       version: serverVersion(process.env),
     });
+  });
+
+  it('speaks and listens through fake voice services: a fixed text, a short WAV', async () => {
+    const { url } = await start();
+    const status = (await (await call(`${url}/voice`)).json()) as VoiceStatusResponse;
+    expect(status.transcription.ready).toBe(true);
+    expect(status.speech).toMatchObject({
+      ready: true,
+      voices: ['Serena', 'Aiden'],
+      voice: 'Serena',
+    });
+
+    const heard = await fetch(`${url}/voice/transcriptions`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${E2E_ACCESS_TOKEN}`, 'content-type': 'audio/mp4' },
+      body: new Uint8Array(m4a({ seconds: 2 })),
+    });
+    expect(await heard.json()).toEqual({ text: FAKE_TRANSCRIPT });
+
+    const spoken = await call(`${url}/voice/speech`, {
+      method: 'POST',
+      body: { text: 'Bonjour.' },
+    });
+    expect(spoken.headers.get('content-type')).toBe('audio/wav');
+    const sound = Buffer.from(await spoken.arrayBuffer());
+    expect(sound.toString('latin1', 0, 4)).toBe('RIFF');
+    expect(sound.length).toBeGreaterThan(44);
   });
 
   it('replies with the scripted text and an automatic title, from the fake model', async () => {
@@ -1020,6 +1069,25 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
         })
       ).json(),
     ).toMatchObject({ state: 'done', result: { label: 'Événement supprimé' } });
+  });
+
+  it('a message said aloud: a short reply to be heard, and the next written message the usual one', async () => {
+    const { url } = await startWithFake();
+    const { id } = await sendInNewConversation(url, 'Bonjour');
+
+    expect((await sayIn(url, id, 'Bonjour Murphy')).text).toBe(E2E_SPOKEN_REPLY);
+    expect((await sendIn(url, id, 'Et maintenant ?')).text).toBe(E2E_REPLY);
+  });
+
+  it('a note asked aloud: the card, and a reply that sums it up and asks « Je confirme ? »', async () => {
+    const { url } = await startWithFake();
+    const { id } = await sendInNewConversation(url, 'Bonjour');
+
+    const { events, text } = await sayIn(url, id, `Stp, ${E2E_ACTION_TRIGGER}`);
+
+    expect(text).toBe(E2E_SPOKEN_CARD_REPLY);
+    expect(text.endsWith('Je confirme ?')).toBe(true);
+    expect(onlyAction(events).state).toBe('pending');
   });
 
   it('a message asking for a note: Murphy proposes it on a card, nothing done, then the owner confirms it', async () => {

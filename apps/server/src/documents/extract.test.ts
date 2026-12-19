@@ -34,13 +34,39 @@ describe('extractDocument', () => {
     });
   });
 
-  it('knows a PDF without any text as scanned, its pages counted', async () => {
-    expect(await extractDocument(buildPdf([[], []]), 'scan.pdf')).toEqual({
+  it('knows a PDF without any text as scanned, its pages counted and drawn', async () => {
+    const extraction = await extractDocument(buildPdf([[], []]), 'scan.pdf');
+    expect(extraction).toEqual({
       ok: true,
       kind: 'pdf-scanned',
       mediaType: MEDIA_TYPES.pdf,
       pages: 2,
       parts: [],
+      pageImages: [1, 2].map((position) => ({
+        position,
+        width: 2,
+        height: 3,
+        data: expect.any(Uint8Array) as Uint8Array,
+      })),
+    });
+  });
+
+  it('draws no page of a PDF with text; one whose text is blanks alone is a scan', async () => {
+    const extraction = await extractDocument(buildPdf([['Un'], []]), 'a.pdf');
+    expect(extraction).not.toHaveProperty('pageImages');
+    // Its first page writes blanks and draws no picture: its second alone is drawn.
+    const blank = await extractDocument(buildPdf([['   '], []]), 'a.pdf');
+    expect(blank).toMatchObject({ kind: 'pdf-scanned', pageImages: [{ position: 2 }] });
+  });
+
+  it('keeps a scan whose pages have no picture, with none drawn', async () => {
+    expect(await extractDocument(buildPdf([[]], { vectorScans: true }), 'a.pdf')).toEqual({
+      ok: true,
+      kind: 'pdf-scanned',
+      mediaType: MEDIA_TYPES.pdf,
+      pages: 1,
+      parts: [],
+      pageImages: [],
     });
   });
 

@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { documentKindSchema } from '@murphy/shared';
@@ -19,6 +20,7 @@ import {
   type Extraction,
 } from './bounds.js';
 import type { DocumentJob } from './extractor.js';
+import { MAX_RENDERED_PAGE_BYTES, MAX_RENDERED_PAGES, RENDERED_PAGE_SIDE } from './rendering.js';
 
 /** The memory of the process that reads a document (old generation of its heap). */
 export const DOCUMENT_EXTRACTOR_MEMORY_MB = 512;
@@ -58,10 +60,37 @@ const EXTRACTOR = fileURLToPath(
   ),
 );
 
-const EXEC_ARGV = sandboxExecArgv(EXTRACTOR, DOCUMENT_EXTRACTOR_MEMORY_MB);
+/**
+ * PDF.js's decoders of pictures in black and white (CCITT, JBIG2) and JPEG 2000, written in
+ * JavaScript, copied next to the bundle (`dist/pdfjs/`, tsdown.config.ts): loaded by the process
+ * when a scanned page draws such a picture, the only other files it may read.
+ */
+const PDFJS_DECODERS = ['jbig2_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js'].map((name) =>
+  path.join(path.dirname(EXTRACTOR), 'pdfjs', name),
+);
+
+const EXEC_ARGV = sandboxExecArgv(EXTRACTOR, DOCUMENT_EXTRACTOR_MEMORY_MB, PDFJS_DECODERS);
 
 /** A count of pages or sheets, as a document may have. */
 const countSchema = z.int().min(1).max(MAX_DOCUMENT_COUNT);
+
+/** A side of the picture of a page. */
+const sideSchema = z.int().min(1).max(RENDERED_PAGE_SIDE);
+
+/** The pictures of a scan's first pages: each within its bounds, in order, each page once. */
+const pageImagesSchema = z
+  .array(
+    z.object({
+      position: z.int().min(1).max(MAX_RENDERED_PAGES),
+      width: sideSchema,
+      height: sideSchema,
+      data: z.instanceof(Uint8Array).refine((data) => data.length <= MAX_RENDERED_PAGE_BYTES),
+    }),
+  )
+  .max(MAX_RENDERED_PAGES)
+  .refine((pages) =>
+    pages.every((page, i) => i === 0 || page.position > (pages[i - 1]?.position ?? 0)),
+  );
 
 /**
  * What the process may answer, checked: it read what came from outside, and what it says is no
@@ -85,16 +114,20 @@ const extractionSchema = z
           }),
         )
         .max(EXTRACTION_LIMITS.maxPdfPages),
+      pageImages: pageImagesSchema.optional(),
     }),
     z.object({
       ok: z.literal(false),
       reason: z.enum(['unsupported', 'password', 'unreadable', 'too_complex']),
     }),
   ])
-  // The kind must be one its type may be: a PDF is not a Word document.
+  // The kind must be one its type may be: a PDF is not a Word document. Only a scan has its
+  // pages drawn.
   .refine(
     (extraction) =>
-      !extraction.ok || MEDIA_TYPE_READINGS[extraction.mediaType].kinds.includes(extraction.kind),
+      !extraction.ok ||
+      (MEDIA_TYPE_READINGS[extraction.mediaType].kinds.includes(extraction.kind) &&
+        (extraction.pageImages === undefined || extraction.kind === 'pdf-scanned')),
   );
 
 /** What the server makes of a document: read, refused, or not read yet, too many waiting. */

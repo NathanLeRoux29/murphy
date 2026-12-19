@@ -20,6 +20,7 @@ import { respondDeps } from '../src/reminders/app';
 import { useSettingsStore } from '../src/settings/store';
 import { useConversationStore } from '../src/state/conversations';
 import { useMessageStore } from '../src/state/messages';
+import { useVoiceStore } from '../src/state/voice';
 import { colors, fontFamily } from '../src/theme';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
@@ -380,6 +381,27 @@ describe('layout racine', () => {
         for (const change of changes) change('active');
       });
       expect(briefingReads()).toHaveLength(2);
+    });
+
+    it('lit l’état de la voix au démarrage, sans attendre, et au retour au premier plan (#413)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      const refresh = jest.spyOn(useVoiceStore.getState(), 'refresh');
+      try {
+        await renderRouter('./src/app');
+        // Au démarrage (ou après un changement de serveur), la lecture ne se fie pas au cache.
+        expect(refresh).toHaveBeenCalledWith({ force: true });
+        refresh.mockClear();
+
+        await act(() => {
+          for (const change of changes) change('background');
+        });
+        await act(() => {
+          for (const change of changes) change('active');
+        });
+        expect(refresh).toHaveBeenCalledWith();
+      } finally {
+        refresh.mockRestore();
+      }
     });
 
     it('en animations réduites, l’efface sans clin d’œil, et l’appli reste utilisable', async () => {

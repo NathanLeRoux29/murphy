@@ -14,17 +14,26 @@ export interface SandboxLog {
 }
 
 /**
- * Node's permission model: the process may read its own file, a bundle with its packages, and
- * nothing else (not the server's `.env` nor its database, even through the links pnpm makes); it
- * may not write, nor start a process or a worker, nor load a native addon. Its heap (old
- * generation) is bounded; the rest of its memory (Buffers, zlib) is not: see `maxRssMb`.
+ * Node's permission model: the process may read its own file, a bundle with its packages, and the
+ * files of `alsoRead` (part of its code), nothing else (not the server's `.env` nor its database,
+ * even through the links pnpm makes); it may not write, nor start a process or a worker, nor load
+ * a native addon. Its heap (old generation) is bounded; the rest of its memory (Buffers, zlib) is
+ * not: see `maxRssMb`.
  *
  * Node 24 has no `--allow-net`: the permission model does not cover the network, and the process
  * keeps its access to it. What it runs never opens a connection of its own accord (no fetch of
  * a font, a picture or a file named in what it reads).
  */
-export function sandboxExecArgv(file: string, memoryMb: number): string[] {
-  return [`--max-old-space-size=${String(memoryMb)}`, '--permission', `--allow-fs-read=${file}`];
+export function sandboxExecArgv(
+  file: string,
+  memoryMb: number,
+  alsoRead: readonly string[] = [],
+): string[] {
+  return [
+    `--max-old-space-size=${String(memoryMb)}`,
+    '--permission',
+    ...[file, ...alsoRead].map((path) => `--allow-fs-read=${path}`),
+  ];
 }
 
 /** How often the resident memory of a process is read, when it is bounded (`maxRssMb`). */

@@ -12,7 +12,9 @@ import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
 import { DRAWINGS_FOLDER } from '../src/exercises/images.js';
 import { GREETING_MARKER } from '../src/greetings/instructions.js';
+import { SPOKEN_INSTRUCTIONS } from '../src/llm/chatInstructions.js';
 import { MIGRATIONS_FOLDER } from '../src/migrations.js';
+import { ACTION_PROPOSED } from '../src/tools/proposeAction.js';
 import { startServer, type RunningServer } from '../src/start.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../src/tools/calendarEvents.js';
 import {
@@ -57,6 +59,7 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
+import { startFakeVoiceService, type FakeVoiceService } from './fakeVoice.js';
 import {
   createTestWriteTool,
   TEST_CHANGED_WORD,
@@ -67,6 +70,10 @@ import {
   TEST_UNAVAILABLE_WORD,
   TEST_WRITE_TOOL_NAME,
 } from './testWriteTool.js';
+
+/** The models the fake voice services list, as the real ones would. */
+const E2E_STT_MODEL = 'faux-whisper';
+const E2E_TTS_MODEL = 'faux-qwen3-tts';
 
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
@@ -451,6 +458,19 @@ function trainingProgramArguments(today: string): string {
  * for a slow emulator.
  */
 export const E2E_CALENDAR_DELAY_MS = 3000;
+
+/**
+ * Murphy's reply to a message said aloud (`spoken: true`, #412), short and plain: what the flows
+ * of the hands-free mode wait for, instead of `E2E_REPLY`. A written message after it gets
+ * `E2E_REPLY` again.
+ */
+export const E2E_SPOKEN_REPLY = 'Bonjour, ici Murphy, je te réponds à voix haute.';
+
+/**
+ * Murphy's reply said aloud after it proposed a card (any card): one sentence that sums it up,
+ * then « Je confirme ? », as the rules of a reply to be heard ask.
+ */
+export const E2E_SPOKEN_CARD_REPLY = 'Je te propose une carte de test. Je confirme ?';
 
 /**
  * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
@@ -945,6 +965,37 @@ function isBriefingTurn(body: unknown): boolean {
   );
 }
 
+/** Whether the reply answers a message said aloud: its instructions end with those of #412. */
+function isSpokenTurn(body: unknown): boolean {
+  const system = messagesOf(body).find((message) => roleOf(message) === 'system') as
+    { content?: unknown } | undefined;
+  return typeof system?.content === 'string' && system.content.includes(SPOKEN_INSTRUCTIONS);
+}
+
+/** Whether a tool of the step that just ended proposed a card to the owner. */
+function endingStepProposed(body: unknown): boolean {
+  const messages = messagesOf(body);
+  let at = messages.length - 1;
+  let proposed = false;
+  for (; at >= 0 && roleOf(messages[at]) === 'tool'; at -= 1) {
+    const { content } = messages[at] as { content?: unknown };
+    if (typeof content === 'string' && content.includes(ACTION_PROPOSED)) proposed = true;
+  }
+  return proposed;
+}
+
+/**
+ * The reply to a message said aloud: `E2E_SPOKEN_CARD_REPLY` once a card is proposed,
+ * `E2E_SPOKEN_REPLY` instead of the usual reply; the calls of tools and the other scenarios
+ * unchanged. A written message gets `scenario` as it is.
+ */
+function spokenReply(body: unknown, scenario: StreamScenario): StreamScenario {
+  if (!isSpokenTurn(body) || scenario.kind !== 'stream') return scenario;
+  if (endingStepProposed(body)) return { kind: 'stream', chunks: [E2E_SPOKEN_CARD_REPLY] };
+  if (scenario.chunks.join('') === E2E_REPLY) return { kind: 'stream', chunks: [E2E_SPOKEN_REPLY] };
+  return scenario;
+}
+
 /** A call of `web_search`, its arguments as the model writes them. */
 function webSearchCall(args: string): StreamScenario {
   return { kind: 'toolCalls', calls: [{ name: WEB_SEARCH_TOOL_NAME, arguments: args }] };
@@ -1263,11 +1314,13 @@ export interface E2eServer extends RunningServer {
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
  * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that carries documents
  * gets « J’ai lu contrat.pdf », see `e2eDocumentReply`; one that
- * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
+ * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`; one said
+ * aloud gets `E2E_SPOKEN_REPLY`, or `E2E_SPOKEN_CARD_REPLY` once a card is proposed) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
- * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose
- * connection is stored in the base, connected or lost (`googleDisconnected`) and whose listings
- * of events take `calendarDelayMs`, so that the flows see the reading at work. Each scenario of
+ * reader, fake voice services (`startFakeVoiceService`), a fake GitHub (`startFakeGithub`) and a
+ * fake Google (`startFakeGoogle`), whose connection is stored in the base, connected or lost
+ * (`googleDisconnected`) and whose listings of events take `calendarDelayMs`, so that the flows
+ * see the reading at work. Each scenario of
  * the agenda restarts from its own fixtures when its trigger comes (`resetAgendaScenarios`): the
  * flows do not depend on the order they run in, nor on what their own previous pass left on the
  * same server. Its environment is built here, never read from `process.env`: no real model
@@ -1291,7 +1344,7 @@ export async function startE2eServer({
       // any order, finds the fixtures it expects.
       stream: (body) => {
         if (google !== undefined) resetAgendaScenarios(google, body);
-        return e2eReply(body);
+        return spokenReply(body, e2eReply(body));
       },
       json: (body) =>
         isGreetingRequest(body)
@@ -1301,9 +1354,10 @@ export async function startE2eServer({
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   let github: FakeGithub | undefined;
+  let voice: FakeVoiceService | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
-      await Promise.all([fake.close(), github?.close(), google?.close()]);
+      await Promise.all([fake.close(), github?.close(), google?.close(), voice?.close()]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -1312,6 +1366,9 @@ export async function startE2eServer({
   try {
     github = await startFakeGithub();
     google = await startFakeGoogle({ eventsDelayMs: calendarDelayMs });
+    // One fake for both voice services: the recognition hears `FAKE_TRANSCRIPT` in any sound, the
+    // voice reads any text as a short silence, in a WAV streamed as the real one.
+    voice = await startFakeVoiceService({ models: [E2E_STT_MODEL, E2E_TTS_MODEL] });
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1353,6 +1410,11 @@ export async function startE2eServer({
         GITHUB_REPO: FAKE_GITHUB_REPO,
         GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
+        VOICE_STT_URL: voice.baseUrl,
+        VOICE_STT_MODEL: E2E_STT_MODEL,
+        VOICE_TTS_URL: voice.baseUrl,
+        VOICE_TTS_MODEL: E2E_TTS_MODEL,
+        VOICE_TTS_VOICES: 'Serena,Aiden',
       },
       // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
       // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool

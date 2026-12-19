@@ -16,6 +16,7 @@ import type { LocalPhoto } from '../../../photos/files';
 import { useKeyboardShown } from '../../../components/useKeyboardShown';
 import { displayTitle, useConversationStore } from '../../../state/conversations';
 import { useMessageStore } from '../../../state/messages';
+import { useVoiceStore } from '../../../state/voice';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../../theme';
 
 /** How long « Copié » stays on screen. */
@@ -109,6 +110,8 @@ export default function ChatScreen() {
 
   useEffect(() => {
     void useMessageStore.getState().open(id);
+    // Le micro suit l'état des services vocaux (#413), relu sans attendre, avec un cache court.
+    void useVoiceStore.getState().refresh();
   }, [id]);
 
   // A running action is read again only while the conversation is on show: not under Réglages,
@@ -196,7 +199,7 @@ export default function ChatScreen() {
         style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
       >
         {/* One input bar per conversation: a draft does not carry over to the next one. */}
-        <Composer key={id} replying={replying} onSend={send} onStop={stop} />
+        <Composer key={id} replying={replying} focused={focused} onSend={send} onStop={stop} />
       </View>
     </KeyboardAvoidingView>
   );

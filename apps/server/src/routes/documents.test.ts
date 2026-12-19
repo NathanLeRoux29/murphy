@@ -21,15 +21,45 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { registerCore } from '../core.js';
 import type { DocumentExtractor } from '../documents/extraction.js';
-import { EXTRACTION_LIMITS, MEDIA_TYPES } from '../documents/bounds.js';
+import { EXTRACTION_LIMITS, MEDIA_TYPES, type ExtractedPageImage } from '../documents/bounds.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
 import { UNATTACHED_TTL_MS } from '../attachments/service.js';
 import { buildCfb, buildDocx, buildPdf, buildXlsx, buildZip } from '../../test/documents.js';
 import { buildTestApp, TEST_TOKEN, type TestApp } from '../../test/helpers.js';
+import { EXIF_WITH_GPS, FAKE_GPS, buildJpeg, plainJpeg } from '../../test/jpeg.js';
 import { manualTimers } from '../../test/timers.js';
 import { documentRoutes } from './documents.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
+
+/** A route of documents whose extraction finds a scanned PDF of 3 pages, these drawn. */
+async function scannedApp(pageImages: ExtractedPageImage[]) {
+  const app = Fastify();
+  onTestFinished(() => app.close());
+  await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
+  const extractor: DocumentExtractor = {
+    extract: () =>
+      Promise.resolve({
+        ok: true,
+        kind: 'pdf-scanned',
+        mediaType: MEDIA_TYPES.pdf,
+        pages: 3,
+        parts: [],
+        pageImages,
+      }),
+  };
+  const save = vi.fn<Documents['save']>(() =>
+    Promise.resolve({ id: UNKNOWN_ID } as Awaited<ReturnType<Documents['save']>>),
+  );
+  await app.register(documentRoutes, { documents: { save } as unknown as Documents, extractor });
+  const response = await app.inject({
+    method: 'POST',
+    url: '/documents',
+    headers: { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'application/octet-stream' },
+    payload: buildPdf([[], [], []]),
+  });
+  return { response, save };
+}
 const MINUTE = 60_000;
 
 function expectError(body: unknown, code: string, message: string): void {
@@ -125,6 +155,69 @@ describe('POST /documents', () => {
     const test = await buildTestApp();
     const document = await uploaded(test, bytes, name);
     expect(document).toEqual({ id: document.id, name, bytes: bytes.length, ...expected });
+  });
+
+  it('renders the first 10 pages of a scanned PDF as pictures, kept next to it, and counts them all', async () => {
+    const test = await buildTestApp();
+    const scan = buildPdf(Array.from({ length: 12 }, () => []));
+    const document = await uploaded(test, scan, 'scan.pdf');
+    expect(document).toEqual({
+      id: document.id,
+      name: 'scan.pdf',
+      kind: 'pdf-scanned',
+      bytes: scan.length,
+      pages: 12,
+    });
+    const pages = Array.from({ length: 10 }, (_, i) => `${document.id}.${String(i + 1)}.jpg`);
+    expect(filesIn(test.documentsDir)).toEqual([document.id, ...pages].sort());
+    for (const name of pages) expect(mode(path.join(test.documentsDir, name))).toBe(0o600);
+    expect(test.db.documents.pageImages(document.id).map(({ position }) => position)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+    expect(test.db.documents.parts(document.id)).toEqual([]);
+  });
+
+  it('keeps the pages drawn of a scan as JPEG without metadata, and leaves out those that are not JPEG', async () => {
+    const withGps = buildJpeg({ width: 40, height: 30, before: [EXIF_WITH_GPS] });
+    const { response, save } = await scannedApp([
+      { position: 1, width: 40, height: 30, data: withGps },
+      { position: 2, width: 10, height: 10, data: Buffer.from('pas un JPEG') },
+      // Its size is the one its JPEG says, not the one the process answered.
+      { position: 3, width: 1, height: 1, data: plainJpeg(16, 8) },
+    ]);
+    expect(response.statusCode).toBe(201);
+    const [, , pages] = save.mock.calls[0] ?? [];
+    expect(pages?.map(({ position, width, height }) => [position, width, height])).toEqual([
+      [1, 40, 30],
+      [3, 16, 8],
+    ]);
+    expect(pages?.[0]?.data.includes(FAKE_GPS)).toBe(false);
+    expect(pages?.[0]?.data.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  });
+
+  it('keeps a scan none of whose pages could be drawn, without any picture of a page', async () => {
+    for (const pageImages of [[], [{ position: 1, width: 1, height: 1, data: Buffer.from('x') }]]) {
+      const { response, save } = await scannedApp(pageImages);
+      expect(response.statusCode).toBe(201);
+      const [, document, pages] = save.mock.calls[0] ?? [];
+      expect(document).toMatchObject({ kind: 'pdf-scanned', pages: 3 });
+      expect(pages).toEqual([]);
+    }
+  });
+
+  it('keeps a PDF without text or picture, a drawing alone, as a scan without any page drawn', async () => {
+    const test = await buildTestApp();
+    const drawing = buildPdf([[]], { vectorScans: true });
+    const document = await uploaded(test, drawing, 'dessin.pdf');
+    expect(document).toEqual({
+      id: document.id,
+      name: 'dessin.pdf',
+      kind: 'pdf-scanned',
+      bytes: drawing.length,
+      pages: 1,
+    });
+    expect(filesIn(test.documentsDir)).toEqual([document.id]);
+    expect(test.db.documents.pageImages(document.id)).toEqual([]);
   });
 
   it('names a document sent without a name « document »', async () => {
@@ -481,5 +574,20 @@ describe('deleting a conversation', () => {
     expect(test.db.documents.ids().sort()).toEqual([elsewhere.id, loose.id].sort());
     expect(test.db.documents.parts(first.id)).toEqual([]);
     expect(filesIn(test.documentsDir)).toEqual([elsewhere.id, loose.id].sort());
+  });
+
+  it('erases the pages rendered of its scanned PDFs', async () => {
+    const test = await buildTestApp();
+    const conversationId = test.db.conversations.create().id;
+    const scan = await uploaded(test, buildPdf([[], []]), 'scan.pdf');
+    test.db.documents.attach(scan.id, userMessage(test, conversationId), 0);
+    expect(filesIn(test.documentsDir)).toHaveLength(3);
+    const response = await test.app.inject({
+      method: 'DELETE',
+      url: `/conversations/${conversationId}`,
+      headers: test.authHeaders,
+    });
+    expect(response.statusCode).toBe(204);
+    expect(filesIn(test.documentsDir)).toEqual([]);
   });
 });

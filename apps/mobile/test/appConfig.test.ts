@@ -11,6 +11,9 @@ import { colors } from '../src/theme';
 
 const { expo } = appJson;
 
+/** Ce que l'appli dit du micro (iOS), le même pour les deux greffons qui le déclarent. */
+const MICROPHONE_TEXT = 'Murphy utilise le micro pour que tu lui dictes un message.';
+
 describe('app.json', () => {
   it('nomme l’appli Murphy, sans identifiant personnel', () => {
     expect(expo.name).toBe('Murphy');
@@ -58,13 +61,29 @@ describe('app.json', () => {
     expect(expo.plugins).toContainEqual(['expo-secure-store', { faceIDPermission: false }]);
   });
 
-  it('déclare expo-image-picker : l’appareil photo avec un texte en français, sans micro', () => {
+  it('déclare expo-image-picker : l’appareil photo avec un texte en français, sans bloquer le micro', () => {
+    // `microphonePermission: false` ajouterait RECORD_AUDIO aux permissions bloquées d'Android : la
+    // dictée (#413) ne pourrait plus demander le micro. Le texte est celui d'expo-audio.
     expect(expo.plugins).toContainEqual([
       'expo-image-picker',
       {
         cameraPermission: 'Murphy utilise l’appareil photo pour que tu lui envoies une photo.',
         photosPermission: false,
-        microphonePermission: false,
+        microphonePermission: MICROPHONE_TEXT,
+      },
+    ]);
+  });
+
+  it('déclare expo-audio : le micro pour la dictée, sans lecture ni enregistrement en arrière-plan', () => {
+    // Le greffon ajoute RECORD_AUDIO (demandée au premier micro touché) ; sans arrière-plan, il
+    // n'ajoute ni service de premier plan ni sa permission.
+    expect(expo.plugins).toContainEqual([
+      'expo-audio',
+      {
+        microphonePermission: MICROPHONE_TEXT,
+        recordAudioAndroid: true,
+        enableBackgroundPlayback: false,
+        enableBackgroundRecording: false,
       },
     ]);
   });

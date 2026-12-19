@@ -143,6 +143,8 @@ function drawWelcome(): Welcome {
  * stays until it is sent, and so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
+  // Out of sight (Réglages, a conversation), a dictation under way is given up (#413).
+  const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
   const { offline, checking, retry } = useServerCheck();
@@ -365,6 +367,7 @@ export default function NewConversationScreen() {
       >
         <Composer
           replying={false}
+          focused={focused}
           onSend={send}
           onStop={stop}
           onTextChange={disarmOpeningRule}

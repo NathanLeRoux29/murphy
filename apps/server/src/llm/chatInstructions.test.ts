@@ -34,6 +34,7 @@ import {
   DOCUMENT_INSTRUCTIONS,
   PHOTO_INSTRUCTIONS,
   REPORT_ISSUE_INSTRUCTIONS,
+  SPOKEN_INSTRUCTIONS,
   REPORT_ISSUE_UNAVAILABLE,
   trainingInstructions,
   WEB_SEARCH_INSTRUCTIONS,
@@ -1148,5 +1149,74 @@ describe('the training instructions', () => {
         expect(line).not.toMatch(/[\u200B-\u200F\u202A-\u202E\uFEFF]/u);
       }
     }
+  });
+});
+
+describe('SPOKEN_INSTRUCTIONS', () => {
+  function instructions(spoken: boolean | undefined): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, {
+      webSearch: true,
+      conversationSearch: false,
+      reportIssue: true,
+      spoken,
+    });
+  }
+
+  it('come last, after every other block, for a message said aloud', () => {
+    expect(instructions(true)).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        WEB_SEARCH_INSTRUCTIONS,
+        REPORT_ISSUE_INSTRUCTIONS,
+        SPOKEN_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+  });
+
+  it('are left out of a written message', () => {
+    expect(instructions(false)).not.toContain(SPOKEN_INSTRUCTIONS);
+    expect(instructions(undefined)).not.toContain(SPOKEN_INSTRUCTIONS);
+  });
+
+  it('ask for a short reply, heard and shown the same, for this message only', () => {
+    for (const rule of [
+      'à voix haute',
+      'une à trois phrases',
+      'ce même texte court',
+      'ce message seulement',
+    ]) {
+      expect(SPOKEN_INSTRUCTIONS).toContain(rule);
+    }
+  });
+
+  it('forbid lists, tables, Markdown, emoji and links, the source said simply', () => {
+    for (const rule of ['ni liste', 'ni tableau', 'ni Markdown', 'ni emoji', 'ni lien', 'selon']) {
+      expect(SPOKEN_INSTRUCTIONS).toContain(rule);
+    }
+  });
+
+  it('ask for times, dates, numbers and units said as they are spoken', () => {
+    for (const example of ['dix heures trente', 'douze degrés', 'le vingt décembre']) {
+      expect(SPOKEN_INSTRUCTIONS).toContain(example);
+    }
+  });
+
+  it('end a reply that proposes a card with a sentence that sums it up and « Je confirme ? »', () => {
+    const rule = SPOKEN_INSTRUCTIONS.split('\n').find((line) => line.includes('carte'));
+    expect(rule).toContain('résume');
+    expect(rule).toContain('« Je confirme ? »');
+    expect(rule).toContain('dernière phrase');
+  });
+
+  it('hold only visible characters and plain spaces', () => {
+    expect(SPOKEN_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
+    expect(SPOKEN_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
   });
 });

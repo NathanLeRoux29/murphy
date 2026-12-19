@@ -44,11 +44,12 @@ describe('deploy/compose.yaml', () => {
   });
 
   it('borne la mémoire de murphy : un document piégé ne peut pas épuiser la machine', () => {
-    // Le serveur, deux lectures de documents (768 Mo chacune au plus) et deux lectures de
-    // pages (512 Mo) tiennent dessous ; au-delà, le noyau tue le plus gros processus.
-    expect(text).toMatch(/^ {4}mem_limit: 4g$/m);
+    // Le serveur, deux lectures de documents (768 Mo chacune au plus) et deux lectures de pages
+    // web (512 Mo) tiennent dessous, avec de la marge pour une lecture qui décode les images d'un
+    // PDF scanné ; au-delà, le noyau tue le plus gros processus.
+    expect(text).toMatch(/^ {4}mem_limit: 5g$/m);
     // Sans quoi le conteneur pourrait déborder sur le swap au-delà de sa limite.
-    expect(text).toMatch(/^ {4}memswap_limit: 4g$/m);
+    expect(text).toMatch(/^ {4}memswap_limit: 5g$/m);
   });
 
   it('branche murphy sur la configuration hors du dépôt et le dossier des données', () => {
@@ -118,6 +119,11 @@ describe('deploy/compose.yaml', () => {
         '${VOICE_STT_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}',
       );
       expect(service('tts')).toContain('${VOICE_TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice}');
+    });
+
+    it('garde les enregistrements reçus par la reconnaissance en mémoire, jamais sur disque', () => {
+      // Speaches recopie un envoi de plus de 1 Mo dans /tmp : en mémoire, il ne touche pas le disque.
+      expect(service('stt')).toMatch(/tmpfs:\n\s+- \/tmp\b/);
     });
 
     it('a une surcharge processeur seul : Speaches sur le processeur, sans la voix', () => {

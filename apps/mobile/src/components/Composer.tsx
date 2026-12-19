@@ -1,19 +1,23 @@
 import { MAX_ATTACHMENTS_PER_MESSAGE, type DocumentFile } from '@murphy/shared';
 import { memo, useEffect, useRef, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { LocalPhoto } from '../photos/files';
 import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../photos/notices';
 import { isSharedImage } from '../share/received';
 import type { Share } from '../share/store';
 import { messageContent } from '../state/messageContent';
+import { transcriptionReady, useVoiceStore } from '../state/voice';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { appendDictation } from '../voice/recording';
+import { useDictation } from '../voice/useDictation';
 import { AddPhotoSheet } from './AddPhotoSheet';
 import { announcePolitely } from './announcePolitely';
+import { DictationBar } from './DictationBar';
 import { Icon } from './Icon';
 import { PendingPhotos } from './PendingPhotos';
 import { PhotoViewer } from './PhotoViewer';
-import { ArrowUp, Plus, Square } from './icons';
+import { ArrowUp, Mic, Plus, Square } from './icons';
 import { useDocumentDraft } from './useDocumentDraft';
 import { usePhotoDraft } from './usePhotoDraft';
 
@@ -32,6 +36,11 @@ export interface ComposerProps {
   onStop: () => void;
   /** Called with the text each time the user changes it. */
   onTextChange?: (text: string) => void;
+  /**
+   * The screen is in sight; `false` while another screen covers it (Réglages, another
+   * conversation): a dictation under way is then given up. True by default.
+   */
+  focused?: boolean;
   /**
    * Files shared to Murphy from another app, to add to the draft: the images as photos, the
    * other files as documents, the first ones within the places left. `onIncomingTaken` is called
@@ -60,13 +69,17 @@ const MAX_INPUT_HEIGHT = 160;
  * the field and the send button, with the attachments waiting above them. Typing and adding stay
  * possible during a reply, to prepare the next message; sending comes back with `done`. The text
  * and the attachments live here: typing renders only this bar. A message may be attachments
- * without text; it leaves once every photo is prepared and every document is on the server.
+ * without text; it leaves once every photo is prepared and every document is on the server. An
+ * empty field, without attachment, offers the dictation in place of the send button
+ * (#413), when the server's recognition is ready: the text heard joins the field, to read again
+ * before sending.
  */
 export const Composer = memo(function Composer({
   replying,
   onSend,
   onStop,
   onTextChange,
+  focused = true,
   incoming = null,
   onIncomingTaken,
 }: ComposerProps) {
@@ -107,6 +120,14 @@ export const Composer = memo(function Composer({
       photoCount(),
     );
   }, [incoming, onIncomingTaken, addUris, addFiles, documentCount, photoCount]);
+  const dictationReady = useVoiceStore(transcriptionReady);
+  const dictation = useDictation((heard) => {
+    const next = appendDictation(text, heard);
+    setText(next);
+    onTextChange?.(next);
+  }, focused);
+  const dictating = dictation.phase === 'recording' || dictation.phase === 'transcribing';
+  const offerDictation = !replying && dictationReady && text.trim() === '' && count === 0;
 
   return (
     <View style={styles.composer}>
@@ -120,66 +141,88 @@ export const Composer = memo(function Composer({
             onRemoveDocument={documents.remove}
           />
         )}
-        <View style={styles.line}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Ajouter une pièce jointe"
-            accessibilityHint={full ? `${MAX_ATTACHMENTS} pièces jointes au plus` : undefined}
-            accessibilityState={{ disabled: full }}
-            disabled={full}
-            style={[styles.add, full && styles.disabled]}
-            onPress={() => {
-              clearNotices();
-              setSheetOpen(true);
-            }}
-          >
-            <Icon icon={Plus} size={iconSize.medium} color={colors.text} />
-          </Pressable>
-          <TextInput
-            accessibilityLabel="Message pour Murphy"
-            style={styles.input}
-            value={text}
-            onChangeText={(value) => {
-              setText(value);
-              clearNotices();
-              onTextChange?.(value);
-            }}
-            placeholder="Écris à Murphy…"
-            placeholderTextColor={colors.textSecondary}
-            multiline
-          />
-          {replying ? (
+        {dictating ? (
+          <DictationBar dictation={dictation} />
+        ) : (
+          <View style={styles.line}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Arrêter la réponse"
-              style={styles.button}
-              onPress={onStop}
-            >
-              <Icon icon={Square} size={iconSize.medium} color={colors.onPrimaryButton} />
-            </Pressable>
-          ) : (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Envoyer"
-              accessibilityState={{ disabled: !canSend }}
-              disabled={!canSend}
-              style={[styles.button, !canSend && styles.disabled]}
+              accessibilityLabel="Ajouter une pièce jointe"
+              accessibilityHint={full ? `${MAX_ATTACHMENTS} pièces jointes au plus` : undefined}
+              accessibilityState={{ disabled: full }}
+              disabled={full}
+              style={[styles.add, full && styles.disabled]}
               onPress={() => {
-                if (!onSend(text, draft.ready, documents.ready)) return;
-                const announcement = sendingAnnouncement(
-                  draft.ready.length,
-                  documents.ready.length,
-                );
-                if (announcement !== null) announcePolitely(announcement);
-                setText('');
-                draft.handOver();
-                documents.handOver();
+                clearNotices();
+                setSheetOpen(true);
               }}
             >
-              <Icon icon={ArrowUp} size={iconSize.medium} color={colors.onPrimaryButton} />
+              <Icon icon={Plus} size={iconSize.medium} color={colors.text} />
             </Pressable>
-          )}
-        </View>
+            <TextInput
+              accessibilityLabel="Message pour Murphy"
+              style={styles.input}
+              value={text}
+              onChangeText={(value) => {
+                setText(value);
+                clearNotices();
+                dictation.clearNotice();
+                onTextChange?.(value);
+              }}
+              placeholder="Écris à Murphy…"
+              placeholderTextColor={colors.textSecondary}
+              multiline
+            />
+            {replying && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Arrêter la réponse"
+                style={styles.button}
+                onPress={onStop}
+              >
+                <Icon icon={Square} size={iconSize.medium} color={colors.onPrimaryButton} />
+              </Pressable>
+            )}
+            {offerDictation && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dicter un message"
+                accessibilityState={{ disabled: dictation.phase === 'starting' }}
+                disabled={dictation.phase === 'starting'}
+                style={styles.mic}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  clearNotices();
+                  dictation.start();
+                }}
+              >
+                <Icon icon={Mic} size={iconSize.medium} color={colors.text} />
+              </Pressable>
+            )}
+            {!replying && !offerDictation && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Envoyer"
+                accessibilityState={{ disabled: !canSend }}
+                disabled={!canSend}
+                style={[styles.button, !canSend && styles.disabled]}
+                onPress={() => {
+                  if (!onSend(text, draft.ready, documents.ready)) return;
+                  const announcement = sendingAnnouncement(
+                    draft.ready.length,
+                    documents.ready.length,
+                  );
+                  if (announcement !== null) announcePolitely(announcement);
+                  setText('');
+                  draft.handOver();
+                  documents.handOver();
+                }}
+              >
+                <Icon icon={ArrowUp} size={iconSize.medium} color={colors.onPrimaryButton} />
+              </Pressable>
+            )}
+          </View>
+        )}
       </View>
       {full && <Text style={styles.hint}>{MAX_ATTACHMENTS} pièces jointes au plus.</Text>}
       {draft.notice === 'camera-denied' && (
@@ -197,6 +240,13 @@ export const Composer = memo(function Composer({
           >
             <Text style={styles.settingsText}>Ouvrir les réglages</Text>
           </Pressable>
+        </View>
+      )}
+      {dictation.notice !== null && (
+        <View style={[styles.notice, styles.noticeBad]}>
+          <Text accessibilityLiveRegion="polite" style={[styles.noticeText, styles.noticeBadText]}>
+            {dictation.notice}
+          </Text>
         </View>
       )}
       {draft.notice === 'unprepared' && (
@@ -270,6 +320,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: radii.control,
     backgroundColor: colors.primaryButton,
+  },
+  /** The microphone of the dictation: an icon on the bar, no background (mockup « Voix »). */
+  mic: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radii.control,
   },
   disabled: { opacity: 0.4 },
   hint: {

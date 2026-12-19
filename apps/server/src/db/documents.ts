@@ -2,7 +2,7 @@ import type { DocumentFile, DocumentKind } from '@murphy/shared';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
 import { ftsQuery } from './messageSearch';
-import { documentParts, documents, messages } from './schema';
+import { documentPageImages, documentParts, documents, messages } from './schema';
 
 /** A document as stored: its file is named by its id, in the documents folder. */
 export interface StoredDocument {
@@ -27,6 +27,19 @@ interface DocumentPart {
   text: string;
 }
 
+/**
+ * A page of a scanned PDF rendered as a JPEG picture: its file is `<document id>.<position>.jpg`
+ * in the documents folder.
+ */
+interface DocumentPageImage {
+  /** The page, from 1. */
+  position: number;
+  width: number;
+  height: number;
+  /** The size of its JPEG. */
+  bytes: number;
+}
+
 /** A document just read, with its text, before it has an id. */
 export interface NewDocument {
   name: string;
@@ -36,6 +49,8 @@ export interface NewDocument {
   pages?: number;
   sheets?: number;
   parts: readonly { position: number; title?: string | undefined; text: string }[];
+  /** A scanned PDF's first pages, rendered as pictures. */
+  pageImages?: readonly DocumentPageImage[];
 }
 
 /** A passage found by a search, with the document and the part it lies in. */
@@ -54,6 +69,12 @@ export interface DocumentStore {
   get(id: string): StoredDocument | undefined;
   /** The parts of a document, in their order; none for an unknown one. */
   parts(id: string): DocumentPart[];
+  /**
+   * The pages of a scanned PDF rendered as pictures, in their order (among the first ones only,
+   * a page without a picture left out: `pages` counts them all); none for any other document, or
+   * an unknown one.
+   */
+  pageImages(id: string): DocumentPageImage[];
   /**
    * Gives a document attached to nothing to `messageId`, at `position` among its attachments
    * (from 0); `false` when unknown or already taken. An unknown message breaks the foreign key.
@@ -117,7 +138,7 @@ export function createDocumentStore(
   }
 
   return {
-    create({ parts, pages, sheets, ...input }) {
+    create({ parts, pageImages = [], pages, sheets, ...input }) {
       return db.transaction((tx) => {
         const document = tx
           .insert(documents)
@@ -136,6 +157,11 @@ export function createDocumentStore(
             .values({ documentId: document.id, position, title: title ?? null, text })
             .run();
         }
+        for (const image of pageImages) {
+          tx.insert(documentPageImages)
+            .values({ documentId: document.id, ...image })
+            .run();
+        }
         return document;
       });
     },
@@ -152,6 +178,19 @@ export function createDocumentStore(
         .from(documentParts)
         .where(eq(documentParts.documentId, id))
         .orderBy(asc(documentParts.position))
+        .all();
+    },
+    pageImages(id) {
+      return db
+        .select({
+          position: documentPageImages.position,
+          width: documentPageImages.width,
+          height: documentPageImages.height,
+          bytes: documentPageImages.bytes,
+        })
+        .from(documentPageImages)
+        .where(eq(documentPageImages.documentId, id))
+        .orderBy(asc(documentPageImages.position))
         .all();
     },
     attach(id, messageId, position) {

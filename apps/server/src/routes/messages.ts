@@ -16,6 +16,7 @@ import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastif
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
+import type { ScannedPage } from '../llm/documents.js';
 import { briefingTurnPrompt } from '../llm/briefingTurn.js';
 import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
 import type { ActionWatchers } from '../actions/watchers.js';
@@ -42,11 +43,11 @@ interface MessageRoutesOptions {
   /** Where the replies read the photos the model sees. */
   photos: Pick<Photos, 'read'>;
   /**
-   * Where the replies read the images of the first pages of a scanned PDF (JPEG, in order), sent
-   * to the model as photos with the message that sent it. None by default: the model is then
-   * told the scan cannot be read yet.
+   * Where the replies read the images of the first pages of a scanned PDF (JPEG, in order, each
+   * with its page), sent to the model as photos with the message that sent it. None by default:
+   * the model is then told the scan cannot be read yet.
    */
-  scannedPages?: (documentId: string) => Promise<readonly Buffer[]>;
+  scannedPages?: (documentId: string) => Promise<readonly ScannedPage[]>;
 }
 
 /** The rows a reply works on, prepared under the conversation's lock. */
@@ -215,6 +216,8 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     reply: FastifyReply,
     conversationId: string,
     prepareRows: () => ReplyRows,
+    /** The message was said aloud: the rules of a reply to be heard, for this turn alone. */
+    spoken = false,
   ): Promise<void> {
     requireConversation(db, conversationId);
     const controller = activeReplies.start(conversationId);
@@ -252,6 +255,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         stream,
         log: request.log,
         conversationId,
+        spoken,
         client: clientInfo(request),
         readPhoto: async (photoId) => {
           try {
@@ -287,9 +291,13 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const conversationId = parseId(request.params);
     const body = createMessageRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(invalidMessage(request.body));
-    const { content, photos = [], documents = [] } = body.data;
-    await replyInConversation(request, reply, conversationId, () =>
-      appendExchange(db, conversationId, content, photos, documents),
+    const { content, photos = [], documents = [], spoken = false } = body.data;
+    await replyInConversation(
+      request,
+      reply,
+      conversationId,
+      () => appendExchange(db, conversationId, content, photos, documents),
+      spoken,
     );
   });
 

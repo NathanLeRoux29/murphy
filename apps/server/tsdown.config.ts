@@ -63,9 +63,24 @@ export default defineConfig([
   { ...isolatedBundle, name: 'extractor', entry: { extractor: 'src/web/extractor.ts' } },
   // The documents are read the same way (src/documents/extraction.ts): PDF.js, mammoth and Papa
   // Parse bundled in `dist/document-extractor.mjs`.
+  // PDF.js loads its decoders of pictures in black and white (CCITT, JBIG2) and JPEG 2000 from
+  // files of their own, as a page draws one: copied to `dist/pdfjs/`, with their licences, the
+  // process allowed to read the decoders too (src/documents/extraction.ts).
   {
     ...isolatedBundle,
     name: 'document-extractor',
     entry: { 'document-extractor': 'src/documents/extractor.ts' },
+    copy: {
+      from: [
+        'jbig2_nowasm_fallback.js',
+        'openjpeg_nowasm_fallback.js',
+        'LICENSE_JBIG2',
+        'LICENSE_OPENJPEG',
+        'LICENSE_PDFJS_JBIG2',
+        'LICENSE_PDFJS_OPENJPEG',
+      ].map((name) => `node_modules/pdfjs-dist/wasm/${name}`),
+      to: 'dist/pdfjs',
+      flatten: true,
+    },
   },
 ]);
