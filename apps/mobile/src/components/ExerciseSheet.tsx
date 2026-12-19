@@ -10,6 +10,8 @@ import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing
 import { BackButton } from './BackButton';
 import { HIDDEN } from './common';
 import { ExerciseDrawings } from './ExerciseDrawings';
+import { useSessionTimerShown } from './sessionTimer';
+import { SessionTimerBar } from './SessionTimerBar';
 
 type Load =
   | { stage: 'loading' }
@@ -62,6 +64,8 @@ interface ExerciseSheetProps {
   exerciseId: string | undefined;
   /** The tip Murphy tied to a pain for this exercise of a session (« Pour ton genou… »). */
   painTip: string | null;
+  /** The session the sheet was opened from: the band of its timer follows (#406). */
+  sessionId?: string | undefined;
 }
 
 /**
@@ -69,10 +73,12 @@ interface ExerciseSheetProps {
  * its muscles, equipment and level, its steps, the mistakes to avoid and, when the session gives
  * one, the tip tied to a pain. An entry without drawings says so where they would be, then shows
  * its steps and muscles. The credit of Everkinetic leads to the Crédits screen. Every text of the
- * entry is shown as plain text.
+ * entry is shown as plain text. Opened from a session, the band of its rest or of its set timed
+ * stays at the bottom (#406).
  */
-export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
+export function ExerciseSheet({ exerciseId, painTip, sessionId }: ExerciseSheetProps) {
   const insets = useSafeAreaInsets();
+  const bandShown = useSessionTimerShown(sessionId);
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // Another exercise on the same screen (its address changed): nothing of the previous one stays
@@ -145,7 +151,11 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
       {exercise !== null && (
         <ScrollView
           testID="exercise-content"
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
+          // The band of the timer covers the gesture bar: the sheet ends above it.
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: (bandShown ? 0 : insets.bottom) + spacing[4] },
+          ]}
         >
           {exercise.images === null ? (
             <Text style={styles.note}>{NO_DRAWING}</Text>
@@ -221,6 +231,7 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
           )}
         </ScrollView>
       )}
+      <SessionTimerBar sessionId={sessionId} />
     </View>
   );
 }

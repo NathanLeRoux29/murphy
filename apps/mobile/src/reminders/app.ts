@@ -10,6 +10,7 @@ import type { TrainingTurnResult } from '../state/trainingTurn';
 import { briefingApi, remindersApi, trainingApi } from '../api';
 import { alignBriefing } from './briefing';
 import { scheduleNextMorning } from './nextMorning';
+import { cancelWorkRing, scheduleWorkRing } from './trainingWork';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
@@ -531,5 +532,29 @@ export async function scheduleTrainingNextMorning(
     await scheduleNextMorning({ notifications }, session, pains, Date.now());
   } catch {
     // Sans notification, le ressenti reste enregistré : rien à dire au propriétaire ici.
+  }
+}
+
+/**
+ * The ring at the end of a set done in time (#407), scheduled at its start: it sounds with the
+ * screen asleep too. Never throws: without it, the set is still timed and noted.
+ */
+export async function scheduleTrainingWorkRing(
+  set: Parameters<typeof scheduleWorkRing>[1],
+  at: number,
+): Promise<void> {
+  try {
+    await scheduleWorkRing({ notifications }, set, at);
+  } catch {
+    // Sans sonnerie, la série est quand même chronométrée et notée.
+  }
+}
+
+/** The set timed stopped before its end, or the session left: its ring goes. Never throws. */
+export async function cancelTrainingWorkRing(): Promise<void> {
+  try {
+    await cancelWorkRing({ notifications });
+  } catch {
+    // Une sonnerie restée sonnera pour rien : rien à dire au propriétaire ici.
   }
 }

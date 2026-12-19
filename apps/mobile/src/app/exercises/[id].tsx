@@ -36,11 +36,13 @@ function useSessionTip(exerciseId: string | undefined, sessionId: string | undef
 
 /**
  * The sheet of an exercise of the catalog (`/exercises/:id`, issue #329). The session's screen
- * (#331) opens it with the session's id (`?session=…`): the tip tied to a pain comes from there.
+ * (#331) opens it with the session's id (`?session=…`): the tip tied to a pain comes from there,
+ * and the band of the session's timer stays at the bottom (#406).
  */
 export default function ExerciseScreen() {
   const params = useLocalSearchParams<{ id: string; session?: string }>();
   const exerciseId = uuidParam(params.id);
-  const painTip = useSessionTip(exerciseId, uuidParam(params.session));
-  return <ExerciseSheet exerciseId={exerciseId} painTip={painTip} />;
+  const sessionId = uuidParam(params.session);
+  const painTip = useSessionTip(exerciseId, sessionId);
+  return <ExerciseSheet exerciseId={exerciseId} painTip={painTip} sessionId={sessionId} />;
 }

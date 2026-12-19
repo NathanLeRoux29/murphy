@@ -9,8 +9,6 @@ import { failureMessage, failureOf } from '../api/errors';
 import { longDate, weekDays } from '../format/training';
 import {
   exercisePlan,
-  formatCountdown,
-  formatRest,
   loadText,
   parseLoad,
   parseSetCount,
@@ -37,6 +35,8 @@ import { announcePolitely } from './announcePolitely';
 import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
+import { useSessionTimer, useSessionTimerShown } from './sessionTimer';
+import { SessionTimerBar } from './SessionTimerBar';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
 import { RunSection, useOpenFeeling } from './TrainingRun';
 import { TrainingSessionMenu } from './TrainingSessionMenu';
@@ -184,46 +184,13 @@ function unreadableText(
   return `« ${typed} » ne se lit pas : ${what}.`;
 }
 
-/** The rest that runs: when it ends, on the phone's clock. Said at its start and at its end. */
-function useRest(): {
-  remaining: number | null;
-  start: (seconds: number) => void;
-  skip: () => void;
-} {
-  const [rest, setRest] = useState<{ until: number; remaining: number } | null>(null);
-  const until = rest?.until;
-  useEffect(() => {
-    if (until === undefined) return undefined;
-    const timer = setInterval(() => {
-      const left = Math.ceil((until - Date.now()) / 1000);
-      if (left > 0) {
-        setRest({ until, remaining: left });
-        return;
-      }
-      setRest(null);
-      announcePolitely('Repos fini.');
-    }, 1000);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [until]);
-  const start = useCallback((seconds: number) => {
-    if (seconds <= 0) return;
-    setRest({ until: Date.now() + seconds * 1000, remaining: seconds });
-    announcePolitely(`Repos : ${formatRest(seconds)}.`);
-  }, []);
-  const skip = useCallback(() => {
-    setRest(null);
-  }, []);
-  return { remaining: rest?.remaining ?? null, start, skip };
-}
-
 /**
  * The session's screen (#331, mockup of the training, sections 2 and 5): each exercise and its
  * sets, the load and the repetitions (or the duration) filled in and editable, a box to tick.
  * Ticking sends the set at once, through the offline queue of #311 when the server is out of
- * reach; the rest starts once the set is noted or queued. A touch on an exercise of the catalog
- * opens its sheet. The ⋮ menu moves, postpones or skips the session — each change sent once, never
+ * reach; the rest starts once the set is noted or queued, in a band fixed at the bottom (#406).
+ * A set of an exercise in time can be timed (« Lancer 45 s », #407), its time in the same band.
+ * A touch on an exercise of the catalog opens its sheet. The ⋮ menu moves, postpones or skips the session — each change sent once, never
  * queued — or asks Murphy for a variant of an exercise. The sets already noted come back when the
  * screen opens again. A read again that fails keeps what is on screen and says so. A run shows
  * its blocks and « Ma sortie » instead (#332, `TrainingRun.tsx`). « Terminer la séance » opens
@@ -370,6 +337,7 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
           bottomInset={insets.bottom}
         />
       )}
+      <SessionTimerBar sessionId={data?.session.id} />
       {menuOpen && data !== null && (
         <TrainingSessionMenu
           session={data.session}
@@ -424,8 +392,22 @@ function SessionBody({
       alive.current = false;
     };
   }, []);
-  const rest = useRest();
+  const startRest = useSessionTimer((state) => state.startRest);
+  const startWork = useSessionTimer((state) => state.startWork);
+  const clearTimer = useSessionTimer((state) => state.clear);
+  const timing = useSessionTimer(
+    (state) => state.timer?.sessionId === session.id && state.timer.kind !== 'rest',
+  );
+  const bandShown = useSessionTimerShown(session.id);
   const openFeeling = useOpenFeeling(session.id);
+
+  // The session left: its timer goes with it, nothing noted.
+  useEffect(
+    () => () => {
+      clearTimer(session.id);
+    },
+    [clearTimer, session.id],
+  );
 
   // The session read again: the queue may have been replayed meanwhile.
   const [seenSession, setSeenSession] = useState(session);
@@ -529,7 +511,7 @@ function SessionBody({
       return;
     }
     // Noted, or waiting in the queue: the rest can start.
-    if (fresh) rest.start(exercise.restSeconds);
+    if (fresh) startRest(session.id, exercise.restSeconds);
   }
 
   /** The set with what is being typed in it; a value that cannot be read gives way, said. */
@@ -562,6 +544,48 @@ function SessionBody({
     ).finally(() => {
       ticking.current.delete(key);
     });
+  }
+
+  /** A set timed, at its end or stopped before: noted as held, as a tick would note it. */
+  function noteTimed(exercise: SessionExercise, setNumber: number, held: number): void {
+    const key = setKey(exercise.id, setNumber);
+    if (ticking.current.has(key) || entry(exercise, setNumber).done) return;
+    ticking.current.add(key);
+    const current = withDrafts(exercise, setNumber);
+    void send(
+      exercise,
+      setNumber,
+      { ...current, durationSeconds: held, done: true },
+      { ...current, done: false },
+      true,
+    ).finally(() => {
+      ticking.current.delete(key);
+    });
+  }
+
+  // The end of a set timed reaches the screen as it is then, not as it was at the start.
+  const noteTimedNow = useRef(noteTimed);
+  useEffect(() => {
+    noteTimedNow.current = noteTimed;
+  });
+
+  /** The set in progress of an exercise: its first one not done, `null` once all are. */
+  function currentSet(exercise: SessionExercise): number | null {
+    for (let setNumber = 1; setNumber <= exercise.sets; setNumber += 1) {
+      if (!entry(exercise, setNumber).done) return setNumber;
+    }
+    return null;
+  }
+
+  /** « Lancer 45 s »: times the set with the duration it shows. */
+  function launch(exercise: SessionExercise, setNumber: number, seconds: number): void {
+    startWork(
+      session.id,
+      { rowId: exercise.id, setNumber, name: exercise.name, seconds },
+      (held) => {
+        noteTimedNow.current(exercise, setNumber, held);
+      },
+    );
   }
 
   function type(exercise: SessionExercise, setNumber: number, field: Field, text: string): void {
@@ -599,7 +623,11 @@ function SessionBody({
     <ScrollView
       testID="session-content"
       style={styles.body}
-      contentContainerStyle={[styles.content, { paddingBottom: bottomInset + spacing[4] }]}
+      // The band of the timer covers the gesture bar: the list ends above it.
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: (bandShown ? 0 : bottomInset) + spacing[4] },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.meta}>{sessionHeading(session)}</Text>
@@ -617,21 +645,6 @@ function SessionBody({
         <Text testID="session-notice" accessibilityLiveRegion="polite" style={styles.notice}>
           {notice}
         </Text>
-      )}
-      {rest.remaining !== null && (
-        <View testID="session-rest" style={styles.rest}>
-          <Icon icon={Timer} size={iconSize.menu} color={colors.accent} />
-          <Text style={styles.restLabel}>Repos</Text>
-          <Text style={styles.restTime}>{formatCountdown(rest.remaining)}</Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Passer le repos"
-            style={styles.restSkip}
-            onPress={rest.skip}
-          >
-            <Text style={styles.restSkipText}>Passer</Text>
-          </Pressable>
-        </View>
       )}
       {failure !== null && (
         <Text testID="session-set-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
@@ -677,6 +690,17 @@ function SessionBody({
                 />
               );
             })}
+            {checkable && exercise.reps === null && (
+              <TimedSetButton
+                exercise={exercise}
+                setNumber={currentSet(exercise)}
+                seconds={(setNumber) => entry(exercise, setNumber).durationSeconds}
+                disabled={timing}
+                onLaunch={(setNumber, seconds) => {
+                  launch(exercise, setNumber, seconds);
+                }}
+              />
+            )}
           </View>
         ))}
       {lifting && checkable && (
@@ -741,6 +765,44 @@ function ExerciseHeader({
     >
       {content}
       <Icon icon={ChevronRight} size={iconSize.menu} color={colors.textSecondary} />
+    </Pressable>
+  );
+}
+
+/** « Lancer 45 s » (#407): times the set in progress of an exercise in time. */
+function TimedSetButton({
+  exercise,
+  setNumber,
+  seconds,
+  disabled,
+  onLaunch,
+}: {
+  exercise: SessionExercise;
+  /** The set in progress; `null` once all are done. */
+  setNumber: number | null;
+  /** The duration a set shows. */
+  seconds: (setNumber: number) => number | null;
+  /** Another set is being timed: one at a time. */
+  disabled: boolean;
+  onLaunch: (setNumber: number, seconds: number) => void;
+}) {
+  if (setNumber === null) return null;
+  const planned = seconds(setNumber);
+  if (planned === null || planned <= 0) return null;
+  const text = `Lancer ${String(planned)} s`;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${text} pour la série ${String(setNumber)} de « ${exercise.name} »`}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      style={[styles.launch, disabled && styles.launchOff]}
+      onPress={() => {
+        onLaunch(setNumber, planned);
+      }}
+    >
+      <Icon icon={Timer} size={iconSize.menu} color={colors.accent} />
+      <Text style={styles.launchText}>{text}</Text>
     </Pressable>
   );
 }
@@ -853,29 +915,18 @@ const styles = StyleSheet.create({
   status: { color: colors.textSecondary, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   notice: { color: colors.success, fontFamily: fontFamily.medium, fontSize: fontSize.body },
   why: { color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.body },
-  rest: {
+  launch: {
+    minHeight: MIN_TOUCH,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing[2],
-    paddingLeft: spacing[3],
-    paddingRight: spacing[1],
-    borderRadius: radii.card,
-    backgroundColor: colors.accentDim,
-  },
-  restLabel: { color: colors.text, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
-  restTime: {
-    color: colors.textStrong,
-    fontFamily: fontFamily.bold,
-    fontSize: 18,
-    fontVariant: ['tabular-nums'],
-  },
-  restSkip: {
-    marginLeft: 'auto',
-    minHeight: MIN_TOUCH,
     justifyContent: 'center',
-    paddingHorizontal: spacing[3],
+    gap: spacing[2],
+    borderWidth: 1,
+    borderColor: colors.accent,
+    borderRadius: radii.control,
   },
-  restSkipText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  launchOff: { opacity: 0.4 },
+  launchText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   exercise: {
     gap: spacing[1],
     paddingHorizontal: spacing[3],
