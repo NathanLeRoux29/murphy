@@ -27,6 +27,20 @@ const CONTRACT: NewDocument = {
   ],
 };
 
+/** A scanned PDF of 14 pages: no text, its first pages rendered as pictures. */
+const SCAN: NewDocument = {
+  name: 'scan-bail.pdf',
+  kind: 'pdf-scanned',
+  mediaType: 'application/pdf',
+  bytes: 5678,
+  pages: 14,
+  parts: [],
+  pageImages: [
+    { position: 1, width: 1131, height: 1600, bytes: 120_000 },
+    { position: 2, width: 1131, height: 1600, bytes: 98_000 },
+  ],
+};
+
 const BUDGET: NewDocument = {
   name: 'budget.xlsx',
   kind: 'sheet',
@@ -92,6 +106,37 @@ describe('DocumentStore', () => {
     const twice = { ...CONTRACT, parts: [...CONTRACT.parts, { position: 1, text: 'encore' }] };
     expect(() => db.documents.create(twice)).toThrow();
     expect(db.documents.ids()).toEqual([]);
+  });
+
+  it('keeps the pages of a scanned PDF rendered as pictures, in their order', () => {
+    const document = db.documents.create(SCAN);
+    expect(document).toMatchObject({ kind: 'pdf-scanned', pages: 14 });
+    expect(db.documents.pageImages(document.id)).toEqual([
+      { position: 1, width: 1131, height: 1600, bytes: 120_000 },
+      { position: 2, width: 1131, height: 1600, bytes: 98_000 },
+    ]);
+    expect(db.documents.pageImages(db.documents.create(CONTRACT).id)).toEqual([]);
+    expect(db.documents.pageImages(UNKNOWN_ID)).toEqual([]);
+  });
+
+  it('keeps nothing of a document whose pages cannot be written', () => {
+    const image = { position: 1, width: 10, height: 10, bytes: 10 };
+    expect(() => db.documents.create({ ...SCAN, pageImages: [image, image] })).toThrow();
+    expect(db.documents.ids()).toEqual([]);
+  });
+
+  it('lets the pages of a document go with it, however it goes', () => {
+    const purged = db.documents.create(SCAN);
+    const removed = db.documents.create(SCAN);
+    const conversationId = db.conversations.create().id;
+    const withConversation = db.documents.create(SCAN);
+    db.documents.attach(withConversation.id, userMessage(conversationId), 0);
+    db.documents.removeIfUnattached(purged.id);
+    db.documents.remove(removed.id);
+    db.conversations.remove(conversationId);
+    for (const { id } of [purged, removed, withConversation]) {
+      expect(db.documents.pageImages(id)).toEqual([]);
+    }
   });
 
   it('attaches a document to a message once only', () => {

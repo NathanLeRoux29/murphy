@@ -15,7 +15,9 @@ import type { FastifyPluginCallback, FastifyReply } from 'fastify';
 import { MEDIA_TYPE_READINGS } from '../documents/bounds.js';
 import type { DocumentFailure } from '../documents/errors.js';
 import type { DocumentExtraction, DocumentExtractor } from '../documents/extraction.js';
+import { RENDERED_PAGE_SIDE, type RenderedPage } from '../documents/rendering.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
+import { cleanJpeg } from '../photos/jpeg.js';
 import { documentName, sniffDocument } from '../documents/sniff.js';
 import { AppError, invalidRequest, notFound, unavailable } from '../errors.js';
 import { clientGoneSignal } from './actions.js';
@@ -136,17 +138,36 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
         throw refusal('unreadable', pdf);
       }
       const { kind, mediaType, pages, sheets, parts } = extraction;
+      // A scanned PDF has no text: its first pages are read as pictures, drawn by the process.
+      // Each one checked as a photo is, copied without anything but its picture (the process
+      // read what came in). A scan none of whose pages could be drawn (a plan drawn in lines, a
+      // text turned into outlines) is kept all the same: Murphy says it cannot read it yet.
+      const drawn: RenderedPage[] = [];
+      for (const { position, data } of extraction.pageImages ?? []) {
+        const checked = cleanJpeg(Buffer.from(data), RENDERED_PAGE_SIDE);
+        if (checked.ok)
+          drawn.push({
+            position,
+            width: checked.width,
+            height: checked.height,
+            data: checked.data,
+          });
+      }
       let id: string;
       try {
-        ({ id } = await documents.save(body, {
-          name,
-          kind,
-          mediaType,
-          bytes: body.length,
-          ...(pages === undefined ? {} : { pages }),
-          ...(sheets === undefined ? {} : { sheets }),
-          parts,
-        }));
+        ({ id } = await documents.save(
+          body,
+          {
+            name,
+            kind,
+            mediaType,
+            bytes: body.length,
+            ...(pages === undefined ? {} : { pages }),
+            ...(sheets === undefined ? {} : { sheets }),
+            parts,
+          },
+          drawn,
+        ));
       } catch (error) {
         if (!(error instanceof DocumentFileError) || error.code !== 'ENOSPC') throw error;
         request.log.error({ code: error.code }, 'document not stored');

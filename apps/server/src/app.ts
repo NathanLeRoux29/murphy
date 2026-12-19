@@ -29,7 +29,11 @@ import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
 import { documentRoutes } from './routes/documents.js';
 import { createDocumentExtractor, type DocumentExtractor } from './documents/extraction.js';
-import { createDocumentFiles, createDocuments } from './documents/service.js';
+import {
+  createDocumentFiles,
+  createDocumentPageFiles,
+  createDocuments,
+} from './documents/service.js';
 import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
@@ -181,6 +185,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const documents = createDocuments({
     db: deps.db,
     files: createDocumentFiles(deps.documentsDir, { log: app.log }),
+    pageFiles: createDocumentPageFiles(deps.documentsDir, { log: app.log }),
     timers: deps.documentTimers ?? systemTimers,
     log: app.log,
   });
