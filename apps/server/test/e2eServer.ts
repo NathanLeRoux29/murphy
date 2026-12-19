@@ -48,6 +48,7 @@ import {
   type FakeGoogle,
 } from './fakeGoogle.js';
 import {
+  lastUserDocuments,
   lastUserImages,
   startFakeLlm,
   type FakeLlm,
@@ -851,6 +852,14 @@ function lastUserText(body: unknown): string {
     .join('\n');
 }
 
+/**
+ * What the fake model answers to a message that carries documents, whatever its text and its
+ * photos: the names of the documents it got.
+ */
+export function e2eDocumentReply(names: readonly string[]): string {
+  return `J’ai lu ${names.join(', ')}`;
+}
+
 /** What the fake model answers to a message that carries `count` photos, whatever its text. */
 export function e2ePhotoReply(count: number): string {
   return `Je vois ${String(count)} ${count > 1 ? 'photos' : 'photo'}`;
@@ -958,7 +967,8 @@ function afterSearch(result: unknown): StreamScenario {
  * presents it; after a search in the conversations, a text citing the first
  * excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
- * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
+ * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries
+ * documents, `e2eDocumentReply`, whatever its text and photos; to a message that carries photos,
  * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
  * to the instruction of the morning briefing, its briefing (`BRIEFING_CHUNKS`);
  * to one asking for a search, a call to `web_search` or to `search_conversations`; to one asking
@@ -1046,6 +1056,10 @@ function e2eReply(body: unknown): StreamScenario {
     return foundExcerpts(conversations)
       ? { kind: 'stream', chunks: CONVERSATION_SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
       : { kind: 'stream', chunks: [E2E_CONVERSATION_NOT_FOUND_REPLY] };
+  }
+  const documents = lastUserDocuments(body);
+  if (roleOf(messagesOf(body).at(-1)) === 'user' && documents.length > 0) {
+    return { kind: 'stream', chunks: [e2eDocumentReply(documents)] };
   }
   const photos = lastUserImages(body);
   if (roleOf(messagesOf(body).at(-1)) === 'user' && photos > 0) {
@@ -1247,7 +1261,8 @@ export interface E2eServer extends RunningServer {
  * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one holding
  * `E2E_CALENDAR_TRIGGER` makes it read the agenda with `calendar_events` on the fixed day of the
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
- * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that
+ * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that carries documents
+ * gets « J’ai lu contrat.pdf », see `e2eDocumentReply`; one that
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
  * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose

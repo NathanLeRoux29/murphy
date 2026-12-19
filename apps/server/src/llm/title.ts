@@ -1,4 +1,4 @@
-import { MAX_TITLE_LENGTH } from '@murphy/shared';
+import { MAX_TITLE_LENGTH, type DocumentFile } from '@murphy/shared';
 import { shortened } from '../text.js';
 import { systemTimers, type Timers } from '../timers.js';
 import type { LlmClient } from './client.js';
@@ -61,6 +61,14 @@ export function fallbackTitle(firstUserMessage: string): string {
  */
 export function photoTitle(count: number): string {
   return count > 1 ? 'Photos' : 'Photo';
+}
+
+/**
+ * The title of a conversation started by documents without text: the name of the first one, as the
+ * owner named the file, cut like a title the model does not give (`fallbackTitle`).
+ */
+export function documentTitle({ name }: DocumentFile): string {
+  return fallbackTitle(name);
 }
 
 /** Quotes, emphasis and a final period around the title, until none is left. */

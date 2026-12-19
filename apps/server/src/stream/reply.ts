@@ -10,14 +10,16 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
 import { LlmError, type LlmClient } from '../llm/client.js';
+import { sentDocumentParts } from '../llm/documents.js';
 import { selectHistory, shownPhotos } from '../llm/history.js';
-import { generateTitle, photoTitle } from '../llm/title.js';
+import { documentTitle, generateTitle, photoTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
+import { DOCUMENTS_TOOL_NAME } from '../tools/documents.js';
 import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
@@ -226,6 +228,12 @@ export interface ReplyContext extends ReplySettings {
    */
   readPhoto: (photoId: string) => Promise<Buffer | undefined>;
   /**
+   * Reads the images (JPEG, in order) of the first pages of a scanned PDF sent with the message
+   * the reply answers (`sentDocumentParts`); none when it has none, the model then gets the note
+   * that it cannot be read. None by default.
+   */
+  readScannedPages?: (documentId: string) => Promise<readonly Buffer[]>;
+  /**
    * What the row held before, when the reply regenerates it (retry): kept as it
    * was if the reply ends without any new text. Absent for a new row.
    */
@@ -355,11 +363,23 @@ function firstQuestionOf(
   return first?.id === userMessageId ? first : undefined;
 }
 
+/** No image for any scanned PDF: the model is told the scan cannot be read yet. */
+function noScannedPages(): Promise<readonly Buffer[]> {
+  return Promise.resolve([]);
+}
+
 /**
- * The title of the conversation its first question names: asked of the model from its text, or
- * « Photo » for photos without text, without asking anything.
+ * The title of the conversation its first question names: asked of the model from its text, or,
+ * without text, the name of its first document, or « Photo » for photos alone, without asking
+ * anything.
  */
-function titleOf(context: ReplyContext, { content, photos = [] }: Message, signal: AbortSignal) {
+function titleOf(
+  context: ReplyContext,
+  { content, photos = [], documents = [] }: Message,
+  signal: AbortSignal,
+) {
+  const [document] = documents;
+  if (content === '' && document !== undefined) return Promise.resolve(documentTitle(document));
   if (content === '' && photos.length > 0) return Promise.resolve(photoTitle(photos.length));
   return generateTitle(context.llm, content, {
     signal,
@@ -473,6 +493,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       const history = db.messages.list(conversationId);
       const prompts = db.messages.prompts(conversationId);
       firstQuestion = firstQuestionOf(history, context.userMessageId);
+      const sent = history.find(({ id }) => id === context.userMessageId)?.documents ?? [];
       const messages = selectHistory(history, undefined, assistantMessageId, {
         conversationExists: (id) => db.conversations.get(id) !== undefined,
         photos: await shownPhotos(
@@ -482,10 +503,25 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           assistantMessageId,
           prompts,
         ),
+        // The text of the documents sent with the message answered; awaited only when there are.
+        documents:
+          sent.length === 0
+            ? new Map()
+            : await sentDocumentParts(sent, {
+                parts: (id) => db.documents.parts(id),
+                scannedPages: context.readScannedPages ?? noScannedPages,
+              }),
         prompts,
       });
       const holdsPhotos = history.some(({ photos }) => photos !== undefined && photos.length > 0);
-      const offered = (name: string): boolean => context.tools.some((tool) => tool.name === name);
+      const holdsDocuments = history.some(
+        ({ documents }) => documents !== undefined && documents.length > 0,
+      );
+      // The documents tool reads those of the conversation: offered only when it holds any.
+      const tools = holdsDocuments
+        ? context.tools
+        : context.tools.filter(({ name }) => name !== DOCUMENTS_TOOL_NAME);
+      const offered = (name: string): boolean => tools.some((tool) => tool.name === name);
       // The card as the reply starts, under refs that hold for this reply only.
       const memory = new ReplyMemory({
         messageId: assistantMessageId,
@@ -515,12 +551,13 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
+          documents: offered(DOCUMENTS_TOOL_NAME),
           training: offered(TRAINING_READ_TOOL_NAME),
         }),
         messages,
         signal: controller.signal,
         tools: {
-          definitions: context.tools,
+          definitions: tools,
           db,
           conversationId,
           sources,

@@ -82,9 +82,13 @@ const activitySchema = z
  */
 const photosSchema = messageSchema.shape.photos.catch(undefined);
 
+/** The documents of a message, read like its photos. */
+const documentsSchema = messageSchema.shape.documents.catch(undefined);
+
 const serverMessageSchema = messageSchema.extend({
   activity: activitySchema,
   photos: photosSchema,
+  documents: documentsSchema,
 });
 const serverMessageListSchema = z.object({ messages: z.array(serverMessageSchema) });
 

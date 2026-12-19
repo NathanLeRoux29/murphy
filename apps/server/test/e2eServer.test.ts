@@ -90,6 +90,7 @@ import {
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
   e2eGreetingsBatch,
+  e2eDocumentReply,
   e2ePhotoReply,
   e2eTitle,
   startE2eServer,
@@ -1810,6 +1811,37 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(text).toBe('Je vois 1 photo');
     expect(text).toBe(e2ePhotoReply(1));
     expect(events).toContainEqual({ type: 'title', title: 'Photo' });
+  });
+
+  it('a document sent alone: the fake model says it read it, and the conversation bears its name', async () => {
+    const { url } = await start();
+    const created = await call(`${url}/conversations`, { method: 'POST', body: {} });
+    const { id } = (await created.json()) as { id: string };
+    const uploaded = await fetch(`${url}/documents`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${E2E_ACCESS_TOKEN}`,
+        'content-type': 'application/octet-stream',
+        'x-document-name': encodeURIComponent('notes.txt'),
+      },
+      body: new TextEncoder().encode('Le préavis est de trois mois.'),
+    });
+    expect(uploaded.status).toBe(201);
+    const document = ((await uploaded.json()) as { id: string }).id;
+
+    const events = await readSse(
+      await call(`${url}/conversations/${id}/messages`, {
+        method: 'POST',
+        body: { documents: [document] },
+      }),
+    );
+
+    const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+    expect(text).toBe('J’ai lu notes.txt');
+    expect(text).toBe(e2eDocumentReply(['notes.txt']));
+    expect(events).toContainEqual({ type: 'title', title: 'notes.txt' });
+    // The next message, without document, gets the usual reply.
+    expect((await sendIn(url, id, 'Merci')).text).toBe(E2E_REPLY);
   });
 
   it('two photos and a text: the fake model sees 2 photos, whatever the text asks', async () => {

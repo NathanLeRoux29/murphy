@@ -150,6 +150,47 @@ describe('DocumentStore', () => {
     expect(db.documents.parts(first.id)).toEqual([]);
   });
 
+  it('lists the documents of each message of a conversation, in the order of attachment', () => {
+    const conversationId = db.conversations.create().id;
+    const first = userMessage(conversationId);
+    const second = userMessage(conversationId);
+    const contract = db.documents.create(CONTRACT);
+    const budget = db.documents.create(BUDGET);
+    const notes = db.documents.create({
+      name: 'notes.txt',
+      kind: 'text',
+      mediaType: 'text/plain; charset=utf-8',
+      bytes: 12,
+      parts: [{ position: 1, text: 'Des notes.' }],
+    });
+    // Sent budget then contract: the order of the message, not that of the uploads.
+    db.documents.attach(budget.id, first, 2);
+    db.documents.attach(contract.id, first, 3);
+    db.documents.attach(notes.id, second, 0);
+    db.documents.attach(db.documents.create(CONTRACT).id, userMessage(), 0);
+    db.documents.create(BUDGET);
+
+    expect(db.documents.byConversation(conversationId)).toEqual(
+      new Map([
+        [
+          first,
+          [
+            { id: budget.id, name: 'budget.xlsx', kind: 'sheet', bytes: 99, sheets: 2 },
+            {
+              id: contract.id,
+              name: 'contrat-location-2026.pdf',
+              kind: 'pdf',
+              bytes: 1234,
+              pages: 3,
+            },
+          ],
+        ],
+        [second, [{ id: notes.id, name: 'notes.txt', kind: 'text', bytes: 12 }]],
+      ]),
+    );
+    expect(db.documents.byConversation(UNKNOWN_ID)).toEqual(new Map());
+  });
+
   describe('search', () => {
     it('finds the words of a conversation’s documents, accents and case ignored, with the passage and its part', () => {
       const conversationId = db.conversations.create().id;
@@ -195,6 +236,20 @@ describe('DocumentStore', () => {
         expect.objectContaining({ position: 3 }),
       ]);
       expect(db.documents.search(conversationId, ' " * ( ', 10)).toEqual([]);
+    });
+
+    it('searches one document of the conversation only, when given', () => {
+      const conversationId = db.conversations.create().id;
+      const contract = db.documents.create(CONTRACT);
+      const budget = db.documents.create(BUDGET);
+      db.documents.attach(contract.id, userMessage(conversationId), 0);
+      db.documents.attach(budget.id, userMessage(conversationId), 0);
+      expect(db.documents.search(conversationId, 'préavis', 10, budget.id)).toEqual([
+        expect.objectContaining({ documentId: budget.id, position: 2 }),
+      ]);
+      const elsewhere = db.documents.create(CONTRACT);
+      db.documents.attach(elsewhere.id, userMessage(), 0);
+      expect(db.documents.search(conversationId, 'préavis', 10, elsewhere.id)).toEqual([]);
     });
 
     it('keeps the limit', () => {

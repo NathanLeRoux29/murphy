@@ -163,7 +163,8 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
   const reminders = createReminderStore(db, now, newId);
   const timers = createTimerStore(db, now, newId);
   const photos = createPhotoStore(db, now, newId);
-  const messages = createMessageStore(db, now, newId, { memory, actions, photos });
+  const documents = createDocumentStore(db, now, newId, afterErase);
+  const messages = createMessageStore(db, now, newId, { memory, actions, photos, documents });
   // No reply runs yet: a tool bubble still running was cut short by a hard stop of the server,
   // and so was an action still being carried out.
   if (options.recoverInterrupted ?? true) {
@@ -195,7 +196,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     reminders,
     timers,
     photos,
-    documents: createDocumentStore(db, now, newId, afterErase),
+    documents,
     settings: createSettingStore(db),
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
     greetings,

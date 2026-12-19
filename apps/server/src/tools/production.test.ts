@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers the date and time tool, the calculation tool, the search in the conversations and the memory without web tools: no weather tool', () => {
+  it('registers the date and time tool, the calculation tool, the search in the conversations, the documents and the memory without web tools: no weather tool', () => {
     // The weather comes from web search (`WEB_SEARCH_INSTRUCTIONS`).
     const names = createProductionTools({})
       .all()
@@ -29,6 +29,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -62,6 +63,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -104,6 +106,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -131,6 +134,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',

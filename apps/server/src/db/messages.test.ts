@@ -178,6 +178,45 @@ describe('MessageStore (in memory)', () => {
     bystander.expectUntouched();
   });
 
+  it('list gives each message of the owner its documents, in order, beside its photos', () => {
+    const bystander = seedBystander();
+    const { id } = db.conversations.create();
+    const append = (role: 'user' | 'assistant', content: string = role) =>
+      db.messages.append({ conversationId: id, role, content, status: 'complete' });
+    const withDocuments = append('user', '');
+    append('assistant');
+    const plain = append('user');
+    const photo = db.photos.create({ width: 1600, height: 1200, bytes: 10 });
+    const document = (name: string) =>
+      db.documents.create({
+        name,
+        kind: 'pdf',
+        mediaType: 'application/pdf',
+        bytes: 2048,
+        pages: 4,
+        parts: [{ position: 1, text: 'Texte.' }],
+      });
+    const a = document('a.pdf');
+    const b = document('b.pdf');
+    db.photos.attach(photo.id, withDocuments.id, 0);
+    db.documents.attach(b.id, withDocuments.id, 1);
+    db.documents.attach(a.id, withDocuments.id, 2);
+    const listed = db.messages.list(id);
+    expect(listed.map((message) => message.documents)).toEqual([
+      [
+        { id: b.id, name: 'b.pdf', kind: 'pdf', bytes: 2048, pages: 4 },
+        { id: a.id, name: 'a.pdf', kind: 'pdf', bytes: 2048, pages: 4 },
+      ],
+      undefined,
+      undefined,
+    ]);
+    expect(listed[0]?.photos).toEqual([{ id: photo.id, width: 1600, height: 1200 }]);
+    expect(listed.map((message) => messageSchema.parse(message))).toEqual(listed);
+    expect(listed[2]).toEqual(plain);
+    expect(listed[2]).not.toHaveProperty('documents');
+    bystander.expectUntouched();
+  });
+
   it('list and last follow seq, not id or date', () => {
     // ids decrease and the clock goes backwards: ordering by id or createdAt would reverse the result.
     const reversed = createDb(':memory:', {

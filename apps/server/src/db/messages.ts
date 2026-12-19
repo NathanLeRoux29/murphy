@@ -14,6 +14,7 @@ import {
 import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import type { ActionStore } from './actions';
 import type { DrizzleDb } from './client';
+import type { DocumentStore } from './documents';
 import { readJson } from './json';
 import type { MemoryStore } from './memory';
 import type { PhotoStore } from './photos';
@@ -54,7 +55,7 @@ export interface MessageStore {
   cancelRunningActivity(): void;
   /**
    * The messages of a conversation, in order, each reply with what it did to the memory and the
-   * action it proposed, each message of the owner with its photos.
+   * action it proposed, each message of the owner with its photos and documents.
    */
   list(conversationId: string): Message[];
   /** The texts of the owner's messages of the conversation, in order: nothing else is read. */
@@ -130,10 +131,12 @@ export function createMessageStore(
     memory,
     actions,
     photos,
+    documents,
   }: {
     memory: Pick<MemoryStore, 'eventsByMessage'>;
     actions: Pick<ActionStore, 'byMessage'>;
     photos: Pick<PhotoStore, 'byConversation'>;
+    documents: Pick<DocumentStore, 'byConversation'>;
   },
 ): MessageStore {
   return {
@@ -201,6 +204,7 @@ export function createMessageStore(
       const events = memory.eventsByMessage(conversationId);
       const proposed = actions.byMessage(conversationId);
       const sent = photos.byConversation(conversationId);
+      const sentDocuments = documents.byConversation(conversationId);
       return db
         .select()
         .from(messages)
@@ -211,7 +215,12 @@ export function createMessageStore(
           const message = toMessage(row);
           if (row.role === 'user') {
             const messagePhotos = sent.get(row.id);
-            return messagePhotos === undefined ? message : { ...message, photos: messagePhotos };
+            const messageDocuments = sentDocuments.get(row.id);
+            return {
+              ...message,
+              ...(messagePhotos === undefined ? {} : { photos: messagePhotos }),
+              ...(messageDocuments === undefined ? {} : { documents: messageDocuments }),
+            };
           }
           const memoryEvents = events.get(row.id);
           const replyActions = proposed.get(row.id);

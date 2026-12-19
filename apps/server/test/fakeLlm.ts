@@ -7,6 +7,11 @@ import {
   type ServerResponse,
 } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
+import {
+  DOCUMENT_TEXT_NOTE,
+  SCANNED_IMAGES_NOTE,
+  SCANNED_UNREADABLE_NOTE,
+} from '../src/llm/documents.js';
 
 /** A tool call the fake model makes; `arguments` is the raw JSON text, as the model writes it. */
 export interface ToolCallScenario {
@@ -437,4 +442,54 @@ export function lastUserImages(body: unknown): number {
       part !== null &&
       (part as { type?: unknown }).type === 'image_url',
   ).length;
+}
+
+/** The notes ahead of a document sent with a message (`sentDocumentParts`), each with its JSON. */
+const DOCUMENT_NOTES = [DOCUMENT_TEXT_NOTE, SCANNED_IMAGES_NOTE, SCANNED_UNREADABLE_NOTE];
+
+/** The name of the document a line opens, when it is the note of one: `undefined` otherwise. */
+function documentNameOf(line: string): string | undefined {
+  const note = DOCUMENT_NOTES.find((prefix) => line.startsWith(`${prefix} `));
+  if (note === undefined) return undefined;
+  try {
+    const { untrustedName } = JSON.parse(line.slice(note.length + 1)) as {
+      untrustedName?: unknown;
+    };
+    return typeof untrustedName === 'string' ? untrustedName : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The names of the documents the last message of the owner of a chat request carries, in order:
+ * those sent with it, their text or their scanned pages, as the server marks them. None for a
+ * message without any, nor for a body that is no chat request. For a `whenEmpty` answer that
+ * depends on the documents received.
+ */
+export function lastUserDocuments(body: unknown): string[] {
+  const { messages } = (typeof body === 'object' && body !== null ? body : {}) as {
+    messages?: unknown;
+  };
+  if (!Array.isArray(messages)) return [];
+  const last = (messages as unknown[]).findLast(
+    (message) =>
+      typeof message === 'object' &&
+      message !== null &&
+      (message as { role?: unknown }).role === 'user',
+  ) as { content?: unknown } | undefined;
+  const content = last?.content;
+  // A message of a single text part goes as a plain text.
+  const texts = typeof content === 'string' ? [content] : Array.isArray(content) ? content : [];
+  return (texts as unknown[]).flatMap((part) => {
+    const text =
+      typeof part === 'string'
+        ? part
+        : typeof part === 'object' && part !== null
+          ? (part as { text?: unknown }).text
+          : undefined;
+    if (typeof text !== 'string') return [];
+    const name = documentNameOf(text.split('\n', 1)[0] ?? '');
+    return name === undefined ? [] : [name];
+  });
 }
