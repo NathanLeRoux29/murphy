@@ -23,7 +23,14 @@ export interface AttachmentFiles {
   removeTemporary(name: string): Promise<void>;
 }
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The id a file name holds before `ending` (`.jpg`, `.jpg.tmp`); `undefined` for any other name. */
+function idBefore(name: string, ending: string): string | undefined {
+  if (!name.endsWith(ending)) return undefined;
+  const id = name.slice(0, name.length - ending.length);
+  return UUID.test(id) ? id : undefined;
+}
 
 /**
  * The folder of the attachments of one kind: next to the database file, named after it
@@ -59,11 +66,6 @@ async function syncFolder(folder: string): Promise<void> {
   }
 }
 
-/** The characters of a file name that a regular expression would read otherwise. */
-function escaped(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 export interface AttachmentFilesOptions {
   log?: AttachmentFilesLog;
   /** Test seam: the real sync of the folder by default. */
@@ -88,8 +90,6 @@ export function createAttachmentFiles(
   const { suffix, label, toError } = kind;
   const sync = options.syncFolder ?? syncFolder;
   const fileOf = (id: string) => path.join(dir, `${id}${suffix}`);
-  const attachmentFile = new RegExp(`^(${UUID})${escaped(suffix)}$`);
-  const temporaryFile = new RegExp(`^${UUID}${escaped(suffix)}\\.tmp$`);
   return {
     async prepare() {
       await fs.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -147,8 +147,8 @@ export function createAttachmentFiles(
     async list() {
       const names = await fs.readdir(dir);
       return {
-        ids: names.flatMap((name) => attachmentFile.exec(name)?.[1] ?? []),
-        temporary: names.filter((name) => temporaryFile.test(name)),
+        ids: names.flatMap((name) => idBefore(name, suffix) ?? []),
+        temporary: names.filter((name) => idBefore(name, `${suffix}.tmp`) !== undefined),
       };
     },
     async removeTemporary(name) {
