@@ -128,7 +128,11 @@ function createAppHandsFree(
   const store = createHandsFree({
     recorder: {
       start: () =>
-        microphone === null ? Promise.reject(new Error('Aucun micro.')) : microphone.start(),
+        // Never asked here: the system's window would send the app to the background, which
+        // pauses the mode. The hands-free button asks before the screen opens.
+        microphone === null
+          ? Promise.reject(new Error('Aucun micro.'))
+          : microphone.start({ ask: false }),
       stop: () => microphone?.stop() ?? Promise.resolve(null),
       uri: () => microphone?.uri() ?? null,
       read: () => microphone?.read() ?? { durationMs: 0, level: 0 },

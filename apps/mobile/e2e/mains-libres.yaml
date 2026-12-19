@@ -1,0 +1,83 @@
+# Mode mains libres (#415), ouvert puis fermé, depuis l'accueil puis depuis une discussion. Le
+# serveur de bout en bout branche un faux service vocal (apps/server/test/fakeVoice.ts) : les deux
+# services prêts, l'icône « Mains libres » paraît en haut. Le micro de l'émulateur, sans son
+# (-noaudio), n'enregistre que du silence : la fin d'une parole n'arrive jamais, Murphy reste à
+# l'écoute. Un tour complet (parole, réponse lue) est couvert par les tests de l'appli.
+appId: dev.murphy.app
+name: Mains libres ouvert puis fermé
+tags:
+  - voix
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+# L'état de la voix est lu sans bloquer l'écran : l'icône paraît dès que GET /voice a répondu.
+- extendedWaitUntil:
+    visible:
+      id: hands-free-button
+    timeout: 15000
+- tapOn:
+    id: hands-free-button
+# launchApp accorde déjà les permissions ; si Android demande quand même l'accès au micro (fenêtre
+# du système, en anglais sur l'émulateur), on l'accorde.
+- runFlow:
+    when:
+      visible: While using the app
+    commands:
+      - tapOn: While using the app
+- extendedWaitUntil:
+    visible: Mains libres · Nouvelle discussion
+    timeout: 10000
+- extendedWaitUntil:
+    visible: Je t’écoute…
+    timeout: 10000
+- assertVisible: Parle, j’envoie quand tu te tais\.
+- takeScreenshot: mains-libres-ecoute
+
+# Pause coupe le micro sans quitter ; Reprendre réécoute.
+- tapOn: Pause
+- extendedWaitUntil:
+    visible: En pause
+    timeout: 10000
+- assertVisible: Touche Reprendre pour continuer\.
+- assertNotVisible: Je t’écoute…
+- takeScreenshot: mains-libres-pause
+- tapOn: Reprendre
+- extendedWaitUntil:
+    visible: Je t’écoute…
+    timeout: 10000
+- assertVisible: Pause
+
+# Terminer, sans avoir parlé : retour à l'accueil, aucune discussion créée.
+- tapOn: Terminer
+- extendedWaitUntil:
+    visible: Message pour Murphy
+    timeout: 10000
+- assertNotVisible: Je t’écoute…
+- assertNotVisible: Mains libres · .*
+
+# Depuis une discussion : la réponse du faux modèle, puis le mode mains libres par-dessus.
+- tapOn: Message pour Murphy
+- inputText: Parlons mains libres
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible: .*Ceci est une réponse de test.*
+    timeout: 20000
+- tapOn:
+    id: hands-free-button
+- extendedWaitUntil:
+    visible: Je t’écoute…
+    timeout: 10000
+- assertVisible: Mains libres · .*
+- assertNotVisible: Mains libres · Nouvelle discussion
+- tapOn: Terminer
+# Retour à la discussion, telle qu'elle était.
+- extendedWaitUntil:
+    visible: .*Ceci est une réponse de test.*
+    timeout: 10000
+- assertVisible: Parlons mains libres
+- assertNotVisible: Je t’écoute…
+- takeScreenshot: mains-libres-retour
