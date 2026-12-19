@@ -73,4 +73,23 @@ describe('scanXml', () => {
     expect(count).toBe(400_001);
     expect(performance.now() - start).toBeLessThan(5000);
   });
+
+  it('goes through many declarations without a subset in one pass', () => {
+    // 2 MB of `<!a>`: a search for `[` beyond each `>` would read the rest of the document each time.
+    const xml = `${'<!a>'.repeat(500_000)}<r>fin</r>`;
+    const seen: string[] = [];
+    const start = performance.now();
+    scanXml(xml, {
+      text(text) {
+        seen.push(text);
+      },
+    });
+    expect(seen).toEqual(['fin']);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+
+  it('skips a DOCTYPE whose internal subset holds a `>`', () => {
+    const doctype = '<!DOCTYPE r [ <!ENTITY e "a>b"> ]>';
+    expect(events(`${doctype}<r>x</r>`)).toEqual(['<r{}>', 'x', '</r>']);
+  });
 });

@@ -115,11 +115,12 @@ export function scanXml(xml: string, handlers: XmlHandlers): void {
       if (end === -1) return;
       at = end + 2;
     } else if (xml.startsWith('<!', lt)) {
-      // A DOCTYPE: its internal subset, if any, ends with `]>`.
-      const subset = xml.indexOf('[', lt);
+      // A DOCTYPE: its internal subset, if any, opens before its first `>` and ends with `]>`.
+      // The `[` is looked for up to that `>` only, never in the rest of the document.
       const close = xml.indexOf('>', lt);
       if (close === -1) return;
-      const end = subset !== -1 && subset < close ? xml.indexOf(']>', subset) : close - 1;
+      const subset = xml.slice(lt, close).indexOf('[');
+      const end = subset === -1 ? close - 1 : xml.indexOf(']>', lt + subset);
       if (end === -1) return;
       at = end + 2;
     } else if (xml[lt + 1] === '/') {
