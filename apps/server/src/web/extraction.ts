@@ -1,5 +1,12 @@
-import { type ChildProcess, fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+import {
+  createTurns,
+  killLiveSandboxes,
+  runSandboxed,
+  sandboxExecArgv,
+  type SandboxLog,
+} from '../sandbox.js';
 
 // Types only: the extraction's code, and its packages, are never loaded by the server itself.
 import type { ExtractJob, RawArticle } from './extractor.js';
@@ -29,16 +36,8 @@ const EXTRACTOR = fileURLToPath(
   ),
 );
 
-/**
- * Node's permission model: the process may read its own file, and nothing else (not the server's
- * `.env` nor its database, even through the links pnpm makes); it may not write, nor start a
- * process or a worker, nor load a native addon.
- */
-const EXEC_ARGV = [
-  `--max-old-space-size=${String(EXTRACTOR_MEMORY_MB)}`,
-  '--permission',
-  `--allow-fs-read=${EXTRACTOR}`,
-];
+/** The process may read its own file, and nothing else: see `sandboxExecArgv`. */
+const EXEC_ARGV = sandboxExecArgv(EXTRACTOR, EXTRACTOR_MEMORY_MB);
 
 /** The text of an article: cleaned, cut, and whether it was. */
 interface Article {
@@ -48,27 +47,14 @@ interface Article {
 }
 
 /** Where the extraction reports a process that failed: the server's log (pino). */
-export interface ExtractionLog {
-  warn(details: object, message: string): void;
-}
+export type ExtractionLog = SandboxLog;
 
 export interface Extractor {
   extractArticle(html: string, signal: AbortSignal): Promise<Article | null>;
 }
 
-/** The processes running, killed with the server. */
-const live = new Set<ChildProcess>();
-
-/** How many extractions run, and those that wait their turn. */
-let running = 0;
-const waiting: (() => void)[] = [];
-
 /** Kills every extraction process still running: the server exits, they would outlive it. */
-export function killLiveExtractions(): void {
-  for (const child of live) child.kill('SIGKILL');
-}
-
-process.on('exit', killLiveExtractions);
+export const killLiveExtractions = killLiveSandboxes;
 
 /**
  * How many tags the HTML may open: each `<` followed by a letter, comments and scripts included,
@@ -87,38 +73,8 @@ export function countOpeningTags(html: string, max: number): number {
   return count;
 }
 
-/**
- * Waits for a turn, at most MAX_CONCURRENT_EXTRACTIONS running at once; rejects with the signal's
- * reason if it aborts first, the turn then going to the next. Gives the function that frees it.
- */
-function takeTurn(signal: AbortSignal): Promise<() => void> {
-  return new Promise((resolve, reject) => {
-    const start = (): void => {
-      running += 1;
-      let freed = false;
-      resolve(() => {
-        if (freed) return;
-        freed = true;
-        running -= 1;
-        waiting.shift()?.();
-      });
-    };
-    if (running < MAX_CONCURRENT_EXTRACTIONS) {
-      start();
-      return;
-    }
-    const onAbort = (): void => {
-      waiting.splice(waiting.indexOf(turn), 1);
-      reject(signal.reason as Error);
-    };
-    const turn = (): void => {
-      signal.removeEventListener('abort', onAbort);
-      start();
-    };
-    waiting.push(turn);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-}
+/** A turn among MAX_CONCURRENT_EXTRACTIONS, shared by every extractor of the server. */
+const takeTurn = createTurns(MAX_CONCURRENT_EXTRACTIONS);
 
 /**
  * Goes through pages in processes of their own, so that a page built to be slow or huge never
@@ -148,72 +104,20 @@ export function createExtractor(log: ExtractionLog): Extractor {
   };
 }
 
-function runExtraction(
+async function runExtraction(
   job: ExtractJob,
   signal: AbortSignal,
   log: ExtractionLog,
 ): Promise<Article | null> {
-  return new Promise((resolve, reject) => {
-    let child: ChildProcess | undefined;
-    let settled = false;
-    const settle = (finish: () => void): void => {
-      if (settled) return;
-      settled = true;
-      signal.removeEventListener('abort', onAbort);
-      if (child !== undefined) {
-        live.delete(child);
-        child.kill('SIGKILL');
-      }
-      finish();
-    };
-    const onAbort = (): void => {
-      settle(() => {
-        reject(signal.reason as Error);
-      });
-    };
-    const fail = (details: object): void => {
-      settle(() => {
-        log.warn(details, 'page extraction process failed');
-        resolve(null);
-      });
-    };
-    const failWith = (error: unknown): void => {
-      fail({ code: (error as NodeJS.ErrnoException | null)?.code });
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    try {
-      child = fork(EXTRACTOR, [], {
-        env: {},
-        execArgv: EXEC_ARGV,
-        // Its output, a crash report included, never reaches the server's log.
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-      });
-    } catch (error) {
-      failWith(error);
-      return;
-    }
-    live.add(child);
-    // Could not start (EAGAIN, ENOMEM…), or could not be sent the page: without a listener,
-    // Node would throw, and the server end.
-    child.on('error', failWith);
-    child.once('message', (reply: unknown) => {
-      settle(() => {
-        resolve(isRawArticle(reply) ? cleanArticle(reply) : null);
-      });
-    });
-    // `close` rather than `exit`: an answer may still be on its way when the process exits.
-    child.once('close', (code: number | null, signalCode: NodeJS.Signals | null) => {
-      fail({ code, signal: signalCode });
-    });
-    try {
-      child.send(job, (error) => {
-        if (error !== null) failWith(error);
-      });
-    } catch (error) {
-      // No channel to send it on, or the channel already closed.
-      failWith(error);
-    }
+  const reply = await runSandboxed({
+    file: EXTRACTOR,
+    execArgv: EXEC_ARGV,
+    job,
+    signal,
+    log,
+    failureMessage: 'page extraction process failed',
   });
+  return isRawArticle(reply) ? cleanArticle(reply) : null;
 }
 
 function isRawArticle(reply: unknown): reply is RawArticle {
