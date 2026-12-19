@@ -21,6 +21,8 @@ describe('genre d’un outil', () => {
   it.each([
     ['web_search', 'search'],
     ['read_page', 'page'],
+    // Murphy lit un document comme une page : il tient son livre (maquette des documents).
+    ['documents', 'page'],
     ['weather', 'weather'],
     ['datetime', 'time'],
     ['un_outil_futur', 'other'],
