@@ -2303,3 +2303,76 @@ describe('ligne d’état « Murphy regarde ta photo… »', () => {
     });
   });
 });
+
+describe('ligne d’état « Murphy lit ton document… »', () => {
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+
+  beforeEach(() => {
+    announce.mockReset();
+    announce.mockImplementation(() => undefined);
+  });
+
+  afterAll(() => {
+    announce.mockRestore();
+  });
+
+  type Props = Parameters<typeof AssistantMessage>[0];
+
+  function reply(props: Partial<Props> = {}) {
+    return (
+      <AssistantMessage
+        messageKey="r1"
+        content=""
+        status="streaming"
+        documentCount={1}
+        onCopy={jest.fn()}
+        {...props}
+      />
+    );
+  }
+
+  it('un document : « Murphy lit ton document… », Murphy réfléchit, dit une fois', async () => {
+    await render(reply());
+
+    expect(screen.getByText('Murphy lit ton document…')).toBeOnTheScreen();
+    expect(mascot('reflechit')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Murphy lit ton document')).toBe(
+      screen.getByTestId('assistant-message'),
+    );
+    expect(announce).toHaveBeenCalledTimes(1);
+    expect(announce).toHaveBeenCalledWith('Murphy lit ton document', { queue: true });
+  });
+
+  it('deux documents : « Murphy lit tes documents… »', async () => {
+    await render(reply({ documentCount: 2 }));
+
+    expect(screen.getByText('Murphy lit tes documents…')).toBeOnTheScreen();
+  });
+
+  it('une photo et un document : la ligne parle du document', async () => {
+    await render(reply({ photoCount: 1, documentCount: 1 }));
+
+    expect(screen.getByText('Murphy lit ton document…')).toBeOnTheScreen();
+    expect(screen.queryByText(/regarde/)).toBeNull();
+  });
+
+  it('deux photos et un document : toujours le document', async () => {
+    await render(reply({ photoCount: 2, documentCount: 1 }));
+
+    expect(screen.getByText('Murphy lit ton document…')).toBeOnTheScreen();
+  });
+
+  it('s’efface dès le premier texte', async () => {
+    await render(reply());
+
+    await screen.rerender(reply({ content: 'Voici le résumé' }));
+
+    expect(screen.queryByText(/lit ton document/)).toBeNull();
+  });
+
+  it('une réponse finie ne lit plus rien', async () => {
+    await render(reply({ status: 'complete', content: 'Fini' }));
+
+    expect(screen.queryByText(/lit ton document/)).toBeNull();
+  });
+});

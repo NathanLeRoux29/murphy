@@ -219,6 +219,15 @@ export const photoOverlayColors = Object.freeze({
   spinner: colors.textStrong,
 } as const);
 
+/**
+ * La carte d'un document dans une bulle (maquette des documents, validée par le propriétaire),
+ * touchée ou en téléchargement : un fond un peu plus clair que celui des cartes, et un liseré violet.
+ */
+export const documentCardColors = Object.freeze({
+  pressed: '#141414',
+  pressedBorder: trainingColors.goalLine,
+} as const);
+
 /** Options d'en-tête communes aux navigateurs (pile d'écrans, menu de côté). */
 export const headerScreenOptions = Object.freeze({
   headerStyle: Object.freeze({ backgroundColor: colors.background }),

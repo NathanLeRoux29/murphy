@@ -23,6 +23,8 @@ import Clock from 'lucide-react-native/icons/clock';
 import Dot from 'lucide-react-native/icons/dot';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
+import FileSpreadsheet from 'lucide-react-native/icons/file-spreadsheet';
+import FileText from 'lucide-react-native/icons/file-text';
 import Footprints from 'lucide-react-native/icons/footprints';
 import House from 'lucide-react-native/icons/house';
 import ImageIcon from 'lucide-react-native/icons/image';
@@ -37,6 +39,7 @@ import Mountain from 'lucide-react-native/icons/mountain';
 import Plus from 'lucide-react-native/icons/plus';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
+import ScanText from 'lucide-react-native/icons/scan-text';
 import Settings from 'lucide-react-native/icons/settings';
 import SkipForward from 'lucide-react-native/icons/skip-forward';
 import Sparkle from 'lucide-react-native/icons/sparkle';
@@ -68,6 +71,8 @@ export {
   Dot,
   Dumbbell,
   EllipsisVertical,
+  FileSpreadsheet,
+  FileText,
   Footprints,
   House,
   ImageIcon,
@@ -82,6 +87,7 @@ export {
   Plus,
   Redo2,
   Repeat,
+  ScanText,
   Settings,
   SkipForward,
   Sparkle,

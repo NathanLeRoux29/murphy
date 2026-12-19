@@ -15,6 +15,7 @@ import {
   ACTION_POLL_MS,
   createMessageStore,
   DELTA_FLUSH_MS,
+  documentsAnswered,
   isLive,
   MAX_ACTION_POLLS,
   photosAnswered,
@@ -198,6 +199,38 @@ describe('ouverture d’une conversation', () => {
     const { messages } = harness.store.getState();
     expect(messages[withPhotos.id]?.photos).toEqual(photos);
     expect(messages[reply.id]).not.toHaveProperty('photos');
+  });
+
+  it('garde les documents d’un message du propriétaire, dans l’ordre d’envoi ; sans document, aucune liste', async () => {
+    const documents = [
+      {
+        id: '00000000-0000-4000-8000-0000000000d2',
+        name: 'budget-2026.xlsx',
+        kind: 'sheet' as const,
+        bytes: 38000,
+        sheets: 3,
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000d1',
+        name: 'contrat.pdf',
+        kind: 'pdf' as const,
+        bytes: 1200000,
+        pages: 12,
+      },
+    ];
+    const withDocuments = { ...message('user', 'Lis'), documents };
+    const reply = message('assistant', 'Deux documents.');
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [withDocuments, reply] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    const { messages } = harness.store.getState();
+    expect(messages[withDocuments.id]?.documents).toEqual(documents);
+    expect(messages[reply.id]).not.toHaveProperty('documents');
   });
 
   it('charge une conversation encore vide', async () => {
@@ -4184,6 +4217,57 @@ describe('photos du message auquel répond Murphy', () => {
     expect(photosAnswered(conversation, 'a1')).toBe(0);
     expect(photosAnswered(conversation, 'u2')).toBe(0);
     expect(photosAnswered(conversation, 'inconnue')).toBe(0);
+  });
+});
+
+describe('documents du message auquel répond Murphy', () => {
+  const document = (n: number) => ({
+    id: `00000000-0000-4000-8000-0000000000c${String(n)}`,
+    name: `doc-${String(n)}.pdf`,
+    kind: 'pdf' as const,
+    bytes: 1000,
+    pages: 2,
+  });
+
+  function item(
+    key: string,
+    role: 'user' | 'assistant',
+    more: Partial<ChatMessage> = {},
+  ): ChatMessage {
+    return { key, id: key, role, content: '', status: 'complete', ...more };
+  }
+
+  function state(...items: ChatMessage[]) {
+    return {
+      keys: items.map(({ key }) => key),
+      messages: Object.fromEntries(items.map((entry) => [entry.key, entry])),
+    };
+  }
+
+  it('compte les documents du message du propriétaire juste avant la réponse', () => {
+    const conversation = state(
+      item('u1', 'user', { documents: [document(1)] }),
+      item('a1', 'assistant'),
+      item('u2', 'user', { documents: [document(2), document(3)] }),
+      item('a2', 'assistant', { status: 'streaming' }),
+    );
+
+    expect(documentsAnswered(conversation, 'a1')).toBe(1);
+    expect(documentsAnswered(conversation, 'a2')).toBe(2);
+  });
+
+  it('donne 0 sans document, pour une réponse en tête, un message du propriétaire ou une clé inconnue', () => {
+    const conversation = state(
+      item('a0', 'assistant'),
+      item('u1', 'user'),
+      item('a1', 'assistant'),
+      item('u2', 'user', { documents: [document(1)] }),
+    );
+
+    expect(documentsAnswered(conversation, 'a0')).toBe(0);
+    expect(documentsAnswered(conversation, 'a1')).toBe(0);
+    expect(documentsAnswered(conversation, 'u2')).toBe(0);
+    expect(documentsAnswered(conversation, 'inconnue')).toBe(0);
   });
 });
 
