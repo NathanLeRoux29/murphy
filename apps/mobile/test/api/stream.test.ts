@@ -340,6 +340,32 @@ describe('sendMessage : séquence nominale', () => {
     expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({ content: '', photos });
   });
 
+  it('envoie les identifiants des documents après ceux des photos, dans l’ordre donné', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    const photos = ['5d1f8c2a-3b4e-4f6a-8b7c-9d0e1f2a3b4c'];
+    const documents = [
+      '0f1e2d3c-4b5a-4987-8765-43210fedcba9',
+      '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d',
+    ];
+    sendMessage(harness.deps, ID, 'Lis', rec.handlers, photos, documents);
+    await rec.ended;
+    expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({
+      content: 'Lis',
+      photos,
+      documents,
+    });
+  });
+
+  it('envoie des documents sans photo', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    const documents = ['0f1e2d3c-4b5a-4987-8765-43210fedcba9'];
+    sendMessage(harness.deps, ID, '', rec.handlers, [], documents);
+    await rec.ended;
+    expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({ content: '', documents });
+  });
+
   it('refuse de suivre les redirections', async () => {
     const harness = setup((call) => sseText(NOMINAL, call));
     const rec = recorder();

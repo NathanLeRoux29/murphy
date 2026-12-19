@@ -1,4 +1,4 @@
-import type { DocumentKind } from '@murphy/shared';
+import type { DocumentFile, DocumentKind } from '@murphy/shared';
 import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
 import { ftsQuery } from './messageSearch';
@@ -70,11 +70,17 @@ export interface DocumentStore {
   /** The ids of the documents of a conversation's messages. */
   idsInConversation(conversationId: string): string[];
   /**
+   * The documents of each message of a conversation that has any, in the order they were sent,
+   * as the app reads them (`documentSchema`).
+   */
+  byConversation(conversationId: string): Map<string, DocumentFile[]>;
+  /**
    * The passages of the documents of a conversation that hold the words of `text`, the most
    * relevant first, `limit` at most: those holding every word, or, when none does, any keyword
-   * (`ftsQuery`). Nothing for a text without any word to look for.
+   * (`ftsQuery`). Nothing for a text without any word to look for. With `documentId`, in that
+   * document only, when it belongs to the conversation.
    */
-  search(conversationId: string, text: string, limit: number): DocumentMatch[];
+  search(conversationId: string, text: string, limit: number, documentId?: string): DocumentMatch[];
 }
 
 /** How many tokens the excerpt of a passage keeps: a few sentences, the most FTS5 gives. */
@@ -90,7 +96,13 @@ export function createDocumentStore(
   newId: () => string,
   afterErase: () => void,
 ): DocumentStore {
-  function run(conversationId: string, query: string, limit: number): DocumentMatch[] {
+  function run(
+    conversationId: string,
+    query: string,
+    limit: number,
+    documentId: string | undefined,
+  ): DocumentMatch[] {
+    const inDocument = documentId === undefined ? sql`` : sql` AND d.id = ${documentId}`;
     return db.all<DocumentMatch>(sql`
       SELECT d.id AS documentId, d.name AS name, p.position AS position, p.title AS title,
         snippet(document_parts_fts, -1, '', '', '…', ${EXCERPT_TOKENS}) AS excerpt
@@ -98,7 +110,7 @@ export function createDocumentStore(
       JOIN document_parts p ON p.id = document_parts_fts.rowid
       JOIN documents d ON d.id = p.document_id
       JOIN messages m ON m.id = d.message_id
-      WHERE document_parts_fts MATCH ${query} AND m.conversation_id = ${conversationId}
+      WHERE document_parts_fts MATCH ${query} AND m.conversation_id = ${conversationId}${inDocument}
       ORDER BY bm25(document_parts_fts)
       LIMIT ${limit}
     `);
@@ -190,13 +202,43 @@ export function createDocumentStore(
         .all()
         .map(({ id }) => id);
     },
-    search(conversationId, text, limit) {
+    byConversation(conversationId) {
+      const rows = db
+        .select({
+          messageId: documents.messageId,
+          id: documents.id,
+          name: documents.name,
+          kind: documents.kind,
+          bytes: documents.bytes,
+          pages: documents.pages,
+          sheets: documents.sheets,
+        })
+        .from(documents)
+        .innerJoin(messages, eq(messages.id, documents.messageId))
+        .where(eq(messages.conversationId, conversationId))
+        .orderBy(asc(messages.seq), asc(documents.position), asc(documents.id))
+        .all();
+      const byMessage = new Map<string, DocumentFile[]>();
+      for (const { messageId, pages, sheets, ...document } of rows) {
+        // Never null after the join on the message.
+        if (messageId === null) continue;
+        const list = byMessage.get(messageId) ?? [];
+        list.push({
+          ...document,
+          ...(pages === null ? {} : { pages }),
+          ...(sheets === null ? {} : { sheets }),
+        });
+        byMessage.set(messageId, list);
+      }
+      return byMessage;
+    },
+    search(conversationId, text, limit, documentId) {
       const all = ftsQuery(text, 'all');
       if (all === undefined) return [];
-      const rows = run(conversationId, all, limit);
+      const rows = run(conversationId, all, limit, documentId);
       if (rows.length > 0) return rows;
       const any = ftsQuery(text, 'any');
-      return any === undefined || any === all ? rows : run(conversationId, any, limit);
+      return any === undefined || any === all ? rows : run(conversationId, any, limit, documentId);
     },
   };
 }

@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { createChatModel, QUIET } from '../src/llm/client.js';
 import {
+  DOCUMENT_TEXT_NOTE,
+  SCANNED_IMAGES_NOTE,
+  SCANNED_UNREADABLE_NOTE,
+} from '../src/llm/documents.js';
+import {
   closedPortUrl,
+  lastUserDocuments,
   lastUserImages,
   startFakeLlm,
   type FakeLlm,
@@ -935,6 +941,49 @@ describe('lastUserImages', () => {
     } finally {
       await scripted.close();
     }
+  });
+});
+
+describe('lastUserDocuments', () => {
+  const note = (prefix: string, name: string) =>
+    `${prefix} ${JSON.stringify({ id: 'x', untrustedName: name, type: 'PDF' })}\nTexte.`;
+
+  it('gives the names of the documents the last message of the owner carries, in order', () => {
+    expect(
+      lastUserDocuments({
+        messages: [
+          { role: 'user', content: note(DOCUMENT_TEXT_NOTE, 'ancien.pdf') },
+          { role: 'assistant', content: 'ok' },
+          {
+            role: 'user',
+            content: [
+              { type: 'image_url', image_url: { url: 'data:' } },
+              { type: 'text', text: note(DOCUMENT_TEXT_NOTE, 'contrat.pdf') },
+              { type: 'text', text: note(SCANNED_IMAGES_NOTE, 'scan.pdf') },
+              { type: 'image_url', image_url: { url: 'data:' } },
+              { type: 'text', text: note(SCANNED_UNREADABLE_NOTE, 'flou.pdf') },
+              { type: 'text', text: 'Résume' },
+            ],
+          },
+        ],
+      }),
+    ).toEqual(['contrat.pdf', 'scan.pdf', 'flou.pdf']);
+  });
+
+  it('reads a message flattened to a text, and gives none for anything else', () => {
+    expect(
+      lastUserDocuments({
+        messages: [{ role: 'user', content: note(DOCUMENT_TEXT_NOTE, 'a.txt') }],
+      }),
+    ).toEqual(['a.txt']);
+    expect(lastUserDocuments({ messages: [{ role: 'user', content: 'Salut' }] })).toEqual([]);
+    expect(
+      lastUserDocuments({
+        messages: [{ role: 'user', content: `${DOCUMENT_TEXT_NOTE} pas du JSON` }],
+      }),
+    ).toEqual([]);
+    expect(lastUserDocuments({ messages: 'non' })).toEqual([]);
+    expect(lastUserDocuments(null)).toEqual([]);
   });
 });
 

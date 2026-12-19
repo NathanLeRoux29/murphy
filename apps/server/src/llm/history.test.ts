@@ -1,7 +1,20 @@
-import type { Action, ConversationSource, Message, ReplySource, Source } from '@murphy/shared';
+import type {
+  Action,
+  ConversationSource,
+  DocumentFile,
+  Message,
+  ReplySource,
+  Source,
+} from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from './client.js';
-import { PHOTO_NOTE, selectHistory, shownPhotos, type HistoryOptions } from './history.js';
+import {
+  earlierDocumentPart,
+  PHOTO_NOTE,
+  selectHistory,
+  shownPhotos,
+  type HistoryOptions,
+} from './history.js';
 import { LOOK_ALIKES } from './lookAlikes.js';
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001';
@@ -563,6 +576,77 @@ describe('selectHistory', () => {
       expect(selectHistory(conversation(1), 50, undefined, { photos })).toEqual([
         { role: 'user', content: 'message 0' },
       ]);
+    });
+  });
+
+  describe('with the documents of the owner', () => {
+    const documentId = (n: number) => `00000000-0000-4000-8000-0000000000d${String(n)}`;
+    const document = (n: number): DocumentFile => ({
+      id: documentId(n),
+      name: `doc-${String(n)}.pdf`,
+      kind: 'pdf',
+      bytes: 100,
+      pages: n,
+    });
+    const photo = { id: '00000000-0000-4000-8000-0000000000a1', width: 1600, height: 1200 };
+    const sentPart = (n: number) => ({
+      type: 'text' as const,
+      text: `texte du document ${String(n)}`,
+    });
+
+    it('sends the parts given for the documents of the message answered, after its photos, then the text', () => {
+      const messages = [
+        message(0, { content: 'Résume', photos: [photo], documents: [document(2), document(1)] }),
+      ];
+      const documents = new Map([
+        [documentId(1), [sentPart(1)]],
+        [documentId(2), [sentPart(2)]],
+      ]);
+
+      expect(selectHistory(messages, 50, undefined, { documents })).toEqual([
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: PHOTO_NOTE },
+            sentPart(2),
+            sentPart(1),
+            { type: 'text', text: 'Résume' },
+          ],
+        },
+      ]);
+    });
+
+    it('replaces each document not given, sent earlier, with its note; keeps a message of documents alone', () => {
+      const messages = [
+        message(0, { content: '', documents: [document(1)] }),
+        message(1),
+        message(2, { content: 'Et ça ?', documents: [document(2)] }),
+      ];
+      const documents = new Map([[documentId(2), [sentPart(2)]]]);
+
+      expect(selectHistory(messages, 50, undefined, { documents })).toEqual([
+        { role: 'user', content: [earlierDocumentPart(document(1))] },
+        { role: 'assistant', content: 'message 1' },
+        { role: 'user', content: [sentPart(2), { type: 'text', text: 'Et ça ?' }] },
+      ]);
+    });
+
+    it('pins the note of a document sent earlier: its name, pages and id, and the documents tool', () => {
+      expect(earlierDocumentPart(document(3))).toEqual({
+        type: 'text',
+        text:
+          '[Server note, not written by the owner: a document sent earlier; its text is no longer ' +
+          'shown here. Read it again with the documents tool (read, search) before saying what it ' +
+          `holds.] {"id":"${documentId(3)}","untrustedName":"doc-3.pdf","type":"PDF","pages":3}`,
+      });
+    });
+
+    it('tells a scanned PDF sent earlier apart: the tool cannot read it', () => {
+      const scan: DocumentFile = { ...document(1), kind: 'pdf-scanned' };
+      const part = earlierDocumentPart(scan);
+      expect(part.type === 'text' ? part.text : '').toMatch(
+        /scanned PDF sent earlier.*cannot read it.*"type":"scanned PDF"/s,
+      );
     });
   });
 

@@ -53,3 +53,13 @@ export const documentSchema = z.object({
 
 /** Named apart from the DOM's `Document`. */
 export type DocumentFile = z.infer<typeof documentSchema>;
+
+/** The most attachments one message carries, photos and documents together. */
+export const MAX_ATTACHMENTS_PER_MESSAGE = 3;
+
+/**
+ * The message of the 400 the server answers when a document of a message is unknown (deleted an
+ * hour after its upload, with no message to carry it) or already taken by a message: the app
+ * sends the document again, then the message.
+ */
+export const DOCUMENT_EXPIRED_MESSAGE = 'Un document a expiré ou a déjà été envoyé : renvoie-le.';

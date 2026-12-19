@@ -3,6 +3,8 @@ import {
   isWebSource,
   type Action,
   type ActionState,
+  type DocumentFile,
+  type DocumentKind,
   type Message,
   type ReplySource,
 } from '@murphy/shared';
@@ -36,6 +38,47 @@ const ACTION_NOTE =
  */
 export const PHOTO_NOTE =
   '[Server note, not written by Murphy: photo sent earlier, no longer visible]';
+
+/**
+ * For the model only: in place of a document sent with an earlier message. The text of the
+ * documents sent with the message being answered is in `documents.ts` (`sentDocumentParts`).
+ */
+export const DOCUMENT_EARLIER_NOTE =
+  '[Server note, not written by the owner: a document sent earlier; its text is no longer shown ' +
+  'here. Read it again with the documents tool (read, search) before saying what it holds.]';
+/** In place of a scanned PDF sent with an earlier message. */
+const SCANNED_EARLIER_NOTE =
+  '[Server note, not written by the owner: a scanned PDF sent earlier, without any text: the ' +
+  'documents tool cannot read it. Only what this conversation already says of it is known.]';
+
+/** What a document is, as the model reads it. */
+const TYPES: Record<DocumentKind, string> = {
+  pdf: 'PDF',
+  'pdf-scanned': 'scanned PDF',
+  word: 'Word document',
+  sheet: 'spreadsheet',
+  text: 'text',
+};
+
+/**
+ * A document as the model is told it: its id (for the documents tool), its name as the owner
+ * named the file, neutralized, its type, and its pages or sheets.
+ */
+export function describedDocument({ id, name, kind, pages, sheets }: DocumentFile) {
+  return {
+    id,
+    untrustedName: withoutServerNotes(name),
+    type: TYPES[kind],
+    ...(pages === undefined ? {} : { pages }),
+    ...(sheets === undefined ? {} : { sheets }),
+  };
+}
+
+/** The note that stands for a document sent with an earlier message. */
+export function earlierDocumentPart(document: DocumentFile): ChatContentPart {
+  const note = document.kind === 'pdf-scanned' ? SCANNED_EARLIER_NOTE : DOCUMENT_EARLIER_NOTE;
+  return { type: 'text', text: `${note} ${JSON.stringify(describedDocument(document))}` };
+}
 
 /**
  * For the model only: the turn ahead of a reply the app launched (#333), the instruction of the
@@ -239,30 +282,40 @@ function replyContentOf({ content, sources, actions }: Message, options: SourceO
 }
 
 /**
- * A message of the owner as the model gets it back: its words as written. With photos, a list of
- * parts: each photo in the order sent, as an image when its bytes are given (`HistoryOptions`),
- * as `PHOTO_NOTE` otherwise, then the text, if any.
+ * A message of the owner as the model gets it back: its words as written. With attachments, a list
+ * of parts: each photo in the order sent, as an image when its bytes are given (`HistoryOptions`),
+ * as `PHOTO_NOTE` otherwise; then each document, as the parts given for it (the message being
+ * answered, `sentDocumentParts`), as its note otherwise (`earlierDocumentPart`); then the text, if
+ * any.
  */
 function userContentOf(
-  { content, photos }: Message,
+  { content, photos = [], documents = [] }: Message,
   shown: ReadonlyMap<string, Buffer>,
+  sent: ReadonlyMap<string, readonly ChatContentPart[]>,
 ): string | ChatContentPart[] {
-  if (photos === undefined || photos.length === 0) return content;
-  const parts = photos.map(({ id }): ChatContentPart => {
-    const image = shown.get(id);
-    return image === undefined
-      ? { type: 'text', text: PHOTO_NOTE }
-      : { type: 'image', image, mediaType: 'image/jpeg' };
-  });
+  if (photos.length === 0 && documents.length === 0) return content;
+  const parts = [
+    ...photos.map(({ id }): ChatContentPart => {
+      const image = shown.get(id);
+      return image === undefined
+        ? { type: 'text', text: PHOTO_NOTE }
+        : { type: 'image', image, mediaType: 'image/jpeg' };
+    }),
+    ...documents.flatMap((document) => sent.get(document.id) ?? [earlierDocumentPart(document)]),
+  ];
   return content === '' ? parts : [...parts, { type: 'text', text: content }];
 }
 
-/** Whether a message tells the model anything: a text, the photos of the owner, or an action. */
-function hasContent({ content, actions, photos }: Message): boolean {
+/**
+ * Whether a message tells the model anything: a text, the photos or documents of the owner, or an
+ * action.
+ */
+function hasContent({ content, actions, photos, documents }: Message): boolean {
   return (
     content !== '' ||
     (actions !== undefined && actions.length > 0) ||
-    (photos !== undefined && photos.length > 0)
+    (photos !== undefined && photos.length > 0) ||
+    (documents !== undefined && documents.length > 0)
   );
 }
 
@@ -342,6 +395,12 @@ export interface HistoryOptions {
    */
   photos?: ReadonlyMap<string, Buffer>;
   /**
+   * The parts of the documents sent with the message being answered, by document id
+   * (`sentDocumentParts`); any other document becomes its note (`earlierDocumentPart`). None by
+   * default.
+   */
+  documents?: ReadonlyMap<string, readonly ChatContentPart[]>;
+  /**
    * The instructions of the server the replies answer, by reply id (`MessageStore.prompts`): each
    * becomes a turn of its own ahead of its reply (`promptNote`). None by default.
    */
@@ -351,7 +410,7 @@ export interface HistoryOptions {
 /**
  * Picks what the model receives from a conversation: the last `limit` non-empty messages (a
  * reply without text that proposed an action is not empty, nor a message of the owner made of
- * photos alone), without `excludeId` (the reply being generated), starting with a user message.
+ * photos or documents alone), without `excludeId` (the reply being generated), starting with a user message.
  */
 export function selectHistory(
   messages: readonly Message[],
@@ -361,11 +420,14 @@ export function selectHistory(
     timeZone = serverTimeZone(),
     conversationExists = () => true,
     photos = new Map(),
+    documents = new Map(),
     prompts,
   }: HistoryOptions = {},
 ): ChatMessage[] {
   return historyWindow(messages, limit, excludeId, prompts).map((message): ChatMessage => {
-    if (message.role === 'user') return { role: 'user', content: userContentOf(message, photos) };
+    if (message.role === 'user') {
+      return { role: 'user', content: userContentOf(message, photos, documents) };
+    }
     return {
       role: 'assistant',
       content: replyContentOf(message, { timeZone, conversationExists }),

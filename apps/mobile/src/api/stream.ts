@@ -118,13 +118,19 @@ export function sendMessage(
   handlers: StreamHandlers,
   /** The photos the message carries, sent beforehand (`uploadPhoto`), by id, in order. */
   photoIds: readonly string[] = [],
+  /** The documents the message carries, sent beforehand (`POST /documents`), by id, in order. */
+  documentIds: readonly string[] = [],
 ): StreamControl {
   return openStream(
     deps,
     {
       method: 'POST',
       path: `${conversationPath(conversationId)}/messages`,
-      body: photoIds.length > 0 ? { content, photos: photoIds } : { content },
+      body: {
+        content,
+        ...(photoIds.length > 0 && { photos: photoIds }),
+        ...(documentIds.length > 0 && { documents: documentIds }),
+      },
       headers: clientHeaders(deps.clientInfo ?? {}),
     },
     handlers,

@@ -774,8 +774,9 @@ describe('streamChat with tools: rounds and failures', () => {
 
     expect(error).toBeUndefined();
     expect(execute).toHaveBeenCalledWith({ key: 3 }, expect.objectContaining({ db: DB }));
-    // The labels, the failure one included, only ever get the validated arguments.
-    expect(wording).toHaveBeenCalledWith({ key: 3 });
+    // The labels, the failure one included, only ever get the validated arguments, with the
+    // database and the conversation of the reply (to name what the arguments point at).
+    expect(wording).toHaveBeenCalledWith({ key: 3 }, { db: DB, conversationId: CONVERSATION_ID });
     expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'cherche 3' });
     expect(chunks.at(1)).toMatchObject({
       type: 'tool-result',

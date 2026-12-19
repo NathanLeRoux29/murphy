@@ -622,6 +622,51 @@ describe('réponses du serveur', () => {
     },
   );
 
+  it('lit un message avec ses documents, dans l’ordre d’envoi', async () => {
+    const documents = [
+      {
+        id: '00000000-0000-4000-8000-0000000000d2',
+        name: 'contrat.pdf',
+        kind: 'pdf',
+        bytes: 1234,
+        pages: 12,
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000d1',
+        name: 'budget.xlsx',
+        kind: 'sheet',
+        bytes: 99,
+        sheets: 3,
+      },
+    ];
+    const withDocuments = { ...message, content: '', documents };
+    const { client } = setup(() => json({ messages: [withDocuments, message] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withDocuments, message]);
+  });
+
+  it.each([
+    ['une liste illisible', 'pas une liste'],
+    [
+      'un type inconnu',
+      [{ id: '00000000-0000-4000-8000-0000000000d1', name: 'a.doc', kind: 'doc', bytes: 1 }],
+    ],
+    [
+      'un document sans nom',
+      [{ id: '00000000-0000-4000-8000-0000000000d1', kind: 'pdf', bytes: 1 }],
+    ],
+  ])(
+    'lit le message sans ses documents quand ils sont illisibles (%s), sans rejeter la liste',
+    async (_case, documents) => {
+      const { client } = setup(() => json({ messages: [{ ...message, documents }, message] }));
+
+      const messages = await client.listMessages(ID);
+
+      expect(messages).toEqual([message, message]);
+      expect(messages[0]?.documents).toBeUndefined();
+    },
+  );
+
   it('donne invalid-response pour une 404 sans l’enveloppe', async () => {
     const { client } = setup(
       () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),
