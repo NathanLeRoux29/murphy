@@ -7,6 +7,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { createActionStore, type ActionStore } from './actions';
 import { createBriefingStore, type BriefingStore } from './briefing';
 import { createConversationStore, type ConversationStore } from './conversations';
+import { createDocumentStore, type DocumentStore } from './documents';
 import { createExerciseStore, type ExerciseStore } from './exercises';
 import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
@@ -43,6 +44,8 @@ export interface Db {
   actions: ActionStore;
   /** The photos the owner sent; their files are the caller's (see `photos/files.ts`). */
   photos: PhotoStore;
+  /** The documents the owner sent, and their text; their files are the caller's. */
+  documents: DocumentStore;
   settings: SettingStore;
   /** The connection to the owner's Google Calendar, one at most. */
   googleConnection: GoogleConnectionStore;
@@ -192,6 +195,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     reminders,
     timers,
     photos,
+    documents: createDocumentStore(db, now, newId, afterErase),
     settings: createSettingStore(db),
     googleConnection: createGoogleConnectionStore(db, now, afterErase),
     greetings,

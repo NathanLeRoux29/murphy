@@ -7,6 +7,7 @@ export * from './citations';
 export * from './clientInfo';
 export * from './days';
 export * from './display';
+export * from './documents';
 export * from './greetings';
 export * from './lists';
 export * from './memory';

@@ -258,6 +258,69 @@ export const photos = sqliteTable(
   (table) => [index('photos_message_id_idx').on(table.messageId)],
 );
 
+/** The kinds of documents (`documentKindSchema`), as the base holds them. */
+const DOCUMENT_KINDS = ['pdf', 'pdf-scanned', 'word', 'sheet', 'text'] as const;
+
+/**
+ * The documents the owner sent: their file lives in the folder `<database>.documents/` next to
+ * the database, named by the id; their text, read when they came, in `document_parts`. Attached
+ * to nothing until a message takes them; gone with that message, and so with its conversation
+ * (the files are erased by the server, out of the database).
+ */
+export const documents = sqliteTable(
+  'documents',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+    /** The name of the file on the phone: shown, never used for a path. */
+    name: text('name').notNull(),
+    kind: text('kind', { enum: DOCUMENT_KINDS }).notNull(),
+    /** The type the file is served with (`application/pdf`…), recognized by its content. */
+    mediaType: text('media_type').notNull(),
+    /** The size of the stored file. */
+    bytes: integer('bytes').notNull(),
+    /** A PDF's pages, those Word counted; null otherwise. */
+    pages: integer('pages'),
+    /** A workbook's sheets; null otherwise. */
+    sheets: integer('sheets'),
+    createdAt: integer('created_at').notNull(),
+    /** Its place among the attachments of its message, from 0; `null` until attached. */
+    position: integer('position'),
+  },
+  (table) => [
+    index('documents_message_id_idx').on(table.messageId),
+    check(
+      'documents_kind_check',
+      sql`${table.kind} IN ('pdf', 'pdf-scanned', 'word', 'sheet', 'text')`,
+    ),
+  ],
+);
+
+/**
+ * The text of the documents, part by part: a page of a PDF, a sheet of a workbook (its name as
+ * `title`), the whole text of the others. The index of the search in the documents, the FTS5
+ * table `document_parts_fts` and its triggers, lives in the SQL migration
+ * `drizzle/0023_documents.sql`, out of this schema: it reads `id`, `title` and `text`, and a
+ * change to these columns must change it too. `id` is the rowid of the index: an INTEGER PRIMARY
+ * KEY, which VACUUM keeps.
+ */
+export const documentParts = sqliteTable(
+  'document_parts',
+  {
+    id: integer('id').primaryKey(),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    /** The page (from 1), the sheet (from 1), or 1. */
+    position: integer('position').notNull(),
+    title: text('title'),
+    text: text('text').notNull(),
+  },
+  (table) => [
+    uniqueIndex('document_parts_document_id_position_unique').on(table.documentId, table.position),
+  ],
+);
+
 /**
  * The connection to the owner's Google Calendar, one row at most (`id` is always 1), written by
  * the `google:connect` command and read by the server. The refresh token never leaves the server:

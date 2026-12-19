@@ -42,6 +42,14 @@ describe('deploy/compose.yaml', () => {
     expect(text).toMatch(/'3000:3000'/);
   });
 
+  it('borne la mémoire de murphy : un document piégé ne peut pas épuiser la machine', () => {
+    // Le serveur, deux lectures de documents (768 Mo chacune au plus) et deux lectures de
+    // pages (512 Mo) tiennent dessous ; au-delà, le noyau tue le plus gros processus.
+    expect(text).toMatch(/^ {4}mem_limit: 4g$/m);
+    // Sans quoi le conteneur pourrait déborder sur le swap au-delà de sa limite.
+    expect(text).toMatch(/^ {4}memswap_limit: 4g$/m);
+  });
+
   it('branche murphy sur la configuration hors du dépôt et le dossier des données', () => {
     expect(text).toMatch(/env_file:[\s\S]*?\$\{MURPHY_HOME:-\$HOME\/murphy\}\/murphy\.env/);
     expect(text).toMatch(/source: \$\{MURPHY_HOME:-\$HOME\/murphy\}\/data[\s\S]*?target: \/data/);

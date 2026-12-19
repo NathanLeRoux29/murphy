@@ -1,0 +1,202 @@
+import type { DocumentKind } from '@murphy/shared';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import type { DrizzleDb } from './client';
+import { ftsQuery } from './messageSearch';
+import { documentParts, documents, messages } from './schema';
+
+/** A document as stored: its file is named by its id, in the documents folder. */
+export interface StoredDocument {
+  id: string;
+  /** The message that took it; `null` until then. */
+  messageId: string | null;
+  name: string;
+  kind: DocumentKind;
+  mediaType: string;
+  bytes: number;
+  pages: number | null;
+  sheets: number | null;
+  createdAt: number;
+  /** Its place among the attachments of its message, from 0; `null` until attached. */
+  position: number | null;
+}
+
+/** A part of a document's text: a page, a sheet (with its name), or the whole text. */
+interface DocumentPart {
+  position: number;
+  title: string | null;
+  text: string;
+}
+
+/** A document just read, with its text, before it has an id. */
+export interface NewDocument {
+  name: string;
+  kind: DocumentKind;
+  mediaType: string;
+  bytes: number;
+  pages?: number;
+  sheets?: number;
+  parts: readonly { position: number; title?: string | undefined; text: string }[];
+}
+
+/** A passage found by a search, with the document and the part it lies in. */
+interface DocumentMatch {
+  documentId: string;
+  name: string;
+  position: number;
+  title: string | null;
+  /** A few sentences around the passage found, `…` where it is cut. */
+  excerpt: string;
+}
+
+export interface DocumentStore {
+  /** A document just received, attached to nothing, with its parts and an id drawn by the server. */
+  create(input: NewDocument): StoredDocument;
+  get(id: string): StoredDocument | undefined;
+  /** The parts of a document, in their order; none for an unknown one. */
+  parts(id: string): DocumentPart[];
+  /**
+   * Gives a document attached to nothing to `messageId`, at `position` among its attachments
+   * (from 0); `false` when unknown or already taken. An unknown message breaks the foreign key.
+   */
+  attach(id: string, messageId: string, position: number): boolean;
+  /** The documents attached to nothing, the oldest first, with their age by the store's clock. */
+  listUnattached(): { id: string; ageMs: number }[];
+  /** Removes a document still attached to nothing, its text with it; `false` when unknown or taken. */
+  removeIfUnattached(id: string): boolean;
+  /** Removes a document, its text with it. */
+  remove(id: string): boolean;
+  /** The ids of every document. */
+  ids(): string[];
+  /** The ids of the documents of a conversation's messages. */
+  idsInConversation(conversationId: string): string[];
+  /**
+   * The passages of the documents of a conversation that hold the words of `text`, the most
+   * relevant first, `limit` at most: those holding every word, or, when none does, any keyword
+   * (`ftsQuery`). Nothing for a text without any word to look for.
+   */
+  search(conversationId: string, text: string, limit: number): DocumentMatch[];
+}
+
+/** How many tokens the excerpt of a passage keeps: a few sentences, the most FTS5 gives. */
+const EXCERPT_TOKENS = 64;
+
+/**
+ * `afterErase` runs once text has left the base (a document removed, attached or not): its
+ * deleted pages are then pushed out of the journal.
+ */
+export function createDocumentStore(
+  db: DrizzleDb,
+  now: () => number,
+  newId: () => string,
+  afterErase: () => void,
+): DocumentStore {
+  function run(conversationId: string, query: string, limit: number): DocumentMatch[] {
+    return db.all<DocumentMatch>(sql`
+      SELECT d.id AS documentId, d.name AS name, p.position AS position, p.title AS title,
+        snippet(document_parts_fts, -1, '', '', '…', ${EXCERPT_TOKENS}) AS excerpt
+      FROM document_parts_fts
+      JOIN document_parts p ON p.id = document_parts_fts.rowid
+      JOIN documents d ON d.id = p.document_id
+      JOIN messages m ON m.id = d.message_id
+      WHERE document_parts_fts MATCH ${query} AND m.conversation_id = ${conversationId}
+      ORDER BY bm25(document_parts_fts)
+      LIMIT ${limit}
+    `);
+  }
+
+  return {
+    create({ parts, pages, sheets, ...input }) {
+      return db.transaction((tx) => {
+        const document = tx
+          .insert(documents)
+          .values({
+            id: newId(),
+            messageId: null,
+            ...input,
+            pages: pages ?? null,
+            sheets: sheets ?? null,
+            createdAt: now(),
+          })
+          .returning()
+          .get();
+        for (const { position, title, text } of parts) {
+          tx.insert(documentParts)
+            .values({ documentId: document.id, position, title: title ?? null, text })
+            .run();
+        }
+        return document;
+      });
+    },
+    get(id) {
+      return db.select().from(documents).where(eq(documents.id, id)).get();
+    },
+    parts(id) {
+      return db
+        .select({
+          position: documentParts.position,
+          title: documentParts.title,
+          text: documentParts.text,
+        })
+        .from(documentParts)
+        .where(eq(documentParts.documentId, id))
+        .orderBy(asc(documentParts.position))
+        .all();
+    },
+    attach(id, messageId, position) {
+      const result = db
+        .update(documents)
+        .set({ messageId, position })
+        .where(and(eq(documents.id, id), isNull(documents.messageId)))
+        .run();
+      return result.changes > 0;
+    },
+    listUnattached() {
+      const timestamp = now();
+      return db
+        .select({ id: documents.id, createdAt: documents.createdAt })
+        .from(documents)
+        .where(isNull(documents.messageId))
+        .orderBy(asc(documents.createdAt), asc(documents.id))
+        .all()
+        .map(({ id, createdAt }) => ({ id, ageMs: timestamp - createdAt }));
+    },
+    removeIfUnattached(id) {
+      const removed =
+        db
+          .delete(documents)
+          .where(and(eq(documents.id, id), isNull(documents.messageId)))
+          .run().changes > 0;
+      if (removed) afterErase();
+      return removed;
+    },
+    remove(id) {
+      const removed = db.delete(documents).where(eq(documents.id, id)).run().changes > 0;
+      if (removed) afterErase();
+      return removed;
+    },
+    ids() {
+      return db
+        .select({ id: documents.id })
+        .from(documents)
+        .all()
+        .map(({ id }) => id);
+    },
+    idsInConversation(conversationId) {
+      return db
+        .select({ id: documents.id })
+        .from(documents)
+        .innerJoin(messages, eq(messages.id, documents.messageId))
+        .where(eq(messages.conversationId, conversationId))
+        .all()
+        .map(({ id }) => id);
+    },
+    search(conversationId, text, limit) {
+      const all = ftsQuery(text, 'all');
+      if (all === undefined) return [];
+      const rows = run(conversationId, all, limit);
+      if (rows.length > 0) return rows;
+      const any = ftsQuery(text, 'any');
+      return any === undefined || any === all ? rows : run(conversationId, any, limit);
+    },
+  };
+}
