@@ -383,11 +383,14 @@ describe('écran d’une liste', () => {
 
     await press('Ajouter');
 
-    // La lecture seule, hors celles du bilan de la semaine (#336) et du briefing (#385) au démarrage.
+    // La lecture seule, hors celles du bilan de la semaine (#336), du briefing (#385) et de la voix
+    // (#413) au démarrage.
     expect(
       requests.filter(
         (request) =>
-          !request.path.startsWith('/training/') && request.path !== '/briefing/settings',
+          !request.path.startsWith('/training/') &&
+          request.path !== '/briefing/settings' &&
+          request.path !== '/voice',
       ),
     ).toHaveLength(1);
   });
@@ -1027,12 +1030,14 @@ describe('écran d’une liste', () => {
     await renderRouter('./src/app', { initialUrl: '/lists/pas-un-identifiant' });
 
     expect(await screen.findByTestId('list-failed')).toBeOnTheScreen();
-    // Aucune requête de la liste ; le démarrage lit seulement le bilan de la semaine (#336) et
-    // les réglages du briefing (#385).
+    // Aucune requête de la liste ; le démarrage lit seulement le bilan de la semaine (#336), les
+    // réglages du briefing (#385) et l'état de la voix (#413).
     expect(
       requests.filter(
         (request) =>
-          !request.path.startsWith('/training/') && request.path !== '/briefing/settings',
+          !request.path.startsWith('/training/') &&
+          request.path !== '/briefing/settings' &&
+          request.path !== '/voice',
       ),
     ).toHaveLength(0);
   });

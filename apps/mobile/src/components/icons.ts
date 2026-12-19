@@ -31,6 +31,7 @@ import ListChecks from 'lucide-react-native/icons/list-checks';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
+import Mic from 'lucide-react-native/icons/mic';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
 import Plus from 'lucide-react-native/icons/plus';
@@ -75,6 +76,7 @@ export {
   MapPin,
   Menu,
   MessageSquare,
+  Mic,
   Moon,
   Mountain,
   Plus,

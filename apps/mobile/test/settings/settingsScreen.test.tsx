@@ -225,12 +225,15 @@ describe('navigation des réglages', () => {
       .getAllByRole('button')
       .map((element) => element.props['accessibilityLabel'] as string);
     expect(names.indexOf('Mémoire, 23 faits sur 100')).toBe(names.indexOf('Personnalité') + 1);
-    // La première lecture de l'écran ; celles du bilan de la semaine (#336) et du briefing (#385)
-    // partent aussi du démarrage.
+    // La première lecture de l'écran ; celles du bilan de la semaine (#336), du briefing (#385) et
+    // de la voix (#413) partent aussi du démarrage.
     const screenReads = fetchMock.mock.calls
       .map(([input]) => input as string)
       .filter(
-        (input) => !input.startsWith(`${URL}/training/`) && !input.startsWith(`${URL}/briefing/`),
+        (input) =>
+          !input.startsWith(`${URL}/training/`) &&
+          !input.startsWith(`${URL}/briefing/`) &&
+          input !== `${URL}/voice`,
       );
     expect(screenReads[0]).toBe(`${URL}/memory`);
     expect(flatStyle(memory).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);

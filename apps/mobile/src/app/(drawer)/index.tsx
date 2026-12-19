@@ -133,6 +133,8 @@ function drawWelcome(): Welcome {
  * stays until it is sent, and so does a message not sent, with « Réessayer ».
  */
 export default function NewConversationScreen() {
+  // Out of sight (Réglages, a conversation), a dictation under way is given up (#413).
+  const focused = useIsFocused();
   const insets = useSafeAreaInsets();
   const keyboardShown = useKeyboardShown();
   const { offline, checking, retry } = useServerCheck();
@@ -332,7 +334,13 @@ export default function NewConversationScreen() {
         // As on the chat screen: the keyboard already covers the gesture bar.
         style={{ paddingBottom: (keyboardShown ? 0 : insets.bottom) + spacing[2] }}
       >
-        <Composer replying={false} onSend={send} onStop={stop} onTextChange={disarmOpeningRule} />
+        <Composer
+          replying={false}
+          focused={focused}
+          onSend={send}
+          onStop={stop}
+          onTextChange={disarmOpeningRule}
+        />
       </View>
     </KeyboardAvoidingView>
   );

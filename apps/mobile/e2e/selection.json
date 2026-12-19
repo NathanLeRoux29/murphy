@@ -13,7 +13,8 @@
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages",
     "listes": "Listes et rappels : page d’une liste (créer, ajouter, cocher, vider les cochés), cartes des listes dans la discussion (carte d’action, « Voir la liste », suppression confirmée, compteur du menu), cartes des rappels et des minuteurs (« Annuler », « Arrêter », heure demandée), page Rappels (créer, modifier)",
     "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
-    "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour"
+    "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
+    "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ)"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -151,7 +152,8 @@
       "hors-ligne",
       "listes",
       "reglages",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -228,7 +230,32 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/components/DictationBar.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/voice/": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
@@ -239,7 +266,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/PendingPhotos.tsx": [
       "discussion",
@@ -250,7 +278,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/usePhotoDraft.ts": [
       "discussion",
@@ -261,7 +290,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
@@ -343,7 +373,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/PhotoViewer.tsx": [
       "discussion",
@@ -354,7 +385,8 @@
       "outils",
       "photos",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
@@ -626,6 +658,7 @@
     "apps/server/test/testWriteTool.ts"
   ],
   "durations": {
+    "accueil-dodo.yaml": 48,
     "agenda-change.yaml": 70,
     "agenda-creer.yaml": 100,
     "agenda-google-injoignable.yaml": 65,
@@ -635,11 +668,11 @@
     "agenda-supprimer.yaml": 65,
     "briefing.yaml": 90,
     "conversation.yaml": 95,
-    "accueil-dodo.yaml": 48,
-    "hors-ligne.yaml": 30,
+    "dicter.yaml": 45,
     "entrainement-cartes.yaml": 90,
     "entrainement-deplacer.yaml": 100,
     "entrainement-seance.yaml": 150,
+    "hors-ligne.yaml": 30,
     "listes-cartes.yaml": 100,
     "listes-page.yaml": 80,
     "memoire-ecran.yaml": 100,
