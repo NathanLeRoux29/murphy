@@ -27,7 +27,7 @@ export const DOCUMENT_TOO_COMPLEX_MESSAGE =
   'Ce document est trop complexe : Murphy ne peut pas le lire.';
 /** Too many documents already wait their turn to be read (503): sent again later, it will be. */
 export const DOCUMENTS_BUSY_MESSAGE =
-  'Murphy lit déjà plusieurs documents : réessayez dans un instant.';
+  'Murphy lit déjà plusieurs documents : réessaie dans un instant.';
 
 /**
  * What a document is, recognized by its content: a PDF with text, a PDF without any (scanned), a

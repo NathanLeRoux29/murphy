@@ -45,7 +45,7 @@ describe('document limits and messages', () => {
       'Ce document est trop complexe : Murphy ne peut pas le lire.',
     );
     expect(DOCUMENTS_BUSY_MESSAGE).toBe(
-      'Murphy lit déjà plusieurs documents : réessayez dans un instant.',
+      'Murphy lit déjà plusieurs documents : réessaie dans un instant.',
     );
   });
 });

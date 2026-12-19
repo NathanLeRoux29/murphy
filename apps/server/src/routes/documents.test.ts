@@ -280,10 +280,10 @@ describe('POST /documents', () => {
     expectError(
       response.json(),
       'unavailable',
-      'Murphy lit déjà plusieurs documents : réessayez dans un instant.',
+      'Murphy lit déjà plusieurs documents : réessaie dans un instant.',
     );
     expect(DOCUMENTS_BUSY_MESSAGE).toBe(
-      'Murphy lit déjà plusieurs documents : réessayez dans un instant.',
+      'Murphy lit déjà plusieurs documents : réessaie dans un instant.',
     );
   });
 

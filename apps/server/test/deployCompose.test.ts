@@ -46,6 +46,8 @@ describe('deploy/compose.yaml', () => {
     // Le serveur, deux lectures de documents (768 Mo chacune au plus) et deux lectures de
     // pages (512 Mo) tiennent dessous ; au-delà, le noyau tue le plus gros processus.
     expect(text).toMatch(/^ {4}mem_limit: 4g$/m);
+    // Sans quoi le conteneur pourrait déborder sur le swap au-delà de sa limite.
+    expect(text).toMatch(/^ {4}memswap_limit: 4g$/m);
   });
 
   it('branche murphy sur la configuration hors du dépôt et le dossier des données', () => {

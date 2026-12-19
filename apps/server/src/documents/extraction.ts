@@ -121,7 +121,8 @@ const NEVER = new AbortController().signal;
  * resident, `maxRssMb`), an empty environment, read access to the bundle alone, killed
  * `timeoutMs` after the call, its wait for a turn included (busy, when its turn has not come
  * by then). A process killed for its time, or that ends without an answer (out of memory, say),
- * refuses the document as too complex; an answer that is not one, as unreadable. The log says how a process ended, never what it read.
+ * refuses the document as too complex; an answer that is not one, as unreadable. The log says
+ * how a process ended, never what it read.
  */
 export function createDocumentExtractor(
   log: SandboxLog,
