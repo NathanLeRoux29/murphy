@@ -238,6 +238,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     titles,
     actionWatchers,
     photos,
+    // The pages of a scanned PDF drawn at its sending (`pdf-scanned`), each with its place.
+    scannedPages: async (documentId) =>
+      (await documents.pageImages(documentId)).map(({ position, data }) => ({
+        position,
+        image: data,
+      })),
     replySettings: {
       idleTimeoutMs: deps.config.llm.idleTimeoutMs,
       pingIntervalMs: options.pingIntervalMs,

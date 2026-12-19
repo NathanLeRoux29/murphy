@@ -5,6 +5,8 @@
  */
 import { crc32, deflateRawSync, deflateSync } from 'node:zlib';
 
+import { encode } from 'jpeg-js';
+
 /** A literal string of PDF: its parentheses and backslashes escaped. */
 function pdfString(text: string): string {
   return `(${text.replace(/[\\()]/g, '\\$&')})`;
@@ -197,6 +199,17 @@ export function buildPicturePdf(pages: readonly PdfPicturePage[]): Buffer {
     `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(length)}\n%%EOF\n`;
   parts.push(Buffer.from(xref, 'latin1'));
   return Buffer.concat(parts);
+}
+
+/** A JPEG picture of one colour, `width` x `height`, over the whole page, as a scanner writes it. */
+export function jpegPicture(width: number, height: number, rgb: readonly number[]): PdfPicture {
+  const pixels = Buffer.alloc(width * height * 4, 255);
+  for (let i = 0; i < pixels.length; i += 4) pixels.set(rgb, i);
+  return {
+    matrix: [595, 0, 0, 842, 0, 0],
+    dictionary: `/Width ${String(width)} /Height ${String(height)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode`,
+    data: encode({ width, height, data: pixels }, 90).data,
+  };
 }
 
 /** A picture of one colour, RGB, compressed (FlateDecode). */
