@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documents : maquette</title>
+<!-- Maquette de l'étape « Documents » (fin de l'étape 7), à valider par le propriétaire.
+     Décidé : PDF, texte (.txt, .md), Word (.docx), tableur (.csv, .xlsx) ; envoi par le « + » et par « Partager » ;
+     3 pièces jointes au plus par message, photos et documents mélangés, 20 Mo par document ; lu en entier à l'envoi,
+     Murphy peut y revenir ; gardé avec la discussion, supprimé avec elle ; PDF scanné : 10 premières pages lues comme des photos.
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG, mascotte d'après apps/mobile/src/components/Murphy.tsx.
+     Couleurs et tailles d'après apps/mobile/src/theme.ts, Composer.tsx, AddPhotoSheet.tsx, PendingPhotos.tsx, MessageBubble.tsx,
+     AssistantMessage.tsx et ToolSteps.tsx. Contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--ok:#86EFAC}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.short{min-height:0}
+.grow{flex:1}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dim{opacity:.45}
+/* en-tête des écrans */
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* écran « Nouvelle discussion » (apps/mobile/src/app/(drawer)/index.tsx) */
+.welcome{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 24px;text-align:center}
+.welcome .g{color:var(--strong);font-weight:800;font-size:22px;line-height:1.2}
+.welcome .q{color:var(--muted);font-weight:500}
+/* barre de saisie (Composer.tsx, PendingPhotos.tsx) */
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:4px}
+.composer{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.composer .line{display:flex;align-items:flex-end;gap:8px}
+.composer .cb{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;color:var(--ink);flex:none}
+.composer .cb .i{width:22px;height:22px}
+.composer .cb.off{opacity:.4}
+.composer .in{flex:1;min-height:44px;display:flex;align-items:center;color:var(--muted);font-size:16px;padding:0 4px}
+.composer .in.typed{color:var(--ink)}
+.composer .send{background:#fff;color:#000}
+.composer .send.off{opacity:.4}
+.tray{display:flex;align-items:flex-end}
+.it{position:relative;width:78px;height:78px;display:flex;align-items:flex-end;flex:none}
+.it .th{width:64px;height:64px;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--bubble)}
+.it .th svg{display:block;width:100%;height:100%}
+.it .x{position:absolute;top:0;right:0;width:44px;height:44px;display:grid;place-items:center}
+.it .x span{width:22px;height:22px;border-radius:50%;background:#000000D9;border:1px solid #FFFFFF80;color:#fff;display:grid;place-items:center}
+.it .x .i{width:10px;height:10px;stroke-width:2.4}
+.it.doc{width:174px}
+.it.doc .th{width:160px;display:flex;align-items:center;gap:6px;padding:0 20px 0 6px}
+.it .th .fi .i{width:20px;height:20px}
+.it.doc .fi{width:32px;height:32px}
+.it.doc .tx{min-width:0}
+.it.doc .nm{font-size:12px;line-height:15px;font-weight:600;color:var(--strong);word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.it.doc .mt{font-size:12px;line-height:15px;color:var(--muted)}
+.cnt{margin-left:auto;align-self:center;font-size:13px;font-weight:600;color:var(--muted);padding-right:4px}
+.hint{font-size:13px;color:var(--muted);padding:0 4px}
+.notice{border-radius:8px;padding:8px 12px;font-size:13px;background:var(--bad-bg);border:1px solid var(--bad-bg);color:var(--bad-soft)}
+/* icône d'un document */
+.fi{width:40px;height:40px;border-radius:8px;background:var(--accent-dim);color:var(--accent);display:grid;place-items:center;flex:none}
+.fi .i{width:22px;height:22px}
+/* discussion */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:16px;line-height:24px;color:var(--ink)}
+.me.att{width:85%;padding:4px;display:flex;flex-direction:column;gap:4px}
+.me .cap{padding:4px 8px}
+.pic{aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--bubble)}
+.pic svg{display:block;width:100%;height:100%}
+.dcard{display:flex;align-items:center;gap:10px;padding:10px;min-height:60px;border-radius:8px;background:var(--surface);border:1px solid var(--line2)}
+.dcard .tx{min-width:0;flex:1}
+.dcard .nm{font-size:15px;font-weight:600;color:var(--strong);line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dcard .mt{font-size:13px;color:var(--muted);line-height:1.3}
+.dcard.touched{background:#141414;box-shadow:inset 0 0 0 1px #3b2f5c}
+.reply{padding:8px 4px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--strong);margin-bottom:4px}
+.reply .head .st{color:var(--muted);font-weight:500}
+.reply .head>svg{flex:none}
+.md{font-size:16px;line-height:1.45}
+.md p{margin:0;padding:4px 0}
+.md ul{margin:2px 0 4px;padding-left:20px}
+.md li{margin:2px 0}
+.md b{color:var(--strong)}
+.md.short{font-size:15px}
+.stepsbtn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;color:var(--muted);font-size:13px;font-weight:600}
+.stepsbtn .i{width:16px;height:16px;transform:rotate(180deg)}
+.steplist{margin:0 12px 8px;padding:10px 0 0;border-top:1px solid var(--line);list-style:none;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);line-height:20px}
+.steplist .h{font-weight:600}
+.steplist li{display:flex;gap:8px}
+.steplist li .i{width:14px;height:14px;margin-top:3px;flex:none;stroke-width:1.6}
+.more{color:var(--muted);font-size:15px}
+/* panneau du bas (BottomSheet.tsx, AddPhotoSheet.tsx) */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;justify-content:flex-end;z-index:2}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px}
+.sheet .sh{font-size:16px;font-weight:700;color:var(--strong)}
+.sheet .meta{margin:0;font-size:13px;color:var(--muted)}
+.act{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:8px;color:var(--ink);font-weight:600;font-size:16px}
+.act .i{width:22px;height:22px;color:var(--accent);flex:none}
+.act.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+/* feuilles d'Android (rendu approximatif, Material 3 sombre comme le sélecteur d'heure du briefing) */
+.asheet{background:#211F26;border-radius:28px 28px 0 0;padding:10px 16px 20px;display:flex;flex-direction:column;gap:12px;color:#E6E0E9}
+.asheet .handle{width:32px;height:4px;border-radius:2px;background:#938F99;align-self:center;opacity:.6}
+.asheet .at{font-size:16px;font-weight:500;text-align:center}
+.arow{display:flex;align-items:center;gap:14px;min-height:52px;padding:0 8px;border-radius:12px;font-size:15px}
+.arow.on{background:#4A4458}
+.aico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;color:#fff}
+.aico .i{width:22px;height:22px}
+.abtns{display:flex;justify-content:flex-end;gap:8px;color:#D0BCFF;font-weight:600;font-size:14px}
+.abtns span{min-height:40px;display:flex;align-items:center;padding:0 12px}
+.preview{display:flex;align-items:center;gap:12px;padding:10px;border-radius:16px;background:#2B2930}
+.preview .fi{background:#36343B;color:#E6E0E9}
+.preview .nm{font-size:14px;font-weight:500}
+.preview .mt{font-size:12px;color:#CAC4D0}
+.agrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 6px;text-align:center;font-size:12px;color:#E6E0E9}
+.agrid .cell{display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px 0;border-radius:12px}
+.agrid .cell.on{background:#4A4458}
+.agrid .aico{width:52px;height:52px;border-radius:50%}
+.agrid .aico svg.m{width:34px;height:34px}
+.alabel{font-size:12px;color:#CAC4D0}
+.files{display:flex;flex-direction:column;gap:6px}
+.frow{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 4px;font-size:14px;color:#E6E0E9}
+.frow .mt{font-size:12px;color:#CAC4D0}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.tlab{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 6px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="file-spreadsheet" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/></symbol>
+<symbol id="scan-text" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8h8"/><path d="M7 12h10"/><path d="M7 16h6"/></symbol>
+<symbol id="mail" viewBox="0 0 24 24"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></symbol>
+<symbol id="message-circle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol>
+<symbol id="bluetooth" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<!-- mascotte : content, réfléchit, travaille avec le livre (Murphy.tsx) -->
+<symbol id="murphy" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="#2E1065"/><circle cx="62" cy="38" r="7" fill="#2E1065"/><path d="M41 50 Q50 60 59 50" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></symbol>
+<symbol id="murphy-thinks" viewBox="0 -8 100 108"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="41" cy="33" r="7" fill="#2E1065"/><circle cx="65" cy="33" r="7" fill="#2E1065"/><path d="M45 52 L55 52" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/><circle cx="80" cy="0" r="2.6" fill="#A1A1A1"/><circle cx="88" cy="-4" r="2.6" fill="#A1A1A1"/><circle cx="96" cy="-6" r="2.6" fill="#A1A1A1"/></symbol>
+<symbol id="murphy-reads" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="42" cy="41" r="6.5" fill="#2E1065"/><circle cx="66" cy="41" r="6.5" fill="#2E1065"/><path d="M47 55 Q52 59 57 55" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/><g stroke="#EDEDED" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M56 64 Q66 58 76 64 Q86 58 96 64 V88 Q86 82 76 88 Q66 82 56 88 Z" fill="#000"/><path d="M76 64 V88" fill="none"/></g></symbol>
+<!-- photo inventée : une tache d'humidité au plafond -->
+<symbol id="photo-stain" viewBox="0 0 160 120" preserveAspectRatio="xMidYMid slice"><rect width="160" height="120" fill="#D9D4CC"/><rect y="86" width="160" height="34" fill="#BDB6AA"/><path d="M0 86 H160" stroke="#A8A093" stroke-width="2"/><rect x="16" y="22" width="28" height="44" rx="2" fill="#EEF3F7" stroke="#BDB6AA" stroke-width="2"/><path d="M30 22 V66 M16 44 H44" stroke="#BDB6AA" stroke-width="2"/><ellipse cx="100" cy="38" rx="34" ry="20" fill="#A68A5B" opacity=".5"/><ellipse cx="96" cy="36" rx="20" ry="11" fill="#8C6F42" opacity=".55"/><circle cx="122" cy="52" r="5" fill="#A68A5B" opacity=".45"/></symbol>
+<symbol id="photo-room" viewBox="0 0 160 120" preserveAspectRatio="xMidYMid slice"><rect width="160" height="120" fill="#C9C2B6"/><rect y="80" width="160" height="40" fill="#8E7A62"/><rect x="58" y="20" width="44" height="52" rx="2" fill="#E8EEF2" stroke="#A39B8E" stroke-width="2"/><rect x="14" y="56" width="34" height="26" rx="2" fill="#6B5B4A"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Murphy lit tes documents</h1>
+<p class="lead">Maquette de l'étape <b>Documents</b>, qui termine l'étape 7. Tu joins un <b>PDF</b>, un <b>Word</b>, un <b>tableur</b> ou un <b>texte</b> à un message, comme une photo ; Murphy le lit en entier et peut y revenir pendant toute la discussion. Les écrans réutilisent la barre de saisie, le panneau du « + », les bulles et la ligne d'état d'aujourd'hui. Contenus inventés.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Les formats</b> : PDF, texte (.txt, .md), Word (.docx), tableur (.csv, .xlsx).</li>
+<li><b>Deux façons d'envoyer</b> : « Choisir un document » dans le panneau du « + », et « Partager » depuis une autre appli.</li>
+<li><b>3 pièces jointes au plus</b> par message, photos et documents mélangés ; <b>20 Mo</b> au plus par document.</li>
+<li><b>Lu en entier à l'envoi</b> : Murphy lit tout le document quand il arrive, et peut y revenir pendant toute la discussion.</li>
+<li><b>Gardé avec la discussion</b> : le document reste sur le PC avec elle, et part quand on la supprime.</li>
+<li><b>PDF scanné</b> (des images sans texte) : Murphy en lit les <b>10 premières pages</b>, comme des photos.</li>
+</ul>
+</div>
+
+<ul class="toc">
+<li><a href="#plus">1. Le « + »</a></li>
+<li><a href="#attente">2. En attente</a></li>
+<li><a href="#envoi">3. Envoi et lecture</a></li>
+<li><a href="#types">4. Les autres types</a></li>
+<li><a href="#ouvrir">5. Ouvrir</a></li>
+<li><a href="#partager">6. Partager vers Murphy</a></li>
+<li><a href="#erreurs">7. Erreurs</a></li>
+<li><a href="#revenir">8. Y revenir plus tard</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. LE « + » ======================= -->
+<h2 id="plus">1. Le panneau du « + »</h2>
+<p class="lead">Le même panneau du bas qu'aujourd'hui, avec une troisième ligne. Son titre et son rappel parlent de pièces jointes, puisque photos et documents partagent les 3 places.</p>
+<div class="row">
+<div class="opt"><h3>Panneau ouvert <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="welcome"><svg width="88" height="88" aria-hidden="true"><use href="#murphy"/></svg><div class="g">Bonsoir ! Envie de te poser un peu ?</div><div class="q">De quoi veux-tu parler ?</div></div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+<div class="veil">
+<div class="sheet" role="dialog" aria-label="Ajouter une pièce jointe">
+<div class="sh">Ajouter une pièce jointe</div>
+<p class="meta">Encore 3 pièces jointes</p>
+<div class="act"><svg class="i"><use href="#camera"/></svg>Prendre une photo</div>
+<div class="act"><svg class="i"><use href="#image"/></svg>Choisir dans la galerie</div>
+<div class="act new"><svg class="i"><use href="#file-text"/></svg>Choisir un document</div>
+</div>
+</div>
+</div>
+<p class="note">Aujourd'hui le panneau s'appelle « Ajouter une photo » et dit « Tu peux encore en ajouter 3 à ce message. » : il devient « Ajouter une pièce jointe » / « Encore 3 pièces jointes » (« Encore 1 pièce jointe » au singulier). Le cadre violet ne sert qu'à montrer la nouvelle ligne. « Choisir un document » ouvre le sélecteur de fichiers d'Android, limité aux formats pris en charge, où l'on peut cocher autant de documents qu'il reste de places.</p>
+</div>
+</div>
+
+<!-- ======================= 2. EN ATTENTE ======================= -->
+<h2 id="attente">2. Les pièces en attente</h2>
+<p class="lead">Au-dessus du champ, comme les photos : la photo en vignette carrée, le document en vignette plus large avec son icône, son nom et son poids. Chacune a sa croix ; le compteur compte les deux.</p>
+<div class="row">
+<div class="opt"><h3>Une photo et un document <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="welcome"><svg width="88" height="88" aria-hidden="true"><use href="#murphy"/></svg><div class="g">Bonsoir ! Envie de te poser un peu ?</div><div class="q">De quoi veux-tu parler ?</div></div>
+<div class="foot"><div class="composer">
+<div class="tray">
+<div class="it"><div class="th"><svg aria-hidden="true"><use href="#photo-stain"/></svg></div><span class="x" aria-label="Retirer la photo 1"><span><svg class="i"><use href="#x"/></svg></span></span></div>
+<div class="it doc"><div class="th"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">contrat-location-2026.pdf</div><div class="mt">1,2 Mo</div></div></div><span class="x" aria-label="Retirer le document 2"><span><svg class="i"><use href="#x"/></svg></span></span></div>
+<span class="cnt">2/3</span>
+</div>
+<div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in typed">Résume-moi ce contrat</span><span class="cb send"><svg class="i"><use href="#up"/></svg></span></div>
+</div></div>
+</div>
+<p class="note">Le nom tient sur deux lignes ; plus long, il est coupé au milieu pour garder l'extension (« releve-de-comp…bre.pdf »). L'icône suit le type : feuille de texte pour PDF, Word et texte, feuille à cases pour un tableur. Le document part au serveur dès qu'il est choisi, avec une petite roue sur sa vignette comme une photo en préparation ; l'envoi du message attend la fin. Toucher la vignette d'un document ne fait rien (il n'y a rien à agrandir).</p>
+</div>
+</div>
+
+<!-- ======================= 3. ENVOI ET LECTURE ======================= -->
+<h2 id="envoi">3. Envoi et lecture</h2>
+<p class="lead">Dans ta bulle, les pièces jointes au-dessus du texte, dans l'ordre où tu les as ajoutées : la photo en grille, comme aujourd'hui, puis la carte du document. Pendant que Murphy lit, sa ligne d'état le dit ; puis il répond normalement, en Markdown.</p>
+<div class="row">
+<div class="opt"><h3>Murphy lit</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Contrat de location</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me att">
+<div class="pic"><svg aria-hidden="true"><use href="#photo-stain"/></svg></div>
+<div class="dcard"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">contrat-location-2026.pdf</div><div class="mt">PDF · 12 pages</div></div></div>
+<div class="cap">Résume-moi ce contrat</div>
+</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy-thinks"/></svg>Murphy <span class="st">lit ton document…</span></div></div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#square"/></svg></span></div></div></div>
+</div>
+<p class="note">Comme « Murphy regarde ta photo… » : le même visage qui réfléchit, la ligne annoncée une fois au lecteur d'écran. Avec un document et une photo, la ligne parle du document ; avec deux documents, « lit tes documents… ». Pendant l'envoi, une petite roue sur la carte, comme sur les photos.</p>
+</div>
+
+<div class="opt"><h3>La réponse</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Contrat de location</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me att">
+<div class="pic"><svg aria-hidden="true"><use href="#photo-stain"/></svg></div>
+<div class="dcard"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">contrat-location-2026.pdf</div><div class="mt">PDF · 12 pages</div></div></div>
+<div class="cap">Résume-moi ce contrat</div>
+</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p><b>Bail d'un logement vide</b>, signé pour 3 ans :</p>
+<ul>
+<li><b>Loyer</b> : 780 € + 60 € de charges, avant le 5.</li>
+<li><b>Dépôt de garantie</b> : 780 €.</li>
+<li><b>Préavis</b> : 3 mois, 1 mois en zone tendue.</li>
+</ul>
+<p>Ta photo montre une tache d'humidité : l'article 7 la met à la charge du bailleur.</p>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">La discussion prend un titre comme d'habitude, d'après ton message. Un message peut être un document seul, sans texte, comme une photo seule.</p>
+</div>
+</div>
+
+<!-- ======================= 4. LES AUTRES TYPES ======================= -->
+<h2 id="types">4. Les autres types</h2>
+<p class="lead">La même carte pour chaque type ; seuls l'icône et la ligne grise changent. La ligne grise dit le type, puis ce qui en donne la taille : des pages, des feuilles, ou le poids pour un texte.</p>
+<div class="row">
+<div class="opt"><h3>Word, tableur, texte</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Budget et réunion</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me att">
+<div class="dcard"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">compte-rendu-reunion.docx</div><div class="mt">Word · 4 pages</div></div></div>
+<div class="cap">Quelles actions pour moi&nbsp;?</div>
+</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div><div class="md short"><p>Deux : envoyer le devis avant jeudi, et réserver la salle de janvier.</p></div></div>
+<div class="me att">
+<div class="dcard"><span class="fi"><svg class="i"><use href="#file-spreadsheet"/></svg></span><div class="tx"><div class="nm">budget-2026.xlsx</div><div class="mt">Tableur · 3 feuilles</div></div></div>
+<div class="cap">Le total par mois&nbsp;?</div>
+</div>
+<div class="me att">
+<div class="dcard"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">idees-cadeaux.md</div><div class="mt">Texte · 2 Ko</div></div></div>
+</div>
+</div>
+</div>
+<p class="note">Word : « Word · 4 pages » quand le fichier dit son nombre de pages, sinon « Word » seul. Un .csv n'a qu'une feuille : « Tableur · 1 feuille ». Un .txt ou un .md : « Texte » et son poids. Le dernier message est un document seul, sans texte. Les réponses sont abrégées ici.</p>
+</div>
+
+<div class="opt"><h3>PDF scanné</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Relevés de banque</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me att">
+<div class="dcard"><span class="fi"><svg class="i"><use href="#scan-text"/></svg></span><div class="tx"><div class="nm">releves-banque-scan.pdf</div><div class="mt">PDF scanné · 14 pages</div></div></div>
+<div class="cap">Combien j'ai dépensé en courses&nbsp;?</div>
+</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p>J’ai lu les 10 premières pages (elles sont scannées) ; envoie-moi les suivantes en photo si tu en as besoin.</p>
+<p>Sur ces pages, tes courses font <b>412,60 €</b> : 9 passages, dont 3 au marché.</p>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">« PDF scanné » remplace « PDF » quand le fichier n'a pas de texte à lire, avec l'icône de numérisation. La phrase sur les 10 pages vient de Murphy (ses consignes la lui demandent), pas de l'appli. Un PDF scanné de 10 pages ou moins est lu en entier, sans cette phrase.</p>
+</div>
+</div>
+
+<!-- ======================= 5. OUVRIR ======================= -->
+<h2 id="ouvrir">5. Ouvrir le document</h2>
+<p class="lead">Toucher la carte ouvre le document avec une appli du téléphone (lecteur PDF, traitement de texte, tableur…). L'appli le récupère d'abord sur le serveur : une petite roue sur la carte, le temps du téléchargement.</p>
+<div class="row">
+<div class="opt"><h3>« Ouvrir avec »</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Contrat de location</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me att">
+<div class="pic"><svg aria-hidden="true"><use href="#photo-stain"/></svg></div>
+<div class="dcard touched"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">contrat-location-2026.pdf</div><div class="mt">PDF · 12 pages</div></div></div>
+<div class="cap">Résume-moi ce contrat</div>
+</div>
+</div>
+<div class="veil">
+<div class="asheet" role="img" aria-label="Sélecteur « Ouvrir avec » d'Android">
+<div class="handle"></div>
+<div class="at">Ouvrir avec</div>
+<div class="arow on"><span class="aico" style="background:#B3261E"><svg class="i"><use href="#file-text"/></svg></span>Lecteur PDF</div>
+<div class="arow"><span class="aico" style="background:#1E5AB3"><svg class="i"><use href="#folder"/></svg></span>Fichiers</div>
+<div class="arow"><span class="aico" style="background:#1E7A4B"><svg class="i"><use href="#globe"/></svg></span>Navigateur</div>
+<div class="abtns"><span>Une seule fois</span><span>Toujours</span></div>
+</div>
+</div>
+</div>
+<p class="note">Rendu approximatif : c'est Android qui dessine ce choix, avec les applis installées. Si une appli est déjà choisie « Toujours », le document s'ouvre directement. Si aucune ne sait l'ouvrir, un message sous la carte : « Aucune appli du téléphone ne sait ouvrir ce document. »</p>
+</div>
+</div>
+
+<!-- ======================= 6. PARTAGER ======================= -->
+<h2 id="partager">6. « Partager » depuis une autre appli</h2>
+<p class="lead">Murphy apparaît dans la feuille de partage d'Android pour les formats pris en charge. Le choisir ouvre l'appli sur une <b>nouvelle discussion</b>, le document déjà joint dans le champ : il ne reste qu'à écrire ce que tu veux et envoyer.</p>
+<div class="row">
+<div class="opt"><h3>La feuille de partage</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Téléchargements</span></div>
+<div class="files">
+<div class="frow"><span class="fi" style="background:#36343B;color:#E6E0E9"><svg class="i"><use href="#file-text"/></svg></span><div><div>contrat-location-2026.pdf</div><div class="mt">1,2 Mo · hier</div></div></div>
+<div class="frow"><span class="fi" style="background:#36343B;color:#E6E0E9"><svg class="i"><use href="#file-spreadsheet"/></svg></span><div><div>budget-2026.xlsx</div><div class="mt">38 Ko · 12 déc.</div></div></div>
+</div>
+<div class="veil">
+<div class="asheet" role="img" aria-label="Feuille de partage d'Android">
+<div class="handle"></div>
+<div class="preview"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div><div class="nm">contrat-location-2026.pdf</div><div class="mt">1,2 Mo</div></div></div>
+<div class="agrid">
+<div class="cell on"><span class="aico" style="background:#000;box-shadow:0 0 0 1px #ffffff33"><svg class="m" aria-hidden="true"><use href="#murphy"/></svg></span>Murphy</div>
+<div class="cell"><span class="aico" style="background:#1E5AB3"><svg class="i"><use href="#message-circle"/></svg></span>Messages</div>
+<div class="cell"><span class="aico" style="background:#B3261E"><svg class="i"><use href="#mail"/></svg></span>E-mail</div>
+<div class="cell"><span class="aico" style="background:#36343B"><svg class="i"><use href="#bluetooth"/></svg></span>Bluetooth</div>
+<div class="cell"><span class="aico" style="background:#1E7A4B"><svg class="i"><use href="#folder"/></svg></span>Fichiers</div>
+<div class="cell"><span class="aico" style="background:#36343B"><svg class="i"><use href="#copy"/></svg></span>Copier</div>
+</div>
+</div>
+</div>
+</div>
+<p class="note">Rendu approximatif : c'est Android qui dessine cette feuille et place les applis. L'icône de Murphy est celle de l'appli (la mascotte sur fond noir). On peut partager jusqu'à 3 fichiers d'un coup.</p>
+</div>
+
+<div class="opt"><h3>Murphy s'ouvre, le document joint</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="welcome"><svg width="88" height="88" aria-hidden="true"><use href="#murphy"/></svg><div class="g">Bonsoir ! Envie de te poser un peu ?</div><div class="q">De quoi veux-tu parler ?</div></div>
+<div class="foot"><div class="composer">
+<div class="tray">
+<div class="it doc"><div class="th"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">contrat-location-2026.pdf</div><div class="mt">1,2 Mo</div></div></div><span class="x" aria-label="Retirer le document 1"><span><svg class="i"><use href="#x"/></svg></span></span></div>
+<span class="cnt">1/3</span>
+</div>
+<div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#up"/></svg></span></div>
+</div></div>
+</div>
+<p class="note">Toujours une <b>nouvelle discussion</b>, même si une autre était ouverte ; un brouillon en cours sur l'écran « Nouvelle discussion » est gardé et le document s'y ajoute. Plus de 3 fichiers partagés : les 3 premiers sont joints, avec « 3 pièces jointes au plus. ». L'envoi marche aussi sans texte.</p>
+</div>
+</div>
+
+<!-- ======================= 7. ERREURS ======================= -->
+<h2 id="erreurs">7. Les erreurs sous le champ</h2>
+<p class="lead">Au même endroit et dans le même style que « Cette photo n'a pas pu être préparée. » : un petit cadre rouge sombre sous le champ, annoncé au lecteur d'écran. Le document refusé n'est pas joint. Le plafond reste en gris, comme « 3 photos au plus. » aujourd'hui.</p>
+<div class="row">
+<div class="opt">
+<div class="phone short">
+<p class="tlab">Trop lourd</p>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div>
+<div class="notice">Ce document dépasse 20 Mo.</div></div>
+<p class="tlab" style="margin-top:14px">PDF protégé</p>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div>
+<div class="notice">Ce PDF est protégé par un mot de passe : Murphy ne peut pas le lire.</div></div>
+</div>
+</div>
+<div class="opt">
+<div class="phone short">
+<p class="tlab">Type refusé</p>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div>
+<div class="notice">Ce type de fichier n’est pas pris en charge (PDF, Word, tableur ou texte).</div></div>
+<p class="tlab" style="margin-top:14px">Plafond atteint</p>
+<div class="foot"><div class="composer">
+<div class="tray">
+<div class="it"><div class="th"><svg aria-hidden="true"><use href="#photo-stain"/></svg></div><span class="x"><span><svg class="i"><use href="#x"/></svg></span></span></div>
+<div class="it"><div class="th"><svg aria-hidden="true"><use href="#photo-room"/></svg></div><span class="x"><span><svg class="i"><use href="#x"/></svg></span></span></div>
+<div class="it"><div class="th" style="display:grid;place-items:center"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span></div><span class="x"><span><svg class="i"><use href="#x"/></svg></span></span></div>
+<span class="cnt">3/3</span>
+</div>
+<div class="line"><span class="cb off"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#up"/></svg></span></div>
+</div>
+<div class="hint">3 pièces jointes au plus.</div></div>
+</div>
+<p class="note">La taille et le type sont vérifiés sur le téléphone, dès le choix. Le mot de passe, c'est le serveur qui le voit, à la réception du document : le message s'affiche alors et la vignette s'en va. À trois pièces, les vignettes se serrent : celle d'un document redevient carrée, avec son icône seule.</p>
+</div>
+</div>
+
+<!-- ======================= 8. Y REVENIR ======================= -->
+<h2 id="revenir">8. Y revenir plus tard</h2>
+<p class="lead">Le document reste lisible pour Murphy toute la discussion. Quand tu poses une question sur un passage, il le cherche avec un outil, comme une recherche sur internet : sa ligne d'état le dit, puis « 1 étape » reste sous la réponse.</p>
+<div class="row">
+<div class="opt"><h3>Murphy cherche dans le document</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Contrat de location</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me att dim"><div class="dcard"><span class="fi"><svg class="i"><use href="#file-text"/></svg></span><div class="tx"><div class="nm">contrat-location-2026.pdf</div><div class="mt">PDF · 12 pages</div></div></div><div class="cap">Résume-moi ce contrat</div></div>
+<div class="more dim">… plus haut, le résumé et d'autres échanges.</div>
+<div class="me">Que dit l’article 4 sur le préavis&nbsp;?</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy-reads"/></svg><span>Murphy <span class="st">cherche « préavis » dans contrat-location-2026.pdf…</span></span></div></div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#square"/></svg></span></div></div></div>
+</div>
+<p class="note">La mascotte tient son livre, comme quand elle lit une page web. Le nom du document est celui de la carte, pour qu'on sache lequel quand il y en a plusieurs.</p>
+</div>
+
+<div class="opt"><h3>La réponse, « 1 étape » déplié</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Contrat de location</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Que dit l’article 4 sur le préavis&nbsp;?</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p><b>Article 4, préavis</b> : tu peux partir quand tu veux, en prévenant <b>3 mois</b> avant, par lettre recommandée ou remise en main propre.</p>
+<p>Le délai tombe à <b>1 mois</b> en zone tendue, ou en cas de mutation, de perte d'emploi ou de raison de santé.</p>
+</div>
+<span class="stepsbtn">1 étape<svg class="i"><use href="#chev-down"/></svg></span>
+<ul class="steplist"><li class="h">Ce que Murphy a fait</li><li><svg class="i"><use href="#check"/></svg>Cherche « préavis » dans contrat-location-2026.pdf</li></ul>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Le bouton « 1 étape » et la liste « Ce que Murphy a fait » sont ceux d'aujourd'hui (mêmes icônes d'état). Un document d'une discussion supprimée n'est plus cherchable : il part avec elle.</p>
+</div>
+</div>
+
+<!-- ======================= À VALIDER ======================= -->
+<div class="note2" id="valider" style="margin-top:64px">
+<h2>Points à valider</h2>
+<ul>
+<li><b>Le panneau du « + »</b> : titre « Ajouter une pièce jointe », rappel « Encore 3 pièces jointes », troisième ligne « Choisir un document » avec l'icône de feuille de texte.</li>
+<li><b>La vignette en attente</b> : plus large qu'une photo, icône, nom sur deux lignes (coupé au milieu pour garder l'extension s'il est plus long), poids, croix ; le compteur « 2/3 » compte photos et documents ; envoi au serveur dès le choix, avec une roue.</li>
+<li><b>La carte dans la bulle</b> : sous la grille des photos et au-dessus du texte, avec « PDF · 12 pages », « Word · 4 pages », « Tableur · 3 feuilles », « Texte · 2 Ko », « PDF scanné · 14 pages » ; la ligne d'état « Murphy lit ton document… ».</li>
+<li><b>L'ouverture du document</b> : toucher la carte le télécharge puis ouvre le choix d'Android « Ouvrir avec ».</li>
+<li><b>Le partage vers Murphy</b> : toujours une nouvelle discussion, le document en attente dans le champ, jusqu'à 3 fichiers.</li>
+<li><b>Les messages d'erreur</b> : les trois cadres rouges et le rappel gris « 3 pièces jointes au plus. » ; le mot de passe repéré par le serveur à la réception.</li>
+<li><b>La bulle d'outil</b> : « Murphy cherche « préavis » dans contrat-location-2026.pdf… » pendant la recherche, puis « 1 étape » sous la réponse.</li>
+</ul>
+</div>
+<p class="note" style="max-width:76ch">Aucune requête externe : police du système, icônes Lucide (ISC) dessinées en SVG, mascotte d'après l'appli. Les feuilles d'Android (« Ouvrir avec », partage) sont des rendus approximatifs ; les applis qui y figurent sont génériques.</p>
+</main>
+</body>
+</html>
