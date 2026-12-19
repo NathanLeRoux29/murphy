@@ -44,6 +44,14 @@ export interface ComposerProps {
 /** The most attachments of a message, photos and documents together, as written in the bar. */
 const MAX_ATTACHMENTS = String(MAX_ATTACHMENTS_PER_MESSAGE);
 
+/** What screen readers hear as a message leaves with attachments; `null` without any. */
+function sendingAnnouncement(photos: number, documents: number): string | null {
+  if (photos > 0 && documents > 0) return 'Envoi des pièces jointes';
+  if (photos > 0) return photos === 1 ? 'Envoi de la photo' : 'Envoi des photos';
+  if (documents > 0) return documents === 1 ? 'Envoi du document' : 'Envoi des documents';
+  return null;
+}
+
 /** About six lines: the field grows with the text up to this height, then scrolls. */
 const MAX_INPUT_HEIGHT = 160;
 
@@ -158,7 +166,11 @@ export const Composer = memo(function Composer({
               style={[styles.button, !canSend && styles.disabled]}
               onPress={() => {
                 if (!onSend(text, draft.ready, documents.ready)) return;
-                if (draft.ready.length > 0) announcePolitely('Envoi des photos');
+                const announcement = sendingAnnouncement(
+                  draft.ready.length,
+                  documents.ready.length,
+                );
+                if (announcement !== null) announcePolitely(announcement);
                 setText('');
                 draft.handOver();
                 documents.handOver();

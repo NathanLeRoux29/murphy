@@ -3,6 +3,7 @@ import { ShareIntentModule } from 'expo-share-intent';
 import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
+import type { PickedFile } from '../documents/accepted';
 import { readSharedFiles } from './received';
 import { useSharedFilesStore, type Share } from './store';
 
@@ -16,6 +17,21 @@ function askForShare(): void {
     });
 }
 
+/** Tells the module the share was taken: it forgets the one that opened the app. */
+function forgetShare(): void {
+  // Typed as async, the native function is not: either way, its failure changes nothing.
+  Promise.resolve()
+    .then(() => ShareIntentModule?.clearShareIntent(''))
+    .catch(() => {
+      // Already forgotten.
+    });
+}
+
+/** What tells one share from another: the address and the name of each file, in order. */
+function identityOf(files: readonly PickedFile[]): string {
+  return JSON.stringify(files.map(({ uri, name }) => [uri, name]));
+}
+
 /**
  * « Partager vers Murphy » (Android): listens for the files another app shares to Murphy — at
  * launch, the share that opened the app; then each new share, the app already open — and puts
@@ -26,13 +42,22 @@ export function useShareReceiver(ready: boolean): void {
   const pending = useSharedFilesStore((state) => state.pending);
   // The share already led to « Nouvelle discussion »: one trip per share.
   const led = useRef<Share | null>(null);
+  // The last share taken: the module may give it again when the app comes back to the
+  // foreground, and its files must not come twice.
+  const lastTaken = useRef<string | null>(null);
 
   useEffect(() => {
     if (ShareIntentModule == null) return undefined;
     // Listening first: the answer to the question below comes through it.
     const subscription = ShareIntentModule.addListener('onChange', ({ value }) => {
       const files = readSharedFiles(value);
-      if (files.length > 0) useSharedFilesStore.getState().receive(files);
+      if (files.length === 0) return;
+      // Taken: the module forgets it.
+      forgetShare();
+      const identity = identityOf(files);
+      if (identity === lastTaken.current) return;
+      lastTaken.current = identity;
+      useSharedFilesStore.getState().receive(files);
     });
     askForShare();
     const appState = AppState.addEventListener('change', (state) => {

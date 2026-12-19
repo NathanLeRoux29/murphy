@@ -8,12 +8,16 @@ type ChangeListener = (event: { value: unknown }) => void;
 
 const mockAddListener = jest.fn<{ remove: () => void }, [string, ChangeListener]>();
 const mockGetShareIntent = jest.fn<Promise<undefined>, [string]>();
+const mockClearShareIntent = jest.fn<undefined, [string]>();
 const mockNavigate = jest.fn<undefined, [string]>();
 
 jest.mock('expo-share-intent', () => ({
   ShareIntentModule: {
     addListener: (event: string, listener: ChangeListener) => mockAddListener(event, listener),
     getShareIntent: (url: string) => mockGetShareIntent(url),
+    clearShareIntent: (key: string) => {
+      mockClearShareIntent(key);
+    },
   },
 }));
 jest.mock('expo-router', () => ({
@@ -99,7 +103,26 @@ describe('useShareReceiver', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
-  it('un second partage mène de nouveau à « Nouvelle discussion »', async () => {
+  it('le même partage rendu de nouveau par le module (retour au premier plan) est ignoré', async () => {
+    await renderHook(() => {
+      useShareReceiver(true);
+    });
+    await share({ type: 'file', files: [PDF] });
+    expect(mockClearShareIntent).toHaveBeenCalledWith('');
+    await act(() => {
+      useSharedFilesStore.getState().take();
+    });
+
+    await act(() => {
+      for (const listener of appStateListeners) listener('active');
+    });
+    await share({ type: 'file', files: [PDF] });
+
+    expect(useSharedFilesStore.getState().pending).toBeNull();
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('un partage d’autres fichiers ensuite est bien reçu', async () => {
     await renderHook(() => {
       useShareReceiver(true);
     });
@@ -107,7 +130,10 @@ describe('useShareReceiver', () => {
     await act(() => {
       useSharedFilesStore.getState().take();
     });
-    await share({ type: 'file', files: [PDF] });
+
+    await share({ type: 'file', files: [{ ...PDF, contentUri: 'content://fichiers/2' }] });
+
+    expect(useSharedFilesStore.getState().pending?.files[0]?.uri).toBe('content://fichiers/2');
     expect(mockNavigate).toHaveBeenCalledTimes(2);
   });
 

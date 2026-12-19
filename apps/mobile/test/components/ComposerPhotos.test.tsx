@@ -288,7 +288,7 @@ describe('envoi avec des photos', () => {
     await fireEvent.press(sendButton());
 
     expect(onSend).toHaveBeenCalledWith('', [prepared('file:///cache/origine-a.jpg')], []);
-    expect(announced()).toContain('Envoi des photos');
+    expect(announced()).toContain('Envoi de la photo');
     expect(screen.queryByRole('button', { name: /la voir en grand/ })).toBeNull();
     // Le message garde ses photos : leurs copies ne sont pas effacées.
     expect(deletePhotoFile).not.toHaveBeenCalled();
@@ -305,7 +305,7 @@ describe('envoi avec des photos', () => {
     await fireEvent.press(sendButton());
 
     expect(onSend).toHaveBeenCalledWith('Regarde', [prepared('file:///cache/origine-a.jpg')], []);
-    expect(announced()).not.toContain('Envoi des photos');
+    expect(announced().filter((text) => text.startsWith('Envoi'))).toEqual([]);
     expect(thumbnail('Photo 1 sur 1')).toBeOnTheScreen();
     expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('Regarde');
   });

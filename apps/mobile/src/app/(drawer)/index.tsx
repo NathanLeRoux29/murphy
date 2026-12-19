@@ -345,8 +345,10 @@ export default function NewConversationScreen() {
           onResend={
             first.status === 'unsent'
               ? () => {
-                  if (first.conversationId === null) begin(first.text, first);
-                  else deliver(first.conversationId, first.text, first);
+                  // Only the attachments: not the status of the message left unsent.
+                  const { photos, documents } = first;
+                  if (first.conversationId === null) begin(first.text, { photos, documents });
+                  else deliver(first.conversationId, first.text, { photos, documents });
                 }
               : undefined
           }

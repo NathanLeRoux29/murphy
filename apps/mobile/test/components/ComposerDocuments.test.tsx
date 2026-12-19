@@ -263,6 +263,35 @@ describe('document en attente', () => {
     );
   });
 
+  describe('annonce de l’envoi au lecteur d’écran, selon les pièces jointes', () => {
+    async function sendWith(names: string[], photo: boolean): Promise<string[]> {
+      jest.mocked(pickDocuments).mockResolvedValue(names.map((name) => file(name)));
+      await renderComposer();
+      if (photo) await choose('Choisir dans la galerie');
+      if (names.length > 0) await addDocument();
+      await finishUploads();
+      await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), 'Lis');
+      await fireEvent.press(sendButton());
+      return announced().filter((text) => text.startsWith('Envoi'));
+    }
+
+    it('un document : « Envoi du document »', async () => {
+      await expect(sendWith(['a.pdf'], false)).resolves.toEqual(['Envoi du document']);
+    });
+
+    it('plusieurs documents : « Envoi des documents »', async () => {
+      await expect(sendWith(['a.pdf', 'b.pdf'], false)).resolves.toEqual(['Envoi des documents']);
+    });
+
+    it('photo et document : « Envoi des pièces jointes »', async () => {
+      await expect(sendWith(['a.pdf'], true)).resolves.toEqual(['Envoi des pièces jointes']);
+    });
+
+    it('du texte seul : rien n’est annoncé', async () => {
+      await expect(sendWith([], false)).resolves.toEqual([]);
+    });
+  });
+
   it('à 3 pièces jointes : « + » grisé, « 3 pièces jointes au plus. », vignette carrée à l’icône seule', async () => {
     jest.mocked(pickDocuments).mockResolvedValue([file('a.pdf'), file('b.pdf'), file('c.pdf')]);
     await renderComposer();

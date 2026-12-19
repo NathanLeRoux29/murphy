@@ -220,8 +220,8 @@ export const photoOverlayColors = Object.freeze({
 } as const);
 
 /**
- * La carte d'un document dans une bulle (maquette des documents, validée par le propriétaire),
- * touchée ou en téléchargement : un fond un peu plus clair que celui des cartes, et un liseré violet.
+ * A document card in a bubble (documents mockup, approved by the owner), touched or downloading:
+ * a background a little lighter than the cards', and a purple border.
  */
 export const documentCardColors = Object.freeze({
   pressed: '#141414',
