@@ -1263,6 +1263,20 @@ describe('trainingExerciseSchema', () => {
     refuses(trainingExerciseSchema, exercise({ license: null }));
   });
 
+  it('accepts a stretch of free-exercise-db with its photos, and wants its license', () => {
+    const stretch = exercise({
+      source: 'free-exercise-db',
+      slug: 'fedb-cat-stretch',
+      images: {
+        start: 'exercises/fedb-cat-stretch-start.jpg',
+        end: 'exercises/fedb-cat-stretch-end.jpg',
+      },
+      license: 'Unlicense',
+    });
+    expect(trainingExerciseSchema.parse(stretch)).toEqual(stretch);
+    refuses(trainingExerciseSchema, { ...stretch, license: null });
+  });
+
   it('refuses images on an entry Murphy added', () => {
     refuses(trainingExerciseSchema, exercise({ source: 'murphy', license: null }));
   });
@@ -1273,8 +1287,16 @@ describe('trainingExerciseSchema', () => {
     }
   });
 
-  it('refuses an image path that climbs or is not an SVG', () => {
-    for (const start of ['../secret.svg', '/etc/x.svg', 'exercises/x.png', 'a//b.svg', '']) {
+  it('refuses an image path that climbs or is neither an SVG nor a JPEG', () => {
+    for (const start of [
+      '../secret.svg',
+      '/etc/x.svg',
+      'exercises/x.png',
+      'exercises/x.jpeg',
+      'exercises/x.svg.jpg.txt',
+      'a//b.svg',
+      '',
+    ]) {
       refuses(trainingExerciseSchema, exercise({ images: { start, end: 'exercises/x.svg' } }));
     }
   });

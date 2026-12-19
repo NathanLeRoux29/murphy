@@ -599,14 +599,20 @@ export const trainingSessionDetailSchema = z
     error: 'A feeling of another session.',
   });
 
-/** Where an entry of the catalog comes from: Everkinetic, or Murphy (an exercise found aside). */
-export const trainingExerciseSourceSchema = z.enum(['everkinetic', 'murphy']);
+/**
+ * Where an entry of the catalog comes from: Everkinetic (drawings), free-exercise-db (the
+ * stretches, with photos), or Murphy (an exercise found aside).
+ */
+export const trainingExerciseSourceSchema = z.enum(['everkinetic', 'free-exercise-db', 'murphy']);
 
-/** A path of an image of the catalog, relative to the data of the server: no climbing out. */
+/**
+ * A path of an image of the catalog, relative to the data of the server: no climbing out. A
+ * drawing (`.svg`) or a photo (`.jpg`).
+ */
 const exerciseImagePathSchema = z
   .string()
   .max(MAX_EXERCISE_IMAGE_PATH_LENGTH)
-  .regex(/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\.svg$/);
+  .regex(/^[a-z0-9][a-z0-9_-]*(?:\/[a-z0-9][a-z0-9_-]*)*\.(?:svg|jpg)$/);
 
 const exerciseSummaryFields = {
   id: z.uuid(),
@@ -624,8 +630,8 @@ const exerciseSummaryFields = {
 };
 
 /**
- * An entry of the catalog (`exercises`). An entry of Everkinetic carries its license; one Murphy
- * added has no image.
+ * An entry of the catalog (`exercises`). An entry of Everkinetic or of free-exercise-db carries
+ * its license; one Murphy added has no image.
  */
 export const trainingExerciseSchema = z
   .object({
@@ -633,12 +639,12 @@ export const trainingExerciseSchema = z
     steps: z.array(stepSchema).max(MAX_EXERCISE_STEPS),
     mistakes: z.array(stepSchema).max(MAX_EXERCISE_MISTAKES),
     secondaryMuscles: z.array(shortTextSchema).max(MAX_EXERCISE_TAGS),
-    /** The drawings of the start and of the end, `null` for an entry without any. */
+    /** The drawings (or photos) of the start and of the end, `null` for an entry without any. */
     images: z.object({ start: exerciseImagePathSchema, end: exerciseImagePathSchema }).nullable(),
     license: shortTextSchema.nullable(),
   })
-  .refine((entry) => entry.source !== 'everkinetic' || entry.license !== null, {
-    error: 'An entry of Everkinetic without its license.',
+  .refine((entry) => entry.source === 'murphy' || entry.license !== null, {
+    error: 'An imported entry without its license.',
   })
   .refine((entry) => entry.source !== 'murphy' || entry.images === null, {
     error: 'Images on an entry Murphy added.',

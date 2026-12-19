@@ -365,8 +365,9 @@ export const greetings = sqliteTable(
 );
 
 /**
- * The catalog of exercises: the entries of Everkinetic, imported by `exercises:import` with their
- * French texts, and later those Murphy adds (`murphy`, never with a drawing). The lists (steps,
+ * The catalog of exercises: the entries of Everkinetic and the stretches of free-exercise-db,
+ * imported by `exercises:import` with their French texts, and later those Murphy adds (`murphy`,
+ * never with an image). The lists (steps,
  * mistakes, muscles, equipment) are JSON arrays of texts, read back through the shared schema.
  * The `*_key` columns hold the French and English names lowercased and without their accents,
  * for the search alone.
@@ -385,10 +386,13 @@ export const exercises = sqliteTable(
     secondaryMuscles: text('secondary_muscles').notNull(),
     equipment: text('equipment').notNull(),
     level: text('level', { enum: ['beginner', 'intermediate', 'advanced'] }),
-    /** The drawings of the start and of the end, relative to the data folder: both or none. */
+    /**
+     * The images of the start and of the end, relative to the data folder: both or none. Drawings
+     * (`.svg`) for Everkinetic, photos (`.jpg`) for free-exercise-db.
+     */
     imageStart: text('image_start'),
     imageEnd: text('image_end'),
-    source: text('source', { enum: ['everkinetic', 'murphy'] }).notNull(),
+    source: text('source', { enum: ['everkinetic', 'free-exercise-db', 'murphy'] }).notNull(),
     license: text('license'),
     nameKey: text('name_key').notNull(),
     primaryMusclesKey: text('primary_muscles_key').notNull(),
@@ -397,14 +401,17 @@ export const exercises = sqliteTable(
   },
   (table) => [
     uniqueIndex('exercises_slug_unique').on(table.slug),
-    check('exercises_source_check', sql`${table.source} IN ('everkinetic', 'murphy')`),
+    check(
+      'exercises_source_check',
+      sql`${table.source} IN ('everkinetic', 'free-exercise-db', 'murphy')`,
+    ),
     check(
       'exercises_level_check',
       sql`${table.level} IS NULL OR ${table.level} IN ('beginner', 'intermediate', 'advanced')`,
     ),
     check(
       'exercises_images_check',
-      sql`(${table.imageStart} IS NULL) = (${table.imageEnd} IS NULL) AND (${table.source} = 'everkinetic' OR ${table.imageStart} IS NULL)`,
+      sql`(${table.imageStart} IS NULL) = (${table.imageEnd} IS NULL) AND (${table.source} <> 'murphy' OR ${table.imageStart} IS NULL)`,
     ),
     check(
       'exercises_license_check',
