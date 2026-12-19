@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackButton } from '../../../components/BackButton';
 import { Composer } from '../../../components/Composer';
+import { HandsFreeButton } from '../../../components/HandsFreeButton';
 import { MenuButton } from '../../../components/MenuButton';
 import { MessageList } from '../../../components/MessageList';
 import { ToolsMenu } from '../../../components/ToolsDrawer';
@@ -177,6 +178,8 @@ export default function ChatScreen() {
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
           {title}
         </Text>
+        {/* Mains libres (#415), à côté du menu des outils. */}
+        <HandsFreeButton conversationId={id} />
         <ToolsMenu />
       </View>
 

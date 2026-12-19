@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { voiceApi } from '../api';
-import { failureOf } from '../api/errors';
 import { deleteRecording, readRecording } from './files';
-import { MIC_DENIED, NOTHING_HEARD, RECOGNITION_FAILED } from './notices';
+import { MIC_DENIED, NOTHING_HEARD, RECOGNITION_FAILED, recognitionNotice } from './notices';
 import { MAX_DICTATION_MS } from './recording';
 import { useVoiceRecorder, type VoiceRecorder } from './useVoiceRecorder';
 
@@ -27,18 +26,6 @@ export interface Dictation {
   /** Gives up: the recording, or the recognition under way, ends without text. */
   cancel: () => void;
   clearNotice: () => void;
-}
-
-/**
- * A sound the server refused (unreadable, too long, too heavy: a 4xx) is told in its own French
- * words; anything else means the recognition does not answer.
- */
-function noticeOf(error: unknown): string {
-  const failure = failureOf(error);
-  if (failure.kind === 'server' && failure.status < 500 && failure.message.trim() !== '') {
-    return failure.message;
-  }
-  return RECOGNITION_FAILED;
 }
 
 /** What a dictation under way holds, outside the renders. */
@@ -109,7 +96,8 @@ export function useDictation(onHeard: (text: string) => void, active = true): Di
       if (text.trim() === '') setNotice(NOTHING_HEARD);
       else heard.current(text);
     } catch (error) {
-      if (!controller.signal.aborted && session.current.mounted) setNotice(noticeOf(error));
+      if (!controller.signal.aborted && session.current.mounted)
+        setNotice(recognitionNotice(error));
     } finally {
       if (file !== null) deleteRecording(file);
       if (session.current.controller === controller) {

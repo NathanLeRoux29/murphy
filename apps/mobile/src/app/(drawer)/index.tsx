@@ -19,6 +19,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Composer } from '../../components/Composer';
+import { HandsFreeButton } from '../../components/HandsFreeButton';
 import { MenuButton } from '../../components/MenuButton';
 import { ToolsMenu } from '../../components/ToolsDrawer';
 import { MessageBubble } from '../../components/MessageBubble';
@@ -299,7 +300,11 @@ export default function NewConversationScreen() {
     <KeyboardAvoidingView testID="home-screen" behavior="padding" style={styles.screen}>
       <View testID="home-header" style={[styles.header, { paddingTop: insets.top }]}>
         <MenuButton />
-        <ToolsMenu />
+        <View style={styles.headerEnd}>
+          {/* Mains libres (#415) : il crée la discussion au premier message. */}
+          <HandsFreeButton />
+          <ToolsMenu />
+        </View>
       </View>
 
       {offline ? (
@@ -391,6 +396,7 @@ const styles = StyleSheet.create({
     paddingLeft: spacing[1],
     paddingRight: spacing[1],
   },
+  headerEnd: { flexDirection: 'row', alignItems: 'center' },
   welcome: {
     flex: 1,
     alignItems: 'center',

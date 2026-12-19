@@ -1,7 +1,7 @@
 import { speechChunks } from '@murphy/shared';
 
 import type { SpeechSource } from '../../src/api/voice';
-import { createSpeechStore, SPEECH_FAILED } from '../../src/voice/speech';
+import { createSpeechStore, soundLevel, SPEECH_FAILED } from '../../src/voice/speech';
 import { audioFake, resetExpoAudio, type FakePlayer } from '../expoAudioStandIn';
 
 const SENTENCE_A =
@@ -232,6 +232,76 @@ describe('lecture d’une réponse', () => {
     store.getState().stop();
 
     expect(store.getState().reading).toBeNull();
+  });
+});
+
+describe('le son joué, pour la bouche de Murphy (#415)', () => {
+  it('dit quand un morceau joue vraiment, et pas entre deux morceaux', async () => {
+    const store = setup();
+    store.getState().read('m1', LONG);
+    await settle();
+    expect(store.getState().sounding).toBe(false);
+
+    player(0).start();
+    expect(store.getState().sounding).toBe(true);
+
+    player(0).finish();
+    expect(store.getState().sounding).toBe(false);
+    player(1).start();
+    expect(store.getState().sounding).toBe(true);
+
+    store.getState().stop();
+    expect(store.getState().sounding).toBe(false);
+  });
+
+  it('donne le volume du son joué à qui l’écoute, et s’arrête quand il ne l’écoute plus', async () => {
+    const store = setup();
+    const levels: number[] = [];
+    const unsubscribe = store.getState().listenLevel((level) => {
+      levels.push(level);
+    });
+    store.getState().read('m1', LONG);
+    await settle();
+
+    expect(player(0).samplingEnabled).toBe(true);
+    player(0).start();
+    player(0).sample([0, 0, 0, 0]);
+    player(0).sample([0.5, -0.5, 0.5, -0.5]);
+
+    expect(levels).toEqual([0, soundLevel([0.5, -0.5, 0.5, -0.5])]);
+    expect(levels[1]).toBeGreaterThan(0.8);
+
+    unsubscribe();
+    player(0).sample([0.5, -0.5]);
+    expect(levels).toHaveLength(2);
+  });
+
+  it('sans personne pour l’écouter, ne demande pas les échantillons du son', async () => {
+    const store = setup();
+    store.getState().read('m1', LONG);
+    await settle();
+
+    expect(player(0).samplingEnabled).toBe(false);
+  });
+
+  it('un lecteur sans échantillons : rien n’est demandé, la lecture continue', async () => {
+    audioFake.samplingSupported = false;
+    const store = setup();
+    store.getState().listenLevel(() => undefined);
+    store.getState().read('m1', LONG);
+    await settle();
+
+    expect(player(0).samplingEnabled).toBe(false);
+    player(0).start();
+    expect(store.getState().sounding).toBe(true);
+  });
+
+  it('le volume va de 0 (silence) à 1 (fort), plus fort pour un son plus fort', () => {
+    expect(soundLevel([])).toBe(0);
+    expect(soundLevel([0, 0, 0])).toBe(0);
+    expect(soundLevel([0.05, -0.05])).toBeGreaterThan(0);
+    expect(soundLevel([0.05, -0.05])).toBeLessThan(soundLevel([0.2, -0.2]));
+    expect(soundLevel([1, -1])).toBe(1);
   });
 });
 

@@ -15,6 +15,17 @@ interface SpeechState {
   /** Why the last reading stopped short, in French; `null` when there is nothing to say. */
   notice: string | null;
   /**
+   * A piece is playing now: false before its sound starts and between two pieces, where the mouth
+   * of Murphy closes (#415).
+   */
+  sounding: boolean;
+  /**
+   * Gives `listener` the volume of the sound played, from 0 to 1, as the players read it
+   * (`audioSampleUpdate`), until the function returned is called. The players created while
+   * someone listens ask for the samples of their sound; some cannot give them.
+   */
+  listenLevel: (listener: (level: number) => void) => () => void;
+  /**
    * Reads `text` aloud, piece by piece (`speechChunks`), in `voice` or the one chosen on the
    * server. Stops any other reading first: one at a time in the app.
    */
@@ -42,6 +53,23 @@ export interface SpeechDeps {
 /** The part of a player of `expo-audio` the reading uses. */
 type Player = ReturnType<typeof createAudioPlayer>;
 
+/** The quietest sound the mouth shows, in dBFS: below, it stays closed. */
+const QUIET_DB = -40;
+/** A sound this loud, in dBFS, opens the mouth wide. */
+const LOUD_DB = -6;
+
+/**
+ * The volume of a sample of the sound played (its frames, from -1 to 1), from 0 (silence) to 1
+ * (loud): its root mean square, in decibels, between `QUIET_DB` and `LOUD_DB`.
+ */
+export function soundLevel(frames: readonly number[]): number {
+  if (frames.length === 0) return 0;
+  const power = frames.reduce((sum, frame) => sum + frame * frame, 0) / frames.length;
+  if (power === 0) return 0;
+  const db = 10 * Math.log10(power);
+  return Math.min(1, Math.max(0, (db - QUIET_DB) / (LOUD_DB - QUIET_DB)));
+}
+
 /** A piece of the reading: its player, whether it failed, and the end of its listening. */
 interface Piece {
   player: Player;
@@ -61,6 +89,8 @@ export function createSpeechStore(deps: SpeechDeps) {
     let session = 0;
     let current: Piece | null = null;
     let next: Piece | null = null;
+    /** Who listens to the volume of the sound played (`listenLevel`). */
+    const levelListeners = new Set<(level: number) => void>();
 
     function drop(piece: Piece | null): void {
       if (piece === null) return;
@@ -74,7 +104,7 @@ export function createSpeechStore(deps: SpeechDeps) {
       drop(next);
       current = null;
       next = null;
-      set({ reading: null, notice });
+      set({ reading: null, notice, sounding: false });
     }
 
     function play(own: number, pieces: readonly string[], index: number, voice?: string): void {
@@ -101,6 +131,17 @@ export function createSpeechStore(deps: SpeechDeps) {
       }
       const player = createAudioPlayer(source);
       const piece: Piece = { player, failed: false, unsubscribe: () => undefined };
+      // The volume, for the mouth of Murphy (#415): asked for only while someone listens, and
+      // only of the piece playing.
+      let samples: { remove: () => void } | null = null;
+      if (levelListeners.size > 0 && player.isAudioSamplingSupported) {
+        player.setAudioSamplingEnabled(true);
+        samples = player.addListener('audioSampleUpdate', (sample) => {
+          if (own !== session || current !== piece) return;
+          const level = soundLevel(sample.channels[0]?.frames ?? []);
+          for (const listener of [...levelListeners]) listener(level);
+        });
+      }
       const subscription = player.addListener('playbackStatusUpdate', (status) => {
         if (own !== session) return;
         if (status.error !== null) {
@@ -109,6 +150,7 @@ export function createSpeechStore(deps: SpeechDeps) {
           return;
         }
         if (current !== piece) return;
+        if (status.playing !== get().sounding) set({ sounding: status.playing });
         if (status.playing && next === null && index + 1 < pieces.length) {
           next = open(own, pieces, index + 1, voice);
         }
@@ -120,6 +162,7 @@ export function createSpeechStore(deps: SpeechDeps) {
       });
       piece.unsubscribe = () => {
         subscription.remove();
+        samples?.remove();
       };
       return piece;
     }
@@ -127,6 +170,13 @@ export function createSpeechStore(deps: SpeechDeps) {
     return {
       reading: null,
       notice: null,
+      sounding: false,
+      listenLevel(listener) {
+        levelListeners.add(listener);
+        return () => {
+          levelListeners.delete(listener);
+        };
+      },
       read(key, text, voice) {
         end(null);
         const pieces = speechChunks(text);

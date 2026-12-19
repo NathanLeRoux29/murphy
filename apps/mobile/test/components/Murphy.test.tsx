@@ -18,10 +18,20 @@ const LABELS: Record<MurphyMood, string> = {
   oups: 'Murphy a eu un souci',
   dodo: 'Murphy fait dodo',
   travaille: 'Murphy travaille',
+  ecoute: 'Murphy écoute',
+  parle: 'Murphy parle',
+  ravi: 'Murphy est ravi',
+  perplexe: 'Murphy est perplexe',
+  desole: 'Murphy est désolé',
 };
 const MOODS = Object.keys(LABELS) as MurphyMood[];
-/** The moods that never move: `travaille`, `reflechit` and `ecrit` have their own animation. */
-const STILL_MOODS = new Set<MurphyMood>(['content', 'oups', 'dodo']);
+/**
+ * The moods that never move: `travaille`, `reflechit` and `ecrit` have their own animation, and
+ * the faces of the hands-free mode blink (#415), but « ravi », eyes squinted, and « désolé ».
+ */
+const STILL_MOODS = new Set<MurphyMood>(['content', 'oups', 'dodo', 'ravi', 'desole']);
+/** The faces of the hands-free mode that blink now and then (#415). */
+const BLINKING_MOODS = ['ecoute', 'parle', 'perplexe'] as const;
 
 /** A host node of the rendered tree, as `toJSON` gives it. */
 interface HostNode {
@@ -110,12 +120,16 @@ describe('mascotte Murphy', () => {
     expect(trees.size).toBe(MOODS.length);
   });
 
-  it.each(MOODS.filter((mood) => mood !== 'dodo'))('a les yeux ouverts en %s', async (mood) => {
-    await render(<Murphy mood={mood} size={48} />);
+  // « ravi » plisse les yeux de plaisir : deux arcs, comme le sommeil, mais vers le haut.
+  it.each(MOODS.filter((mood) => mood !== 'dodo' && mood !== 'ravi'))(
+    'a les yeux ouverts en %s',
+    async (mood) => {
+      await render(<Murphy mood={mood} size={48} />);
 
-    const eyes = filled(mascotColors.face).filter((node) => node.type === 'RNSVGCircle');
-    expect(eyes).toHaveLength(2);
-  });
+      const eyes = filled(mascotColors.face).filter((node) => node.type === 'RNSVGCircle');
+      expect(eyes).toHaveLength(2);
+    },
+  );
 
   it('fait dodo les yeux fermés', async () => {
     await render(<Murphy mood="dodo" size={48} />);
@@ -125,7 +139,8 @@ describe('mascotte Murphy', () => {
     expect(stroked(mascotColors.face).length).toBeGreaterThan(0);
   });
 
-  it.each(MOODS.map((mood) => [mood, mood !== 'oups'] as const))(
+  // « désolé » prolonge « oups » : ni l'un ni l'autre n'a les joues roses.
+  it.each(MOODS.map((mood) => [mood, mood !== 'oups' && mood !== 'desole'] as const))(
     'en %s, joues roses : %s',
     async (mood, cheeks) => {
       await render(<Murphy mood={mood} size={48} />);
@@ -533,6 +548,164 @@ describe('mascotte qui réfléchit et écrit (#261)', () => {
         accessibilityElementsHidden: true,
         importantForAccessibility: 'no-hide-descendants',
       });
+    },
+  );
+});
+
+describe('visages des mains libres (#415)', () => {
+  let isReduceMotionEnabled: jest.SpyInstance;
+  let loop: jest.SpyInstance;
+
+  beforeEach(() => {
+    isReduceMotionEnabled = jest
+      .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
+      .mockResolvedValue(false);
+    loop = jest.spyOn(Animated, 'loop');
+  });
+
+  afterEach(() => {
+    loop.mockRestore();
+    isReduceMotionEnabled.mockRestore();
+  });
+
+  /** Lets the answer of the system on reduced motion arrive. */
+  async function settle(): Promise<void> {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  function circles(hex: string): HostNode[] {
+    return filled(hex).filter((node) => node.type === 'RNSVGCircle');
+  }
+
+  /** The lines of the face that are not curves: eyebrows. */
+  function straightStrokes(): HostNode[] {
+    return stroked(mascotColors.face).filter((node) => {
+      const d = node.props['d'];
+      return typeof d === 'string' && !d.includes('Q');
+    });
+  }
+
+  /** How far the mouth of « parle » opens, from its view: its `scaleY`. */
+  function mouthOpening(): number {
+    const style = StyleSheet.flatten(
+      screen.getByTestId('murphy-mouth', { includeHiddenElements: true }).props[
+        'style'
+      ] as StyleProp<ViewStyle>,
+    );
+    const transform = (style?.transform ?? []) as Record<string, unknown>[];
+    const scale = transform.find((step) => 'scaleY' in step)?.['scaleY'];
+    if (typeof scale !== 'number') throw new Error('Bouche sans ouverture');
+    return scale;
+  }
+
+  it('en « ecoute », de grands yeux attentifs avec un reflet, et un petit sourire', async () => {
+    await render(<Murphy mood="ecoute" size={48} />);
+    await settle();
+    const listening = circles(mascotColors.face).map((node) => Number(node.props['r']));
+
+    await render(<Murphy mood="content" size={48} />);
+    const happy = circles(mascotColors.face).map((node) => Number(node.props['r']));
+
+    expect(Math.min(...listening)).toBeGreaterThan(Math.max(...happy));
+    await render(<Murphy mood="ecoute" size={48} />);
+    await settle();
+    expect(circles(mascotColors.shine)).toHaveLength(2);
+    expect(mouthCurve()).toBe('up');
+  });
+
+  it('en « ravi », les yeux plissés et la bouche grande ouverte', async () => {
+    await render(<Murphy mood="ravi" size={48} />);
+
+    expect(circles(mascotColors.face)).toEqual([]);
+    // La bouche ouverte est une forme pleine, de la couleur du visage.
+    expect(filled(mascotColors.face).filter((node) => node.type === 'RNSVGPath')).toHaveLength(1);
+  });
+
+  it('en « perplexe », un sourcil levé, des yeux inégaux, une bouche en vague', async () => {
+    await render(<Murphy mood="perplexe" size={48} />);
+    await settle();
+
+    const sizes = circles(mascotColors.face).map((node) => Number(node.props['r']));
+    expect(new Set(sizes).size).toBe(2);
+    expect(straightStrokes()).toHaveLength(1);
+  });
+
+  it('en « desole », les yeux de « oups », deux sourcils tristes et la moue', async () => {
+    await render(<Murphy mood="oups" size={48} />);
+    const oups = circles(mascotColors.face).map((node) => [node.props['cy'], node.props['r']]);
+
+    await render(<Murphy mood="desole" size={48} />);
+
+    expect(circles(mascotColors.face).map((node) => [node.props['cy'], node.props['r']])).toEqual(
+      oups,
+    );
+    expect(mouthCurve()).toBe('down');
+    expect(straightStrokes()).toHaveLength(1);
+    expect(straightStrokes()[0]?.props['d']).toMatch(/M.*M/);
+  });
+
+  it.each(BLINKING_MOODS)('en « %s », cligne des yeux de temps en temps', async (mood) => {
+    await render(<Murphy mood={mood} size={48} />);
+    await settle();
+
+    expect(loop).toHaveBeenCalled();
+    expect(screen.getByTestId('murphy-eyes', { includeHiddenElements: true })).toBeOnTheScreen();
+  });
+
+  it.each(BLINKING_MOODS)('en « %s » avec moins d’animations, ne cligne pas', async (mood) => {
+    isReduceMotionEnabled.mockResolvedValue(true);
+    const stops: jest.Mock[] = [];
+    loop.mockImplementation(() => {
+      const stop = jest.fn();
+      stops.push(stop);
+      return { start: jest.fn(), stop, reset: jest.fn() };
+    });
+    await render(<Murphy mood={mood} size={48} />);
+    await settle();
+
+    expect(stops.every((stop) => stop.mock.calls.length > 0)).toBe(true);
+    loop.mockClear();
+    await settle();
+    expect(loop).not.toHaveBeenCalled();
+    // Les yeux restent, ouverts.
+    expect(circles(mascotColors.face).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('en « parle », la bouche s’ouvre avec le volume du son et se ferme dans le silence', async () => {
+    const mouth = new Animated.Value(0);
+    await render(<Murphy mood="parle" size={48} mouth={mouth} />);
+    await settle();
+    const closed = mouthOpening();
+
+    await act(async () => {
+      mouth.setValue(1);
+      await Promise.resolve();
+    });
+
+    expect(closed).toBeLessThan(0.3);
+    expect(mouthOpening()).toBe(1);
+    // Une ellipse sombre, sous les yeux.
+    const ellipse = filled(mascotColors.face).find((node) => node.type === 'RNSVGEllipse');
+    expect(Number(ellipse?.props['cy'])).toBeGreaterThan(45);
+  });
+
+  it('en « parle » sans volume donné, la bouche reste entrouverte', async () => {
+    await render(<Murphy mood="parle" size={48} />);
+    await settle();
+
+    expect(mouthOpening()).toBeGreaterThan(0);
+    expect(mouthOpening()).toBeLessThan(1);
+  });
+
+  it.each(['ecoute', 'parle', 'ravi', 'perplexe', 'desole'] as const)(
+    'en « %s », se tait pour le lecteur d’écran quand on le lui demande',
+    async (mood) => {
+      await render(<Murphy mood={mood} size={24} accessible={false} />);
+
+      const mascot = screen.getByTestId(`murphy-${mood}`, { includeHiddenElements: true });
+      expect(mascot.props).toMatchObject({ accessible: false });
     },
   );
 });

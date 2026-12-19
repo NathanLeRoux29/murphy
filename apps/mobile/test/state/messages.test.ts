@@ -389,6 +389,31 @@ describe('envoi d’un message', () => {
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien sûr !', 'streaming']);
   });
 
+  it('un message dit à voix haute (mains libres) demande une réponse orale (#415)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+
+    expect(harness.store.getState().send('Et demain ?', [], [], { spoken: true })).toBe(true);
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ body: { content: 'Et demain ?', spoken: true } });
+  });
+
+  it('le premier message d’une conversation peut aussi être dit à voix haute (#415)', async () => {
+    const harness = setup();
+
+    harness.store.getState().sendFirst(OTHER_CONVERSATION_ID, 'Bonjour', [], [], { spoken: true });
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ body: { content: 'Bonjour', spoken: true } });
+  });
+
   it('un delta toutes les 20 ms : le texte grandit environ toutes les 50 ms, pas à chaque delta', async () => {
     const harness = setup();
     await openConversation(harness);

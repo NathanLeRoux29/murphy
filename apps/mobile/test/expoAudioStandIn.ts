@@ -27,6 +27,8 @@ export const audioFake = {
   /** The players created, in order. */
   players: [] as FakePlayer[],
   nextFile: 1,
+  /** Whether the players created can give the samples of their sound. */
+  samplingSupported: true,
 };
 
 /** Empties the stand-in between tests. */
@@ -37,6 +39,7 @@ export function resetExpoAudio(): void {
   audioFake.modes.length = 0;
   audioFake.players.length = 0;
   audioFake.nextFile = 1;
+  audioFake.samplingSupported = true;
 }
 
 /** The last recorder created: the one the screen under test holds. */
@@ -138,6 +141,12 @@ export function setAudioModeAsync(mode: unknown): Promise<void> {
   return Promise.resolve();
 }
 
+/** A sample of the sound a player plays (`audioSampleUpdate`). */
+interface FakeSample {
+  channels: { frames: number[] }[];
+  timestamp: number;
+}
+
 /** What a player tells of its playback: the part the app reads. */
 interface FakeStatus {
   playing: boolean;
@@ -153,7 +162,12 @@ export class FakePlayer {
   plays = 0;
   pauses = 0;
   removed = false;
+  /** Whether the player can give the samples of its sound (`audioSampleUpdate`). */
+  isAudioSamplingSupported = audioFake.samplingSupported;
+  /** Whether the app asked for the samples of its sound. */
+  samplingEnabled = false;
   private readonly listeners = new Set<(status: FakeStatus) => void>();
+  private readonly sampleListeners = new Set<(sample: FakeSample) => void>();
 
   constructor(source: unknown, options: unknown) {
     this.source = source;
@@ -172,15 +186,33 @@ export class FakePlayer {
   remove(): void {
     this.removed = true;
     this.listeners.clear();
+    this.sampleListeners.clear();
   }
 
-  addListener(event: string, listener: (status: FakeStatus) => void) {
-    if (event === 'playbackStatusUpdate') this.listeners.add(listener);
+  setAudioSamplingEnabled(enabled: boolean): void {
+    this.samplingEnabled = enabled;
+  }
+
+  addListener(event: string, listener: (data: never) => void) {
+    const listeners: Set<(data: never) => void> | null =
+      event === 'playbackStatusUpdate'
+        ? this.listeners
+        : event === 'audioSampleUpdate'
+          ? this.sampleListeners
+          : null;
+    listeners?.add(listener);
     return {
       remove: () => {
-        this.listeners.delete(listener);
+        listeners?.delete(listener);
       },
     };
+  }
+
+  /** Sends a sample of the sound played, one channel of `frames`, when the app asked for them. */
+  sample(frames: number[]): void {
+    if (!this.samplingEnabled) return;
+    for (const listener of [...this.sampleListeners])
+      listener({ channels: [{ frames }], timestamp: 0 });
   }
 
   /** Sends a status to the listeners, as the native player does. */
