@@ -445,6 +445,13 @@ describe('the reading tools of the training', () => {
       });
     });
 
+    it('tells the model to plan only the entries with drawings, listed first (#394)', () => {
+      const { description } = createExerciseSearchTool();
+      expect(description).toContain('hasImages');
+      expect(description).toContain('first');
+      expect(description).toContain('only');
+    });
+
     it('words its bubble after the search', () => {
       const [wording] = createExerciseSearchTool().labels;
       expect(wording?.({ query: 'squat' }).running).toBe('cherche l’exercice « squat »');

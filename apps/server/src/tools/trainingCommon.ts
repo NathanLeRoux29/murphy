@@ -326,3 +326,48 @@ const UNKNOWN_EXERCISE =
 export function requireCatalogEntries(db: Db, exerciseIds: readonly (string | null)[]): void {
   if (!catalogHolds(db, exerciseIds)) throw trainingProposalRefusal(UNKNOWN_EXERCISE);
 }
+
+/** An exercise a card names: its entry of the catalog (absent or `null`: kept, or free). */
+interface NamedExercise {
+  exerciseId?: string | null | undefined;
+  name?: string | undefined;
+}
+
+const UNDRAWN_EXERCISE_FOR_OWNER =
+  "Un exercice choisi n'a pas de dessin : Murphy doit en choisir une variante avec dessins.";
+
+/** The refusal of exercises without drawings, for the model: which ones, and what to do. */
+function undrawnRefusal(names: readonly string[]): ProposalRefusal {
+  return new ProposalRefusal(
+    `Not proposed: exercises of the catalog without drawings: ${names.join(', ')}. The owner ` +
+      'does not know the exercises: plan only entries with their drawings (hasImages true in ' +
+      'exercise_search). Search a variant with drawings with exercise_search (the same movement, ' +
+      'another grip, angle or equipment) and propose again with it. Only when no entry with ' +
+      'drawings fits at all, plan it free (exerciseId null) with a clear name. Nothing was done.',
+    UNDRAWN_EXERCISE_FOR_OWNER,
+  );
+}
+
+/**
+ * Refuses a card choosing an exercise of the catalog without its drawings: the owner does not
+ * know the exercises, a sheet without them shows nothing of the movement (#394). Whatever the
+ * source of the entry, only its drawings count. `kept` — the entries the card's target already
+ * plans — pass: what was planned before stays as it is. A free exercise (`exerciseId` `null`)
+ * passes too, the way out when no variant with drawings fits; an entry the catalog lacks is left
+ * to `requireCatalogEntries`.
+ */
+export function requireDrawnEntries(
+  db: Db,
+  exercises: readonly NamedExercise[],
+  kept: ReadonlySet<string> = new Set(),
+): void {
+  const undrawn = exercises.flatMap((exercise) => {
+    const { exerciseId } = exercise;
+    if (exerciseId == null || kept.has(exerciseId)) return [];
+    const entry = db.exercises.get(exerciseId);
+    // An entry the catalog lacks has no `images`: `requireCatalogEntries` refuses it.
+    if (entry?.images !== null) return [];
+    return [`« ${exercise.name ?? entry.name} » (${exerciseId})`];
+  });
+  if (undrawn.length > 0) throw undrawnRefusal(undrawn);
+}

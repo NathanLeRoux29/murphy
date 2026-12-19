@@ -1517,9 +1517,18 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(await sheet.json()).toMatchObject({
       id: E2E_SQUAT_EXERCISE_ID,
       name: 'Squat avec haltères',
-      source: 'murphy',
-      images: null,
+      source: 'everkinetic',
+      license: 'CC BY-SA 4.0',
     });
+    // Murphy plans only exercises with their drawings (#394): the squat has both, served.
+    for (const position of [0, 1]) {
+      const drawing = await call(
+        `${url}/exercises/${E2E_SQUAT_EXERCISE_ID}/images/${String(position)}`,
+      );
+      expect(drawing.status).toBe(200);
+      expect(drawing.headers.get('content-type')).toContain('image/svg+xml');
+      expect(await drawing.text()).toContain('<svg');
+    }
   });
 
   it(`${E2E_TRAINING_PROGRAM_TRIGGER} again: the card says the program it archives and the profile it replaces, and never fails`, async () => {

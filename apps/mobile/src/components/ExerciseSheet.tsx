@@ -19,6 +19,9 @@ type Load =
 /** What the sheet says when no well-formed exercise id came with the address. */
 const NO_EXERCISE = 'Exercice introuvable.';
 
+/** What the sheet says in place of the drawings of an entry that has none (#394). */
+const NO_DRAWING = 'Pas de dessin pour cet exercice.';
+
 const LEVELS: Readonly<Record<NonNullable<TrainingExercise['level']>, string>> = {
   beginner: 'débutant',
   intermediate: 'intermédiaire',
@@ -64,9 +67,9 @@ interface ExerciseSheetProps {
 /**
  * The sheet of an exercise (issue #329, maquette de l'entraînement, section 2): its two drawings,
  * its muscles, equipment and level, its steps, the mistakes to avoid and, when the session gives
- * one, the tip tied to a pain. An entry without drawings (one Murphy added) shows its steps and
- * muscles only. The credit of Everkinetic leads to the Crédits screen. Every text of the entry is
- * shown as plain text.
+ * one, the tip tied to a pain. An entry without drawings says so where they would be, then shows
+ * its steps and muscles. The credit of Everkinetic leads to the Crédits screen. Every text of the
+ * entry is shown as plain text.
  */
 export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
   const insets = useSafeAreaInsets();
@@ -144,7 +147,9 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
           testID="exercise-content"
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
         >
-          {exercise.images !== null && (
+          {exercise.images === null ? (
+            <Text style={styles.note}>{NO_DRAWING}</Text>
+          ) : (
             <ExerciseDrawings key={exercise.id} exerciseId={exercise.id} />
           )}
           {credit !== null && (
