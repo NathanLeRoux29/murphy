@@ -19,7 +19,7 @@ import { useSpeechStore } from './speech';
 import { LEVEL_POLL_MS, useVoiceRecorder, type VoiceRecorder } from './useVoiceRecorder';
 
 /** A reply that ended without text nor a message of the store: it is said all the same. */
-export const REPLY_FAILED = 'Murphy n’a pas pu répondre. Réessaie.';
+const REPLY_FAILED = 'Murphy n’a pas pu répondre. Réessaie.';
 
 /** The cards of a reply still waiting for the owner, said aloud: a deletion asks for a plain « oui ». */
 function askingCards(actions: readonly Action[] | undefined): AskingCard[] {

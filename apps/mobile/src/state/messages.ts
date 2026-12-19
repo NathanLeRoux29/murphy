@@ -561,7 +561,7 @@ type ReadResult =
   | { ok: false; failure: ApiFailure; conversationId: string };
 
 /** How a message is sent: `spoken`, said aloud in the hands-free mode (#415). */
-export interface SendOptions {
+interface SendOptions {
   spoken?: boolean;
 }
 
