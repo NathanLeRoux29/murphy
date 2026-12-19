@@ -77,6 +77,11 @@ describe('Documents', () => {
     expect(db.documents.parts(document.id)).toEqual([{ position: 1, title: null, text: 'notes' }]);
   });
 
+  it('gives a document with its row only (`open`), never its file alone', () => {
+    const { service } = documents();
+    expect(Object.keys(service).sort()).toEqual(['close', 'eraseFiles', 'open', 'save', 'start']);
+  });
+
   it('opens nothing for an unknown document, nor for one whose file is gone', async () => {
     const { service } = documents();
     await service.start();

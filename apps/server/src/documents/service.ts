@@ -51,9 +51,10 @@ export function createDocumentFiles(
 /**
  * The documents, rows, text and files together: stored once read, opened, and purged as the
  * photos are (attached to nothing for an hour, cleaned at startup, erased with their
- * conversation; see `Attachments`).
+ * conversation; see `Attachments`). A document is opened with its row (`open`): the file alone
+ * (`read` of the photos) has no use here, and is not given.
  */
-export interface Documents extends Attachments {
+export interface Documents extends Omit<Attachments, 'read'> {
   /** Stores a document read: its row and text, then its file; nothing is kept if the file is not. */
   save(data: Buffer, document: NewDocument): Promise<StoredDocument>;
   /** A known document and its file; `undefined` for an unknown one, or one whose file is gone. */
@@ -75,7 +76,11 @@ export function createDocuments(deps: {
     label: 'document',
   });
   return {
-    ...attachments,
+    eraseFiles: (ids) => attachments.eraseFiles(ids),
+    start: () => attachments.start(),
+    close: () => {
+      attachments.close();
+    },
     async save(data, input) {
       const document = db.documents.create(input);
       try {
