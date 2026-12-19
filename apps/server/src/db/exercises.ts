@@ -42,8 +42,8 @@ export interface ExerciseStore {
   /**
    * The entries matching every criterion given, without case nor accents, in French or English:
    * each word of `q` in a name, `muscle` in a muscle, `equipment` in a thing of the equipment.
-   * The names starting with `q` come first, then the entries whose main muscle matches, then by
-   * name; `limit` at most.
+   * The names starting with `q` come first, then the entries whose main muscle matches; at the
+   * same rank, those with drawings first, then by name; `limit` at most.
    */
   search(query: ExerciseSearch): TrainingExerciseSummary[];
   /** The path of a drawing, relative to the data folder; `undefined` when there is none. */
@@ -187,10 +187,17 @@ export function createExerciseStore(db: DrizzleDb): ExerciseStore {
       const rank = (row: ExerciseRow) =>
         (phrase !== '' && !startsAText(row.nameKey, phrase) ? 2 : 0) +
         (muscleKey !== undefined && !row.primaryMusclesKey.includes(muscleKey) ? 1 : 0);
+      // At the same rank, an entry with its drawings first: Murphy plans only those (#394).
+      const undrawn = (row: ExerciseRow) => (row.imageStart === null ? 1 : 0);
       const byName = new Intl.Collator('fr', { sensitivity: 'base' });
       return rows
         .map((row) => ({ row, rank: rank(row) }))
-        .sort((a, b) => a.rank - b.rank || byName.compare(a.row.name, b.row.name))
+        .sort(
+          (a, b) =>
+            a.rank - b.rank ||
+            undrawn(a.row) - undrawn(b.row) ||
+            byName.compare(a.row.name, b.row.name),
+        )
         .map(({ row }) => toSummary(row))
         .filter((summary) => summary !== undefined)
         .slice(0, limit);

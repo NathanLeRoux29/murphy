@@ -53,6 +53,7 @@ import {
   goneSince,
   guardedProposal,
   requireCatalogEntries,
+  requireDrawnEntries,
   requireWritable,
   trainingProposalRefusal,
   trainingWrite,
@@ -301,6 +302,12 @@ function changeProposal(db: Db, args: ChangeArgs) {
       requireCatalogEntries(
         db,
         (args.exercises ?? []).map((exercise) => exercise.exerciseId ?? null),
+      );
+      // An exercise the session already plans stays: only one chosen anew needs its drawings.
+      requireDrawnEntries(
+        db,
+        args.exercises ?? [],
+        new Set(session.exercises.flatMap((exercise) => exercise.exerciseId ?? [])),
       );
       const changes = adjustChanges(session, adjustedPreview(db, args));
       if (changes.length === 0) throw trainingProposalRefusal(ADJUST_NOTHING);
