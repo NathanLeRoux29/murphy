@@ -1,9 +1,11 @@
 # Écoute des réponses et Réglages › Voix (#414). Le serveur de bout en bout branche un faux service
 # vocal (apps/server/test/fakeVoice.ts) : la voix lit tout texte comme 0,3 s de silence, dans un WAV
 # en flux dont la taille est inconnue (0xFFFFFFFF), comme le vrai. Le haut-parleur d'une réponse le
-# lit par GET /voice/speech, avec le code d'accès dans l'en-tête : il redevient haut-parleur à la
-# fin, sans message d'erreur. Un lecteur qui ne saurait pas lire ce WAV dirait « Murphy ne peut pas
-# lire cette réponse… », et un lecteur bloqué garderait le carré.
+# lit par GET /voice/speech, avec le code d'accès dans l'en-tête. Un lecteur qui ne saurait pas
+# charger ou lire ce WAV dirait vite « Murphy ne peut pas lire cette réponse… ».
+# L'émulateur du CI n'a pas de sortie son (-noaudio) : le lecteur reçoit tout le son, mais Android
+# ne le joue jamais jusqu'au bout. Le parcours arrête donc lui-même la lecture (le carré) au lieu
+# d'attendre sa fin ; l'enchaînement des phrases est couvert par les tests de l'appli.
 appId: dev.murphy.app
 name: Écoute d'une réponse et réglage de la voix
 tags:
@@ -26,13 +28,22 @@ env:
     visible: Écouter la réponse
     timeout: 15000
 - tapOn: Écouter la réponse
-# Le carré violet ne dure que le temps du silence : on attend la fin de la lecture.
+# Pendant la lecture, le carré violet ; un son refusé ou illisible afficherait l'erreur.
 - extendedWaitUntil:
-    visible: Écouter la réponse
-    timeout: 20000
-- assertNotVisible: Arrêter la lecture
+    visible: Arrêter la lecture
+    timeout: 10000
+- extendedWaitUntil:
+    visible: .*voix haute.*
+    timeout: 4000
+    optional: true
 - assertNotVisible: .*voix haute.*
 - takeScreenshot: ecoute-reponse
+# Le carré arrête la lecture : le haut-parleur revient.
+- tapOn: Arrêter la lecture
+- extendedWaitUntil:
+    visible: Écouter la réponse
+    timeout: 10000
+- assertNotVisible: Arrêter la lecture
 
 # Réglages › Voix : les deux services prêts, le choix de la voix et la phrase d'essai.
 - tapOn: Ouvrir le menu
@@ -62,7 +73,15 @@ env:
     timeout: 10000
 - tapOn: Écouter Aiden
 - extendedWaitUntil:
-    visible: Écouter Aiden
-    timeout: 20000
+    visible: Arrêter l’essai
+    timeout: 10000
+- extendedWaitUntil:
+    visible: .*voix haute.*
+    timeout: 4000
+    optional: true
 - assertNotVisible: .*voix haute.*
 - takeScreenshot: reglages-voix
+- tapOn: Arrêter l’essai
+- extendedWaitUntil:
+    visible: Écouter Aiden
+    timeout: 10000
