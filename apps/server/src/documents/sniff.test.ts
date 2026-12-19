@@ -11,6 +11,24 @@ describe('sniffDocument', () => {
     // A few bytes before the signature, as some writers leave.
     const late = Buffer.concat([Buffer.from('\r\n  '), buildPdf([['Bonjour']])]);
     expect(sniffDocument(late, 'scan')).toEqual({ format: 'pdf' });
+    const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf, 0]), buildPdf([['Bonjour']])]);
+    expect(sniffDocument(bom, 'scan')).toEqual({ format: 'pdf' });
+  });
+
+  it('keeps a text that quotes the signature of a PDF a text', () => {
+    expect(sniffDocument(utf8('Un PDF commence par %PDF-1.7.\n'), 'notes.txt')).toEqual({
+      format: 'text',
+      flavor: 'plain',
+    });
+    expect(sniffDocument(utf8('a %PDF-1.7\n'), 'notes.txt')).toEqual({
+      format: 'text',
+      flavor: 'plain',
+    });
+    // Blanks before it, but too many: not a PDF's head.
+    expect(sniffDocument(utf8(`${' '.repeat(20)}%PDF-1.7\n`), 'notes.txt')).toEqual({
+      format: 'text',
+      flavor: 'plain',
+    });
   });
 
   it('takes a ZIP archive for what its parts will say', () => {

@@ -17,8 +17,26 @@ export type Sniffed =
 /** How a text is read: as it is, or as a table (CSV, TSV). Its name alone tells. */
 export type TextFlavor = 'plain' | 'markdown' | 'csv' | 'tsv';
 
-/** Where `%PDF-` may stand: some writers leave a few bytes before it, and readers accept them. */
-const PDF_SIGNATURE_WITHIN = 1024;
+const PDF_SIGNATURE = [...Buffer.from('%PDF-', 'latin1')];
+
+/**
+ * How many bytes may come before `%PDF-`: some writers leave a few blanks, a NUL or a byte order
+ * mark, and readers accept them. Anything else, or more, and it is not a PDF's head: a text that
+ * quotes the signature stays a text.
+ */
+const PDF_SIGNATURE_WITHIN = 8;
+
+/** Blanks, NUL, and the bytes of the UTF-8 byte order mark. */
+const BEFORE_PDF_SIGNATURE = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20, 0xef, 0xbb, 0xbf]);
+
+/** `%PDF-` at the head of the bytes, past a few blanks at most. */
+function startsAsPdf(bytes: Uint8Array): boolean {
+  for (let at = 0; at <= PDF_SIGNATURE_WITHIN && at < bytes.length; at += 1) {
+    if (startsWith(bytes.subarray(at), PDF_SIGNATURE)) return true;
+    if (!BEFORE_PDF_SIGNATURE.has(bytes[at] ?? -1)) return false;
+  }
+  return false;
+}
 
 const ZIP_SIGNATURE = [0x50, 0x4b, 0x03, 0x04];
 
@@ -83,12 +101,7 @@ function flavorOf(name: string): TextFlavor {
  */
 export function sniffDocument(bytes: Uint8Array, name: string): Sniffed {
   if (bytes.length === 0) return { format: 'empty' };
-  const head = Buffer.from(
-    bytes.buffer,
-    bytes.byteOffset,
-    Math.min(bytes.length, PDF_SIGNATURE_WITHIN),
-  );
-  if (head.includes('%PDF-', 0, 'latin1')) return { format: 'pdf' };
+  if (startsAsPdf(bytes)) return { format: 'pdf' };
   if (startsWith(bytes, ZIP_SIGNATURE)) return { format: 'zip' };
   if (startsWith(bytes, CFB_SIGNATURE)) {
     const encrypted = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).includes(
