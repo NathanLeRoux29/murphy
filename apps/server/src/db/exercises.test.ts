@@ -181,6 +181,30 @@ describe('exercise store', () => {
     );
   });
 
+  it('finds every stretch of free-exercise-db by « étirement » or « stretch », whatever its name', () => {
+    const frogHops = entry(
+      'fedb-frog-hops',
+      {
+        name: 'Sauts de grenouille',
+        source: 'free-exercise-db',
+        images: {
+          start: 'exercises/fedb-frog-hops-start.jpg',
+          end: 'exercises/fedb-frog-hops-end.jpg',
+        },
+        license: 'Unlicense',
+      },
+      { name: 'Frog Hops', primaryMuscles: [], secondaryMuscles: [], equipment: [] },
+    );
+    db.exercises.save([frogHops, squat]);
+    for (const q of ['étirement', 'Etirements', 'stretch']) {
+      expect(
+        db.exercises.search({ q, limit: 20 }).map((found) => found.slug),
+        q,
+      ).toEqual(['fedb-frog-hops']);
+    }
+    expect(db.exercises.search({ q: 'grenouille', limit: 20 })).toHaveLength(1);
+  });
+
   it('refuses an entry of Everkinetic without its license', () => {
     expect(() => {
       db.exercises.save([entry('no-license', { license: null })]);

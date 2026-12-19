@@ -36,7 +36,7 @@ const CONCURRENCY = 8;
 const WRITE_FLAGS =
   fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW;
 
-const NOT_A_FOLDER = `Everkinetic : le dossier des dessins (${DRAWINGS_FOLDER}) n'est pas un vrai dossier : rien n'est importé.`;
+const NOT_A_FOLDER = `Catalogue : le dossier des images (${DRAWINGS_FOLDER}) n'est pas un vrai dossier : rien n'est importé.`;
 
 /** A source of the catalog as the import fetches it: its name in the messages, lock and fetcher. */
 interface PinnedSource {

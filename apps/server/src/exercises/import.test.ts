@@ -159,7 +159,7 @@ describe('importCatalog', () => {
     fs.mkdirSync(elsewhere);
     fs.symlinkSync(elsewhere, path.join(dataDir, 'exercises'));
     expect(await refusal(run())).toBe(
-      "Everkinetic : le dossier des dessins (exercises) n'est pas un vrai dossier : rien n'est importé.",
+      "Catalogue : le dossier des images (exercises) n'est pas un vrai dossier : rien n'est importé.",
     );
     expect(fs.readdirSync(elsewhere)).toEqual([]);
     expect(db.exercises.count()).toBe(0);

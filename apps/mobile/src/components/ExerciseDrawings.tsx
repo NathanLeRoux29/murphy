@@ -277,9 +277,9 @@ export function ExercisePhotos({ exerciseId }: { exerciseId: string }) {
     setAttempt((n) => n + 1);
   }, []);
 
-  if (sources === undefined || failed) {
-    return <Placeholder text="Photos indisponibles." retry={retry} />;
-  }
+  // Without settings, the server cannot be reached: trying again would never succeed.
+  if (sources === undefined) return <Placeholder text="Photos indisponibles." />;
+  if (failed) return <Placeholder text="Photos indisponibles." retry={retry} />;
   const ready = loaded.length === 2;
   return (
     <TakingTurns
