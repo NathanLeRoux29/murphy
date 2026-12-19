@@ -1,4 +1,4 @@
-import { createInflateRaw, inflateRawSync } from 'node:zlib';
+import { crc32, createInflateRaw, inflateRawSync } from 'node:zlib';
 
 import { DocumentError } from './errors.js';
 
@@ -20,11 +20,19 @@ export interface ZipArchive {
   read(name: string, maxBytes?: number): Buffer | undefined;
   /** `read`, decoded as UTF-8 (a character cut at the end becomes `�`). */
   text(name: string, maxBytes?: number): string | undefined;
+  /**
+   * The same entries, unzipped as measured and stored, in an archive of their own: what a reader
+   * that walks the archive its own way (mammoth) is given, so that it reads nothing else.
+   */
+  rebuild(): Buffer;
 }
 
 interface Entry {
   name: string;
   method: number;
+  flags: number;
+  /** Where its local header starts. */
+  local: number;
   /** Where its compressed data starts, and its length. */
   start: number;
   length: number;
@@ -33,6 +41,7 @@ interface Entry {
 const END_OF_CENTRAL_DIRECTORY = 0x06054b50;
 const CENTRAL_HEADER = 0x02014b50;
 const LOCAL_HEADER = 0x04034b50;
+const DATA_DESCRIPTOR = 0x08074b50;
 const END_RECORD_SIZE = 22;
 /** The end record is followed by a comment of at most 65 535 bytes. */
 const MAX_COMMENT = 0xffff;
@@ -40,6 +49,10 @@ const STORED = 0;
 const DEFLATED = 8;
 /** Bit 0 of the flags of an entry: encrypted. */
 const ENCRYPTED = 0x1;
+/** Bit 3: its CRC and sizes follow its data (a data descriptor). */
+const DESCRIBED_AFTER = 0x8;
+/** Bit 11: its name is UTF-8. */
+const UTF8_NAME = 0x800;
 
 function unreadable(): DocumentError {
   return new DocumentError('unreadable');
@@ -55,17 +68,39 @@ function findEnd(bytes: Buffer): number {
 }
 
 /**
+ * Where the entry, read from `entry.local`, ends: past its data, and past the data descriptor that
+ * follows it when its flags say so (with or without its signature, its compressed size the one
+ * of the central directory).
+ */
+function entryEnd(bytes: Buffer, entry: Entry, limit: number): number {
+  const after = entry.start + entry.length;
+  if ((entry.flags & DESCRIBED_AFTER) === 0) return after;
+  const signed = after + 4 <= limit && bytes.readUInt32LE(after) === DATA_DESCRIPTOR;
+  const sizes = signed ? after + 4 : after;
+  if (sizes + 12 > limit || bytes.readUInt32LE(sizes + 4) !== entry.length) throw unreadable();
+  return sizes + 12;
+}
+
+/**
  * The entries of the central directory, each checked to lie within the archive. ZIP64 (a count
  * or an offset at its maximum) is not read: no document of 20 MiB needs it.
+ *
+ * Readers do not all walk an archive the same way: some follow the central directory, others
+ * the local headers, and they keep the first or the last of two entries of the same name. So
+ * that what is measured here is all any reader can find, the archive must be exactly what its
+ * central directory announces: entries of distinct names, laid end to end from its first byte up
+ * to the central directory, nothing between them, before it or after it but the end record.
  */
 function readEntries(bytes: Buffer, limits: ZipLimits): Entry[] {
   const end = findEnd(bytes);
   const count = bytes.readUInt16LE(end + 10);
   const size = bytes.readUInt32LE(end + 12);
-  let at = bytes.readUInt32LE(end + 16);
-  if (count === 0xffff || at === 0xffffffff || at + size > end) throw unreadable();
+  const central = bytes.readUInt32LE(end + 16);
+  if (count === 0xffff || central === 0xffffffff || central + size !== end) throw unreadable();
   if (count > limits.maxEntries) throw new DocumentError('too_complex');
   const entries: Entry[] = [];
+  const names = new Set<string>();
+  let at = central;
   for (let i = 0; i < count; i += 1) {
     if (at + 46 > end || bytes.readUInt32LE(at) !== CENTRAL_HEADER) throw unreadable();
     const flags = bytes.readUInt16LE(at + 8);
@@ -78,17 +113,60 @@ function readEntries(bytes: Buffer, limits: ZipLimits): Entry[] {
     const nameEnd = at + 46 + nameLength;
     if (nameEnd > end) throw unreadable();
     const name = bytes.toString('utf8', at + 46, nameEnd);
+    if (names.has(name)) throw unreadable();
+    names.add(name);
     if ((flags & ENCRYPTED) !== 0) throw new DocumentError('password');
     if (method !== STORED && method !== DEFLATED) throw unreadable();
-    if (local + 30 > bytes.length || bytes.readUInt32LE(local) !== LOCAL_HEADER) {
-      throw unreadable();
-    }
+    if (local + 30 > central || bytes.readUInt32LE(local) !== LOCAL_HEADER) throw unreadable();
     const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
-    if (start + length > bytes.length) throw unreadable();
-    entries.push({ name, method, start, length });
+    if (start + length > central) throw unreadable();
+    entries.push({ name, method, flags, local, start, length });
     at = nameEnd + extraLength + commentLength;
   }
+  if (at !== end) throw unreadable();
+  let next = 0;
+  for (const entry of [...entries].sort((a, b) => a.local - b.local)) {
+    if (entry.local !== next) throw unreadable();
+    next = entryEnd(bytes, entry, central);
+  }
+  if (next !== central) throw unreadable();
   return entries;
+}
+
+/** An archive of these entries, stored, their names UTF-8. */
+function storedArchive(entries: readonly { name: string; data: Buffer }[]): Buffer {
+  const parts: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBytes = Buffer.from(name, 'utf8');
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(LOCAL_HEADER, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(UTF8_NAME, 6);
+    local.writeUInt16LE(STORED, 8);
+    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBytes.length, 26);
+    const header = Buffer.alloc(46);
+    header.writeUInt32LE(CENTRAL_HEADER, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(20, 6);
+    local.copy(header, 8, 6, 30);
+    header.writeUInt32LE(offset, 42);
+    parts.push(local, nameBytes, data);
+    centrals.push(header, nameBytes);
+    offset += local.length + nameBytes.length + data.length;
+  }
+  const directory = Buffer.concat(centrals);
+  const record = Buffer.alloc(END_RECORD_SIZE);
+  record.writeUInt32LE(END_OF_CENTRAL_DIRECTORY, 0);
+  record.writeUInt16LE(entries.length, 8);
+  record.writeUInt16LE(entries.length, 10);
+  record.writeUInt32LE(directory.length, 12);
+  record.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, directory, record]);
 }
 
 /**
@@ -134,9 +212,7 @@ export async function openZip(data: Uint8Array, limits: ZipLimits): Promise<ZipA
     left -= size;
     sizes.set(entry, size);
   }
-  const byName = new Map<string, Entry>();
-  // The first of two entries of the same name, as the readers of documents take it.
-  for (const entry of entries) if (!byName.has(entry.name)) byName.set(entry.name, entry);
+  const byName = new Map(entries.map((entry) => [entry.name, entry]));
 
   const read = (name: string, maxBytes = Infinity): Buffer | undefined => {
     const entry = byName.get(name);
@@ -153,5 +229,7 @@ export async function openZip(data: Uint8Array, limits: ZipLimits): Promise<ZipA
     has: (name) => byName.has(name),
     read,
     text: (name, maxBytes) => read(name, maxBytes)?.toString('utf8'),
+    rebuild: () =>
+      storedArchive(entries.map(({ name }) => ({ name, data: read(name) ?? Buffer.alloc(0) }))),
   };
 }

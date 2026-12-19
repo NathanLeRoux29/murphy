@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildZip } from '../../test/documents.js';
+import { buildZip, buildZipEntries } from '../../test/documents.js';
 import { DocumentError } from './errors.js';
 import { openZip, type ZipLimits } from './zip.js';
 
@@ -80,6 +80,76 @@ describe('openZip', () => {
     ],
   ])('finds %s unreadable', async (_case, bytes) => {
     expect(await failure(bytes)).toBe('unreadable');
+  });
+
+  it('reads an archive whose sizes follow the data of its entries, as streaming writers write them', async () => {
+    for (const descriptor of [true, 'unsigned'] as const) {
+      const zip = await openZip(
+        buildZipEntries([
+          { name: 'a.xml', content: '<a/>'.repeat(20), descriptor },
+          { name: 'b.xml', content: 'bé', method: 0, descriptor },
+        ]),
+        LIMITS,
+      );
+      expect(zip.text('a.xml')).toBe('<a/>'.repeat(20));
+      expect(zip.text('b.xml')).toBe('bé');
+    }
+  });
+
+  it('finds two entries of the same name unreadable: readers do not agree on which one counts', async () => {
+    const twice = buildZipEntries([
+      { name: 'a.xml', content: '<a/>' },
+      { name: 'a.xml', content: '<b/>' },
+    ]);
+    expect(await failure(twice)).toBe('unreadable');
+  });
+
+  it('finds an entry the central directory hides unreadable, however small it seems', async () => {
+    // A second `a.xml` of 2 MiB, a few kilobytes compressed, that the central directory leaves out:
+    // a reader that walks the local headers would unzip it, uncounted.
+    const hidden = buildZipEntries([
+      { name: 'a.xml', content: '<a/>' },
+      { name: 'a.xml', content: new Uint8Array(2 * 1024 * 1024), hidden: true },
+    ]);
+    expect(hidden.length).toBeLessThan(10_000);
+    expect(await failure(hidden)).toBe('unreadable');
+    const first = buildZipEntries([
+      { name: 'b.xml', content: new Uint8Array(2 * 1024 * 1024), hidden: true },
+      { name: 'a.xml', content: '<a/>' },
+    ]);
+    expect(await failure(first)).toBe('unreadable');
+  });
+
+  it('finds bytes that no header announces, between the entries, unreadable', async () => {
+    const gap = buildZipEntries([
+      { name: 'a.xml', content: '<a/>', trailing: 1 },
+      { name: 'b.xml', content: '<b/>' },
+    ]);
+    expect(await failure(gap)).toBe('unreadable');
+    const beforeCentral = buildZipEntries([{ name: 'a.xml', content: '<a/>', trailing: 64 }]);
+    expect(await failure(beforeCentral)).toBe('unreadable');
+  });
+
+  it('finds two entries that share their data unreadable', async () => {
+    const zip = buildZip({ 'a.xml': '<a/>', 'b.xml': '<b/>' });
+    // The second entry of the central directory pointed at the local header of the first.
+    const second = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    zip.writeUInt32LE(0, second + 42);
+    expect(await failure(zip)).toBe('unreadable');
+  });
+
+  it('rebuilds the archive from its measured entries only, stored, for a reader of its own', async () => {
+    const zip = await openZip(
+      buildZip({ mimetype: 'application/test', 'dossier/été.xml': '<a>é</a>'.repeat(100) }),
+      LIMITS,
+    );
+    const rebuilt = zip.rebuild();
+    const again = await openZip(rebuilt, LIMITS);
+    expect(again.names).toEqual(['mimetype', 'dossier/été.xml']);
+    expect(again.text('dossier/été.xml')).toBe('<a>é</a>'.repeat(100));
+    // Stored: its data appear as they are, and each local header says method 0.
+    expect(rebuilt.includes(Buffer.from('<a>é</a><a>é</a>'))).toBe(true);
+    expect(rebuilt.readUInt16LE(8)).toBe(0);
   });
 
   it('finds an entry whose data lies outside the archive unreadable', async () => {

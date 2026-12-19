@@ -142,16 +142,17 @@ function savedPages(zip: ZipArchive): number | undefined {
  * The text of a Word document (.docx) in simple Markdown, read by mammoth: headings and lists
  * from the styles and numbering, tables row by row. Pictures are never read, nor any file outside
  * the archive. `pages` is what Word wrote at its last save, if it did. A document mammoth cannot
- * read is `unreadable`.
+ * read is `unreadable`. mammoth reads the entries `zip` measured, rebuilt in an archive of their
+ * own, never the bytes sent.
  */
 export async function extractWord(
-  bytes: Uint8Array,
   zip: ZipArchive,
 ): Promise<{ text: string; pages: number | undefined }> {
   let html: string;
   try {
+    // mammoth (JSZip) walks the archive its own way: it is given the measured entries only.
     const result = await mammoth.convertToHtml(
-      { buffer: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) },
+      { buffer: zip.rebuild() },
       { convertImage: NO_IMAGE, externalFileAccess: false },
     );
     html = result.value;

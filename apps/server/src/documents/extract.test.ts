@@ -211,6 +211,16 @@ describe('extractDocument', () => {
     expectRefused(await extractDocument(bomb, 'bombe.docx', SMALL), 'too_complex');
   });
 
+  it('refuses a Word document that hides a second body from the central directory', async () => {
+    // A reader that walks the local headers (mammoth) would take this second `word/document.xml`,
+    // 2 MiB of blanks a few kilobytes compressed, that nothing measured.
+    const trap = buildDocx(['Bonjour'], {
+      hidden: { 'word/document.xml': ' '.repeat(2 * 1024 * 1024) },
+    });
+    expect(trap.length).toBeLessThan(20_000);
+    expectRefused(await extractDocument(trap, 'piège.docx'), 'unreadable');
+  });
+
   it('refuses an archive of too many entries as too complex', async () => {
     const files = Object.fromEntries(
       Array.from({ length: SMALL.maxZipEntries + 1 }, (_, i) => [`f${String(i)}`, 'x']),

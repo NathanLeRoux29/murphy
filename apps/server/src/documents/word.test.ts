@@ -9,7 +9,7 @@ const LIMITS = { maxEntries: 100, maxTotalBytes: 16 * 1024 * 1024 };
 
 async function word(...args: Parameters<typeof buildDocx>) {
   const bytes = buildDocx(...args);
-  return extractWord(bytes, await openZip(bytes, LIMITS));
+  return extractWord(await openZip(bytes, LIMITS));
 }
 
 describe('extractWord', () => {
@@ -58,12 +58,23 @@ describe('extractWord', () => {
         'word/_rels/document.xml.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdImage" Type="${r}/image" Target="media/absente.png"/></Relationships>`,
       },
     });
-    expect((await extractWord(bytes, await openZip(bytes, LIMITS))).text).toBe('avant après');
+    expect((await extractWord(await openZip(bytes, LIMITS))).text).toBe('avant après');
+  });
+
+  it('gives mammoth the measured entries only, never the bytes sent', async () => {
+    const zip = await openZip(buildDocx(['Bonjour']), LIMITS);
+    let given: Buffer | undefined;
+    const spy: typeof zip = {
+      ...zip,
+      rebuild: () => (given = zip.rebuild()),
+    };
+    expect((await extractWord(spy)).text).toBe('Bonjour');
+    expect(given).toBeDefined();
   });
 
   it('finds a document Word cannot have written unreadable', async () => {
     const bytes = buildZip({ '[Content_Types].xml': '<Types/>' });
-    const failure = await extractWord(bytes, await openZip(bytes, LIMITS)).catch(
+    const failure = await extractWord(await openZip(bytes, LIMITS)).catch(
       (error: unknown) => error,
     );
     expect(failure).toBeInstanceOf(DocumentError);

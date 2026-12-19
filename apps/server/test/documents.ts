@@ -74,6 +74,21 @@ export interface ZipEntryOptions {
   encrypted?: boolean;
   /** The method of compression: 8 (deflate) by default, 0 for `mimetype`. */
   method?: number;
+  /** Its local header and data written, but left out of the central directory: a hidden entry. */
+  hidden?: boolean;
+  /**
+   * Flag 3: its sizes and CRC follow its data, in a data descriptor (with its signature, as most
+   * writers put it, unless `false`), as a writer that streams its output writes them.
+   */
+  descriptor?: boolean | 'unsigned';
+  /** Bytes written after its data that no header announces. */
+  trailing?: number;
+}
+
+/** An entry of `buildZipEntries`: its name, its content, and how it is written. */
+export interface ZipEntry extends ZipEntryOptions {
+  name: string;
+  content: string | Uint8Array;
 }
 
 /** A 16-bit and a 32-bit little-endian number. */
@@ -89,50 +104,61 @@ function u32(value: number): Buffer {
 }
 
 /**
- * A ZIP archive of these files, text or bytes, compressed (the `mimetype` of ODF stored), written
- * byte by byte: what the headers say can then be what a trap would say.
+ * A ZIP archive of these entries, in this order (two may share a name), written byte by byte:
+ * what the headers say can then be what a trap would say.
  */
-export function buildZip(
-  files: Record<string, string | Uint8Array>,
-  options: Record<string, ZipEntryOptions> = {},
-): Buffer {
+export function buildZipEntries(entries: readonly ZipEntry[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];
   let offset = 0;
-  for (const [name, content] of Object.entries(files)) {
+  for (const entry of entries) {
+    const { name, content } = entry;
     const data = typeof content === 'string' ? Buffer.from(content, 'utf8') : Buffer.from(content);
-    const entry = options[name] ?? {};
     const method = entry.method ?? (name === 'mimetype' ? 0 : 8);
     const stored = method === 0 ? data : deflateRawSync(data);
     const nameBytes = Buffer.from(name, 'utf8');
+    const descriptor = entry.descriptor ?? false;
     // Bit 11: the name is UTF-8.
-    const flags = (entry.encrypted === true ? 1 : 0) | 0x800;
-    const common = Buffer.concat([
-      u16(20),
-      u16(flags),
-      u16(method),
-      u16(0),
-      u16(0),
-      u32(crc32(data)),
-      u32(stored.length),
-      u32(entry.claimedSize ?? data.length),
-      u16(nameBytes.length),
-      u16(0),
-    ]);
-    const local = Buffer.concat([u32(0x04034b50), common, nameBytes, stored]);
-    centrals.push(
+    const flags = (entry.encrypted === true ? 1 : 0) | (descriptor === false ? 0 : 0x8) | 0x800;
+    const sizes = [u32(crc32(data)), u32(stored.length), u32(entry.claimedSize ?? data.length)];
+    const common = (inLocal: boolean) =>
       Buffer.concat([
-        u32(0x02014b50),
         u16(20),
-        common,
+        u16(flags),
+        u16(method),
         u16(0),
         u16(0),
+        ...(inLocal && descriptor !== false ? [u32(0), u32(0), u32(0)] : sizes),
+        u16(nameBytes.length),
         u16(0),
-        u32(0),
-        u32(offset),
-        nameBytes,
-      ]),
-    );
+      ]);
+    const after =
+      descriptor === false
+        ? []
+        : [...(descriptor === 'unsigned' ? [] : [u32(0x08074b50)]), ...sizes];
+    const local = Buffer.concat([
+      u32(0x04034b50),
+      common(true),
+      nameBytes,
+      stored,
+      ...after,
+      Buffer.alloc(entry.trailing ?? 0, 0x20),
+    ]);
+    if (entry.hidden !== true) {
+      centrals.push(
+        Buffer.concat([
+          u32(0x02014b50),
+          u16(20),
+          common(false),
+          u16(0),
+          u16(0),
+          u16(0),
+          u32(0),
+          u32(offset),
+          nameBytes,
+        ]),
+      );
+    }
     locals.push(local);
     offset += local.length;
   }
@@ -148,6 +174,19 @@ export function buildZip(
     u16(0),
   ]);
   return Buffer.concat([...locals, central, end]);
+}
+
+/**
+ * A ZIP archive of these files, text or bytes, compressed (the `mimetype` of ODF stored), each
+ * written as its options say.
+ */
+export function buildZip(
+  files: Record<string, string | Uint8Array>,
+  options: Record<string, ZipEntryOptions> = {},
+): Buffer {
+  return buildZipEntries(
+    Object.entries(files).map(([name, content]) => ({ name, content, ...options[name] })),
+  );
 }
 
 const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
@@ -186,7 +225,12 @@ function wordParagraph(paragraph: WordParagraph): string {
  */
 export function buildDocx(
   paragraphs: readonly WordParagraph[],
-  options: { pages?: number; extra?: Record<string, string | Uint8Array> } = {},
+  options: {
+    pages?: number;
+    extra?: Record<string, string | Uint8Array>;
+    /** Entries written after the others but left out of the central directory. */
+    hidden?: Record<string, string | Uint8Array>;
+  } = {},
 ): Buffer {
   const headingStyles = [1, 2, 3]
     .map(
@@ -196,7 +240,7 @@ export function buildDocx(
     .join('');
   const level = (format: string) =>
     `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${format}"/><w:lvlText w:val="%1."/></w:lvl>`;
-  return buildZip({
+  const files: Record<string, string | Uint8Array> = {
     '[Content_Types].xml':
       `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
       '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
@@ -230,7 +274,15 @@ export function buildDocx(
           'docProps/app.xml': `${XML}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Pages>${String(options.pages)}</Pages></Properties>`,
         }),
     ...options.extra,
-  });
+  };
+  return buildZipEntries([
+    ...Object.entries(files).map(([name, content]) => ({ name, content })),
+    ...Object.entries(options.hidden ?? {}).map(([name, content]) => ({
+      name,
+      content,
+      hidden: true,
+    })),
+  ]);
 }
 
 /** A cell of a test spreadsheet: a text, a number, a boolean, or a date (a number shown as one). */

@@ -102,10 +102,10 @@ function workbookParts({ sheets }: Workbook): ExtractedPart[] {
 }
 
 /** A Word document, an Excel or an OpenDocument workbook; any other archive is `unsupported`. */
-async function extractArchive(bytes: Uint8Array, zip: ZipArchive): Promise<Extraction> {
+async function extractArchive(zip: ZipArchive): Promise<Extraction> {
   const kind = officeKind(zip);
   if (kind === 'word') {
-    const { text, pages } = await extractWord(bytes, zip);
+    const { text, pages } = await extractWord(zip);
     return {
       ok: true,
       kind: 'word',
@@ -165,7 +165,7 @@ async function extractOrThrow(
         maxEntries: limits.maxZipEntries,
         maxTotalBytes: limits.maxUnzippedBytes,
       });
-      return extractArchive(bytes, zip);
+      return extractArchive(zip);
     }
     case 'text':
       return extractText(bytes, name, sniffed.flavor);
