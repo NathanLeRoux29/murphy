@@ -197,6 +197,22 @@ describe('navigation des réglages', () => {
     openURL.mockRestore();
   });
 
+  it('cite aussi free-exercise-db, domaine public, pour les photos des étirements', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await openSettings();
+
+    await press('Crédits');
+
+    await screen.findByTestId('credits-screen');
+    expect(renderedText()).toContain('free-exercise-db');
+    expect(renderedText()).toContain('domaine public');
+    await fireEvent.press(screen.getByRole('link', { name: 'free-exercise-db sur GitHub' }));
+    expect(openURL).toHaveBeenCalledWith('https://github.com/yuhonas/free-exercise-db');
+    openURL.mockRestore();
+  });
+
   it('montre « Mémoire  N / 100 » sous Personnalité', async () => {
     seedSettings();
     fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(23) })));

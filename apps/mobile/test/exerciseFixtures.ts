@@ -29,6 +29,26 @@ export function squat(overrides: Partial<TrainingExercise> = {}): TrainingExerci
   };
 }
 
+/** A stretch of free-exercise-db, translated, with its two photos. */
+export function catStretch(overrides: Partial<TrainingExercise> = {}): TrainingExercise {
+  return squat({
+    slug: 'fedb-cat-stretch',
+    name: 'Étirement du chat',
+    primaryMuscles: ['bas du dos (lombaires)'],
+    secondaryMuscles: ['milieu du dos'],
+    equipment: ['poids du corps'],
+    source: 'free-exercise-db',
+    steps: ['Mets-toi à quatre pattes au sol.', 'Arrondis le dos.', 'Tiens 15 secondes.'],
+    mistakes: [],
+    images: {
+      start: 'exercises/fedb-cat-stretch-start.jpg',
+      end: 'exercises/fedb-cat-stretch-end.jpg',
+    },
+    license: 'Unlicense',
+    ...overrides,
+  });
+}
+
 /** A drawing as the catalog serves it: the white sheet, the figure in grey. */
 export function drawing(height: number): string {
   return (
