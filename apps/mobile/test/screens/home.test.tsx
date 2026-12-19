@@ -16,7 +16,9 @@ import type { Greeting } from '@murphy/shared';
 import { localDateOf, momentOf, pickGreeting } from '../../src/format/greetings';
 import { loadCachedGreetings, saveCachedGreetings } from '../../src/greetings/cache';
 import { refreshGreetings } from '../../src/greetings/refresh';
+import { uploadPickedDocument } from '../../src/documents/upload';
 import { useSettingsStore } from '../../src/settings/store';
+import { useSharedFilesStore } from '../../src/share/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { useMessageStore } from '../../src/state/messages';
@@ -43,6 +45,10 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un document partagé part au serveur dès qu'il arrive : l'envoi reste en cours ici.
+jest.mock('../../src/documents/upload', () => ({
+  uploadPickedDocument: jest.fn(() => new Promise(() => undefined)),
+}));
 // La mise à jour des phrases personnalisées est coupée par défaut : les tests qui la jouent
 // vraiment la remettent (describe « mise à jour en tâche de fond »), les autres ne comptent pas
 // ses requêtes.
@@ -608,6 +614,61 @@ describe('ouverture de l’appli', () => {
     expect(screen).toHavePathname('/');
     expect(screen.getByText('Salut, moi c’est Murphy.')).toBeOnTheScreen();
     expect(count(requests, 'GET', '/conversations')).toBe(1);
+  });
+});
+
+describe('partage vers Murphy', () => {
+  const SHARED = {
+    uri: 'content://fichiers/42',
+    name: 'Bilan.pdf',
+    mimeType: 'application/pdf',
+    size: 2048,
+  };
+
+  beforeEach(() => {
+    useSharedFilesStore.setState({ pending: null });
+  });
+
+  it('l’appli ouverte par un partage reste sur Nouvelle discussion, le document en attente', async () => {
+    const list = held();
+    startServer(list.respond);
+    useSharedFilesStore.getState().receive([SHARED]);
+
+    await renderRouter('./src/app');
+    await act(async () => {
+      list.answer(json({ conversations: [conversation(CONVERSATION_ID)] }));
+      await Promise.resolve();
+    });
+
+    expect(screen).toHavePathname('/');
+    expect(await screen.findByText('Bilan.pdf')).toBeOnTheScreen();
+    expect(uploadPickedDocument).toHaveBeenCalledWith(SHARED, expect.any(AbortSignal));
+    expect(useSharedFilesStore.getState().pending).toBeNull();
+  });
+
+  it('un partage reçu dans une conversation ouvre Nouvelle discussion, brouillon gardé', async () => {
+    startServer(() => json({ conversations: [conversation(CONVERSATION_ID)] }));
+    await renderRouter('./src/app');
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+    await fireEvent.changeText(input(), 'Brouillon');
+    await act(() => {
+      router.navigate({ pathname: '/c/[id]', params: { id: CONVERSATION_ID } });
+    });
+
+    await act(() => {
+      useSharedFilesStore.getState().receive([SHARED]);
+    });
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/');
+    });
+    expect(await screen.findByText('Bilan.pdf')).toBeOnTheScreen();
+    expect(input()).toHaveDisplayValue('Brouillon');
   });
 });
 

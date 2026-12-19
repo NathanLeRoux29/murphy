@@ -1,4 +1,4 @@
-# Une photo seule, sans texte : choisie par « Ajouter une photo » › « Choisir dans la galerie » dans le
+# Une photo seule, sans texte : choisie par « Ajouter une pièce jointe » › « Choisir dans la galerie » dans le
 # sélecteur de photos d'Android, envoyée, puis vue dans la bulle et en plein écran. Le faux modèle
 # répond « Je vois 1 photo » à tout message qui porte une photo (e2ePhotoReply, dans
 # apps/server/test/e2eServer.ts).
@@ -18,7 +18,7 @@ env:
     - photo-de-test.png
 - tapOn: Ouvrir le menu
 - tapOn: Nouvelle discussion
-- tapOn: Ajouter une photo
+- tapOn: Ajouter une pièce jointe
 - tapOn: Choisir dans la galerie
 # Le sélecteur de photos d'Android (système, en anglais sur l'émulateur) : chaque photo de la
 # grille y porte la description « Photo taken on <date> ». La photo ajoutée peut mettre un moment
@@ -35,7 +35,7 @@ env:
 - extendedWaitUntil:
     visible: Photo 1 sur 1, la voir en grand
     timeout: 20000
-- assertVisible: 1 photo sur 3
+- assertVisible: 1 pièce jointe sur 3
 - tapOn: Envoyer
 - extendedWaitUntil:
     visible:

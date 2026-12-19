@@ -1,4 +1,4 @@
-import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
+import { MAX_MESSAGE_LENGTH, type DocumentFile } from '@murphy/shared';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { Composer } from '../../src/components/Composer';
@@ -7,13 +7,13 @@ import { colors, MIN_TOUCH } from '../../src/theme';
 
 interface Options {
   replying?: boolean;
-  onSend?: jest.Mock<boolean, [string, readonly LocalPhoto[]]>;
+  onSend?: jest.Mock<boolean, [string, readonly LocalPhoto[], readonly DocumentFile[]]>;
   onStop?: jest.Mock;
 }
 
 async function renderComposer({
   replying = false,
-  onSend = jest.fn<boolean, [string, readonly LocalPhoto[]]>(() => true),
+  onSend = jest.fn<boolean, [string, readonly LocalPhoto[], readonly DocumentFile[]]>(() => true),
   onStop = jest.fn(),
 }: Options = {}) {
   await render(<Composer replying={replying} onSend={onSend} onStop={onStop} />);
@@ -78,13 +78,15 @@ describe('barre de saisie', () => {
 
     await fireEvent.press(sendButton());
 
-    expect(onSend).toHaveBeenCalledWith('Bonjour Murphy', []);
+    expect(onSend).toHaveBeenCalledWith('Bonjour Murphy', [], []);
     expect(field()).toHaveDisplayValue('');
   });
 
   it('garde le texte quand l’envoi est refusé', async () => {
     const { onSend } = await renderComposer({
-      onSend: jest.fn<boolean, [string, readonly LocalPhoto[]]>(() => false),
+      onSend: jest.fn<boolean, [string, readonly LocalPhoto[], readonly DocumentFile[]]>(
+        () => false,
+      ),
     });
     await type('Bonjour Murphy');
 

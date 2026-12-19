@@ -263,6 +263,28 @@
       "agenda",
       "hors-ligne"
     ],
+    "apps/mobile/src/components/useDocumentDraft.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/components/documentIcons.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "agenda",
+      "hors-ligne"
+    ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
       "sources",
@@ -356,6 +378,8 @@
       "agenda",
       "hors-ligne"
     ],
+    "apps/mobile/src/documents/accepted.ts": ["*"],
+    "apps/mobile/src/share/": ["*"],
     "apps/mobile/src/format/documents.ts": [
       "discussion",
       "sources",

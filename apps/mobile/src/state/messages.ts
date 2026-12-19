@@ -149,18 +149,29 @@ interface MessagesState {
   reload(): Promise<void>;
   /**
    * Sends a message (trimmed, validated by the shared schema, `messageContent`) to the open
-   * conversation, with its photos: each one is sent first (`uploadPhoto`), then the message with
-   * their ids. The store owns the files of the photos from then on, and deletes them once they are
-   * no longer needed. Returns `false`, sending nothing, when the text is empty without a photo or
-   * too long, there are too many photos, the conversation is not loaded yet, or a reply is coming.
+   * conversation, with its photos and its documents: each photo is sent first (`uploadPhoto`),
+   * then the message with their ids and those of the documents, already on the server (sent as
+   * soon as chosen). The store owns the files of the photos from then on, and deletes them once
+   * they are no longer needed. Returns `false`, sending nothing, when the text is empty without an
+   * attachment or too long, there are more than 3 attachments, the conversation is not loaded yet,
+   * or a reply is coming.
    */
-  send(content: string, photos?: readonly LocalPhoto[]): boolean;
+  send(
+    content: string,
+    photos?: readonly LocalPhoto[],
+    documents?: readonly DocumentFile[],
+  ): boolean;
   /**
    * Opens a conversation just created here, known to be empty (nothing is read), and sends its
    * first message, like `send`. The reply in progress elsewhere is stopped, as by `open`. Returns
    * `false`, opening and sending nothing, when `send` would refuse the text and the photos.
    */
-  sendFirst(conversationId: string, content: string, photos?: readonly LocalPhoto[]): boolean;
+  sendFirst(
+    conversationId: string,
+    content: string,
+    photos?: readonly LocalPhoto[],
+    documents?: readonly DocumentFile[],
+  ): boolean;
   /**
    * Sends an `unsent` message again, as a new message at the end, all its photos sent again (the
    * server purges those a message never took). Returns `false`, sending nothing, when `key` is not
@@ -466,21 +477,33 @@ interface PendingCheck {
   text: string;
   /** The ids of its photos, sent before it, in order. */
   photoIds: readonly string[];
+  /** The ids of its documents, in order. */
+  documentIds: readonly string[];
   /** The ids of the messages shown when it was sent. */
   knownIds: ReadonlySet<string>;
 }
 
+/** Whether two lists of ids hold the same ids, in the same order. */
+function sameIds(ids: readonly string[], expected: readonly string[]): boolean {
+  return ids.length === expected.length && ids.every((id, index) => id === expected[index]);
+}
+
 /**
- * Whether the server saved it: its last message of the user is a new one, with this text and
- * these photos.
+ * Whether the server saved it: its last message of the user is a new one, with this text, these
+ * photos and these documents.
  */
 function isSaved(messages: ServerMessage[], check: PendingCheck): boolean {
   const lastUser = messages.findLast((message) => message.role === 'user');
   if (lastUser?.content !== check.text || check.knownIds.has(lastUser.id)) return false;
-  const photoIds = (lastUser.photos ?? []).map((photo) => photo.id);
   return (
-    photoIds.length === check.photoIds.length &&
-    photoIds.every((id, index) => id === check.photoIds[index])
+    sameIds(
+      (lastUser.photos ?? []).map((photo) => photo.id),
+      check.photoIds,
+    ) &&
+    sameIds(
+      (lastUser.documents ?? []).map((document) => document.id),
+      check.documentIds,
+    )
   );
 }
 
@@ -563,6 +586,8 @@ interface OutgoingMessage {
   replyKey: string;
   text: string;
   localPhotos: readonly LocalPhoto[];
+  /** Its documents, already on the server: the message carries their ids. */
+  documents: readonly DocumentFile[];
   /** The ids of the messages shown when it was sent (`PendingCheck`). */
   knownIds: ReadonlySet<string>;
 }
@@ -580,8 +605,8 @@ interface ReplyTarget {
    */
   previousStatus: ChatMessageStatus | null;
   /**
-   * A message with photos: stopped before `start`, the server may lack it, so the read that
-   * follows checks it (`isSaved`), and it stays unsent with its photos if the server lacks it.
+   * A message with attachments: stopped before `start`, the server may lack it, so the read that
+   * follows checks it (`isSaved`), and it stays unsent with them if the server lacks it.
    */
   stoppedCheck?: PendingCheck;
   /** The request failed before the stream opened. */
@@ -1213,11 +1238,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       previous?.stop();
     }
 
-    /** Sends `text` and its photos (`localPhotos`), as a new message of the user at the end. */
+    /**
+     * Sends `text`, its photos (`localPhotos`) and its documents, as a new message of the user at
+     * the end.
+     */
     function sendText(
       conversationId: string,
       text: string,
       localPhotos: readonly LocalPhoto[] = [],
+      documents: readonly DocumentFile[] = [],
     ): void {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
@@ -1237,10 +1266,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             content: text,
             status: withPhotos ? 'sending' : 'complete',
             ...(withPhotos && { localPhotos }),
+            ...(documents.length > 0 && { documents }),
           },
         },
       });
-      const message = { conversationId, userKey, replyKey, text, localPhotos, knownIds };
+      const message = { conversationId, userKey, replyKey, text, localPhotos, documents, knownIds };
       if (withPhotos) uploadPhotos(message, false);
       else startReply(message, [], false);
     }
@@ -1323,10 +1353,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       present: (photo: LocalPhoto, index: number) => boolean,
       missing: number,
     ): void {
-      const { userKey, text, localPhotos } = message;
+      const { userKey, text, localPhotos, documents } = message;
       const left = localPhotos.filter(present);
       const item = get().messages[userKey];
-      if (left.length === 0 && text === '') {
+      // Nothing left to send: no text, no photo, no document.
+      const empty = left.length === 0 && text === '' && documents.length === 0;
+      if (empty) {
         remove(userKey);
       } else if (item !== undefined) {
         const unsent: ChatMessage = { ...item, status: 'unsent', localPhotos: left };
@@ -1338,7 +1370,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       replyOver();
       set({
-        error: left.length === 0 && text === '' ? MESSAGE_PHOTOS_GONE : photosGone(missing),
+        error: empty ? MESSAGE_PHOTOS_GONE : photosGone(missing),
         errorCode: null,
         errorKind: null,
       });
@@ -1354,7 +1386,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       retried: boolean,
     ): void {
       const { conversationId, userKey, replyKey, text, knownIds } = message;
-      const check: PendingCheck = { text, photoIds, knownIds };
+      const documentIds = message.documents.map((document) => document.id);
+      const check: PendingCheck = { text, photoIds, documentIds, knownIds };
       set({
         keys: [...get().keys, replyKey],
         messages: {
@@ -1374,7 +1407,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           userKey,
           replyKey,
           previousStatus: null,
-          ...(photoIds.length > 0 && { stoppedCheck: check }),
+          ...(photoIds.length + documentIds.length > 0 && { stoppedCheck: check }),
           onFailure(failure) {
             remove(replyKey);
             if (!retried && isPhotoExpired(failure)) {
@@ -1391,7 +1424,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             }
           },
         },
-        (handlers) => sendMessage(deps.stream, conversationId, text, handlers, photoIds),
+        (handlers) =>
+          sendMessage(deps.stream, conversationId, text, handlers, photoIds, documentIds),
       );
     }
 
@@ -1425,20 +1459,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return read();
       },
 
-      sendFirst(conversationId, content, photos = []) {
-        const text = messageContent(content, photos.length);
+      sendFirst(conversationId, content, photos = [], documents = []) {
+        const text = messageContent(content, photos.length + documents.length);
         if (text === null) return false;
         // Created here a moment ago: it has no messages to read.
         leave(conversationId, true);
-        sendText(conversationId, text, photos);
+        sendText(conversationId, text, photos, documents);
         return true;
       },
 
-      send(content, photos = []) {
+      send(content, photos = [], documents = []) {
         const { conversationId } = get();
-        const text = messageContent(content, photos.length);
+        const text = messageContent(content, photos.length + documents.length);
         if (conversationId === null || !canSend() || text === null) return false;
-        sendText(conversationId, text, photos);
+        sendText(conversationId, text, photos, documents);
         return true;
       },
 
@@ -1447,7 +1481,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const message = messages[key];
         if (conversationId === null || !canSend() || message?.status !== 'unsent') return false;
         remove(key);
-        sendText(conversationId, message.content, message.localPhotos);
+        sendText(conversationId, message.content, message.localPhotos, message.documents);
         return true;
       },
 

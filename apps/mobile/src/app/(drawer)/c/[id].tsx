@@ -1,6 +1,7 @@
 import * as Clipboard from 'expo-clipboard';
 import { useKeepAwake } from 'expo-keep-awake';
 import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import type { DocumentFile } from '@murphy/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,8 +28,12 @@ function KeepAwakeWhileReplying() {
   return null;
 }
 
-function send(text: string, photos: readonly LocalPhoto[]): boolean {
-  return useMessageStore.getState().send(text, photos);
+function send(
+  text: string,
+  photos: readonly LocalPhoto[],
+  documents: readonly DocumentFile[],
+): boolean {
+  return useMessageStore.getState().send(text, photos, documents);
 }
 
 function stop(): void {

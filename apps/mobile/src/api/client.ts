@@ -3,6 +3,8 @@ import {
   conversationListResponseSchema,
   conversationSchema,
   displayTextSchema,
+  DOCUMENT_NAME_HEADER,
+  documentSchema,
   healthResponseSchema,
   listToolResultSchema,
   MAX_TOOL_CALLS_PER_REPLY,
@@ -13,6 +15,7 @@ import {
   timerToolResultSchema,
   toolNameSchema,
   type Conversation,
+  type DocumentFile,
   type HealthResponse,
   type PersonalityResponse,
   type Photo,
@@ -109,6 +112,16 @@ export interface ApiClient {
    * until a message carries it. `signal` aborts it, as a failure `offline`.
    */
   uploadPhoto(jpeg: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<Photo>;
+  /**
+   * Sends a document as is, with its name (`POST /documents`): the server recognizes its type,
+   * reads it, and keeps it an hour, until a message carries it. `signal` aborts it, as a failure
+   * `offline`.
+   */
+  uploadDocument(
+    bytes: Uint8Array<ArrayBuffer>,
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<DocumentFile>;
 }
 
 export interface ApiClientDeps {
@@ -123,6 +136,12 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** A photo weighs up to 2 MiB: its upload gets more time than the other requests. */
 const PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
+
+/**
+ * A document weighs up to 20 MiB, and the server reads it before it answers (60 s at most, its
+ * wait included): its upload gets more time still.
+ */
+const DOCUMENT_UPLOAD_TIMEOUT_MS = 120_000;
 
 /** A route of the server's contract, with what its answer must be. */
 interface Endpoint extends Route {
@@ -371,6 +390,19 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         ...(signal !== undefined && { signal }),
       });
       return validate(photoSchema, data);
+    },
+    async uploadDocument(bytes, name, signal) {
+      const data = await request({
+        method: 'POST',
+        path: '/documents',
+        bytes: { data: bytes, type: 'application/octet-stream' },
+        headers: { [DOCUMENT_NAME_HEADER]: encodeURIComponent(name) },
+        status: 201,
+        conversationRoute: false,
+        timeoutMs: DOCUMENT_UPLOAD_TIMEOUT_MS,
+        ...(signal !== undefined && { signal }),
+      });
+      return validate(documentSchema, data);
     },
   };
 }
