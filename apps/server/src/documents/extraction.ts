@@ -65,7 +65,8 @@ const countSchema = z.int().min(1).max(MAX_DOCUMENT_COUNT);
 
 /**
  * What the process may answer, checked: it read what came from outside, and what it says is no
- * more trusted than that. Its type is one the server serves, its kind one that type may be. A text a little longer than the limit, for the notes added.
+ * more trusted than that. Its type is one the server serves, its kind one that type may be. A
+ * text a little longer than the limit, for the notes added.
  */
 const extractionSchema = z
   .discriminatedUnion('ok', [
