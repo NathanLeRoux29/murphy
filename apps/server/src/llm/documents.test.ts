@@ -200,6 +200,16 @@ describe('the documents of the message being answered', () => {
     const note = textOf(parts[0]);
     expect(note).toContain(SCANNED_IMAGES_NOTE);
     expect(note).toContain('"type":"scanned PDF","pages":14,"pagesShown":2');
+    expect(note).toContain(
+      '[Server note: pages 3 to 14 of this scanned PDF were not shown to you: never claim to have read them.]',
+    );
+  });
+
+  it('adds no note of pages left out when every page of the scan is shown', async () => {
+    const short: DocumentFile = { ...SCAN, pages: 2 };
+    const images = [Buffer.from('page 1'), Buffer.from('page 2')];
+    const sent = await sentDocumentParts([short], source({}, { [short.id]: images }));
+    expect(textOf(sent.get(short.id)?.[0])).not.toContain('were not shown');
   });
 
   it('sends a scanned PDF without images as unreadable for now', async () => {

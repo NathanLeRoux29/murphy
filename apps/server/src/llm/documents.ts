@@ -153,9 +153,15 @@ async function scannedParts(
   if (images.length === 0) {
     return [textPart(`${SCANNED_UNREADABLE_NOTE} ${JSON.stringify(described)}`)];
   }
+  const pages = document.pages ?? images.length;
+  const leftOut =
+    pages > images.length
+      ? `\n[Server note: pages ${String(images.length + 1)} to ${String(pages)} of this scanned ` +
+        'PDF were not shown to you: never claim to have read them.]'
+      : '';
   return [
     textPart(
-      `${SCANNED_IMAGES_NOTE} ${JSON.stringify({ ...described, pagesShown: images.length })}`,
+      `${SCANNED_IMAGES_NOTE} ${JSON.stringify({ ...described, pagesShown: images.length })}${leftOut}`,
     ),
     ...images.map((image): ChatContentPart => ({ type: 'image', image, mediaType: 'image/jpeg' })),
   ];
