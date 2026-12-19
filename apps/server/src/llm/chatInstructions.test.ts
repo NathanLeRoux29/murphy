@@ -983,6 +983,14 @@ describe('the training instructions', () => {
     return line;
   }
 
+  it('choose only exercises of the catalog with drawings, a variant for one without (#394)', () => {
+    const line = lineWith(EXERCISE_SEARCH_TOOL_NAME);
+    expect(line).toContain('uniquement des exercices du catalogue qui ont leurs dessins');
+    expect(line).toContain('hasImages');
+    expect(line).toContain('variante avec dessins');
+    expect(line).toContain('exerciseId null');
+  });
+
   it('follow the pain-monitoring model, for a known pain of effort, its thresholds those of the sources', () => {
     const principle = lineWith('suivi de la douleur');
     expect(principle).toContain('5 sur 10');

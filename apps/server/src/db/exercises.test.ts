@@ -267,6 +267,26 @@ describe('exercise store', () => {
       expect(db.exercises.search({ q: 'squat', limit: 20 })[0]?.hasImages).toBe(true);
     });
 
+    it('lists the entries with drawings before those without, at the same rank (#394)', () => {
+      const diamond = entry('diamond-push-ups', {
+        name: 'Pompes diamant',
+        primaryMuscles: ['triceps'],
+        equipment: ['poids du corps'],
+      });
+      db.exercises.save([diamond]);
+      // Both names start with « pompes »: by name alone, « Pompes » (no drawing) would come first.
+      expect(db.exercises.search({ q: 'pompes', limit: 20 }).map((s) => s.slug)).toEqual([
+        'diamond-push-ups',
+        'push-ups',
+      ]);
+      // A better rank still comes first: the drawings only part entries of the same rank.
+      expect(db.exercises.search({ muscle: 'pectoraux', limit: 20 }).map((s) => s.slug)).toEqual([
+        'bench-press',
+        'push-ups',
+        'close-grip-barbell-bench-press',
+      ]);
+    });
+
     it('ignores the wildcards of LIKE', () => {
       // Read as wildcards, each pattern would match: « quadriceps » for the muscle, « barre »
       // for the equipment, whose criterion is one phrase (a name is searched word by word).

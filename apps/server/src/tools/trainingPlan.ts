@@ -47,6 +47,7 @@ import {
   changedSince,
   goneSince,
   requireCatalogEntries,
+  requireDrawnEntries,
   requireWritable,
   trainingProposalRefusal,
   trainingToday,
@@ -84,6 +85,10 @@ const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi',
 /** The catalog ids the sessions name. */
 const catalogIds = (sessions: readonly TrainingPlannedSession[]) =>
   sessions.flatMap((session) => session.exercises.map((exercise) => exercise.exerciseId));
+
+/** The exercises the sessions name. */
+const exercisesOf = (sessions: readonly TrainingPlannedSession[]) =>
+  sessions.flatMap((session) => session.exercises);
 
 /** The sessions of a card, one line each: « jeu. 17 déc., 18 h 30 · Salle (60 min) ». */
 function sessionLines(sessions: readonly TrainingPlannedSession[]): string[] {
@@ -245,6 +250,7 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
         const past = programPast(args, trainingToday(db));
         if (past !== undefined) throw trainingProposalRefusal(past);
         requireCatalogEntries(db, catalogIds(args.sessions));
+        requireDrawnEntries(db, exercisesOf(args.sessions));
         const archived = db.training.activeProgram();
         const { createdPains } = requireWritable(db, () =>
           db.training.startProgram(programInput(args)),
@@ -541,6 +547,11 @@ export function createTrainingWeekTool(): ToolDefinition<typeof weekParameters> 
         const from = weekFrom(days.first, today);
         requireNotPast(args.sessions, today);
         requireCatalogEntries(db, catalogIds(args.sessions));
+        // What the week already plans stays: only an exercise chosen anew needs its drawings.
+        const planned = db.training
+          .week(program.id, args.weekNumber)
+          .flatMap((session) => session.exercises.flatMap((exercise) => exercise.exerciseId ?? []));
+        requireDrawnEntries(db, exercisesOf(args.sessions), new Set(planned));
         const fate = weekFate(db, program, args, from);
         requireWritable(db, () =>
           db.training.replaceWeek(program.id, args.weekNumber, args.sessions, from, args.postponed),

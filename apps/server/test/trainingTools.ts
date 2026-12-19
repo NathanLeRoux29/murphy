@@ -7,20 +7,22 @@ import { toolContext } from './toolContext.js';
 
 /*
  * The bench of the training tools' tests: a base on a clock of its own (Wednesday 16 December
- * 2026 at noon, the same day in every time zone of the tests), a catalog of two entries, the
+ * 2026 at noon, the same day in every time zone of the tests), a catalog of three entries, the
  * sessions a plan holds, and the two moments of a write tool: the model's call, which proposes an
  * action, and the owner's confirmation, which carries it out.
  */
 
 export const SQUAT_ID = '00000000-0000-4000-8000-00000000cafe';
 export const LUNGE_ID = '00000000-0000-4000-8000-00000000beef';
+/** An entry of the catalog without its drawings (#394). */
+export const ROW_ID = '00000000-0000-4000-8000-00000000f00d';
 export const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 
 /** The SDK's execute options (tool call id, messages…), unused by the definitions themselves. */
 const NO_OPTIONS = {} as never;
 
-/** An entry of the catalog, as the import saves it. */
-function entry(id: string, slug: string, name: string, english: string) {
+/** An entry of the catalog, as the import saves it: its drawings, unless `drawn` is false. */
+function entry(id: string, slug: string, name: string, english: string, drawn = true) {
   return {
     exercise: {
       id,
@@ -34,18 +36,21 @@ function entry(id: string, slug: string, name: string, english: string) {
       source: 'everkinetic' as const,
       steps: [],
       mistakes: [],
-      images: null,
+      images: drawn
+        ? { start: `exercises/${slug}-start.svg`, end: `exercises/${slug}-end.svg` }
+        : null,
       license: 'CC BY-SA 4.0',
     },
     english: { name: english, primaryMuscles: [], secondaryMuscles: [], equipment: [] },
   };
 }
 
-/** The catalog of the tests: the squat and the lunge. */
+/** The catalog of the tests: the squat and the lunge, drawn; the row, without drawings. */
 export function seedCatalog(db: Db): void {
   db.exercises.save([
     entry(SQUAT_ID, 'dumbbell-squat', 'Squat avec haltères', 'Dumbbell squat'),
     entry(LUNGE_ID, 'dumbbell-lunge', 'Fente avant', 'Dumbbell lunge'),
+    entry(ROW_ID, 'bent-over-row', 'Rowing buste penché', 'Bent over row', false),
   ]);
 }
 

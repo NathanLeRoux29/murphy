@@ -7,6 +7,7 @@ import {
   gym,
   LUNGE_ID,
   PROFILE,
+  ROW_ID,
   run,
   trainingBench,
   UNKNOWN_ID,
@@ -185,6 +186,63 @@ describe('the planning tools of the training', () => {
         error: expect.stringContaining('exercise_search') as unknown,
       });
       expect(action).toBeUndefined();
+    });
+
+    it('refuses an exercise of the catalog without drawings, a free one still planned (#394)', async () => {
+      const undrawn = gym({
+        exercises: [{ ...nthExercise(gym(), 0), exerciseId: ROW_ID, name: 'Rowing' }],
+      });
+      const { result, action } = await bench.call(programArgs({ sessions: [undrawn] }));
+      expect(result).toMatchObject({ ok: false });
+      const { error } = result as { error: string };
+      expect(error).toContain('without drawings');
+      expect(error).toContain(`« Rowing » (${ROW_ID})`);
+      expect(error).toContain('exercise_search');
+      expect(error).toContain('hasImages');
+      expect(error).toContain('exerciseId null');
+      expect(action).toBeUndefined();
+      // The same exercise planned free is proposed, as before: the way out when no variant fits.
+      const free = gym({
+        exercises: [{ ...nthExercise(gym(), 0), exerciseId: null, name: 'Rowing' }],
+      });
+      expect((await bench.call(programArgs({ sessions: [free] }))).result).toEqual({
+        ok: true,
+        value: ACTION_PROPOSED,
+      });
+    });
+
+    it('plans a stretch of free-exercise-db: its photos count as drawings (#395)', async () => {
+      const stretchId = '00000000-0000-4000-8000-0000000057e7';
+      bench.db.exercises.save([
+        {
+          exercise: {
+            id: stretchId,
+            slug: 'fedb-cat-stretch',
+            name: 'Étirement du chat',
+            translated: true,
+            primaryMuscles: ['bas du dos (lombaires)'],
+            secondaryMuscles: [],
+            equipment: ['poids du corps'],
+            level: 'beginner',
+            source: 'free-exercise-db',
+            steps: ['Mets-toi à quatre pattes au sol.'],
+            mistakes: [],
+            images: {
+              start: 'exercises/fedb-cat-stretch-start.jpg',
+              end: 'exercises/fedb-cat-stretch-end.jpg',
+            },
+            license: 'Unlicense',
+          },
+          english: null,
+        },
+      ]);
+      const stretched = gym({
+        exercises: [{ ...nthExercise(gym(), 0), exerciseId: stretchId, name: 'Étirement du chat' }],
+      });
+      expect((await bench.call(programArgs({ sessions: [stretched] }))).result).toEqual({
+        ok: true,
+        value: ACTION_PROPOSED,
+      });
     });
 
     it('refuses what the store would refuse, with its message', async () => {
@@ -447,6 +505,34 @@ describe('the planning tools of the training', () => {
       expect(await bench.confirm(action)).toMatchObject({ ok: true });
       expect(bench.db.training.getSession(gymId)).toBeUndefined();
       expect(bench.db.training.getSession(runId)).toBeUndefined();
+    });
+
+    it('refuses an exercise without drawings newly chosen, never one the week already plans (#394)', async () => {
+      const squat = nthExercise(gym(), 0);
+      const withRow = (sets: number, day = '2026-12-17') =>
+        gym({
+          day,
+          exercises: [{ ...squat, exerciseId: ROW_ID, name: 'Rowing buste penché', sets }],
+        });
+      // Planned before the rule in the first week.
+      bench.seedProgram([withRow(3), run()]);
+      // Chosen for the week after, which plans nothing yet: refused.
+      const chosen = await bench.call({
+        weekNumber: 2,
+        sessions: [withRow(3, '2026-12-24')],
+        changes,
+      });
+      expect(chosen.result).toMatchObject({ ok: false });
+      expect((chosen.result as { error: string }).error).toContain('without drawings');
+      expect(chosen.action).toBeUndefined();
+      // Already planned in the week, it stays when the week is proposed again.
+      const { result, action } = await bench.call({
+        weekNumber: 1,
+        sessions: [withRow(4), run()],
+        changes: [],
+      });
+      expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
     });
 
     it('lists the blocks of a run kept but revised', async () => {

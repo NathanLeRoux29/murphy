@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,6 +10,7 @@ import {
 } from '@murphy/shared';
 import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
+import { DRAWINGS_FOLDER } from '../src/exercises/images.js';
 import { GREETING_MARKER } from '../src/greetings/instructions.js';
 import { MIGRATIONS_FOLDER } from '../src/migrations.js';
 import { startServer, type RunningServer } from '../src/start.js';
@@ -327,10 +328,12 @@ const E2E_TRAINING_REFUSED_REPLY = 'Je n’ai pas pu te proposer de programme.';
 
 /**
  * The one entry of the catalog of the e2e server: the squat of the program the fake model
- * proposes points to it, so that the session's screen opens its sheet. An entry Murphy added: no
- * drawing, no license, nothing downloaded.
+ * proposes points to it, so that the session's screen opens its sheet. Murphy plans only entries
+ * with their drawings (#394): it has two, drawn here (`E2E_SQUAT_DRAWINGS`), nothing downloaded.
  */
 export const E2E_SQUAT_EXERCISE_ID = '6b0e3c1a-2f4d-4e8b-9a7c-5d1e2f3a4b5c';
+const E2E_SQUAT_START = `${DRAWINGS_FOLDER}/squat-avec-halteres-start.svg`;
+const E2E_SQUAT_END = `${DRAWINGS_FOLDER}/squat-avec-halteres-end.svg`;
 const E2E_SQUAT_EXERCISE: TrainingExercise = {
   id: E2E_SQUAT_EXERCISE_ID,
   slug: 'squat-avec-halteres',
@@ -340,16 +343,32 @@ const E2E_SQUAT_EXERCISE: TrainingExercise = {
   secondaryMuscles: ['fessiers'],
   equipment: ['haltères'],
   level: 'beginner',
-  source: 'murphy',
+  source: 'everkinetic',
   steps: [
     'Debout, pieds écartés de la largeur des hanches, un haltère dans chaque main.',
     'Descends en poussant les hanches vers l’arrière, le dos droit.',
     'Remonte en poussant dans les talons.',
   ],
   mistakes: ['Laisser les genoux rentrer vers l’intérieur.'],
-  images: null,
-  license: null,
+  images: { start: E2E_SQUAT_START, end: E2E_SQUAT_END },
+  license: 'CC BY-SA 4.0',
 };
+
+/** A drawing as the catalog serves it: the white sheet, the figure in grey, `height` tall. */
+function e2eDrawing(height: number): string {
+  return (
+    '<svg width="194pt" height="300pt" viewBox="0 0 194 300" xmlns="http://www.w3.org/2000/svg">' +
+    '<g fill="#FFF"><path d="M0 0h194v300H0V0"/></g>' +
+    `<g fill="#333"><path d="M82 ${String(280 - height)}h30v${String(height)}H82z"/></g>` +
+    '</svg>'
+  );
+}
+
+/** The two drawings of the squat, by their path in the data folder: standing, then down. */
+const E2E_SQUAT_DRAWINGS: readonly (readonly [string, string])[] = [
+  [E2E_SQUAT_START, e2eDrawing(240)],
+  [E2E_SQUAT_END, e2eDrawing(150)],
+];
 
 /** The arguments of the program the fake model proposes, from `today` (`YYYY-MM-DD`). */
 function trainingProgramArguments(today: string): string {
@@ -1297,8 +1316,13 @@ export async function startE2eServer({
       recoverInterrupted: false,
     });
     stored.googleConnection.save({ refreshToken, scope: FAKE_GOOGLE_CALENDAR_SCOPE });
-    // The catalog holds the squat of the program the fake model proposes: its sheet opens.
+    // The catalog holds the squat of the program the fake model proposes: its sheet opens, with
+    // its two drawings.
     stored.exercises.save([{ exercise: E2E_SQUAT_EXERCISE, english: null }]);
+    mkdirSync(join(dataDir, DRAWINGS_FOLDER));
+    for (const [file, svg] of E2E_SQUAT_DRAWINGS) {
+      writeFileSync(join(dataDir, file), svg);
+    }
     stored.close();
     running = await startServer(
       {
