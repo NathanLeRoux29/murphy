@@ -9,7 +9,7 @@ import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
 import { readRecording } from '../../src/voice/files';
-import { CARD_CONFIRMED } from '../../src/voice/handsFree';
+import { CARD_CONFIRMED, ECHO_GUARD_MS } from '../../src/voice/handsFree';
 import { SILENCE_END_MS } from '../../src/voice/silence';
 import { useSpeechStore } from '../../src/voice/speech';
 import {
@@ -77,7 +77,8 @@ interface Server {
 function startServer({
   empty = false,
   failing = false,
-}: { empty?: boolean; failing?: boolean } = {}): Server {
+  holdDecision = false,
+}: { empty?: boolean; failing?: boolean; holdDecision?: boolean } = {}): Server {
   const streams: FakeStream[] = [];
   const requests = serve(fetchMock, TEST_SETTINGS.serverUrl, (request) => {
     if (request.path === '/voice') return hang(request);
@@ -97,7 +98,7 @@ function startServer({
       return stream.response;
     }
     if (request.method === 'POST' && request.path === `/actions/${ACTION_ID}/decision`)
-      return json(createdIssue());
+      return holdDecision ? hang(request) : json(createdIssue());
     throw new Error(`Requête inattendue : ${request.method} ${request.path}`);
   });
   return { requests, streams };
@@ -273,6 +274,9 @@ describe('écran mains libres (#415)', () => {
     });
 
     expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+    // Le micro attend que l'écho de sa voix s'éteigne.
+    expect(lastRecorder().isRecording).toBe(false);
+    await advance(ECHO_GUARD_MS);
     expect(lastRecorder().isRecording).toBe(true);
   });
 
@@ -408,6 +412,7 @@ describe('écran mains libres (#415)', () => {
       lastPlayer().start();
       lastPlayer().finish();
     });
+    await advance(ECHO_GUARD_MS);
     transcribe.mockResolvedValue('Oui.');
     await talk();
 
@@ -426,6 +431,56 @@ describe('écran mains libres (#415)', () => {
     expect(
       await screen.findByTestId('murphy-ravi', { includeHiddenElements: true }),
     ).toBeOnTheScreen();
+  });
+
+  it('une pièce bruyante : les phrases fantômes ne partent pas, puis il se met en pause', async () => {
+    const server = startServer();
+    await openHandsFree();
+    transcribe.mockResolvedValue('Sous-titres réalisés par la communauté d’Amara.org');
+
+    await talk();
+    await talk();
+    await talk();
+
+    expect(transcribe).toHaveBeenCalledTimes(3);
+    expect(server.streams).toEqual([]);
+    expect(await screen.findByText('En pause')).toBeOnTheScreen();
+    expect(lastRecorder().isRecording).toBe(false);
+    expect(screen.getByRole('button', { name: 'Reprendre' })).toBeOnTheScreen();
+  });
+
+  it('« oui » dit pendant qu’Annuler, touché, attend le serveur : ne confirme rien, ne dit rien', async () => {
+    const server = startServer({ holdDecision: true });
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(
+      start,
+      { type: 'action-proposed', action: issueAction() },
+      delta('Je crée cette issue. Je confirme ?'),
+      done,
+    );
+    expect(await screen.findByTestId('action-card')).toBeOnTheScreen();
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+    await advance(ECHO_GUARD_MS);
+    const players = audioFake.players.length;
+
+    await press('Annuler');
+    transcribe.mockResolvedValue('Oui.');
+    await talk();
+    await advance(1_000);
+
+    const decisions = server.requests.filter((r) => r.path === `/actions/${ACTION_ID}/decision`);
+    expect(decisions.map((r) => r.body)).toEqual([{ decision: 'cancel' }]);
+    // Ni « C’est noté. » ni rien d'autre : la carte dit elle-même où elle en est.
+    expect(audioFake.players).toHaveLength(players);
+    expect(server.streams).toHaveLength(1);
+    expect(screen.getByText('Je t’écoute…')).toBeOnTheScreen();
   });
 
   it('depuis « Nouvelle discussion », crée la conversation au premier message, puis y revient', async () => {
@@ -447,12 +502,23 @@ describe('écran mains libres (#415)', () => {
       (r) => r.method === 'POST' && r.path === `/conversations/${NEW_ID}/messages`,
     );
     expect(post?.body).toEqual({ content: 'Et demain ?', spoken: true });
+    // La réponse finie : la discussion ne garde plus l'écran allumé pour elle.
+    server.streams[0]?.push(start, delta('Il fera beau.'), done);
+    await waitFor(() => {
+      expect(screen.getByText('Murphy parle')).toBeOnTheScreen();
+    });
 
     await press('Terminer');
 
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
+    // Remplacé, pas empilé : l'écran mains libres est démonté, l'écran peut s'éteindre.
+    expect(screen.queryByTestId('hands-free-screen', { includeHiddenElements: true })).toBeNull();
+    await waitFor(() => {
+      expect(keptAwake).toBe(0);
+    });
+    expect(lastRecorder().isRecording).toBe(false);
   });
 
   it('depuis « Nouvelle discussion », Terminer sans avoir parlé revient à l’accueil', async () => {

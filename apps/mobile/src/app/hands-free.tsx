@@ -155,9 +155,10 @@ export default function HandsFreeScreen() {
 
   function end(): void {
     store.getState().close();
-    // Over a new conversation, created here: back to it, where everything is written.
+    // Over a new conversation, created here: back to it, where everything is written. Replaced,
+    // not stacked over: this screen goes, with its microphone and the screen kept awake.
     if (conversationId !== null && conversationId !== initial) {
-      router.navigate({ pathname: '/c/[id]', params: { id: conversationId } });
+      router.replace({ pathname: '/c/[id]', params: { id: conversationId } });
     } else {
       router.back();
     }
