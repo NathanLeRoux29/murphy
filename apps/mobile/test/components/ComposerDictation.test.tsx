@@ -58,20 +58,27 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-async function renderComposer({ replying = false } = {}) {
+async function renderComposer({ replying = false, focused = true } = {}) {
   const onSend = jest.fn<boolean, [string, readonly LocalPhoto[]]>(() => true);
   const onTextChange = jest.fn();
-  const view = await render(
+  const bar = (shown: boolean) => (
     <SafeAreaProvider initialMetrics={METRICS}>
       <Composer
         replying={replying}
+        focused={shown}
         onSend={onSend}
         onStop={jest.fn()}
         onTextChange={onTextChange}
       />
-    </SafeAreaProvider>,
+    </SafeAreaProvider>
   );
-  return { ...view, onSend, onTextChange };
+  const view = await render(bar(focused));
+  return {
+    ...view,
+    onSend,
+    onTextChange,
+    setFocused: (shown: boolean) => view.rerender(bar(shown)),
+  };
 }
 
 function field() {
@@ -235,6 +242,22 @@ describe('dictée', () => {
     expect(field()).toHaveDisplayValue('');
     expect(micButton()).toBeOnTheScreen();
     expect(transcribe).not.toHaveBeenCalled();
+    expect(deleteRecording).toHaveBeenCalledWith('file:///cache/Audio/recording-1.m4a');
+  });
+
+  it('l’écran caché (Réglages par-dessus) : la dictée est abandonnée, rien n’arrive dans le champ', async () => {
+    const { setFocused } = await renderComposer();
+    await dictate();
+
+    await setFocused(false);
+    await settle();
+    await setFocused(true);
+    await settle();
+
+    expect(field()).toHaveDisplayValue('');
+    expect(micButton()).toBeOnTheScreen();
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(lastRecorder().isRecording).toBe(false);
     expect(deleteRecording).toHaveBeenCalledWith('file:///cache/Audio/recording-1.m4a');
   });
 

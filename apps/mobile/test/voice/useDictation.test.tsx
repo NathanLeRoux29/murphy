@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react-native';
+import { AppState, type AppStateStatus } from 'react-native';
 
 import { voiceApi } from '../../src/api';
 import { ApiError } from '../../src/api/errors';
@@ -129,16 +130,15 @@ describe('useDictation', () => {
     expect(deleteRecording).toHaveBeenCalledWith(FILE);
   });
 
-  it('un son vide ou illisible pour le serveur (400) : rien entendu', async () => {
+  it.each([
+    ['illisible (400)', 400, 'L’enregistrement est illisible.'],
+    ['trop long (400)', 400, 'L’enregistrement dépasse 2 minutes.'],
+    ['trop lourd (413)', 413, 'L’enregistrement dépasse 5 Mo.'],
+  ])('un son refusé par le serveur, %s : montre son message', async (_c, status, message) => {
     transcribe.mockRejectedValue(
-      new ApiError({
-        kind: 'server',
-        status: 400,
-        code: 'invalid_request',
-        message: 'Enregistrement vide.',
-      }),
+      new ApiError({ kind: 'server', status, code: 'invalid_request', message }),
     );
-    const { dictation } = await renderDictation();
+    const { dictation, onHeard } = await renderDictation();
     await startRecording(dictation);
 
     await act(async () => {
@@ -147,7 +147,26 @@ describe('useDictation', () => {
     });
     await settle();
 
+    expect(onHeard).not.toHaveBeenCalled();
+    expect(dictation().notice).toBe(message);
+    expect(deleteRecording).toHaveBeenCalledWith(FILE);
+  });
+
+  it('un son vide (aucun octet) : rien entendu, sans rien envoyer', async () => {
+    jest.mocked(readRecording).mockResolvedValue(new Uint8Array(0));
+    const { dictation, onHeard } = await renderDictation();
+    await startRecording(dictation);
+
+    await act(async () => {
+      dictation().finish();
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(onHeard).not.toHaveBeenCalled();
     expect(dictation().notice).toBe(NOTHING_HEARD);
+    expect(deleteRecording).toHaveBeenCalledWith(FILE);
   });
 
   it.each([
@@ -348,5 +367,162 @@ describe('useDictation', () => {
     await settle();
 
     expect(lastRecorder().isRecording).toBe(false);
+  });
+});
+
+/** The listeners the hook gave to `AppState`: the tests send them the changes of state. */
+const appStateListeners = new Set<(state: AppStateStatus) => void>();
+
+async function moveApp(state: AppStateStatus): Promise<void> {
+  await act(async () => {
+    for (const listener of appStateListeners) listener(state);
+    await Promise.resolve();
+  });
+  await settle();
+}
+
+describe('useDictation hors de l’écran', () => {
+  beforeEach(() => {
+    appStateListeners.clear();
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, listener) => {
+      appStateListeners.add(listener);
+      return {
+        remove: () => {
+          appStateListeners.delete(listener);
+        },
+      };
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  async function renderFocusable() {
+    const onHeard = jest.fn();
+    const view = await renderHook(
+      ({ active }: { active: boolean }) => useDictation(onHeard, active),
+      { initialProps: { active: true } },
+    );
+    return { ...view, onHeard, dictation: () => view.result.current };
+  }
+
+  it('l’écran perd le focus pendant l’enregistrement : abandonne, sans rien envoyer', async () => {
+    const { dictation, rerender, onHeard } = await renderFocusable();
+    await startRecording(dictation);
+
+    await rerender({ active: false });
+    await settle();
+
+    expect(lastRecorder().isRecording).toBe(false);
+    expect(deleteRecording).toHaveBeenCalledWith(FILE);
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(onHeard).not.toHaveBeenCalled();
+    expect(dictation().phase).toBe('idle');
+  });
+
+  it('l’écran perd le focus pendant la reconnaissance : l’interrompt, sans texte', async () => {
+    let signal: AbortSignal | undefined;
+    transcribe.mockImplementation((_bytes: Uint8Array, given: AbortSignal) => {
+      signal = given;
+      return new Promise(() => undefined);
+    });
+    const { dictation, rerender, onHeard } = await renderFocusable();
+    await startRecording(dictation);
+    await act(async () => {
+      dictation().finish();
+      await Promise.resolve();
+    });
+    await settle();
+
+    await rerender({ active: false });
+    await settle();
+
+    expect(signal?.aborted).toBe(true);
+    expect(onHeard).not.toHaveBeenCalled();
+    expect(dictation().phase).toBe('idle');
+  });
+
+  it('l’écran perd le focus pendant la demande du micro : n’enregistre pas', async () => {
+    const { dictation, rerender } = await renderFocusable();
+
+    await act(async () => {
+      dictation().start();
+      await rerender({ active: false });
+    });
+    await settle();
+
+    expect(lastRecorder().isRecording).toBe(false);
+    expect(dictation().phase).toBe('idle');
+  });
+
+  it('l’appli passe en arrière-plan pendant l’enregistrement : termine et garde ce qui a été dit', async () => {
+    const { dictation, onHeard } = await renderFocusable();
+    await startRecording(dictation);
+
+    await moveApp('background');
+
+    expect(lastRecorder().isRecording).toBe(false);
+    expect(transcribe).toHaveBeenCalledWith(BYTES, expect.any(AbortSignal));
+    expect(onHeard).toHaveBeenCalledWith('Ajoute du pain.');
+    expect(deleteRecording).toHaveBeenCalledWith(FILE);
+    expect(dictation().phase).toBe('idle');
+  });
+
+  it('un simple passage « inactive » ne coupe pas l’enregistrement', async () => {
+    const { dictation } = await renderFocusable();
+    await startRecording(dictation);
+
+    await moveApp('inactive');
+
+    expect(lastRecorder().isRecording).toBe(true);
+    expect(dictation().phase).toBe('recording');
+  });
+
+  it('en arrière-plan au repos : rien ne se passe', async () => {
+    const { dictation } = await renderFocusable();
+
+    await moveApp('background');
+
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(dictation().phase).toBe('idle');
+  });
+
+  it('un enregistrement interrompu par le système : termine avec ce qui a été dit', async () => {
+    const { dictation, onHeard } = await renderFocusable();
+    await startRecording(dictation);
+
+    await act(async () => {
+      lastRecorder().emitStatus({
+        isFinished: true,
+        hasError: true,
+        error: 'The media server has crashed',
+        url: null,
+      });
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(transcribe).toHaveBeenCalled();
+    expect(onHeard).toHaveBeenCalledWith('Ajoute du pain.');
+    expect(dictation().phase).toBe('idle');
+  });
+
+  it('la fin normale de l’enregistrement n’est pas prise pour une interruption', async () => {
+    const { dictation } = await renderFocusable();
+    await startRecording(dictation);
+    await act(async () => {
+      dictation().finish();
+      await Promise.resolve();
+    });
+    await settle();
+
+    await act(async () => {
+      lastRecorder().emitStatus({ isFinished: true, hasError: false, error: null, url: FILE });
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(transcribe).toHaveBeenCalledTimes(1);
   });
 });

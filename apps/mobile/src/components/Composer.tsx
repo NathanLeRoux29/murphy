@@ -29,6 +29,11 @@ export interface ComposerProps {
   onStop: () => void;
   /** Called with the text each time the user changes it. */
   onTextChange?: (text: string) => void;
+  /**
+   * The screen is in sight; `false` while another screen covers it (Réglages, another
+   * conversation): a dictation under way is then given up. True by default.
+   */
+  focused?: boolean;
 }
 
 /** The most photos of a message, as written in the bar. */
@@ -51,6 +56,7 @@ export const Composer = memo(function Composer({
   onSend,
   onStop,
   onTextChange,
+  focused = true,
 }: ComposerProps) {
   const [text, setText] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -66,7 +72,7 @@ export const Composer = memo(function Composer({
     const next = appendDictation(text, heard);
     setText(next);
     onTextChange?.(next);
-  });
+  }, focused);
   const dictating = dictation.phase === 'recording' || dictation.phase === 'transcribing';
   const offerDictation = !replying && dictationReady && text.trim() === '' && count === 0;
 
