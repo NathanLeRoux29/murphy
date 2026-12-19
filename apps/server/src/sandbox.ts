@@ -1,4 +1,4 @@
-import { type ChildProcess, fork, spawn } from 'node:child_process';
+import { type ChildProcess, fork } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 
 /**
@@ -14,17 +14,26 @@ export interface SandboxLog {
 }
 
 /**
- * Node's permission model: the process may read its own file, a bundle with its packages, and
- * nothing else (not the server's `.env` nor its database, even through the links pnpm makes); it
- * may not write, nor start a process or a worker, nor load a native addon. Its heap (old
- * generation) is bounded; the rest of its memory (Buffers, zlib) is not: see `maxRssMb`.
+ * Node's permission model: the process may read its own file, a bundle with its packages, and the
+ * files of `alsoRead` (part of its code), nothing else (not the server's `.env` nor its database,
+ * even through the links pnpm makes); it may not write, nor start a process or a worker, nor load
+ * a native addon. Its heap (old generation) is bounded; the rest of its memory (Buffers, zlib) is
+ * not: see `maxRssMb`.
  *
  * Node 24 has no `--allow-net`: the permission model does not cover the network, and the process
  * keeps its access to it. What it runs never opens a connection of its own accord (no fetch of
  * a font, a picture or a file named in what it reads).
  */
-export function sandboxExecArgv(file: string, memoryMb: number): string[] {
-  return [`--max-old-space-size=${String(memoryMb)}`, '--permission', `--allow-fs-read=${file}`];
+export function sandboxExecArgv(
+  file: string,
+  memoryMb: number,
+  alsoRead: readonly string[] = [],
+): string[] {
+  return [
+    `--max-old-space-size=${String(memoryMb)}`,
+    '--permission',
+    ...[file, ...alsoRead].map((path) => `--allow-fs-read=${path}`),
+  ];
 }
 
 /** How often the resident memory of a process is read, when it is bounded (`maxRssMb`). */
@@ -39,26 +48,6 @@ async function residentMb(pid: number): Promise<number | undefined> {
   } catch {
     return undefined;
   }
-}
-
-/**
- * Reads the resident memory of the process every SANDBOX_MEMORY_CHECK_MS, and calls `past` with
- * it once it goes over `maxRssMb`; nothing where the system does not tell it. Stopped by
- * `clearInterval`.
- */
-function watchMemory(
-  pid: number | undefined,
-  maxRssMb: number | undefined,
-  past: (rssMb: number) => void,
-): NodeJS.Timeout | undefined {
-  if (pid === undefined || maxRssMb === undefined) return undefined;
-  const watch = setInterval(() => {
-    void residentMb(pid).then((rssMb) => {
-      if (rssMb !== undefined && rssMb > maxRssMb) past(Math.round(rssMb));
-    });
-  }, SANDBOX_MEMORY_CHECK_MS);
-  watch.unref();
-  return watch;
 }
 
 /** The processes running, killed with the server. */
@@ -152,8 +141,8 @@ export interface SandboxRun {
 /**
  * Runs the job in a process of its own, with an empty environment (no secret of the server):
  * resolves with its first answer, or with `undefined` when it fails (could not start, crashed,
- * out of memory, past `maxRssMb`...), the log then saying how it ended, never what it read. The
- * process is killed once it answered, failed, or the signal aborted.
+ * out of memory, past `maxRssMb`...), the log then saying how it ended, never what it read. The process is killed
+ * once it answered, failed, or the signal aborted.
  */
 export function runSandboxed(run: SandboxRun): Promise<unknown> {
   const { file, execArgv, job, signal, log, failureMessage } = run;
@@ -164,7 +153,7 @@ export function runSandboxed(run: SandboxRun): Promise<unknown> {
       return;
     }
     let child: ChildProcess | undefined;
-    let watch: NodeJS.Timeout | undefined = undefined;
+    let watch: NodeJS.Timeout | undefined;
     let settled = false;
     const settle = (finish: () => void): void => {
       if (settled) return;
@@ -205,10 +194,18 @@ export function runSandboxed(run: SandboxRun): Promise<unknown> {
       return;
     }
     live.add(child);
+    const { pid } = child;
     const { maxRssMb } = run;
-    watch = watchMemory(child.pid, maxRssMb, (rssMb) => {
-      fail({ rssMb, maxRssMb });
-    });
+    if (maxRssMb !== undefined && pid !== undefined) {
+      watch = setInterval(() => {
+        void residentMb(pid).then((rssMb) => {
+          if (rssMb !== undefined && rssMb > maxRssMb) {
+            fail({ rssMb: Math.round(rssMb), maxRssMb });
+          }
+        });
+      }, SANDBOX_MEMORY_CHECK_MS);
+      watch.unref();
+    }
     // Could not start (EAGAIN, ENOMEM…), or could not be sent the job: without a listener,
     // Node would throw, and the server end.
     child.on('error', failWith);
@@ -229,110 +226,5 @@ export function runSandboxed(run: SandboxRun): Promise<unknown> {
       // No channel to send it on, or the channel already closed.
       failWith(error);
     }
-  });
-}
-
-export interface SandboxCommand {
-  /** The program, by its absolute path: the process has no `PATH` to look it up. */
-  command: string;
-  args: readonly string[];
-  /** What the program reads on stdin. */
-  input: Uint8Array;
-  /** Kills the program when it aborts: the promise then rejects with its reason. */
-  signal: AbortSignal;
-  log: SandboxLog;
-  /** What the log says of a program that failed. */
-  failureMessage: string;
-  /** The resident memory past which the program is killed (see `SandboxRun.maxRssMb`). */
-  maxRssMb: number;
-  /** The most bytes it may write on stdout: past this, it is killed. */
-  maxOutputBytes: number;
-}
-
-/** How a program ended by itself: its exit code, and what it wrote on stdout. */
-export interface CommandResult {
-  code: number;
-  output: Buffer;
-}
-
-/**
- * Runs a native program (one Node's permission model cannot hold) on what came from outside:
- * without any environment (no secret of the server, no `PATH`, no `HOME`), from the root folder,
- * its input on stdin and its output read from stdout, its errors thrown away. Resolves with its
- * exit code and output; with `undefined` when it fails (could not start, killed by a signal, past
- * `maxRssMb` or `maxOutputBytes`), the log saying how, never what it read. The program is
- * killed once it failed or the signal aborted; it may still read any file the server may, and
- * reach the network: only a program that does neither of its own accord is to be run here.
- */
-export function runSandboxedCommand(run: SandboxCommand): Promise<CommandResult | undefined> {
-  const { command, args, input, signal, log, failureMessage, maxRssMb, maxOutputBytes } = run;
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason as Error);
-      return;
-    }
-    let child: ChildProcess | undefined;
-    let watch: NodeJS.Timeout | undefined = undefined;
-    let settled = false;
-    const settle = (finish: () => void): void => {
-      if (settled) return;
-      settled = true;
-      clearInterval(watch);
-      signal.removeEventListener('abort', onAbort);
-      if (child !== undefined) {
-        live.delete(child);
-        child.kill('SIGKILL');
-      }
-      finish();
-    };
-    const onAbort = (): void => {
-      settle(() => {
-        reject(signal.reason as Error);
-      });
-    };
-    const fail = (details: object): void => {
-      settle(() => {
-        log.warn(details, failureMessage);
-        resolve(undefined);
-      });
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    try {
-      child = spawn(command, args, { env: {}, cwd: '/', stdio: ['pipe', 'pipe', 'ignore'] });
-    } catch (error) {
-      fail({ code: (error as NodeJS.ErrnoException | null)?.code });
-      return;
-    }
-    live.add(child);
-    watch = watchMemory(child.pid, maxRssMb, (rssMb) => {
-      fail({ rssMb, maxRssMb });
-    });
-    // Could not start (ENOENT, EAGAIN…): without a listener, Node would throw.
-    child.on('error', (error: NodeJS.ErrnoException) => {
-      fail({ code: error.code });
-    });
-    const chunks: Buffer[] = [];
-    let outputBytes = 0;
-    child.stdout?.on('data', (chunk: Buffer) => {
-      outputBytes += chunk.length;
-      if (outputBytes > maxOutputBytes) {
-        fail({ maxOutputBytes });
-        return;
-      }
-      chunks.push(chunk);
-    });
-    child.once('close', (code: number | null, signalCode: NodeJS.Signals | null) => {
-      if (code === null) {
-        fail({ code, signal: signalCode });
-        return;
-      }
-      settle(() => {
-        resolve({ code, output: Buffer.concat(chunks) });
-      });
-    });
-    // A program that exits before reading all its input breaks the pipe (EPIPE): that is no
-    // failure of its own, its exit code says how it ended.
-    child.stdin?.on('error', () => undefined);
-    child.stdin?.end(input);
   });
 }

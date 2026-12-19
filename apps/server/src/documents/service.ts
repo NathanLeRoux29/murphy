@@ -104,8 +104,9 @@ export interface Documents extends Omit<Attachments, 'read'> {
   open(id: string): Promise<{ document: StoredDocument; data: Buffer } | undefined>;
   /**
    * The pages of a scanned PDF rendered as pictures, in their order, those whose file is there:
-   * the first MAX_RENDERED_PAGES at most (the document's `pages` counts them all). None for any
-   * other document, or an unknown one.
+   * among the first MAX_RENDERED_PAGES, a page without a picture (a drawing) or that could not be
+   * read left out (the document's `pages` counts them all). None for any other document, or an
+   * unknown one.
    */
   pageImages(id: string): Promise<DocumentPageImageFile[]>;
   /** The JPEG of one page rendered (from 1); `undefined` when there is none. */

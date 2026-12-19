@@ -72,13 +72,22 @@ async function extractPdfDocument(
   bytes: Uint8Array,
   limits: ExtractionLimits,
 ): Promise<Extraction> {
-  const { pageCount, pages } = await extractPdf(bytes, limits.maxPdfPages);
+  // No text on any page read: a scan, whose first pages are drawn.
+  const { pageCount, pages, pageImages } = await extractPdf(bytes, limits.maxPdfPages, (texts) =>
+    texts.every((text) => cleanDocumentText(text) === ''),
+  );
   const parts = pages
     .map((text, i) => ({ position: i + 1, text: cleanDocumentText(text) }))
     .filter(({ text }) => text !== '');
-  // No text on any page read: a scan.
   if (parts.length === 0) {
-    return { ok: true, kind: 'pdf-scanned', mediaType: MEDIA_TYPES.pdf, pages: pageCount, parts };
+    return {
+      ok: true,
+      kind: 'pdf-scanned',
+      mediaType: MEDIA_TYPES.pdf,
+      pages: pageCount,
+      parts,
+      pageImages: pageImages ?? [],
+    };
   }
   const last = parts.at(-1);
   if (pageCount > pages.length && last !== undefined) {

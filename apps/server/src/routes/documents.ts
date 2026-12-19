@@ -15,8 +15,9 @@ import type { FastifyPluginCallback, FastifyReply } from 'fastify';
 import { MEDIA_TYPE_READINGS } from '../documents/bounds.js';
 import type { DocumentFailure } from '../documents/errors.js';
 import type { DocumentExtraction, DocumentExtractor } from '../documents/extraction.js';
-import type { PageRenderer, PageRendering, RenderedPage } from '../documents/rendering.js';
+import { RENDERED_PAGE_SIDE, type RenderedPage } from '../documents/rendering.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
+import { cleanJpeg } from '../photos/jpeg.js';
 import { documentName, sniffDocument } from '../documents/sniff.js';
 import { AppError, invalidRequest, notFound, unavailable } from '../errors.js';
 import { clientGoneSignal } from './actions.js';
@@ -25,8 +26,6 @@ import { parseId } from './params.js';
 interface DocumentRoutesOptions {
   documents: Documents;
   extractor: DocumentExtractor;
-  /** Renders the first pages of a scanned PDF as pictures. */
-  renderer: PageRenderer;
 }
 
 const CONTENT_TYPE = 'application/octet-stream';
@@ -73,7 +72,7 @@ function contentDisposition(name: string): string {
 
 export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
   app,
-  { documents, extractor, renderer },
+  { documents, extractor },
   done,
 ) => {
   // The raw body is read by this plugin's routes alone: the others still refuse it (415).
@@ -124,17 +123,14 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
       if (sniffed.format === 'empty') throw refusal('unreadable', pdf);
       // Its reading stops as soon as the client leaves, while it waits its turn as well.
       const gone = clientGoneSignal(reply);
-      const abandoned = (): FastifyReply => {
-        // Nobody to answer: nothing more is done, nothing is stored.
-        request.log.info('document abandoned by its client');
-        return reply.code(499).send();
-      };
       let extraction: DocumentExtraction;
       try {
         extraction = await extractor.extract(body, name, gone);
       } catch (error) {
         if (!gone.aborted) throw error;
-        return abandoned();
+        // Nobody to answer: nothing more is done, nothing is stored.
+        request.log.info('document abandoned by its client');
+        return reply.code(499).send();
       }
       if (!extraction.ok) throw refusal(extraction.reason, pdf);
       // Read as another format than its bytes have: not believed (the process read what came in).
@@ -142,19 +138,21 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
         throw refusal('unreadable', pdf);
       }
       const { kind, mediaType, pages, sheets, parts } = extraction;
-      // A scanned PDF has no text: its first pages are read as pictures.
-      let rendered: RenderedPage[] = [];
-      if (kind === 'pdf-scanned') {
-        let rendering: PageRendering;
-        try {
-          rendering = await renderer.renderPages(body, pages, gone);
-        } catch (error) {
-          if (!gone.aborted) throw error;
-          return abandoned();
-        }
-        if (!rendering.ok) throw refusal(rendering.reason, pdf);
-        rendered = rendering.pages;
+      // A scanned PDF has no text: its first pages are read as pictures, drawn by the process.
+      // Each one checked as a photo is, copied without anything but its picture (the process
+      // read what came in); none at all, and nothing of it can be read.
+      const drawn: RenderedPage[] = [];
+      for (const { position, data } of extraction.pageImages ?? []) {
+        const checked = cleanJpeg(Buffer.from(data), RENDERED_PAGE_SIDE);
+        if (checked.ok)
+          drawn.push({
+            position,
+            width: checked.width,
+            height: checked.height,
+            data: checked.data,
+          });
       }
+      if (kind === 'pdf-scanned' && drawn.length === 0) throw refusal('unreadable', pdf);
       let id: string;
       try {
         ({ id } = await documents.save(
@@ -168,7 +166,7 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
             ...(sheets === undefined ? {} : { sheets }),
             parts,
           },
-          rendered,
+          drawn,
         ));
       } catch (error) {
         if (!(error instanceof DocumentFileError) || error.code !== 'ENOSPC') throw error;

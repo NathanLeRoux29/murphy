@@ -3,8 +3,16 @@ import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, type Mock, vi } from 'vitest';
 
-import { buildDocx, buildFlatePdf, buildPdf, buildXlsx } from '../../test/documents.js';
+import {
+  buildDocx,
+  buildFlatePdf,
+  buildPdf,
+  buildPicturePdf,
+  buildXlsx,
+  CCITT_PICTURE,
+} from '../../test/documents.js';
 import { MEDIA_TYPES } from './bounds.js';
+import { MAX_RENDERED_PAGE_BYTES, MAX_RENDERED_PAGES, RENDERED_PAGE_SIDE } from './rendering.js';
 import {
   createDocumentExtractor,
   DOCUMENT_EXTRACTION_TIMEOUT_MS,
@@ -47,6 +55,24 @@ function silentLog() {
   return { warn: vi.fn<(details: object, message: string) => void>() };
 }
 
+/** A page drawn as the process answers it, `changes` made. */
+function page(changes: Record<string, unknown>): Record<string, unknown> {
+  return { position: 1, width: 10, height: 10, data: Uint8Array.of(0xff, 0xd8), ...changes };
+}
+
+/** The answer for a scan whose pages are drawn, `changes` made. */
+function scanReply(changes: Record<string, unknown>, pageImages = [page({})]): unknown {
+  return {
+    ok: true,
+    kind: 'pdf-scanned',
+    mediaType: MEDIA_TYPES.pdf,
+    pages: 12,
+    parts: [],
+    pageImages,
+    ...changes,
+  };
+}
+
 afterEach(() => {
   vi.mocked(fork).mockReset();
 });
@@ -70,6 +96,22 @@ describe('createDocumentExtractor', () => {
     ).toMatchObject({ ok: true, kind: 'sheet', sheets: 1 });
   });
 
+  it('draws the pages of a scan in its process, its decoders of black and white read there', async () => {
+    const extraction = await createDocumentExtractor(silentLog()).extract(
+      buildPicturePdf([{ pictures: [CCITT_PICTURE] }, { pictures: [] }]),
+      'fax.pdf',
+    );
+    expect(extraction).toMatchObject({
+      ok: true,
+      kind: 'pdf-scanned',
+      pages: 2,
+      pageImages: [{ position: 1, width: 32, height: 45 }],
+    });
+    const [page] = (extraction.ok ? extraction.pageImages : undefined) ?? [];
+    // A JPEG.
+    expect(Array.from(page?.data.subarray(0, 2) ?? [])).toEqual([0xff, 0xd8]);
+  });
+
   it('gives the reason a document is refused', async () => {
     const extractor = createDocumentExtractor(silentLog());
     expect(await extractor.extract(buildPdf([['x']], { encrypted: true }), 'a.pdf')).toEqual({
@@ -91,8 +133,14 @@ describe('createDocumentExtractor', () => {
     expect(execArgv).toContain('--permission');
     expect(String(file)).toMatch(/\/dist\/document-extractor\.mjs$/);
     expect(existsSync(String(file))).toBe(true);
+    // Its code, and PDF.js's decoders of pictures next to it, written in JavaScript.
+    const decoders = ['jbig2_nowasm_fallback.js', 'openjpeg_nowasm_fallback.js'].map((name) =>
+      String(file).replace(/document-extractor\.mjs$/, `pdfjs/${name}`),
+    );
+    for (const decoder of decoders) expect(existsSync(decoder)).toBe(true);
     expect(execArgv.filter((flag) => flag.startsWith('--allow-'))).toEqual([
       `--allow-fs-read=${String(file)}`,
+      ...decoders.map((decoder) => `--allow-fs-read=${decoder}`),
     ]);
   });
 
@@ -142,6 +190,29 @@ describe('createDocumentExtractor', () => {
       'a kind its type cannot be',
       { ok: true, kind: 'word', mediaType: MEDIA_TYPES.pdf, parts: [] },
     ],
+    ['pages drawn of a PDF with text', scanReply({ kind: 'pdf' })],
+    ['a page drawn twice', scanReply({}, [page({ position: 1 }), page({ position: 1 })])],
+    ['pages drawn out of order', scanReply({}, [page({ position: 2 }), page({ position: 1 })])],
+    [
+      `a page drawn past the first ${String(MAX_RENDERED_PAGES)}`,
+      scanReply({}, [page({ position: MAX_RENDERED_PAGES + 1 })]),
+    ],
+    [
+      `${String(MAX_RENDERED_PAGES + 1)} pages drawn`,
+      scanReply(
+        {},
+        Array.from({ length: MAX_RENDERED_PAGES + 1 }, (_, i) => page({ position: i + 1 })),
+      ),
+    ],
+    [
+      `a page drawn larger than ${String(RENDERED_PAGE_SIDE)} px`,
+      scanReply({}, [page({ width: RENDERED_PAGE_SIDE + 1 })]),
+    ],
+    [
+      'a page drawn heavier than its bound',
+      scanReply({}, [page({ data: new Uint8Array(MAX_RENDERED_PAGE_BYTES + 1) })]),
+    ],
+    ['a page drawn without its bytes', scanReply({}, [page({ data: 'jpeg' })])],
   ])('finds unreadable a document whose process answers %s', async (_case, reply) => {
     const child = new FakeChild();
     forkFakes(child);
@@ -149,6 +220,16 @@ describe('createDocumentExtractor', () => {
     await sent(child);
     child.emit('message', reply);
     expect(await pending).toEqual({ ok: false, reason: 'unreadable' });
+  });
+
+  it('takes the pages drawn of a scan, some left out', async () => {
+    const child = new FakeChild();
+    forkFakes(child);
+    const pending = createDocumentExtractor(silentLog()).extract(Buffer.from('x'), 'a.pdf');
+    await sent(child);
+    const reply = scanReply({}, [page({ position: 1 }), page({ position: MAX_RENDERED_PAGES })]);
+    child.emit('message', reply);
+    expect(await pending).toEqual(reply);
   });
 
   it(`refuses as too complex a document not read within its time (${String(DOCUMENT_EXTRACTION_TIMEOUT_MS / 1000)} s), and kills its process`, async () => {

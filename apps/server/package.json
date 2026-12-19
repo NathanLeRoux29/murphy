@@ -43,6 +43,7 @@
     "@types/papaparse": "^5.5.2",
     "@vitest/coverage-v8": "catalog:",
     "drizzle-kit": "^0.31.11",
+    "jpeg-js": "^0.4.4",
     "linkedom": "^0.18.15",
     "mammoth": "^1.13.1",
     "papaparse": "^5.7.1",

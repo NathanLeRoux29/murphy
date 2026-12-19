@@ -28,7 +28,6 @@ import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
 import { documentRoutes } from './routes/documents.js';
 import { createDocumentExtractor, type DocumentExtractor } from './documents/extraction.js';
-import { createPageRenderer, type PageRenderer } from './documents/rendering.js';
 import {
   createDocumentFiles,
   createDocumentPageFiles,
@@ -110,8 +109,6 @@ export interface AppDeps {
   documentTimers?: Timers;
   /** Reads the documents sent; in processes of their own by default. */
   documentExtractor?: DocumentExtractor;
-  /** Renders the pages of scanned PDFs; pdftoppm by default. */
-  pageRenderer?: PageRenderer;
   /**
    * Called on close when the shutdown deadline is reached before every reply, action and greetings'
    * generation has ended.
@@ -231,7 +228,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(documentRoutes, {
     documents,
     extractor: deps.documentExtractor ?? createDocumentExtractor(app.log),
-    renderer: deps.pageRenderer ?? createPageRenderer(app.log),
   });
   await app.register(messageRoutes, {
     db: deps.db,

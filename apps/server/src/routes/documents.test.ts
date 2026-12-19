@@ -21,24 +21,19 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { registerCore } from '../core.js';
 import type { DocumentExtractor } from '../documents/extraction.js';
-import { EXTRACTION_LIMITS, MEDIA_TYPES } from '../documents/bounds.js';
+import { EXTRACTION_LIMITS, MEDIA_TYPES, type ExtractedPageImage } from '../documents/bounds.js';
 import { DocumentFileError, type Documents } from '../documents/service.js';
 import { UNATTACHED_TTL_MS } from '../attachments/service.js';
 import { buildCfb, buildDocx, buildPdf, buildXlsx, buildZip } from '../../test/documents.js';
 import { buildTestApp, TEST_TOKEN, type TestApp } from '../../test/helpers.js';
+import { EXIF_WITH_GPS, FAKE_GPS, buildJpeg, plainJpeg } from '../../test/jpeg.js';
 import { manualTimers } from '../../test/timers.js';
-import type { PageRenderer } from '../documents/rendering.js';
 import { documentRoutes } from './documents.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 
-/** A renderer of pages for the routes given no scanned PDF: it is never called. */
-const NO_RENDERER: PageRenderer = {
-  renderPages: () => Promise.reject(new Error('No page to render here.')),
-};
-
-/** A route of documents whose extraction finds a scanned PDF, its pages rendered by `renderer`. */
-async function scannedApp(renderer: PageRenderer) {
+/** A route of documents whose extraction finds a scanned PDF of 3 pages, these drawn. */
+async function scannedApp(pageImages: ExtractedPageImage[]) {
   const app = Fastify();
   onTestFinished(() => app.close());
   await registerCore(app, { rateLimitMax: 100, accessToken: TEST_TOKEN });
@@ -50,15 +45,20 @@ async function scannedApp(renderer: PageRenderer) {
         mediaType: MEDIA_TYPES.pdf,
         pages: 3,
         parts: [],
+        pageImages,
       }),
   };
-  await app.register(documentRoutes, { documents: {} as Documents, extractor, renderer });
-  return app.inject({
+  const save = vi.fn<Documents['save']>(() =>
+    Promise.resolve({ id: UNKNOWN_ID } as Awaited<ReturnType<Documents['save']>>),
+  );
+  await app.register(documentRoutes, { documents: { save } as unknown as Documents, extractor });
+  const response = await app.inject({
     method: 'POST',
     url: '/documents',
     headers: { authorization: `Bearer ${TEST_TOKEN}`, 'content-type': 'application/octet-stream' },
     payload: buildPdf([[], [], []]),
   });
+  return { response, save };
 }
 const MINUTE = 60_000;
 
@@ -177,27 +177,40 @@ describe('POST /documents', () => {
     expect(test.db.documents.parts(document.id)).toEqual([]);
   });
 
-  it.each([
-    ['busy', 503, 'unavailable', 'Murphy lit déjà plusieurs documents : réessaie dans un instant.'],
-    ['unreadable', 400, 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE],
-    ['too_complex', 400, 'invalid_request', DOCUMENT_TOO_COMPLEX_MESSAGE],
-  ] as const)(
-    'refuses a scanned PDF whose pages are not rendered (%s)',
-    async (reason, status, code, message) => {
-      let given: AbortSignal | undefined;
-      const response = await scannedApp({
-        renderPages: (_pdf, pageCount, signal) => {
-          expect(pageCount).toBe(3);
-          given = signal;
-          return Promise.resolve({ ok: false, reason });
-        },
-      });
-      expect(response.statusCode).toBe(status);
-      expectError(response.json(), code, message);
-      // The rendering stops with the client, as the reading does.
-      expect(given).toBeInstanceOf(AbortSignal);
-    },
-  );
+  it('keeps the pages drawn of a scan as JPEG without metadata, and leaves out those that are not JPEG', async () => {
+    const withGps = buildJpeg({ width: 40, height: 30, before: [EXIF_WITH_GPS] });
+    const { response, save } = await scannedApp([
+      { position: 1, width: 40, height: 30, data: withGps },
+      { position: 2, width: 10, height: 10, data: Buffer.from('pas un JPEG') },
+      // Its size is the one its JPEG says, not the one the process answered.
+      { position: 3, width: 1, height: 1, data: plainJpeg(16, 8) },
+    ]);
+    expect(response.statusCode).toBe(201);
+    const [, , pages] = save.mock.calls[0] ?? [];
+    expect(pages?.map(({ position, width, height }) => [position, width, height])).toEqual([
+      [1, 40, 30],
+      [3, 16, 8],
+    ]);
+    expect(pages?.[0]?.data.includes(FAKE_GPS)).toBe(false);
+    expect(pages?.[0]?.data.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  });
+
+  it('refuses as unreadable a scan none of whose pages could be drawn', async () => {
+    for (const pageImages of [[], [{ position: 1, width: 1, height: 1, data: Buffer.from('x') }]]) {
+      const { response, save } = await scannedApp(pageImages);
+      expect(response.statusCode).toBe(400);
+      expectError(response.json(), 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE);
+      expect(save).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses as unreadable a PDF without text or picture, a drawing alone', async () => {
+    const test = await buildTestApp();
+    const response = await upload(test, buildPdf([[]], { vectorScans: true }), 'dessin.pdf');
+    expect(response.statusCode).toBe(400);
+    expectError(response.json(), 'invalid_request', DOCUMENT_UNREADABLE_MESSAGE);
+    expect(filesIn(test.documentsDir)).toEqual([]);
+  });
 
   it('names a document sent without a name « document »', async () => {
     const test = await buildTestApp();
@@ -310,7 +323,7 @@ describe('POST /documents', () => {
       extract: () =>
         Promise.resolve({ ok: true, kind: 'text', mediaType: MEDIA_TYPES.text, parts: [] }),
     };
-    await app.register(documentRoutes, { documents: full, extractor, renderer: NO_RENDERER });
+    await app.register(documentRoutes, { documents: full, extractor });
     const response = await app.inject({
       method: 'POST',
       url: '/documents',
@@ -338,11 +351,7 @@ describe('POST /documents', () => {
     const extractor: DocumentExtractor = {
       extract: () => Promise.resolve({ ok: false, reason: 'busy' }),
     };
-    await app.register(documentRoutes, {
-      documents: {} as Documents,
-      extractor,
-      renderer: NO_RENDERER,
-    });
+    await app.register(documentRoutes, { documents: {} as Documents, extractor });
     const response = await app.inject({
       method: 'POST',
       url: '/documents',
@@ -372,11 +381,7 @@ describe('POST /documents', () => {
       extract: () =>
         Promise.resolve({ ok: true, kind: 'word', mediaType: MEDIA_TYPES.docx, parts: [] }),
     };
-    await app.register(documentRoutes, {
-      documents: {} as Documents,
-      extractor,
-      renderer: NO_RENDERER,
-    });
+    await app.register(documentRoutes, { documents: {} as Documents, extractor });
     const response = await app.inject({
       method: 'POST',
       url: '/documents',
@@ -404,11 +409,7 @@ describe('POST /documents', () => {
           });
         }),
     };
-    await app.register(documentRoutes, {
-      documents: {} as Documents,
-      extractor,
-      renderer: NO_RENDERER,
-    });
+    await app.register(documentRoutes, { documents: {} as Documents, extractor });
     await app.listen({ port: 0, host: '127.0.0.1' });
     const { port } = app.server.address() as AddressInfo;
     const request = http.request({

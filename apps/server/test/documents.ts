@@ -17,12 +17,14 @@ export interface PdfOptions {
   claimedPages?: number;
   /** Its pages point at objects that do not exist: no page can be opened. */
   missingPages?: boolean;
+  /** A page without lines draws a grey rectangle (a drawing), instead of a grey picture. */
+  vectorScans?: boolean;
 }
 
 /**
  * A PDF of one page per entry, each line of the page drawn with Helvetica (WinAnsi encoding: the
- * accents of French are one byte each); a page without lines draws a grey rectangle, as a scan
- * would draw its picture.
+ * accents of French are one byte each); a page without lines draws a grey picture of 2 x 3
+ * pixels over the page, as a scan draws its own (a grey rectangle with `vectorScans`).
  */
 export function buildPdf(pages: readonly (readonly string[])[], options: PdfOptions = {}): Buffer {
   const objects: string[] = [];
@@ -32,17 +34,26 @@ export function buildPdf(pages: readonly (readonly string[])[], options: PdfOpti
   const font = add(
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
   );
+  const picture = add(
+    '<< /Type /XObject /Subtype /Image /Width 2 /Height 3 /ColorSpace /DeviceGray ' +
+      '/BitsPerComponent 8 /Length 6 >>\nstream\n\x80\x80\x80\x80\x80\x80\nendstream',
+  );
   const kids = pages.map((lines) => {
+    const scan =
+      options.vectorScans === true
+        ? '0.5 g 50 50 495 742 re f'
+        : 'q 495 0 0 742 50 50 cm /Im1 Do Q';
     const content =
       lines.length === 0
-        ? '0.5 g 50 50 495 742 re f'
+        ? scan
         : `BT /F1 12 Tf 72 770 Td ${lines.map((line) => `${pdfString(line)} Tj 0 -16 Td`).join(' ')} ET`;
     const stream = add(
       `<< /Length ${String(Buffer.byteLength(content, 'latin1'))} >>\nstream\n${content}\nendstream`,
     );
     return add(
       `<< /Type /Page /Parent ${String(pageTree)} 0 R /MediaBox [0 0 595 842] ` +
-        `/Resources << /Font << /F1 ${String(font)} 0 R >> >> /Contents ${String(stream)} 0 R >>`,
+        `/Resources << /Font << /F1 ${String(font)} 0 R >> /XObject << /Im1 ${String(picture)} 0 R >> >> ` +
+        `/Contents ${String(stream)} 0 R >>`,
     );
   });
   objects[catalog - 1] = `<< /Type /Catalog /Pages ${String(pageTree)} 0 R >>`;
@@ -109,6 +120,134 @@ export function buildFlatePdf(size: number): Buffer {
   );
   return Buffer.concat(parts);
 }
+
+/** A picture a page of `buildPicturePdf` draws. */
+export interface PdfPicture {
+  /** Where the page draws it: the matrix of its `cm`, `[a b c d e f]`. */
+  matrix: readonly number[];
+  /** Its dictionary, without its type nor its length: `/Width 2 /Height 2 …`. */
+  dictionary: string;
+  /** Its stream, as it is written. */
+  data: Uint8Array;
+}
+
+/** A page of `buildPicturePdf`: the pictures it draws, in order, and what it draws first. */
+export interface PdfPicturePage {
+  pictures: readonly PdfPicture[];
+  /** Drawn before the pictures: a drawing (`0 0 1 rg 10 10 100 100 re f`), say. */
+  before?: string;
+  /** `[0 0 595 842]` by default. */
+  mediaBox?: readonly number[];
+}
+
+/** A PDF whose pages draw pictures, as a scanner writes them; any bytes in their streams. */
+export function buildPicturePdf(pages: readonly PdfPicturePage[]): Buffer {
+  const objects: (string | Buffer)[] = [];
+  const add = (body: string | Buffer): number => objects.push(body);
+  const stream = (dictionary: string, data: Uint8Array): Buffer =>
+    Buffer.concat([
+      Buffer.from(`<< ${dictionary} /Length ${String(data.length)} >>\nstream\n`, 'latin1'),
+      data,
+      Buffer.from('\nendstream', 'latin1'),
+    ]);
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('');
+  const kids = pages.map((page) => {
+    const names = page.pictures.map((picture, i) => {
+      const id = add(stream(`/Type /XObject /Subtype /Image ${picture.dictionary}`, picture.data));
+      return `/Im${String(i)} ${String(id)} 0 R`;
+    });
+    const draws = page.pictures.map(
+      (picture, i) => `q ${picture.matrix.join(' ')} cm /Im${String(i)} Do Q`,
+    );
+    const content = Buffer.from([page.before ?? '', ...draws].join('\n'), 'latin1');
+    const contents = add(stream('', content));
+    return add(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [${(page.mediaBox ?? [0, 0, 595, 842]).join(' ')}] ` +
+        `/Resources << /XObject << ${names.join(' ')} >> >> /Contents ${String(contents)} 0 R >>`,
+    );
+  });
+  objects[1] = `<< /Type /Pages /Kids [${kids.map((kid) => `${String(kid)} 0 R`).join(' ')}] /Count ${String(kids.length)} >>`;
+  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
+  let length = parts[0]?.length ?? 0;
+  const offsets = objects.map((object, index) => {
+    const offset = length;
+    const part = Buffer.concat([
+      Buffer.from(`${String(index + 1)} 0 obj\n`, 'latin1'),
+      typeof object === 'string' ? Buffer.from(object, 'latin1') : object,
+      Buffer.from('\nendobj\n', 'latin1'),
+    ]);
+    parts.push(part);
+    length += part.length;
+    return offset;
+  });
+  const xref =
+    `xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n` +
+    offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('') +
+    `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(length)}\n%%EOF\n`;
+  parts.push(Buffer.from(xref, 'latin1'));
+  return Buffer.concat(parts);
+}
+
+/** A picture of one colour, RGB, compressed (FlateDecode). */
+export function flatePicture(
+  width: number,
+  height: number,
+  rgb: readonly number[],
+  matrix: readonly number[] = [595, 0, 0, 842, 0, 0],
+): PdfPicture {
+  const pixels = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < pixels.length; i += 3) pixels.set(rgb, i);
+  return {
+    matrix,
+    dictionary: `/Width ${String(width)} /Height ${String(height)} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode`,
+    data: deflateSync(pixels),
+  };
+}
+
+/**
+ * A black and white picture of 32 x 8 pixels as a fax or a scanner writes it (CCITT group 4): its
+ * left half black, its right half white. Written once by Pillow (`compression='group4'`), from a
+ * picture whose left half has its bits at 1: CCITT codes them as black runs.
+ */
+export const CCITT_PICTURE: PdfPicture = {
+  matrix: [595, 0, 0, 842, 0, 0],
+  dictionary:
+    '/Width 32 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode ' +
+    '/DecodeParms << /K -1 /Columns 32 /Rows 8 /BlackIs1 false >>',
+  data: Buffer.from('26a0bfffffe0020020', 'hex'),
+};
+
+/**
+ * The same picture in JBIG2, as scanners write it: a generic region coded in MMR (the group 4 of
+ * CCITT, its black runs the bits at 1 of JBIG2), after the page's information; segments built
+ * by hand, as no encoder of JBIG2 is at hand.
+ */
+export const JBIG2_PICTURE: PdfPicture = (() => {
+  const segment = (number: number, type: number, data: Buffer): Buffer => {
+    const header = Buffer.alloc(11);
+    header.writeUInt32BE(number, 0);
+    header.writeUInt8(type, 4);
+    // No segment referred to; page 1.
+    header.writeUInt8(0, 5);
+    header.writeUInt8(1, 6);
+    header.writeUInt32BE(data.length, 7);
+    return Buffer.concat([header, data]);
+  };
+  const size = Buffer.alloc(8);
+  size.writeUInt32BE(32, 0);
+  size.writeUInt32BE(8, 4);
+  // Width and height, resolutions unknown, no flag, no striping.
+  const pageInformation = Buffer.concat([size, Buffer.alloc(11)]);
+  // Width and height, at 0 x 0, replacing what is there; then its flags: MMR.
+  const region = Buffer.concat([size, Buffer.alloc(9), Buffer.from([1]), CCITT_PICTURE.data]);
+  return {
+    matrix: [595, 0, 0, 842, 0, 0],
+    dictionary:
+      '/Width 32 /Height 8 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode',
+    data: Buffer.concat([segment(0, 48, pageInformation), segment(1, 38, region)]),
+  };
+})();
 
 /** An entry of a test archive, as `buildZip` writes it in both its headers. */
 export interface ZipEntryOptions {

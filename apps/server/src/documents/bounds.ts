@@ -73,6 +73,17 @@ export interface ExtractedPart {
   text: string;
 }
 
+/**
+ * The picture of a page of a scan (from 1), as the extraction process draws it: a JPEG, its long
+ * side within RENDERED_PAGE_SIDE (rendering.ts). Checked again by the server before it is kept.
+ */
+export interface ExtractedPageImage {
+  position: number;
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
 /** What the extraction process answers: the document read, or why it cannot be. */
 export type Extraction =
   | {
@@ -84,5 +95,7 @@ export type Extraction =
       /** A workbook's sheets (all, read or not). */
       sheets?: number | undefined;
       parts: ExtractedPart[];
+      /** A scanned PDF's first pages, drawn: those with a picture, in order. */
+      pageImages?: ExtractedPageImage[] | undefined;
     }
   | { ok: false; reason: DocumentFailure };

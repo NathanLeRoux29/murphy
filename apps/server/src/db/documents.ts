@@ -70,8 +70,9 @@ export interface DocumentStore {
   /** The parts of a document, in their order; none for an unknown one. */
   parts(id: string): DocumentPart[];
   /**
-   * The pages of a scanned PDF rendered as pictures, in their order (the first ones only:
-   * `pages` counts them all); none for any other document, or an unknown one.
+   * The pages of a scanned PDF rendered as pictures, in their order (among the first ones only,
+   * a page without a picture left out: `pages` counts them all); none for any other document, or
+   * an unknown one.
    */
   pageImages(id: string): DocumentPageImage[];
   /**
