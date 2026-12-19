@@ -56,7 +56,7 @@ export interface PageRenderer {
    * memory or its time. Never throws, but rejects with the reason of `signal` (the caller gave
    * up) as soon as it aborts.
    */
-  render(
+  renderPages(
     pdf: Uint8Array,
     pageCount: number | undefined,
     signal?: AbortSignal,
@@ -104,7 +104,7 @@ export function createPageRenderer(
   const timeoutMs = options.timeoutMs ?? PAGE_RENDERING_TIMEOUT_MS;
   const maxRssMb = options.maxRssMb ?? PAGE_RENDERER_RSS_MB;
   return {
-    async render(pdf, pageCount, signal = NEVER) {
+    async renderPages(pdf, pageCount, signal = NEVER) {
       const deadline = AbortSignal.timeout(timeoutMs);
       const stop = AbortSignal.any([signal, deadline]);
       let free: () => void;

@@ -34,7 +34,7 @@ const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 
 /** A renderer of pages for the routes given no scanned PDF: it is never called. */
 const NO_RENDERER: PageRenderer = {
-  render: () => Promise.reject(new Error('No page to render here.')),
+  renderPages: () => Promise.reject(new Error('No page to render here.')),
 };
 
 /** A route of documents whose extraction finds a scanned PDF, its pages rendered by `renderer`. */
@@ -186,7 +186,7 @@ describe('POST /documents', () => {
     async (reason, status, code, message) => {
       let given: AbortSignal | undefined;
       const response = await scannedApp({
-        render: (_pdf, pageCount, signal) => {
+        renderPages: (_pdf, pageCount, signal) => {
           expect(pageCount).toBe(3);
           given = signal;
           return Promise.resolve({ ok: false, reason });

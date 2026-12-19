@@ -147,7 +147,7 @@ export const documentRoutes: FastifyPluginCallback<DocumentRoutesOptions> = (
       if (kind === 'pdf-scanned') {
         let rendering: PageRendering;
         try {
-          rendering = await renderer.render(body, pages, gone);
+          rendering = await renderer.renderPages(body, pages, gone);
         } catch (error) {
           if (!gone.aborted) throw error;
           return abandoned();

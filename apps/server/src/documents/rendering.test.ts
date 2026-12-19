@@ -52,7 +52,7 @@ describe('createPageRenderer', () => {
   it(`renders the first ${String(MAX_RENDERED_PAGES)} pages of a scanned PDF as JPEG, ${String(RENDERED_PAGE_SIDE)} px on their long side`, async () => {
     expect(MAX_RENDERED_PAGES).toBe(10);
     expect(RENDERED_PAGE_SIDE).toBe(1600);
-    const rendering = await createPageRenderer(silentLog()).render(scanned(12), 12);
+    const rendering = await createPageRenderer(silentLog()).renderPages(scanned(12), 12);
     expect(rendering.ok).toBe(true);
     const pages = rendering.ok ? rendering.pages : [];
     expect(pages.map(({ position }) => position)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -71,16 +71,16 @@ describe('createPageRenderer', () => {
 
   it('renders every page of a short PDF, and as many as it has when its count is unknown', async () => {
     const renderer = createPageRenderer(silentLog());
-    const three = await renderer.render(scanned(3), 3);
+    const three = await renderer.renderPages(scanned(3), 3);
     expect(three.ok && three.pages.map(({ position }) => position)).toEqual([1, 2, 3]);
-    const unknown = await renderer.render(scanned(2), undefined);
+    const unknown = await renderer.renderPages(scanned(2), undefined);
     expect(unknown.ok && unknown.pages.map(({ position }) => position)).toEqual([1, 2]);
   });
 
   it('keeps nothing of a page but its picture: no metadata', async () => {
     const jpeg = fixture('gps.jpg', buildJpeg({ before: [JFIF, EXIF_WITH_GPS] }));
     const command = fakeRenderer('gps.sh', `/bin/cat ${jpeg}`);
-    const rendering = await createPageRenderer(silentLog(), { command }).render(scanned(1), 1);
+    const rendering = await createPageRenderer(silentLog(), { command }).renderPages(scanned(1), 1);
     expect(rendering).toMatchObject({ ok: true, pages: [{ position: 1, width: 16, height: 8 }] });
     const data = rendering.ok ? rendering.pages[0]?.data : undefined;
     expect(data?.includes(FAKE_GPS)).toBe(false);
@@ -90,13 +90,13 @@ describe('createPageRenderer', () => {
   it('finds unreadable a PDF whose first page cannot be rendered', async () => {
     const log = silentLog();
     const renderer = createPageRenderer(log);
-    expect(await renderer.render(Buffer.from('%PDF-1.4\nrien'), 3)).toEqual({
+    expect(await renderer.renderPages(Buffer.from('%PDF-1.4\nrien'), 3)).toEqual({
       ok: false,
       reason: 'unreadable',
     });
     const tooLarge = fixture('large.jpg', plainJpeg(RENDERED_PAGE_SIDE + 1, 10));
     const command = fakeRenderer('large.sh', `/bin/cat ${tooLarge}`);
-    expect(await createPageRenderer(log, { command }).render(scanned(1), 1)).toEqual({
+    expect(await createPageRenderer(log, { command }).renderPages(scanned(1), 1)).toEqual({
       ok: false,
       reason: 'unreadable',
     });
@@ -106,7 +106,7 @@ describe('createPageRenderer', () => {
     const jpeg = fixture('page.jpg', plainJpeg());
     // pdftoppm is given `-f <page>` first.
     const command = fakeRenderer('first-only.sh', `[ "$2" = 1 ] && exec /bin/cat ${jpeg}\nexit 99`);
-    const rendering = await createPageRenderer(silentLog(), { command }).render(scanned(5), 5);
+    const rendering = await createPageRenderer(silentLog(), { command }).renderPages(scanned(5), 5);
     expect(rendering.ok && rendering.pages.map(({ position }) => position)).toEqual([1]);
   });
 
@@ -116,9 +116,9 @@ describe('createPageRenderer', () => {
       'const kept = []; const grow = () => { kept.push(Buffer.alloc(16 * 1024 * 1024, 1)); setTimeout(grow, 5); }; grow();';
     const command = fakeRenderer('hog.sh', `exec ${process.execPath} -e '${hog}'`);
     const log = silentLog();
-    expect(await createPageRenderer(log, { command, maxRssMb: 200 }).render(scanned(1), 1)).toEqual(
-      { ok: false, reason: 'too_complex' },
-    );
+    expect(
+      await createPageRenderer(log, { command, maxRssMb: 200 }).renderPages(scanned(1), 1),
+    ).toEqual({ ok: false, reason: 'too_complex' });
     expect(log.warn).toHaveBeenCalledWith(
       { rssMb: expect.any(Number) as number, maxRssMb: 200 },
       'page rendering process failed',
@@ -130,7 +130,7 @@ describe('createPageRenderer', () => {
     const command = fakeRenderer('slow.sh', 'exec /bin/sleep 10');
     const log = silentLog();
     expect(
-      await createPageRenderer(log, { command, timeoutMs: 100 }).render(scanned(1), 1),
+      await createPageRenderer(log, { command, timeoutMs: 100 }).renderPages(scanned(1), 1),
     ).toEqual({ ok: false, reason: 'too_complex' });
     expect(log.warn).toHaveBeenCalledWith({ timeoutMs: 100 }, 'page rendering timed out');
   });
@@ -141,16 +141,16 @@ describe('createPageRenderer', () => {
     const command = fakeRenderer('slow-page.sh', `/bin/sleep 0.3\nexec /bin/cat ${jpeg}`);
     const renderer = createPageRenderer(silentLog(), { command });
     const accepted = Array.from({ length: 1 + MAX_WAITING_PAGE_RENDERINGS }, () =>
-      renderer.render(scanned(1), 1),
+      renderer.renderPages(scanned(1), 1),
     );
-    expect(await renderer.render(scanned(1), 1)).toEqual({ ok: false, reason: 'busy' });
+    expect(await renderer.renderPages(scanned(1), 1)).toEqual({ ok: false, reason: 'busy' });
     for (const rendering of await Promise.all(accepted)) expect(rendering.ok).toBe(true);
   });
 
   it('stops as soon as the caller gives up', async () => {
     const command = fakeRenderer('abandoned.sh', 'exec /bin/sleep 10');
     const caller = new AbortController();
-    const pending = createPageRenderer(silentLog(), { command }).render(
+    const pending = createPageRenderer(silentLog(), { command }).renderPages(
       scanned(1),
       1,
       caller.signal,
