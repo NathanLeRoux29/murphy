@@ -77,7 +77,7 @@ export function createDocumentPageFiles(
 }
 
 /** A page of a scanned PDF rendered as a picture, with its JPEG. */
-export interface DocumentPageImageFile {
+interface DocumentPageImageFile {
   position: number;
   width: number;
   height: number;

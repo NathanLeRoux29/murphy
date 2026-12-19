@@ -31,7 +31,7 @@ interface DocumentPart {
  * A page of a scanned PDF rendered as a JPEG picture: its file is `<document id>.<position>.jpg`
  * in the documents folder.
  */
-export interface DocumentPageImage {
+interface DocumentPageImage {
   /** The page, from 1. */
   position: number;
   width: number;
