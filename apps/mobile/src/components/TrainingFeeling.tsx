@@ -6,7 +6,16 @@ import {
 } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  type ScrollViewInstance,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../api';
@@ -28,6 +37,7 @@ import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { SquarePen } from './icons';
 import { RetryButton, trainingStyles } from './TrainingParts';
+import { useKeyboardShown } from './useKeyboardShown';
 
 /** The highest pain during the effort that stays acceptable. */
 const PAIN_LIMIT = 5;
@@ -106,7 +116,8 @@ export function TrainingFeeling({ sessionId }: { sessionId: string | undefined }
   );
 
   return (
-    <View testID="feeling-screen" style={styles.screen}>
+    // The keyboard opened, the screen ends at its top edge: the word typed stays in sight (#408).
+    <KeyboardAvoidingView testID="feeling-screen" behavior="padding" style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
         <BackButton label="Retour" onPress={backToSession} />
         <Text accessibilityRole="header" style={styles.title}>
@@ -132,7 +143,7 @@ export function TrainingFeeling({ sessionId }: { sessionId: string | undefined }
         </View>
       )}
       {data !== null && <FeelingForm read={data} bottomInset={insets.bottom} />}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -157,6 +168,21 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
       alive.current = false;
     };
   }, []);
+  const keyboardShown = useKeyboardShown();
+  /** The form that scrolls, brought back to the word typed when the keyboard covers it. */
+  const scroller = useRef<ScrollViewInstance>(null);
+  /** Where the word stands in the scrolled content, and whether it is being typed. */
+  const noteTop = useRef<number | null>(null);
+  const noteFocused = useRef(false);
+
+  /** Scrolls the word typed to the top of the scrolled zone, a little room above it. */
+  function scrollToNote() {
+    if (!keyboardShown || !noteFocused.current || noteTop.current === null) return;
+    scroller.current?.scrollTo({ y: Math.max(0, noteTop.current - spacing[4]), animated: true });
+  }
+
+  // The keyboard opens over the form: the word typed comes back in sight.
+  useEffect(scrollToNote, [keyboardShown]);
 
   function say(text: string): void {
     setFailure(text);
@@ -211,9 +237,18 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
 
   return (
     <ScrollView
+      ref={scroller}
       testID="feeling-content"
+      // Shrunk above the keyboard, the zone brings the word typed back in sight.
+      onLayout={() => {
+        scrollToNote();
+      }}
       style={styles.body}
-      contentContainerStyle={[styles.content, { paddingBottom: bottomInset + spacing[4] }]}
+      // The keyboard already covers the gesture bar: its margin would leave a gap above it.
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: (keyboardShown ? 0 : bottomInset) + spacing[4] },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.label}>Difficulté de la séance</Text>
@@ -280,7 +315,13 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
           </View>
         );
       })}
-      <View style={styles.noteRow}>
+      <View
+        testID="feeling-note-row"
+        style={styles.noteRow}
+        onLayout={(event) => {
+          noteTop.current = event.nativeEvent.layout.y;
+        }}
+      >
         <Icon icon={SquarePen} size={iconSize.menu} color={colors.accent} />
         <TextInput
           accessibilityLabel="Autre chose à dire ? (facultatif)"
@@ -291,6 +332,14 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
           multiline
           style={styles.noteInput}
           onChangeText={setNote}
+          onFocus={() => {
+            noteFocused.current = true;
+            // The keyboard already open (back to the word): it comes in sight too.
+            scrollToNote();
+          }}
+          onBlur={() => {
+            noteFocused.current = false;
+          }}
         />
       </View>
       {failure !== null && (
