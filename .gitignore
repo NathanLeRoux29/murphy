@@ -34,10 +34,12 @@ expo-env.d.ts
 *.sqlite3
 *.db
 *.db-*
-# Le dossier des données locales du serveur, sauf le catalogue d'exercices suivi (traduction et somme de contrôle)
+# Le dossier des données locales du serveur, sauf le catalogue d'exercices suivi (traductions et sommes de contrôle)
 /apps/server/data/*
 !/apps/server/data/exercises.fr.json
 !/apps/server/data/everkinetic.lock.json
+!/apps/server/data/free-exercise-db.fr.json
+!/apps/server/data/free-exercise-db.lock.json
 !/apps/server/data/README.md
 !/apps/server/data/LICENSE
 credentials.json

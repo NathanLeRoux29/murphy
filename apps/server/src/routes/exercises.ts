@@ -8,12 +8,12 @@ import { createHash } from 'node:crypto';
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import { invalidRequest, notFound } from '../errors.js';
-import { readExerciseDrawing } from '../exercises/images.js';
+import { isPhotoPath, readExerciseDrawing } from '../exercises/images.js';
 import { parseId } from './params.js';
 
 interface ExerciseRoutesOptions {
   db: Db;
-  /** The data folder of the server: the drawings lie in its `exercises/`. */
+  /** The data folder of the server: the drawings and the photos lie in its `exercises/`. */
   dataDir: string;
 }
 
@@ -25,9 +25,10 @@ const DRAWING_NOT_FOUND = 'Dessin introuvable.';
 
 /**
  * A drawing is an image, never a page: nothing it holds may run nor fetch anything, and it is
- * never read as another type.
+ * never read as another type. A photo needs not even a style.
  */
 const DRAWING_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+const PHOTO_POLICY = "default-src 'none'; sandbox";
 
 /**
  * A drawing may change under the same address with a new import: the app keeps it for itself, but
@@ -58,7 +59,7 @@ function parsePosition(params: unknown): 0 | 1 {
   throw invalidRequest(INVALID_POSITION);
 }
 
-/** The catalog of exercises: a search, an entry, a drawing of an entry. */
+/** The catalog of exercises: a search, an entry, a drawing or a photo of an entry. */
 export const exerciseRoutes: FastifyPluginCallback<ExerciseRoutesOptions> = (
   app,
   { db, dataDir },
@@ -86,9 +87,10 @@ export const exerciseRoutes: FastifyPluginCallback<ExerciseRoutesOptions> = (
     const tag = entityTag(data);
     void reply.header('etag', tag).header('cache-control', CACHE_CONTROL);
     if (matchesTag(request.headers['if-none-match'], tag)) return reply.code(304).send();
+    const photo = drawing !== undefined && isPhotoPath(drawing);
     return reply
-      .type('image/svg+xml; charset=utf-8')
-      .header('content-security-policy', DRAWING_POLICY)
+      .type(photo ? 'image/jpeg' : 'image/svg+xml; charset=utf-8')
+      .header('content-security-policy', photo ? PHOTO_POLICY : DRAWING_POLICY)
       .header('x-content-type-options', 'nosniff')
       .send(data);
   });

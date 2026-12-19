@@ -1,8 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  Animated,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ImageLoadEvent,
+} from 'react-native';
 import { SvgXml } from 'react-native-svg';
 
 import { exercisesApi } from '../api';
+import { exercisePhotoSource } from '../api/photos';
 import {
   cropViewBox,
   DEFAULT_FRAME_RATIO,
@@ -10,6 +19,7 @@ import {
   prepareDrawing,
   type PreparedDrawing,
 } from '../format/exerciseDrawing';
+import { useSettingsStore } from '../settings/store';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { useReducedMotion } from './useReducedMotion';
 import { useScreenReader } from './useScreenReader';
@@ -23,9 +33,17 @@ const FADE_MS = 350;
 type Position = 0 | 1;
 
 const POSITIONS = [
-  { position: 0, label: 'Départ', testID: 'exercise-drawing-start' },
-  { position: 1, label: 'Fin', testID: 'exercise-drawing-end' },
+  {
+    position: 0,
+    label: 'Départ',
+    drawingID: 'exercise-drawing-start',
+    photoID: 'exercise-photo-start',
+  },
+  { position: 1, label: 'Fin', drawingID: 'exercise-drawing-end', photoID: 'exercise-photo-end' },
 ] as const;
+
+/** The shape of a photo until it says its own: that of free-exercise-db, 850 × 567. */
+const DEFAULT_PHOTO_RATIO = 850 / 567;
 
 type DrawingsLoad =
   | { stage: 'loading' }
@@ -76,14 +94,25 @@ function useExerciseDrawings(exerciseId: string): { load: DrawingsLoad; retry: (
 }
 
 /**
- * The drawings of an exercise (issue #329): one frame where the start and the end take turns, in a
- * crossfade, and under it « Départ » and « Fin » — the position on screen, and the buttons that
- * stop on one. They play by themselves until one is touched, never when the system asks for fewer
- * animations nor with a screen reader on. The frame takes the shape of the figure: taller than wide
- * for one standing, wide for one lying down.
+ * The frame where the start and the end of an exercise take turns, in a crossfade, and under it
+ * « Départ » and « Fin » — the position on screen, and the buttons that stop on one. They play by
+ * themselves once `ready`, until one is touched, never when the system asks for fewer animations
+ * nor with a screen reader on. `layer` draws each position; `overlay` lies over the frame while it
+ * is not ready.
  */
-export function ExerciseDrawings({ exerciseId }: { exerciseId: string }) {
-  const { load, retry } = useExerciseDrawings(exerciseId);
+function TakingTurns({
+  ready,
+  ratio,
+  label,
+  layer,
+  overlay,
+}: {
+  ready: boolean;
+  ratio: number;
+  label: string;
+  layer: (position: Position) => ReactNode;
+  overlay?: ReactNode;
+}) {
   const reduced = useReducedMotion();
   const screenReader = useScreenReader();
   const [position, setPosition] = useState<Position>(0);
@@ -94,7 +123,6 @@ export function ExerciseDrawings({ exerciseId }: { exerciseId: string }) {
     progress.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
     progress.interpolate({ inputRange: [0, 1], outputRange: [0, 1] }),
   ]);
-  const ready = load.stage === 'ready';
 
   useEffect(() => {
     if (!ready || !playing || reduced || screenReader) return undefined;
@@ -122,77 +150,166 @@ export function ExerciseDrawings({ exerciseId }: { exerciseId: string }) {
     };
   }, [position, reduced, progress]);
 
-  if (load.stage !== 'ready') {
-    return (
-      <View
-        testID="exercise-drawings"
-        style={[styles.card, styles.frame, styles.centered, { aspectRatio: DEFAULT_FRAME_RATIO }]}
-      >
-        <Text style={styles.hint}>
-          {load.stage === 'loading' ? 'Chargement des dessins…' : 'Dessins indisponibles.'}
-        </Text>
-        {load.stage === 'failed' && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Réessayer"
-            style={styles.retry}
-            onPress={retry}
-          >
-            <Text style={styles.retryText}>Réessayer</Text>
-          </Pressable>
-        )}
-      </View>
-    );
-  }
-
   return (
     <View testID="exercise-drawings" style={styles.card}>
       <View
         accessible
         accessibilityRole="image"
-        // Stable: the drawings take turns by themselves; « Départ » and « Fin » say which is shown.
-        accessibilityLabel="Dessins de l’exercice : départ et fin"
-        style={[styles.frame, { aspectRatio: load.ratio }]}
+        // Stable: the positions take turns by themselves; « Départ » and « Fin » say which is shown.
+        accessibilityLabel={label}
+        style={[styles.frame, { aspectRatio: ratio }]}
       >
-        {POSITIONS.map(({ position: layer, testID }) => (
+        {POSITIONS.map(({ position: shown, drawingID }) => (
           <Animated.View
-            key={testID}
-            style={[StyleSheet.absoluteFill, styles.layer, { opacity: opacities[layer] }]}
+            key={drawingID}
+            style={[StyleSheet.absoluteFill, styles.layer, { opacity: opacities[shown] }]}
           >
-            <SvgXml
-              testID={testID}
-              xml={load.drawings[layer].xml}
-              width="100%"
-              height="100%"
-              preserveAspectRatio="xMidYMid meet"
-              {...(load.viewBox !== undefined && { viewBox: load.viewBox })}
-            />
+            {layer(shown)}
           </Animated.View>
         ))}
+        {!ready && overlay}
       </View>
-      <View style={styles.segments}>
-        {POSITIONS.map(({ position: target, label }) => {
-          const selected = position === target;
-          return (
-            <Pressable
-              key={label}
-              accessibilityRole="button"
-              accessibilityLabel={label}
-              accessibilityState={{ selected }}
-              style={[styles.segment, selected && styles.segmentSelected]}
-              onPress={() => {
-                setPlaying(false);
-                setPosition(target);
-              }}
-            >
-              <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>
-                {label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {ready && (
+        <View style={styles.segments}>
+          {POSITIONS.map(({ position: target, label: name }) => {
+            const selected = position === target;
+            return (
+              <Pressable
+                key={name}
+                accessibilityRole="button"
+                accessibilityLabel={name}
+                accessibilityState={{ selected }}
+                style={[styles.segment, selected && styles.segmentSelected]}
+                onPress={() => {
+                  setPlaying(false);
+                  setPosition(target);
+                }}
+              >
+                <Text style={[styles.segmentText, selected && styles.segmentTextSelected]}>
+                  {name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
     </View>
+  );
+}
+
+/** What stands in the place of the images while they load, or once they failed. */
+function Placeholder({ text, retry }: { text: string; retry?: () => void }) {
+  return (
+    <View
+      testID="exercise-drawings"
+      style={[styles.card, styles.frame, styles.centered, { aspectRatio: DEFAULT_FRAME_RATIO }]}
+    >
+      <Text style={styles.hint}>{text}</Text>
+      {retry !== undefined && <RetryButton onPress={retry} />}
+    </View>
+  );
+}
+
+function RetryButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="Réessayer"
+      style={styles.retry}
+      onPress={onPress}
+    >
+      <Text style={styles.retryText}>Réessayer</Text>
+    </Pressable>
+  );
+}
+
+/**
+ * The drawings of an exercise (issue #329): one frame where the start and the end take turns
+ * (`TakingTurns`). The frame takes the shape of the figure: taller than wide for one standing,
+ * wide for one lying down.
+ */
+export function ExerciseDrawings({ exerciseId }: { exerciseId: string }) {
+  const { load, retry } = useExerciseDrawings(exerciseId);
+  if (load.stage === 'loading') return <Placeholder text="Chargement des dessins…" />;
+  if (load.stage === 'failed') return <Placeholder text="Dessins indisponibles." retry={retry} />;
+  const { drawings, viewBox, ratio } = load;
+  return (
+    <TakingTurns
+      ready
+      ratio={ratio}
+      label="Dessins de l’exercice : départ et fin"
+      layer={(position) => (
+        <SvgXml
+          testID={POSITIONS[position].drawingID}
+          xml={drawings[position].xml}
+          width="100%"
+          height="100%"
+          preserveAspectRatio="xMidYMid meet"
+          {...(viewBox !== undefined && { viewBox })}
+        />
+      )}
+    />
+  );
+}
+
+/**
+ * The photos of a stretch of free-exercise-db (#395), in the same frame as the drawings
+ * (`TakingTurns`): loaded by the images themselves, with the access code (`exercisePhotoSource`),
+ * they take turns once both are there. The frame takes the shape of the start photo. A photo that
+ * fails shows « Photos indisponibles. » and « Réessayer », which loads both again.
+ */
+export function ExercisePhotos({ exerciseId }: { exerciseId: string }) {
+  const settings = useSettingsStore((state) => state.settings);
+  const [attempt, setAttempt] = useState(0);
+  const [loaded, setLoaded] = useState<readonly Position[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [ratio, setRatio] = useState(DEFAULT_PHOTO_RATIO);
+  const sources = useMemo(
+    () =>
+      settings == null
+        ? undefined
+        : ([0, 1] as const).map((position) => exercisePhotoSource(settings, exerciseId, position)),
+    [settings, exerciseId],
+  );
+  const retry = useCallback(() => {
+    setLoaded([]);
+    setFailed(false);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  // Without settings, the server cannot be reached: trying again would never succeed.
+  if (sources === undefined) return <Placeholder text="Photos indisponibles." />;
+  if (failed) return <Placeholder text="Photos indisponibles." retry={retry} />;
+  const ready = loaded.length === 2;
+  return (
+    <TakingTurns
+      // Mounted again for another attempt: the images load afresh.
+      key={attempt}
+      ready={ready}
+      ratio={ratio}
+      label="Photos de l’exercice : départ et fin"
+      overlay={
+        <View style={[StyleSheet.absoluteFill, styles.centered]}>
+          <Text style={styles.hint}>Chargement des photos…</Text>
+        </View>
+      }
+      layer={(position) => (
+        <Image
+          testID={POSITIONS[position].photoID}
+          source={sources[position]}
+          resizeMode="contain"
+          style={styles.photo}
+          onLoad={(event: ImageLoadEvent) => {
+            const { width, height } = event.nativeEvent.source;
+            if (position === 0 && width > 0 && height > 0) setRatio(width / height);
+            setLoaded((done) => (done.includes(position) ? done : [...done, position]));
+          }}
+          onError={() => {
+            setFailed(true);
+          }}
+        />
+      )}
+    />
   );
 }
 
@@ -210,6 +327,7 @@ const styles = StyleSheet.create({
     padding: spacing[4],
   },
   layer: { padding: spacing[2] },
+  photo: { width: '100%', height: '100%' },
   hint: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,

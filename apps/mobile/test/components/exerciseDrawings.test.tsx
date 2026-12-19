@@ -1,9 +1,11 @@
 import { render, screen } from '@testing-library/react-native';
 import { SvgXml } from 'react-native-svg';
 
+import { ExercisePhotos } from '../../src/components/ExerciseDrawings';
 import { cropViewBox, prepareDrawing } from '../../src/format/exerciseDrawing';
+import { useSettingsStore } from '../../src/settings/store';
 import { colors } from '../../src/theme';
-import { drawing } from '../exerciseFixtures';
+import { drawing, EXERCISE_ID } from '../exerciseFixtures';
 
 describe('dessin préparé, lu par react-native-svg', () => {
   it('se lit sans erreur, recadré', async () => {
@@ -23,5 +25,19 @@ describe('dessin préparé, lu par react-native-svg', () => {
 
     expect(onError).not.toHaveBeenCalled();
     expect(screen.getByTestId('dessin')).toBeOnTheScreen();
+  });
+});
+
+describe('photos d’un étirement sans réglages', () => {
+  afterEach(() => {
+    useSettingsStore.setState({ settings: undefined });
+  });
+
+  it('les dit indisponibles, sans « Réessayer » qui ne pourrait jamais réussir', async () => {
+    useSettingsStore.setState({ settings: null });
+    await render(<ExercisePhotos exerciseId={EXERCISE_ID} />);
+
+    expect(screen.getByText('Photos indisponibles.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
   });
 });

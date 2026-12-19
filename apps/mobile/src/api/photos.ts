@@ -20,3 +20,15 @@ export function photoSource(settings: Settings, id: string): PhotoSource {
     headers: { Authorization: `Bearer ${settings.accessToken}` },
   };
 }
+
+/**
+ * A photo of an exercise of the catalog (`GET /exercises/:id/images/:position`, a stretch of
+ * free-exercise-db): the start (`0`) or the end (`1`), loaded the same way as a photo of a
+ * message.
+ */
+export function exercisePhotoSource(settings: Settings, id: string, position: 0 | 1): PhotoSource {
+  return {
+    uri: `${settings.serverUrl}/exercises/${encodeURIComponent(id)}/images/${String(position)}`,
+    headers: { Authorization: `Bearer ${settings.accessToken}` },
+  };
+}
