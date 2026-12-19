@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { buildTestApp } from '../../test/helpers.js';
 import type { ExerciseEntry } from '../db/exercises.js';
 import { exerciseIdFor } from '../exercises/everkinetic.js';
+import { jpegOfSize, plainJpeg } from '../../test/jpeg.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 const DRAWING = '<svg viewBox="0 0 1 1" xmlns="http://www.w3.org/2000/svg"><path d="M0 0"/></svg>';
@@ -47,15 +48,27 @@ const curl = entry('biceps-curl', {
   equipment: ['barre'],
 });
 const plank = entry('plank', { name: 'Gainage', primaryMuscles: ['abdominaux'], images: null });
+const catStretch = entry('fedb-cat-stretch', {
+  name: 'Étirement du chat',
+  source: 'free-exercise-db',
+  images: {
+    start: 'exercises/fedb-cat-stretch-start.jpg',
+    end: 'exercises/fedb-cat-stretch-end.jpg',
+  },
+  license: 'Unlicense',
+});
+const PHOTO = plainJpeg(850, 567);
 
 /** The app with three entries of the catalog, and the drawings of the squat on the disk. */
 async function catalogApp() {
   const test = await buildTestApp();
-  test.db.exercises.save([squat, curl, plank]);
+  test.db.exercises.save([squat, curl, plank, catStretch]);
   const folder = path.join(test.dataDir, 'exercises');
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(folder, 'barbell-squat-start.svg'), DRAWING);
   fs.writeFileSync(path.join(folder, 'barbell-squat-end.svg'), DRAWING.replace('M0 0', 'M1 1'));
+  fs.writeFileSync(path.join(folder, 'fedb-cat-stretch-start.jpg'), PHOTO);
+  fs.writeFileSync(path.join(folder, 'fedb-cat-stretch-end.jpg'), jpegOfSize(600 * 1024));
   return test;
 }
 
@@ -183,6 +196,31 @@ describe('exercises routes', () => {
         headers: authHeaders,
       });
       expect(end.body).toContain('M1 1');
+    });
+
+    it('serves a photo of a stretch as a JPEG, with the same safe headers', async () => {
+      const { app, authHeaders } = await catalogApp();
+      const start = await app.inject({
+        method: 'GET',
+        url: `/exercises/${catStretch.exercise.id}/images/0`,
+        headers: authHeaders,
+      });
+      expect(start.statusCode).toBe(200);
+      expect(start.headers['content-type']).toBe('image/jpeg');
+      expect(start.headers['x-content-type-options']).toBe('nosniff');
+      expect(start.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+      expect(start.headers.etag).toMatch(/^"[0-9a-f]{32}"$/);
+      expect(start.rawPayload).toEqual(PHOTO);
+    });
+
+    it('never serves a photo larger than the import allows', async () => {
+      const { app, authHeaders } = await catalogApp();
+      const end = await app.inject({
+        method: 'GET',
+        url: `/exercises/${catStretch.exercise.id}/images/1`,
+        headers: authHeaders,
+      });
+      expect(end.statusCode).toBe(404);
     });
 
     it('answers 304 to an app holding the same drawing, 200 once it changed', async () => {

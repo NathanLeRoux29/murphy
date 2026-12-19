@@ -1059,6 +1059,13 @@ describe('the training instructions', () => {
     expect(line).not.toContain('une seule par réponse');
   });
 
+  it('take the stretches from the catalog, with their photos and steps, not as free exercises', () => {
+    const line = lineWith('étirements');
+    expect(line).toContain(EXERCISE_SEARCH_TOOL_NAME);
+    expect(line).toContain('photos et leurs étapes');
+    expect(line).toContain('plutôt que');
+  });
+
   it('never give a diagnosis, nor an opinion presented as medical', () => {
     const text = trainingInstructions(true);
     expect(text).toContain('ne pose jamais de diagnostic');

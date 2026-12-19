@@ -5,6 +5,7 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 /** The links of the credits: fixed addresses, written here, never read from elsewhere. */
 const EVERKINETIC_URL = 'https://github.com/everkinetic/data';
 const CC_BY_SA_URL = 'https://creativecommons.org/licenses/by-sa/4.0/deed.fr';
+const FREE_EXERCISE_DB_URL = 'https://github.com/yuhonas/free-exercise-db';
 
 function open(url: string): void {
   // Nothing to report if no app opens it: the link simply does nothing.
@@ -28,8 +29,8 @@ function Link({ label, url }: { label: string; url: string }) {
 
 /**
  * The Crédits screen of Réglages (issue #329): what the app shows that others made, with its
- * license — the exercises of Everkinetic (CC BY-SA 4.0, with the changes made to them), the font
- * and the icons.
+ * license — the exercises of Everkinetic (CC BY-SA 4.0, with the changes made to them), the
+ * stretches of free-exercise-db (public domain, #395), the font and the icons.
  */
 export default function CreditsScreen() {
   return (
@@ -54,6 +55,12 @@ export default function CreditsScreen() {
         </Text>
         <Link label="Everkinetic sur GitHub" url={EVERKINETIC_URL} />
         <Link label="La licence CC BY-SA 4.0" url={CC_BY_SA_URL} />
+        <Text style={styles.text}>
+          Les photos des étirements et leurs étapes viennent de free-exercise-db, une base placée
+          dans le domaine public (licence Unlicense). Leurs noms et leurs étapes sont traduits et
+          adaptés en français pour Murphy.
+        </Text>
+        <Link label="free-exercise-db sur GitHub" url={FREE_EXERCISE_DB_URL} />
       </View>
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.title}>

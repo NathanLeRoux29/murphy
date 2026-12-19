@@ -9,7 +9,7 @@ import { failureMessage, failureOf } from '../api/errors';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BackButton } from './BackButton';
 import { HIDDEN } from './common';
-import { ExerciseDrawings } from './ExerciseDrawings';
+import { ExerciseDrawings, ExercisePhotos } from './ExerciseDrawings';
 import { useSessionTimerShown } from './sessionTimer';
 import { SessionTimerBar } from './SessionTimerBar';
 
@@ -48,8 +48,14 @@ function tagsSummary(exercise: TrainingExercise): string {
     .join(' ');
 }
 
-/** The credit of an entry of Everkinetic: its drawings and its steps, with its license. */
+/**
+ * The credit of an imported entry: the drawings and the steps of Everkinetic, with its license;
+ * the photos and the steps of free-exercise-db, in the public domain.
+ */
 function creditOf(exercise: TrainingExercise): string | null {
+  if (exercise.source === 'free-exercise-db') {
+    return 'Photos et étapes : free-exercise-db (domaine public)';
+  }
   if (exercise.source !== 'everkinetic') return null;
   const what = exercise.images === null ? 'Étapes' : 'Dessins et étapes';
   return `${what} : Everkinetic, ${exercise.license ?? 'CC BY-SA 4.0'}`;
@@ -159,6 +165,8 @@ export function ExerciseSheet({ exerciseId, painTip, sessionId }: ExerciseSheetP
         >
           {exercise.images === null ? (
             <Text style={styles.note}>{NO_DRAWING}</Text>
+          ) : exercise.images.start.endsWith('.jpg') ? (
+            <ExercisePhotos key={exercise.id} exerciseId={exercise.id} />
           ) : (
             <ExerciseDrawings key={exercise.id} exerciseId={exercise.id} />
           )}

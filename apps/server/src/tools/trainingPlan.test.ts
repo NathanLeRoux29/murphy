@@ -211,6 +211,40 @@ describe('the planning tools of the training', () => {
       });
     });
 
+    it('plans a stretch of free-exercise-db: its photos count as drawings (#395)', async () => {
+      const stretchId = '00000000-0000-4000-8000-0000000057e7';
+      bench.db.exercises.save([
+        {
+          exercise: {
+            id: stretchId,
+            slug: 'fedb-cat-stretch',
+            name: 'Étirement du chat',
+            translated: true,
+            primaryMuscles: ['bas du dos (lombaires)'],
+            secondaryMuscles: [],
+            equipment: ['poids du corps'],
+            level: 'beginner',
+            source: 'free-exercise-db',
+            steps: ['Mets-toi à quatre pattes au sol.'],
+            mistakes: [],
+            images: {
+              start: 'exercises/fedb-cat-stretch-start.jpg',
+              end: 'exercises/fedb-cat-stretch-end.jpg',
+            },
+            license: 'Unlicense',
+          },
+          english: null,
+        },
+      ]);
+      const stretched = gym({
+        exercises: [{ ...nthExercise(gym(), 0), exerciseId: stretchId, name: 'Étirement du chat' }],
+      });
+      expect((await bench.call(programArgs({ sessions: [stretched] }))).result).toEqual({
+        ok: true,
+        value: ACTION_PROPOSED,
+      });
+    });
+
     it('refuses what the store would refuse, with its message', async () => {
       const squat = nthExercise(gym(), 0);
       const twice = await bench.call(
