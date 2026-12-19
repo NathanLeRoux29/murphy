@@ -983,6 +983,14 @@ describe('the training instructions', () => {
     return line;
   }
 
+  it('choose only exercises of the catalog with drawings, a variant for one without (#394)', () => {
+    const line = lineWith(EXERCISE_SEARCH_TOOL_NAME);
+    expect(line).toContain('uniquement des exercices du catalogue qui ont leurs dessins');
+    expect(line).toContain('hasImages');
+    expect(line).toContain('variante avec dessins');
+    expect(line).toContain('exerciseId null');
+  });
+
   it('follow the pain-monitoring model, for a known pain of effort, its thresholds those of the sources', () => {
     const principle = lineWith('suivi de la douleur');
     expect(principle).toContain('5 sur 10');
@@ -1049,6 +1057,13 @@ describe('the training instructions', () => {
     const line = lineWith(TRAINING_WEEK_TOOL_NAME);
     expect(line).toContain("une seule carte de l'entraînement par réponse");
     expect(line).not.toContain('une seule par réponse');
+  });
+
+  it('take the stretches from the catalog, with their photos and steps, not as free exercises', () => {
+    const line = lineWith('étirements');
+    expect(line).toContain(EXERCISE_SEARCH_TOOL_NAME);
+    expect(line).toContain('photos et leurs étapes');
+    expect(line).toContain('plutôt que');
   });
 
   it('never give a diagnosis, nor an opinion presented as medical', () => {

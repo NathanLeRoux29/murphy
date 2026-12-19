@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rawGithubFetcher } from './download';
+import { FREE_EXERCISE_DB_FILES, rawGithubFetcher } from './download';
 import { ImportError } from './everkinetic';
 
 const COMMIT = '446bb9a3d0c3beb6b84f7c9d77dfc8af707a2ab6';
@@ -84,5 +84,33 @@ describe('rawGithubFetcher', () => {
     expect(await refusal(rawGithubFetcher(SOURCE, { fetch })('dist/exercises.json', 1_000))).toBe(
       'Everkinetic : téléchargement de dist/exercises.json impossible (réseau).',
     );
+  });
+
+  it('fetches the catalog and the photos of free-exercise-db, and nothing else of it', async () => {
+    const { fetch, calls } = fakeFetch(() => new Response('jpeg'));
+    const commit = '55d96380dc984af875228fb4ba576855584e67d9';
+    const fetchFile = rawGithubFetcher(
+      { repository: 'yuhonas/free-exercise-db', commit },
+      { fetch, files: FREE_EXERCISE_DB_FILES },
+    );
+    expect((await fetchFile('exercises/Cat_Stretch/1.jpg', 1_000)).toString()).toBe('jpeg');
+    await fetchFile('dist/exercises.json', 1_000);
+    expect(calls.map((call) => call.url)).toEqual([
+      `https://raw.githubusercontent.com/yuhonas/free-exercise-db/${commit}/exercises/Cat_Stretch/1.jpg`,
+      `https://raw.githubusercontent.com/yuhonas/free-exercise-db/${commit}/dist/exercises.json`,
+    ]);
+    for (const path of [
+      'exercises/../dist/0.jpg',
+      'exercises/Cat_Stretch/2.jpg',
+      'exercises/Cat_Stretch/0.png',
+      'exercises/Cat Stretch/0.jpg',
+      'dist/svg/0001-tension.svg',
+      'README.md',
+    ]) {
+      expect(await refusal(fetchFile(path, 1_000))).toBe(
+        `free-exercise-db : chemin inattendu (${path}).`,
+      );
+    }
+    expect(calls).toHaveLength(2);
   });
 });

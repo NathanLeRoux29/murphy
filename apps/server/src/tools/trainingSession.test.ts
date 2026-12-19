@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { toolContext } from '../../test/toolContext.js';
 import {
+  gym,
   LUNGE_ID,
+  ROW_ID,
   run,
   trainingBench,
   UNKNOWN_ID,
@@ -47,9 +49,9 @@ describe('the session tools of the training', () => {
     beforeEach(() => {
       bench = trainingBench(createTrainingSessionChangeTool());
       ({ gymId, runId } = bench.seedProgram());
-      const gym = bench.db.training.getSession(gymId);
-      squatId = gym?.exercises[0]?.id ?? '';
-      plankId = gym?.exercises[1]?.id ?? '';
+      const session = bench.db.training.getSession(gymId);
+      squatId = session?.exercises[0]?.id ?? '';
+      plankId = session?.exercises[1]?.id ?? '';
     });
     afterEach(() => {
       bench.close();
@@ -131,6 +133,41 @@ describe('the session tools of the training', () => {
         exerciseId: LUNGE_ID,
         name: 'Fente avant',
       });
+    });
+
+    it('refuses an exercise without drawings chosen to replace another (#394)', async () => {
+      const { result, action } = await bench.call({
+        sessionId: gymId,
+        action: 'adjust',
+        exercises: [{ id: squatId, exerciseId: ROW_ID, name: 'Rowing' }],
+      });
+      expect(result).toMatchObject({ ok: false });
+      const { error } = result as { error: string };
+      expect(error).toContain('without drawings');
+      expect(error).toContain('exercise_search');
+      expect(action).toBeUndefined();
+    });
+
+    it('still adjusts an exercise without drawings the session already plans (#394)', async () => {
+      // A program planned before the rule, which replaces the one of `beforeEach`.
+      const [squat] = gym().exercises;
+      if (squat === undefined) throw new Error('No exercise.');
+      const { gymId: rowSession } = bench.seedProgram([
+        gym({ exercises: [{ ...squat, exerciseId: ROW_ID, name: 'Rowing buste penché' }] }),
+      ]);
+      const rowId = bench.db.training.getSession(rowSession)?.exercises[0]?.id ?? '';
+      // Its id sent again or left out, the load changes: nothing is chosen anew.
+      for (const exercise of [
+        { id: rowId, loadKg: 20 },
+        { id: rowId, exerciseId: ROW_ID, loadKg: 20 },
+      ]) {
+        const { result } = await bench.call({
+          sessionId: rowSession,
+          action: 'adjust',
+          exercises: [exercise],
+        });
+        expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
+      }
     });
 
     it('adjusts the blocks of a run', async () => {

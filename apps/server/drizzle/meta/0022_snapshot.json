@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "37e73d72-9cfe-4ff8-8b33-de8a4dc69bdc",
+  "id": "6e13d649-8d97-4aa8-ac6a-c01419ee25d2",
   "prevId": "22537089-c2a9-4a52-909f-931a017242ad",
   "tables": {
     "actions": {
@@ -214,181 +214,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "document_parts": {
-      "name": "document_parts",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "document_id": {
-          "name": "document_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "text": {
-          "name": "text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "document_parts_document_id_position_unique": {
-          "name": "document_parts_document_id_position_unique",
-          "columns": [
-            "document_id",
-            "position"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "document_parts_document_id_documents_id_fk": {
-          "name": "document_parts_document_id_documents_id_fk",
-          "tableFrom": "document_parts",
-          "tableTo": "documents",
-          "columnsFrom": [
-            "document_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "documents": {
-      "name": "documents",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "message_id": {
-          "name": "message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "media_type": {
-          "name": "media_type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "bytes": {
-          "name": "bytes",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "pages": {
-          "name": "pages",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "sheets": {
-          "name": "sheets",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "documents_message_id_idx": {
-          "name": "documents_message_id_idx",
-          "columns": [
-            "message_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "documents_message_id_messages_id_fk": {
-          "name": "documents_message_id_messages_id_fk",
-          "tableFrom": "documents",
-          "tableTo": "messages",
-          "columnsFrom": [
-            "message_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "documents_kind_check": {
-          "name": "documents_kind_check",
-          "value": "\"documents\".\"kind\" IN ('pdf', 'pdf-scanned', 'word', 'sheet', 'text')"
-        }
-      }
-    },
     "exercises": {
       "name": "exercises",
       "columns": {
@@ -534,7 +359,7 @@
       "checkConstraints": {
         "exercises_source_check": {
           "name": "exercises_source_check",
-          "value": "\"exercises\".\"source\" IN ('everkinetic', 'murphy')"
+          "value": "\"exercises\".\"source\" IN ('everkinetic', 'free-exercise-db', 'murphy')"
         },
         "exercises_level_check": {
           "name": "exercises_level_check",
@@ -542,7 +367,7 @@
         },
         "exercises_images_check": {
           "name": "exercises_images_check",
-          "value": "(\"exercises\".\"image_start\" IS NULL) = (\"exercises\".\"image_end\" IS NULL) AND (\"exercises\".\"source\" = 'everkinetic' OR \"exercises\".\"image_start\" IS NULL)"
+          "value": "(\"exercises\".\"image_start\" IS NULL) = (\"exercises\".\"image_end\" IS NULL) AND (\"exercises\".\"source\" <> 'murphy' OR \"exercises\".\"image_start\" IS NULL)"
         },
         "exercises_license_check": {
           "name": "exercises_license_check",

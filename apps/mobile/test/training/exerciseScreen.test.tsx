@@ -5,7 +5,7 @@ import { AccessibilityInfo, StyleSheet, type StyleProp, type ViewStyle } from 'r
 import { fetch as appFetch } from '../../src/api/fetch';
 import { DRAWING_HOLD_MS } from '../../src/components/ExerciseDrawings';
 import { colors } from '../../src/theme';
-import { drawing, EXERCISE_ID, squat, svgResponse } from '../exerciseFixtures';
+import { catStretch, drawing, EXERCISE_ID, squat, svgResponse } from '../exerciseFixtures';
 import { json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
@@ -315,6 +315,92 @@ describe('fiche d’exercice', () => {
     expect(await screen.findByTestId('credits-screen')).toBeOnTheScreen();
   });
 
+  describe('un étirement de free-exercise-db', () => {
+    /** The catalog holding the cat stretch in the place of the squat. */
+    function stretchCatalog(): Request[] {
+      return catalog((request) =>
+        request.path === `/exercises/${EXERCISE_ID}` ? json(catStretch()) : undefined,
+      );
+    }
+
+    /** The two photos reported loaded, the start 850 × 567 as the real ones. */
+    async function loadPhotos(): Promise<void> {
+      await fireEvent(screen.getByTestId('exercise-photo-start'), 'load', {
+        nativeEvent: { source: { width: 850, height: 567 } },
+      });
+      await fireEvent(screen.getByTestId('exercise-photo-end'), 'load', {
+        nativeEvent: { source: { width: 850, height: 567 } },
+      });
+    }
+
+    it('montre ses deux photos, chargées par l’image avec le code d’accès', async () => {
+      const requests = stretchCatalog();
+      await open();
+
+      const start = hostNode('exercise-photo-start');
+      const end = hostNode('exercise-photo-end');
+      const headers = { Authorization: `Bearer ${TEST_SETTINGS.accessToken}` };
+      expect(start.props['source']).toEqual({
+        uri: `${BASE}/exercises/${EXERCISE_ID}/images/0`,
+        headers,
+      });
+      expect(end.props['source']).toEqual({
+        uri: `${BASE}/exercises/${EXERCISE_ID}/images/1`,
+        headers,
+      });
+      // Loaded by the images themselves: no SVG is asked for.
+      expect(requests.some((request) => request.path.includes('/images/'))).toBe(false);
+      expect(screen.queryByTestId('exercise-drawing-start')).toBeNull();
+      expect(screen.getByLabelText('Photos de l’exercice : départ et fin')).toBeOnTheScreen();
+    });
+
+    it('dit « Chargement des photos… » jusqu’à les avoir toutes deux, puis les fait alterner', async () => {
+      stretchCatalog();
+      await open();
+
+      expect(screen.getByText('Chargement des photos…')).toBeOnTheScreen();
+      expect(screen.queryByRole('button', { name: 'Départ' })).toBeNull();
+      await loadPhotos();
+
+      expect(screen.queryByText('Chargement des photos…')).toBeNull();
+      expect(segment('Départ')).toBeSelected();
+      const frame = screen.getByLabelText('Photos de l’exercice : départ et fin');
+      expect(flatStyle(frame).aspectRatio).toBeCloseTo(850 / 567);
+      await act(() => {
+        jest.advanceTimersByTime(DRAWING_HOLD_MS);
+      });
+      expect(segment('Fin')).toBeSelected();
+    });
+
+    it('« Réessayer » recharge des photos indisponibles', async () => {
+      stretchCatalog();
+      await open();
+
+      await fireEvent(screen.getByTestId('exercise-photo-end'), 'error');
+      expect(await screen.findByText('Photos indisponibles.')).toBeOnTheScreen();
+      expect(screen.queryByTestId('exercise-photo-start')).toBeNull();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Réessayer' }));
+      expect(screen.queryByText('Photos indisponibles.')).toBeNull();
+      expect(screen.getByTestId('exercise-photo-end')).toBeOnTheScreen();
+      await loadPhotos();
+      expect(segment('Départ')).toBeSelected();
+    });
+
+    it('cite free-exercise-db, domaine public, et mène aux crédits', async () => {
+      stretchCatalog();
+      await open();
+
+      expect(screen.queryByText(/Everkinetic/u)).toBeNull();
+      await fireEvent.press(
+        screen.getByRole('button', {
+          name: 'Photos et étapes : free-exercise-db (domaine public)',
+        }),
+      );
+      expect(await screen.findByTestId('credits-screen')).toBeOnTheScreen();
+    });
+  });
+
   it('montre le conseil lié à une douleur, lu dans la séance qui l’ouvre', async () => {
     const tip = 'Pour ton genou droit : descends seulement jusqu’où ça reste à 5/10 au plus.';
     const session = gymSession(tip);
@@ -370,7 +456,30 @@ describe('fiche d’exercice', () => {
     expect(screen.queryByTestId('exercise-drawings')).toBeNull();
     expect(screen.queryByText('À éviter')).toBeNull();
     expect(screen.queryByText(/Everkinetic/u)).toBeNull();
+    expect(screen.getByText('Pas de dessin pour cet exercice.')).toBeOnTheScreen();
     expect(requests.some((request) => request.path.includes('/images/'))).toBe(false);
+  });
+
+  it('dit qu’un exercice du catalogue n’a pas de dessin, son crédit gardé (#394)', async () => {
+    const requests = catalog((request) =>
+      request.path === `/exercises/${EXERCISE_ID}` ? json(squat({ images: null })) : undefined,
+    );
+    await open();
+
+    expect(screen.getByText('Pas de dessin pour cet exercice.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('exercise-drawings')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Étapes : Everkinetic, CC BY-SA 4.0' }),
+    ).toBeOnTheScreen();
+    expect(requests.some((request) => request.path.includes('/images/'))).toBe(false);
+  });
+
+  it('ne dit rien de tel pour un exercice qui a ses dessins (#394)', async () => {
+    catalog();
+    await open();
+
+    expect(await screen.findByTestId('exercise-drawings')).toBeOnTheScreen();
+    expect(screen.queryByText('Pas de dessin pour cet exercice.')).toBeNull();
   });
 
   it('dit qu’un exercice n’est pas encore traduit', async () => {

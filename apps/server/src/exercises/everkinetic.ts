@@ -52,7 +52,7 @@ const everkineticEntrySchema = z.object({
 });
 
 /** A text of the French file: one line, already clean, never empty. */
-const lineSchema = z.string().refine((text) => text !== '' && cleanLine(text) === text, {
+export const lineSchema = z.string().refine((text) => text !== '' && cleanLine(text) === text, {
   error: 'Not one clean line.',
 });
 
@@ -78,18 +78,22 @@ export const exerciseTranslationsSchema = z.object({
 export type ExerciseTranslations = z.infer<typeof exerciseTranslationsSchema>;
 
 /**
- * `data/everkinetic.lock.json`: the repository, the commit the import is pinned to, and the
+ * The lock of a source of the catalog (`data/everkinetic.lock.json`,
+ * `data/free-exercise-db.lock.json`): the repository, the commit the import is pinned to, and the
  * SHA-256 of every file it fetches, by path. A file without its sum is never imported.
  */
-export const everkineticLockSchema = z.strictObject({
+export const catalogLockSchema = z.strictObject({
   repository: z.string(),
   commit: z.string().regex(/^[0-9a-f]{40}$/),
   files: z.record(z.string(), z.string().regex(/^[0-9a-f]{64}$/)),
 });
 
-export type EverkineticLock = z.infer<typeof everkineticLockSchema>;
+export type CatalogLock = z.infer<typeof catalogLockSchema>;
 
-/** A drawing to fetch (`source`, in the repository) and where it goes (`target`, in the data). */
+/**
+ * An image to fetch (`source`, in the repository) and where it goes (`target`, in the data): a
+ * drawing of Everkinetic, or a photo of free-exercise-db.
+ */
 export interface CatalogDrawing {
   source: string;
   target: string;

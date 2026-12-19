@@ -9,7 +9,7 @@ import { failureMessage, failureOf } from '../api/errors';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BackButton } from './BackButton';
 import { HIDDEN } from './common';
-import { ExerciseDrawings } from './ExerciseDrawings';
+import { ExerciseDrawings, ExercisePhotos } from './ExerciseDrawings';
 
 type Load =
   | { stage: 'loading' }
@@ -18,6 +18,9 @@ type Load =
 
 /** What the sheet says when no well-formed exercise id came with the address. */
 const NO_EXERCISE = 'Exercice introuvable.';
+
+/** What the sheet says in place of the drawings of an entry that has none (#394). */
+const NO_DRAWING = 'Pas de dessin pour cet exercice.';
 
 const LEVELS: Readonly<Record<NonNullable<TrainingExercise['level']>, string>> = {
   beginner: 'débutant',
@@ -43,8 +46,14 @@ function tagsSummary(exercise: TrainingExercise): string {
     .join(' ');
 }
 
-/** The credit of an entry of Everkinetic: its drawings and its steps, with its license. */
+/**
+ * The credit of an imported entry: the drawings and the steps of Everkinetic, with its license;
+ * the photos and the steps of free-exercise-db, in the public domain.
+ */
 function creditOf(exercise: TrainingExercise): string | null {
+  if (exercise.source === 'free-exercise-db') {
+    return 'Photos et étapes : free-exercise-db (domaine public)';
+  }
   if (exercise.source !== 'everkinetic') return null;
   const what = exercise.images === null ? 'Étapes' : 'Dessins et étapes';
   return `${what} : Everkinetic, ${exercise.license ?? 'CC BY-SA 4.0'}`;
@@ -64,9 +73,9 @@ interface ExerciseSheetProps {
 /**
  * The sheet of an exercise (issue #329, maquette de l'entraînement, section 2): its two drawings,
  * its muscles, equipment and level, its steps, the mistakes to avoid and, when the session gives
- * one, the tip tied to a pain. An entry without drawings (one Murphy added) shows its steps and
- * muscles only. The credit of Everkinetic leads to the Crédits screen. Every text of the entry is
- * shown as plain text.
+ * one, the tip tied to a pain. An entry without drawings says so where they would be, then shows
+ * its steps and muscles. The credit of Everkinetic leads to the Crédits screen. Every text of the
+ * entry is shown as plain text.
  */
 export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
   const insets = useSafeAreaInsets();
@@ -144,7 +153,11 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
           testID="exercise-content"
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
         >
-          {exercise.images !== null && (
+          {exercise.images === null ? (
+            <Text style={styles.note}>{NO_DRAWING}</Text>
+          ) : exercise.images.start.endsWith('.jpg') ? (
+            <ExercisePhotos key={exercise.id} exerciseId={exercise.id} />
+          ) : (
             <ExerciseDrawings key={exercise.id} exerciseId={exercise.id} />
           )}
           {credit !== null && (

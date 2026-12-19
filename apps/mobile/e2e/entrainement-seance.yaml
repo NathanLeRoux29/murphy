@@ -33,8 +33,18 @@ env:
     visible:
       id: exercise-content
     timeout: 15000
-- assertVisible: Le mouvement
-- assertVisible: 'Remonte en poussant dans les talons\.'
+# Ses deux dessins (#394 : Murphy ne prévoit que des exercices qui en ont), puis le mouvement, sous eux.
+- extendedWaitUntil:
+    visible: 'Dessins de l’exercice : départ et fin'
+    timeout: 15000
+- scrollUntilVisible:
+    element: Le mouvement
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Remonte en poussant dans les talons\.'
+    direction: DOWN
+    timeout: 10000
 - scrollUntilVisible:
     element:
       id: exercise-pain-tip

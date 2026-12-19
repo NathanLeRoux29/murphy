@@ -42,8 +42,8 @@ export interface ExerciseStore {
   /**
    * The entries matching every criterion given, without case nor accents, in French or English:
    * each word of `q` in a name, `muscle` in a muscle, `equipment` in a thing of the equipment.
-   * The names starting with `q` come first, then the entries whose main muscle matches, then by
-   * name; `limit` at most.
+   * The names starting with `q` come first, then the entries whose main muscle matches; at the
+   * same rank, those with drawings first, then by name; `limit` at most.
    */
   search(query: ExerciseSearch): TrainingExerciseSummary[];
   /** The path of a drawing, relative to the data folder; `undefined` when there is none. */
@@ -70,6 +70,13 @@ function exerciseSearchKey(text: string): string {
 }
 
 /** Texts joined into one key, apart: a word never runs from one text into the next. */
+/**
+ * The category of every entry of free-exercise-db, added to its name for the search alone: its
+ * stretches are found by « étirement » or « stretch », even those whose name says neither
+ * (« Sauts de grenouille »). Plural, so that both the singular and the plural match.
+ */
+const STRETCH_TERMS = ['étirements', 'stretching'];
+
 function keyOf(texts: readonly string[]): string {
   return texts
     .map(exerciseSearchKey)
@@ -140,7 +147,11 @@ export function createExerciseStore(db: DrizzleDb): ExerciseStore {
       imageEnd: exercise.images?.end ?? null,
       source: exercise.source,
       license: exercise.license,
-      nameKey: keyOf([exercise.name, ...(english === null ? [] : [english.name])]),
+      nameKey: keyOf([
+        exercise.name,
+        ...(english === null ? [] : [english.name]),
+        ...(exercise.source === 'free-exercise-db' ? STRETCH_TERMS : []),
+      ]),
       primaryMusclesKey: keyOf([...exercise.primaryMuscles, ...(english?.primaryMuscles ?? [])]),
       secondaryMusclesKey: keyOf([
         ...exercise.secondaryMuscles,
@@ -187,10 +198,17 @@ export function createExerciseStore(db: DrizzleDb): ExerciseStore {
       const rank = (row: ExerciseRow) =>
         (phrase !== '' && !startsAText(row.nameKey, phrase) ? 2 : 0) +
         (muscleKey !== undefined && !row.primaryMusclesKey.includes(muscleKey) ? 1 : 0);
+      // At the same rank, an entry with its drawings first: Murphy plans only those (#394).
+      const undrawn = (row: ExerciseRow) => (row.imageStart === null ? 1 : 0);
       const byName = new Intl.Collator('fr', { sensitivity: 'base' });
       return rows
         .map((row) => ({ row, rank: rank(row) }))
-        .sort((a, b) => a.rank - b.rank || byName.compare(a.row.name, b.row.name))
+        .sort(
+          (a, b) =>
+            a.rank - b.rank ||
+            undrawn(a.row) - undrawn(b.row) ||
+            byName.compare(a.row.name, b.row.name),
+        )
         .map(({ row }) => toSummary(row))
         .filter((summary) => summary !== undefined)
         .slice(0, limit);

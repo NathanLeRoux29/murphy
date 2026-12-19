@@ -1,0 +1,1017 @@
+{
+  "about": "Traduction française des étirements de free-exercise-db, adaptée pour Murphy. Voir README.md.",
+  "source": "free-exercise-db, https://github.com/yuhonas/free-exercise-db (commit 55d96380dc984af875228fb4ba576855584e67d9)",
+  "license": "Unlicense",
+  "muscles": {
+    "abdominals": "abdominaux",
+    "abductors": "abducteurs",
+    "adductors": "adducteurs",
+    "biceps": "biceps",
+    "calves": "mollets",
+    "chest": "pectoraux",
+    "forearms": "avant-bras",
+    "glutes": "fessiers",
+    "hamstrings": "ischio-jambiers",
+    "lats": "dos (grand dorsal)",
+    "lower back": "bas du dos (lombaires)",
+    "middle back": "milieu du dos",
+    "neck": "cou",
+    "quadriceps": "quadriceps",
+    "shoulders": "épaules (deltoïdes)",
+    "traps": "trapèzes",
+    "triceps": "triceps"
+  },
+  "equipment": {
+    "body only": "poids du corps",
+    "exercise ball": "ballon de gym",
+    "foam roll": "rouleau de massage"
+  },
+  "exercises": {
+    "90_90_Hamstring": {
+      "name": "Ischio-jambiers à 90-90",
+      "steps": [
+        "Allonge-toi sur le dos, une jambe tendue au sol.",
+        "Plie l'autre jambe, hanche et genou à 90 degrés. Tu peux la tenir avec les mains si besoin. C'est la position de départ.",
+        "Tends la jambe vers le plafond et marque une courte pause en haut. Reviens à la position de départ.",
+        "Fais 10 à 20 répétitions, puis change de jambe."
+      ]
+    },
+    "Adductor": {
+      "name": "Massage des adducteurs au rouleau",
+      "steps": [
+        "Allonge-toi sur le ventre, une jambe posée sur un rouleau de massage.",
+        "Tourne la jambe pour que le rouleau soit contre l'intérieur de ta cuisse. Mets sur le rouleau autant de poids que tu peux le supporter.",
+        "En essayant de relâcher les muscles de l'intérieur de la cuisse, fais rouler le rouleau entre la hanche et le genou, en restant 10 à 30 secondes sur les points sensibles. Recommence avec l'autre jambe."
+      ]
+    },
+    "Adductor_Groin": {
+      "name": "Étirement des adducteurs à deux",
+      "steps": [
+        "Allonge-toi sur le dos, les pieds levés vers le plafond.",
+        "Demande à ton partenaire de tenir tes pieds ou tes chevilles. Écarte les jambes autant que tu peux. C'est la position de départ.",
+        "Essaie de serrer les jambes l'une contre l'autre pendant au moins 10 secondes, pendant que ton partenaire t'en empêche.",
+        "Relâche ensuite les muscles des jambes pendant que ton partenaire écarte tes pieds, aussi loin que c'est confortable pour toi. Dis-lui quand l'étirement suffit, pour éviter de trop t'étirer ou de te blesser."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "All_Fours_Quad_Stretch": {
+      "name": "Étirement des quadriceps à quatre pattes",
+      "steps": [
+        "Mets-toi à quatre pattes, puis lève une jambe du sol et attrape le pied avec la main.",
+        "Tiens le pied ou la cheville, le genou bien plié, pour étirer le quadriceps et les fléchisseurs de la hanche.",
+        "Concentre-toi sur l'extension de la hanche, en la poussant vers le sol. Tiens 10 à 20 secondes, puis change de côté."
+      ]
+    },
+    "Ankle_Circles": {
+      "name": "Cercles des chevilles",
+      "steps": [
+        "Tiens-toi à un appui solide, comme un rack à squat.",
+        "Lève la jambe droite à 5 cm environ du sol et fais des cercles avec le gros orteil, comme si tu dessinais un grand cercle avec. Un cercle compte pour une répétition. Respire normalement pendant le mouvement.",
+        "Quand tu as fini avec le pied droit, recommence avec la jambe gauche."
+      ]
+    },
+    "Ankle_On_The_Knee": {
+      "name": "Cheville sur le genou",
+      "steps": [
+        "Allonge-toi sur le dos, les genoux pliés et les pieds au sol.",
+        "Pose la cheville d'un pied sur le genou opposé.",
+        "Attrape la cuisse ou le genou de la jambe du dessous et ramène les deux jambes vers la poitrine. Relâche le cou et les épaules. Tiens 10 à 20 secondes, puis change de côté."
+      ]
+    },
+    "Anterior_Tibialis-SMR": {
+      "name": "Massage du tibial antérieur au rouleau",
+      "steps": [
+        "Assieds-toi au sol, les jambes pliées et les pieds à plat.",
+        "Avec un rouleau de massage ou un rouleau à pâtisserie, appuie sur les muscles de l'extérieur du tibia. Va de juste sous le genou à juste au-dessus de la cheville, en restant 10 à 30 secondes sur les points sensibles. Recommence avec l'autre jambe."
+      ],
+      "equipment": ["rouleau de massage"]
+    },
+    "Arm_Circles": {
+      "name": "Cercles des bras",
+      "steps": [
+        "Debout, tends les bras sur les côtés, parallèles au sol et à angle droit avec le buste. C'est la position de départ.",
+        "Fais lentement des cercles d'environ 30 cm de diamètre avec chaque bras tendu. Respire normalement pendant le mouvement.",
+        "Continue une dizaine de secondes, puis tourne dans l'autre sens."
+      ]
+    },
+    "Behind_Head_Chest_Stretch": {
+      "name": "Étirement des pectoraux mains derrière la tête, à deux",
+      "steps": [
+        "Assieds-toi bien droit au sol, ton partenaire derrière toi.",
+        "Pose les mains derrière la tête et ramène les coudes en arrière autant que tu peux. Ton partenaire tient tes coudes. C'est la position de départ.",
+        "Essaie doucement de ramener les coudes vers l'avant, les mains toujours derrière la tête, pendant au moins 10 secondes. Ton partenaire empêche tes coudes de bouger.",
+        "Relâche ensuite les muscles et laisse ton partenaire tirer doucement tes coudes vers l'arrière, aussi loin que c'est confortable pour toi. Dis-lui quand l'étirement suffit, pour éviter de trop t'étirer ou de te blesser."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Brachialis-SMR": {
+      "name": "Massage du brachial au rouleau",
+      "steps": [
+        "Allonge-toi sur le côté, le haut du bras posé sur le rouleau de massage. Le bras est à peu près dans l'axe du corps, l'extérieur du biceps appuyé sur le rouleau.",
+        "Décolle les hanches du sol, en t'appuyant sur le bras et sur les pieds. Tiens 10 à 30 secondes, puis change de côté."
+      ]
+    },
+    "Calf_Stretch_Elbows_Against_Wall": {
+      "name": "Étirement des mollets, avant-bras au mur",
+      "steps": [
+        "Tiens-toi face à un mur, à 60 cm environ.",
+        "Penche-toi contre le mur, en mettant ton poids sur les avant-bras.",
+        "Essaie de garder les talons au sol. Tiens 10 à 20 secondes. Éloigne-toi du mur pour rendre l'étirement plus difficile, rapproche-toi pour le rendre plus facile."
+      ],
+      "equipment": ["mur"]
+    },
+    "Calf_Stretch_Hands_Against_Wall": {
+      "name": "Étirement des mollets, mains au mur",
+      "steps": [
+        "Tiens-toi face à un mur, à un mètre environ, un pied en avant de l'autre.",
+        "Penche-toi en avant et pose les mains sur le mur, le talon arrière, la hanche et la tête bien alignés.",
+        "Essaie de garder le talon arrière au sol. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["mur"]
+    },
+    "Calves-SMR": {
+      "name": "Massage des mollets au rouleau",
+      "steps": [
+        "Assieds-toi au sol et place un rouleau de massage sous le bas de ta jambe. L'autre jambe peut se croiser par-dessus ou rester au sol pour porter une partie de ton poids. C'est la position de départ.",
+        "Pose les mains à côté de toi ou juste derrière toi et pousse dessus pour décoller les hanches du sol, une bonne partie de ton poids sur le mollet. Fais rouler de sous le genou à au-dessus de la cheville, en restant 10 à 30 secondes sur les points sensibles. Recommence avec l'autre jambe."
+      ]
+    },
+    "Cat_Stretch": {
+      "name": "Étirement du chat",
+      "steps": [
+        "Mets-toi à quatre pattes au sol.",
+        "Rentre le ventre et arrondis toute la colonne, le bas du dos, les épaules et le cou, en laissant tomber la tête.",
+        "Tiens 15 secondes."
+      ]
+    },
+    "Chair_Leg_Extended_Stretch": {
+      "name": "Jambe tendue sur une chaise",
+      "steps": [
+        "Assieds-toi bien droit sur une chaise et tiens les côtés de l'assise.",
+        "Lève une jambe en tendant le genou, la pointe du pied tirée vers toi.",
+        "Écarte lentement cette jambe sur le côté autant que tu peux, puis ramène-la au centre et repose-la.",
+        "Recommence avec l'autre jambe."
+      ],
+      "equipment": ["chaise"]
+    },
+    "Chair_Lower_Back_Stretch": {
+      "name": "Étirement latéral sur une chaise",
+      "steps": [
+        "Assieds-toi bien droit sur une chaise.",
+        "Penche-toi sur le côté, un bras au-dessus de la tête. Tu peux te tenir à la chaise avec l'autre main.",
+        "Tiens 10 secondes, puis recommence de l'autre côté."
+      ],
+      "equipment": ["chaise"]
+    },
+    "Chair_Upper_Body_Stretch": {
+      "name": "Étirement du haut du corps sur une chaise",
+      "steps": [
+        "Assieds-toi au bord d'une chaise et attrape son dossier derrière toi.",
+        "Tends les bras, le dos droit, et avance le haut du corps jusqu'à sentir l'étirement. Tiens 20 à 30 secondes."
+      ],
+      "equipment": ["chaise"]
+    },
+    "Chest_And_Front_Of_Shoulder_Stretch": {
+      "name": "Étirement des pectoraux et de l'avant des épaules au bâton",
+      "steps": [
+        "Tiens-toi debout, les jambes serrées, avec une barre légère ou un manche à balai.",
+        "Prends le bâton un peu plus large que les épaules et tiens-le devant toi, paumes vers le bas.",
+        "Monte le bâton avec précaution au-dessus puis derrière ta tête."
+      ],
+      "equipment": ["bâton"]
+    },
+    "Chest_Stretch_on_Stability_Ball": {
+      "name": "Étirement des pectoraux sur ballon de gym",
+      "steps": [
+        "Mets-toi à quatre pattes à côté d'un ballon de gym.",
+        "Pose le coude sur le ballon, le bras écarté sur le côté. C'est la position de départ.",
+        "Descends le buste vers le sol en gardant le coude sur le ballon. Tiens l'étirement 20 à 30 secondes, puis recommence avec l'autre bras."
+      ]
+    },
+    "Childs_Pose": {
+      "name": "Posture de l'enfant",
+      "steps": [
+        "Mets-toi à quatre pattes, puis avance les mains devant toi.",
+        "Descends les fesses pour t'asseoir sur les talons. Laisse les bras glisser au sol pendant que tu recules, pour étirer toute la colonne.",
+        "Une fois assis sur les talons, ramène les mains près des pieds et relâche-toi. Respire dans le dos et pose le front au sol. Évite cette posture si tu as mal aux genoux."
+      ]
+    },
+    "Chin_To_Chest_Stretch": {
+      "name": "Menton vers la poitrine",
+      "steps": [
+        "Assieds-toi au sol.",
+        "Pose les deux mains derrière la tête, les doigts croisés, les pouces vers le bas et les coudes pointés droit devant. Tire doucement la tête vers la poitrine. Tiens 20 à 30 secondes."
+      ]
+    },
+    "Crossover_Reverse_Lunge": {
+      "name": "Fente arrière avec rotation du buste",
+      "steps": [
+        "Tiens-toi debout, les pieds à l'écartement des épaules. C'est la position de départ.",
+        "Fais une fente arrière : recule un pied et plie les hanches et le genou avant. En même temps, tourne le buste vers la jambe avant.",
+        "Après une courte pause, reviens à la position de départ et recommence de l'autre côté, en alternant."
+      ]
+    },
+    "Dancers_Stretch": {
+      "name": "Étirement du danseur",
+      "steps": [
+        "Assieds-toi au sol.",
+        "Croise la jambe droite par-dessus la gauche, le genou plié. La jambe gauche reste tendue au sol.",
+        "Pose le bras gauche contre la jambe droite et la main droite au sol.",
+        "Tourne le haut du corps vers la droite et tiens 10 à 20 secondes. Change de côté."
+      ]
+    },
+    "Dynamic_Back_Stretch": {
+      "name": "Étirement dynamique du dos",
+      "steps": [
+        "Tiens-toi debout, les pieds à l'écartement des épaules. C'est la position de départ.",
+        "Les bras tendus, balance-les vers le haut devant toi 5 à 10 fois, en allant un peu plus loin à chaque fois, jusqu'à ce que les bras passent au-dessus de la tête."
+      ]
+    },
+    "Dynamic_Chest_Stretch": {
+      "name": "Étirement dynamique des pectoraux",
+      "steps": [
+        "Tiens-toi debout, les mains jointes, les bras tendus droit devant toi. C'est la position de départ.",
+        "Les bras tendus, ouvre-les vite vers l'arrière aussi loin que possible, puis ramène-les devant, comme un grand applaudissement. Fais-le 5 à 10 fois, de plus en plus vite."
+      ]
+    },
+    "Elbow_Circles": {
+      "name": "Cercles des coudes",
+      "steps": [
+        "Assis ou debout, les pieds légèrement écartés.",
+        "Pose les mains sur les épaules, les coudes à hauteur d'épaules et pointés vers l'extérieur.",
+        "Fais lentement des cercles avec les coudes. Expire en commençant le cercle et inspire en le terminant."
+      ]
+    },
+    "Elbows_Back": {
+      "name": "Coudes en arrière",
+      "steps": [
+        "Tiens-toi bien droit.",
+        "Pose les deux mains sur le bas du dos, les doigts vers le bas et les coudes vers l'extérieur.",
+        "Tire ensuite doucement les coudes vers l'arrière, comme pour les faire se toucher."
+      ]
+    },
+    "Foot-SMR": {
+      "name": "Massage de la voûte plantaire au rouleau",
+      "steps": [
+        "Cet exercice étire le fascia des muscles du pied. Assieds-toi, sans chaussures. Avec un rouleau pour les pieds ou un objet semblable (un bout de tuyau en PVC, par exemple), pose la voûte plantaire en travers du rouleau. C'est la position de départ.",
+        "Appuie fermement et fais rouler la voûte plantaire sur le rouleau. Tiens 10 à 30 secondes, puis change de pied."
+      ],
+      "equipment": ["rouleau pour les pieds"]
+    },
+    "Frog_Hops": {
+      "name": "Sauts de grenouille",
+      "steps": [
+        "Debout, les mains derrière la tête, descends en squat en gardant le buste droit et la tête haute. C'est la position de départ.",
+        "Saute vers l'avant, d'un mètre environ, sans sauter inutilement haut. À la réception, amortis avec les jambes, puis saute à nouveau. Enchaîne 5 à 10 sauts."
+      ]
+    },
+    "Front_Leg_Raises": {
+      "name": "Balancés de jambe avant-arrière",
+      "steps": [
+        "Tiens-toi debout à côté d'une chaise ou d'un autre appui, une main posée dessus.",
+        "Balance la jambe vers l'avant en la gardant tendue, puis vers le bas et aussi loin vers l'arrière que ta souplesse le permet. Fais 5 à 10 balancés, puis change de jambe."
+      ]
+    },
+    "Groin_and_Back_Stretch": {
+      "name": "Étirement de l'aine et du dos",
+      "steps": [
+        "Assieds-toi au sol, les genoux pliés et les plantes de pieds l'une contre l'autre.",
+        "Croise les doigts derrière la tête. C'est la position de départ.",
+        "Enroule-toi vers le bas, en amenant les coudes à l'intérieur des cuisses. Après une courte pause, reviens à la position de départ, la tête haute et le dos droit. Fais 10 à 20 répétitions."
+      ]
+    },
+    "Groiners": {
+      "name": "Sauts pieds aux mains depuis la planche",
+      "steps": [
+        "Mets-toi en position de pompe au sol. C'est la position de départ.",
+        "Saute vers l'avant avec les deux jambes pour poser les pieds à côté des mains, en gardant la tête haute.",
+        "Reviens à la position de départ et recommence aussitôt, 10 à 20 fois."
+      ]
+    },
+    "Hamstring-SMR": {
+      "name": "Massage des ischio-jambiers au rouleau",
+      "steps": [
+        "Assis, tends les jambes par-dessus un rouleau de massage placé sous l'arrière des cuisses. Pose les mains sur les côtés ou derrière toi pour porter ton poids. C'est la position de départ.",
+        "En poussant sur les mains, décolle les hanches du sol et mets ton poids sur une jambe. Relâche les ischio-jambiers de la jambe travaillée.",
+        "Fais rouler de sous la hanche à juste au-dessus de l'arrière du genou, en restant 10 à 30 secondes sur les points sensibles. Recommence avec l'autre jambe."
+      ]
+    },
+    "Hamstring_Stretch": {
+      "name": "Étirement des ischio-jambiers à la sangle",
+      "steps": [
+        "Allonge-toi sur le dos, une jambe levée au-dessus de toi, la hanche à 90 degrés. L'autre jambe reste à plat au sol.",
+        "Passe une ceinture, un élastique ou une corde sous l'avant de la plante du pied levé. C'est la position de départ.",
+        "Tire sur la sangle pour étirer le mollet et les ischio-jambiers. Tiens 10 à 30 secondes, puis recommence avec l'autre jambe."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Hip_Circles_prone": {
+      "name": "Cercles de hanche à quatre pattes",
+      "steps": [
+        "Mets-toi à quatre pattes, le dos bien placé, puis décolle un genou plié du sol. C'est la position de départ.",
+        "Le genou toujours plié, fais tourner la cuisse en arc de cercle, comme pour dessiner un grand cercle avec le genou.",
+        "Fais-le lentement, plusieurs fois, puis change de côté."
+      ]
+    },
+    "Hug_A_Ball": {
+      "name": "Accroupi contre un ballon de gym",
+      "steps": [
+        "Assieds-toi au sol.",
+        "Place un ballon de gym entre tes jambes écartées et descends les hanches vers le sol.",
+        "Entoure le ballon de tes bras pour te soutenir. Place les pieds à plat au sol, les genoux au-dessus des chevilles. Tiens bien le ballon pour qu'il ne roule pas et que tu ne tombes pas en arrière."
+      ]
+    },
+    "Hug_Knees_To_Chest": {
+      "name": "Genoux contre la poitrine",
+      "steps": [
+        "Allonge-toi sur le dos et ramène les deux genoux contre la poitrine.",
+        "Tiens les genoux par-dessous, pas par-dessus : par-dessus, tu appuierais trop sur l'articulation du genou.",
+        "Tire lentement les genoux vers les épaules. Cela étire aussi les fessiers."
+      ]
+    },
+    "IT_Band_and_Glute_Stretch": {
+      "name": "Étirement de la bandelette ilio-tibiale et des fessiers à la sangle",
+      "steps": [
+        "Allongé au sol, passe une ceinture, une corde ou un élastique autour d'un pied, puis amène cette jambe tendue de l'autre côté de ton corps. C'est la position de départ.",
+        "Le pied toujours décollé du sol, tire sur la sangle pour ramener les orteils vers toi. Tiens 10 à 20 secondes, puis recommence de l'autre côté."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Iliotibial_Tract-SMR": {
+      "name": "Massage de la bandelette ilio-tibiale au rouleau",
+      "steps": [
+        "Allonge-toi sur le côté, la jambe du dessous posée sur un rouleau de massage entre la hanche et le genou. L'autre jambe peut se croiser devant toi.",
+        "Mets sur la jambe du dessous autant de poids que tu peux le supporter : elle n'a pas besoin de toucher le sol. Relâche bien les muscles de la jambe travaillée.",
+        "Fais rouler la jambe de la hanche au genou, en restant 10 à 30 secondes sur les points sensibles. Recommence avec l'autre jambe."
+      ]
+    },
+    "Inchworm": {
+      "name": "Chenille",
+      "steps": [
+        "Debout, les pieds rapprochés. Les jambes tendues, penche-toi et pose les mains au sol juste devant toi. C'est la position de départ.",
+        "Avance lentement les mains, l'une après l'autre. Plie-toi seulement aux hanches, les jambes toujours tendues.",
+        "Continue jusqu'à ce que ton corps soit parallèle au sol, en position de pompe.",
+        "Garde maintenant les mains en place et avance lentement les pieds à petits pas, quelques centimètres à la fois.",
+        "Continue jusqu'à ce que tes pieds arrivent près des mains, les jambes toujours tendues."
+      ]
+    },
+    "Intermediate_Groin_Stretch": {
+      "name": "Étirement de l'aine à la sangle",
+      "steps": [
+        "Allonge-toi sur le dos, les jambes tendues. Passe une ceinture, une corde ou un élastique autour d'un pied et écarte cette jambe sur le côté autant que tu peux. C'est la position de départ.",
+        "Tire doucement sur la sangle pour étirer l'aine et les ischio-jambiers. Tiens 10 à 20 secondes, puis recommence de l'autre côté."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Intermediate_Hip_Flexor_and_Quad_Stretch": {
+      "name": "Étirement des fléchisseurs de hanche et des quadriceps à la sangle",
+      "steps": [
+        "Allonge-toi sur le ventre, une corde, une ceinture ou un élastique passé autour d'un pied.",
+        "Plie le genou de la jambe à étirer et tends la hanche, en tirant sur la sangle avec les deux mains. Le genou et la hanche se décollent du sol et étirent les fléchisseurs de la hanche et le quadriceps. Tiens 10 à 20 secondes, puis recommence avec l'autre jambe."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Iron_Crosses_stretch": {
+      "name": "Croix de fer, sur le ventre",
+      "steps": [
+        "Allonge-toi sur le ventre, les bras écartés sur les côtés, les paumes à plat au sol. C'est la position de départ.",
+        "Plie un genou et amène cette jambe en travers, derrière ton corps, comme pour toucher le sol près de la main opposée.",
+        "Ramène vite la jambe à la position de départ et enchaîne avec l'autre jambe. Alterne pendant 10 à 20 répétitions."
+      ]
+    },
+    "Knee_Across_The_Body": {
+      "name": "Genou croisé au sol",
+      "steps": [
+        "Allonge-toi au sol, la jambe droite tendue. Plie la jambe gauche et fais-la passer en travers de ton corps, en tenant le genou vers le sol avec la main droite. Le genou n'a pas besoin de toucher le sol si tu es raide.",
+        "Pose le bras gauche confortablement à côté de toi et tourne la tête vers la gauche. Imagine un poids attaché à ton coccyx : laisse-le retomber vers le sol pendant que ta poitrine part dans l'autre sens, pour étirer le bas du dos. Change de côté."
+      ]
+    },
+    "Knee_Circles": {
+      "name": "Cercles des genoux",
+      "steps": [
+        "Tiens-toi debout, les jambes serrées et les mains sur les hanches.",
+        "Fais des cercles avec les genoux, en respirant normalement.",
+        "Fais le nombre de répétitions prévu."
+      ]
+    },
+    "Kneeling_Forearm_Stretch": {
+      "name": "Étirement des avant-bras à genoux",
+      "steps": [
+        "Mets-toi à genoux sur un tapis, les paumes à plat au sol et les doigts tournés vers les genoux.",
+        "Recule lentement, les paumes toujours à plat, jusqu'à sentir l'étirement dans les poignets et les avant-bras. Tiens 20 à 30 secondes."
+      ]
+    },
+    "Kneeling_Hip_Flexor": {
+      "name": "Étirement des fléchisseurs de hanche à genoux",
+      "steps": [
+        "À genoux sur un tapis, avance le genou droit pour poser le pied droit à plat au sol, et tends la jambe gauche derrière toi, le dessus du pied au sol.",
+        "Avance ton poids jusqu'à sentir l'étirement dans la hanche. Tiens 15 secondes, puis recommence de l'autre côté."
+      ]
+    },
+    "Latissimus_Dorsi-SMR": {
+      "name": "Massage du grand dorsal au rouleau",
+      "steps": [
+        "Allongé au sol, place un rouleau de massage sous ton dos, sur un côté, juste derrière l'aisselle. C'est la position de départ.",
+        "Garde le bras du côté travaillé derrière toi et sur le côté, et mets ton poids sur le grand dorsal, le haut du corps décollé du sol. Tiens 10 à 30 secondes, puis change de côté."
+      ]
+    },
+    "Leg-Up_Hamstring_Stretch": {
+      "name": "Étirement des ischio-jambiers jambe levée",
+      "steps": [
+        "Allonge-toi sur le dos, plie un genou et pose ce pied à plat au sol pour stabiliser la colonne.",
+        "Lève l'autre jambe. Si tu es raide, tu ne pourras pas la tendre, et ce n'est pas grave. Tends le genou pour que la plante du pied levé regarde le plafond, ou s'en approche autant que possible.",
+        "Tends lentement la jambe autant que possible, puis tire-la vers ton nez. Change de côté."
+      ]
+    },
+    "Looking_At_Ceiling": {
+      "name": "Regard au plafond, à genoux",
+      "steps": [
+        "À genoux au sol, attrape tes talons avec les deux mains.",
+        "Pousse les fesses vers le haut et vers l'avant en basculant la tête en arrière pour regarder le plafond, le dos cambré."
+      ]
+    },
+    "Lower_Back-SMR": {
+      "name": "Massage du bas du dos au rouleau",
+      "steps": [
+        "Assis, place un rouleau de massage sous le bas du dos. Croise les bras devant toi et avance les épaules. C'est la position de départ.",
+        "Décolle les hanches du sol et penche-toi en arrière, ton poids sur le bas du dos. Décale ensuite légèrement ton poids sur un côté, pour qu'il porte sur les muscles à côté de la colonne et non sur elle. Fais rouler le bas du dos, en restant 10 à 30 secondes sur les points sensibles. Recommence de l'autre côté."
+      ]
+    },
+    "Lower_Back_Curl": {
+      "name": "Extension du dos au sol",
+      "steps": [
+        "Allonge-toi sur le ventre, les bras écartés sur les côtés. C'est la position de départ.",
+        "Avec les muscles du bas du dos, redresse la colonne pour décoller la poitrine du sol. Ne pousse pas avec les bras. Garde la tête haute pendant le mouvement. Fais 10 à 20 répétitions."
+      ]
+    },
+    "Lying_Bent_Leg_Groin": {
+      "name": "Étirement de l'aine en papillon, à deux",
+      "steps": [
+        "Allonge-toi sur le dos, les genoux pliés et les plantes de pieds l'une contre l'autre. Ton partenaire tient tes genoux. C'est la position de départ.",
+        "Essaie de serrer les genoux l'un contre l'autre, pendant que ton partenaire empêche tout mouvement.",
+        "Après 10 à 20 secondes, relâche les muscles pendant que ton partenaire pousse doucement tes genoux vers le sol. Dis-lui quand l'étirement suffit, pour éviter de te blesser ou de trop t'étirer."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Lying_Crossover": {
+      "name": "Jambe croisée au sol, à deux",
+      "steps": [
+        "Allonge-toi sur le dos, les jambes tendues.",
+        "Fais passer une jambe, genou plié, en travers de ton corps, comme pour toucher le sol avec le genou. Ton partenaire, à genoux à côté de toi, maintient ton épaule au sol d'une main et tient la jambe croisée de l'autre. C'est la position de départ.",
+        "Essaie de décoller le genou plié du sol, pendant que ton partenaire empêche tout mouvement.",
+        "Après 10 à 20 secondes, relâche la jambe pendant que ton partenaire pousse doucement le genou vers le sol. Recommence de l'autre côté."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Lying_Glute": {
+      "name": "Étirement des fessiers allongé, à deux",
+      "steps": [
+        "Allonge-toi sur le dos, ton partenaire à genoux à côté de toi.",
+        "Plie la hanche d'une jambe pour la lever du sol. Tourne la jambe pour amener le pied au-dessus de la hanche opposée, le bas de la jambe en travers de ton corps. Ton partenaire maintient le genou et la cheville. C'est la position de départ.",
+        "Essaie de pousser la jambe vers ton partenaire, qui empêche tout mouvement.",
+        "Après 10 à 20 secondes, relâche-toi complètement pendant que ton partenaire pousse doucement la cheville et le genou vers ta poitrine. Dis-lui quand l'étirement suffit, pour éviter de te blesser ou de trop t'étirer."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Lying_Hamstring": {
+      "name": "Étirement des ischio-jambiers allongé, à deux",
+      "steps": [
+        "Allonge-toi sur le dos, les jambes tendues, ton partenaire à genoux à côté de toi. Lève une jambe vers le plafond et laisse ton partenaire tenir la cheville ; il peut caler ta jambe contre son épaule si besoin. C'est la position de départ.",
+        "Ton partenaire maintient ta jambe : essaie de plier le genou, en contractant les ischio-jambiers pendant 10 à 20 secondes.",
+        "Relâche ensuite la jambe et laisse ton partenaire la pousser doucement vers ta tête. Dis-lui quand l'étirement suffit, pour éviter de te blesser ou de trop t'étirer. Change de côté à la fin."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Lying_Prone_Quadriceps": {
+      "name": "Étirement des quadriceps sur le ventre, à deux",
+      "steps": [
+        "Allonge-toi sur le ventre, ton partenaire à genoux à côté de toi. Plie un genou et lève cette jambe, comme pour toucher tes fessiers avec le pied. Ton partenaire tient le genou et la cheville. C'est la position de départ.",
+        "Essaie de tendre le genou pendant que ton partenaire empêche tout mouvement.",
+        "Après 10 à 20 secondes, relâche les muscles pendant que ton partenaire pousse doucement le pied vers tes fessiers, pour étirer davantage le quadriceps et les fléchisseurs de la hanche.",
+        "Après 10 à 20 secondes, change de côté."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Middle_Back_Stretch": {
+      "name": "Rotation du buste debout",
+      "steps": [
+        "Tiens-toi debout, les pieds à l'écartement des épaules et les mains sur les hanches.",
+        "Tourne le buste jusqu'à sentir l'étirement. Tiens 10 à 15 secondes, puis tourne de l'autre côté."
+      ]
+    },
+    "Neck-SMR": {
+      "name": "Massage du cou au rouleau",
+      "steps": [
+        "Avec un rouleau de massage ou un rouleau à pâtisserie, place le rouleau derrière la tête, contre le cou. Ne le pose pas directement sur la colonne : tourne-le légèrement pour qu'il appuie sur les muscles d'un côté ou de l'autre. C'est la position de départ.",
+        "En partant du haut du cou, descends lentement le long des muscles, en restant 10 à 30 secondes sur les points sensibles."
+      ],
+      "equipment": ["rouleau de massage"]
+    },
+    "On-Your-Back_Quad_Stretch": {
+      "name": "Étirement des quadriceps allongé sur un banc",
+      "steps": [
+        "Allonge-toi sur un banc plat ou une marche, une jambe et un bras pendant sur le côté.",
+        "Plie le genou et attrape le dessus du pied, en faisant attention à ne pas cambrer le bas du dos.",
+        "Rentre le nombril vers la colonne pour garder le dos neutre. Pousse le pied dans ta main. Pour étirer aussi la hanche, monte la hanche de la jambe tenue vers le plafond.",
+        "Change de côté."
+      ],
+      "equipment": ["banc"]
+    },
+    "On_Your_Side_Quad_Stretch": {
+      "name": "Étirement des quadriceps sur le côté",
+      "steps": [
+        "Allonge-toi sur le côté droit, le genou droit plié à 90 degrés et posé au sol devant toi, pour stabiliser le buste.",
+        "Plie le genou gauche derrière toi et attrape le pied gauche avec la main gauche. Pour étirer le fléchisseur de la hanche, pousse la hanche gauche vers l'avant en repoussant le pied gauche dans ta main. Change de côté."
+      ]
+    },
+    "One_Arm_Against_Wall": {
+      "name": "Étirement du grand dorsal, un bras au mur",
+      "steps": [
+        "Debout, pose un bras plié contre un mur ou un encadrement de porte.",
+        "Penche-toi lentement vers ton bras jusqu'à sentir l'étirement dans le grand dorsal."
+      ],
+      "equipment": ["mur"]
+    },
+    "One_Half_Locust": {
+      "name": "Demi-sauterelle",
+      "steps": [
+        "Allonge-toi sur le ventre.",
+        "Glisse la main gauche sous l'os de la hanche gauche, pour protéger la hanche et le pubis.",
+        "Plie le genou droit pour pouvoir attraper le pied avec la main droite.",
+        "Lève le pied et, en même temps, décolle les épaules du sol. Cela étire aussi le fléchisseur de la hanche droite, la poitrine et les épaules. Change de côté. Si ton dos le supporte, tu peux essayer avec les deux bras et les deux jambes en même temps."
+      ]
+    },
+    "One_Handed_Hang": {
+      "name": "Suspension à un bras",
+      "steps": [
+        "Attrape une barre de traction d'une main, en pronation (paume vers l'avant). Garde les pieds au sol ou sur une marche. Laisse pendre la plus grande partie de ton poids à cette main, les pieds toujours au sol. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["barre de traction"]
+    },
+    "One_Knee_To_Chest": {
+      "name": "Un genou contre la poitrine",
+      "steps": [
+        "Allonge-toi au sol.",
+        "Tends une jambe et ramène l'autre genou contre la poitrine. Tiens-le par-dessous, sous l'articulation, pour protéger la rotule.",
+        "Tire doucement ce genou vers ton nez.",
+        "Change de côté. Cela étire les fessiers et le bas du dos du côté de la jambe pliée, et le fléchisseur de la hanche de la jambe tendue."
+      ]
+    },
+    "Overhead_Lat": {
+      "name": "Étirement du grand dorsal bras au-dessus de la tête, à deux",
+      "steps": [
+        "Assieds-toi bien droit au sol, ton partenaire derrière toi. Lève un bras bien droit, puis plie le coude comme pour toucher ton dos avec la main. Ton partenaire tient l'arrière de ton bras et ton poignet. C'est la position de départ.",
+        "Essaie de ramener le bras contre ton flanc pendant que ton partenaire t'en empêche.",
+        "Après 10 à 20 secondes, relâche le bras et laisse ton partenaire étirer davantage le grand dorsal en appuyant doucement sur l'arrière du bras. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Overhead_Stretch": {
+      "name": "Étirement bras au-dessus de la tête",
+      "steps": [
+        "Debout, bien droit, croise les doigts et tourne les paumes vers le plafond. Garde les épaules basses en tendant les bras vers le haut.",
+        "Pour étirer tout le buste, tire le coccyx vers le bas et garde le buste gainé. Étire les muscles de l'avant et de l'arrière du buste."
+      ]
+    },
+    "Overhead_Triceps": {
+      "name": "Étirement des triceps au-dessus de la tête, à deux",
+      "steps": [
+        "Assieds-toi bien droit au sol, ton partenaire derrière toi. Lève un bras bien droit, puis plie le coude comme pour toucher ton dos avec la main. Ton partenaire tient ton coude et ton poignet. C'est la position de départ.",
+        "Essaie de tendre le bras vers le plafond pendant que ton partenaire t'en empêche.",
+        "Après 10 à 20 secondes, relâche le bras et laisse ton partenaire étirer davantage le triceps en appuyant doucement sur le poignet. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Pelvic_Tilt_Into_Bridge": {
+      "name": "Bascule du bassin jusqu'au pont",
+      "steps": [
+        "Allonge-toi sur le dos, les pieds au sol, les talons juste sous les genoux.",
+        "Monte seulement le coccyx vers le plafond, pour étirer le bas du dos, sans encore décoller toute la colonne. Rentre le ventre.",
+        "Pour passer au pont, décolle toute la colonne, sauf le cou."
+      ]
+    },
+    "Peroneals-SMR": {
+      "name": "Massage des péroniers au rouleau",
+      "steps": [
+        "Allonge-toi sur le côté, appuyé sur l'avant-bras et sur un rouleau de massage placé sous l'extérieur du bas de la jambe. L'autre jambe peut reposer sur celle du dessous ou se croiser devant toi. C'est la position de départ.",
+        "Décolle les hanches du sol et fais rouler l'extérieur de la jambe, de sous le genou à au-dessus de la cheville, en restant 10 à 30 secondes sur les points sensibles. Recommence avec l'autre jambe."
+      ]
+    },
+    "Peroneals_Stretch": {
+      "name": "Étirement des péroniers à la sangle",
+      "steps": [
+        "Assis, passe une ceinture, une corde ou un élastique autour d'un pied. C'est la position de départ.",
+        "La jambe tendue et le talon décollé du sol, tire sur la sangle pour tourner la plante du pied vers l'intérieur, le bord intérieur du pied tiré vers toi. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Piriformis-SMR": {
+      "name": "Massage du piriforme au rouleau",
+      "steps": [
+        "Assieds-toi, les fesses sur un rouleau de massage. Plie les genoux, puis croise une jambe, la cheville posée sur l'autre genou. C'est la position de départ.",
+        "Bascule ton poids du côté de la jambe croisée et fais rouler la fesse jusqu'à sentir une tension dans le haut du fessier. Tu peux accentuer l'étirement en tirant d'une main le genou plié vers ta poitrine. Tiens 10 à 30 secondes, puis change de côté."
+      ]
+    },
+    "Posterior_Tibialis_Stretch": {
+      "name": "Étirement du tibial postérieur à la sangle",
+      "steps": [
+        "Assis, passe une ceinture, une corde ou un élastique autour d'un pied. C'est la position de départ.",
+        "La jambe tendue et le talon décollé du sol, tire sur la sangle pour tourner la plante du pied vers l'extérieur, le bord extérieur du pied tiré vers toi. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Pyramid": {
+      "name": "Pyramide sur ballon de gym",
+      "steps": [
+        "Fais rouler ton buste vers l'avant sur le ballon, jusqu'à ce que tes hanches reposent dessus et deviennent le point le plus haut de ton corps.",
+        "Pose les mains et les pieds au sol. Les bras et les jambes peuvent être légèrement pliés ou tendus, selon la taille du ballon, ta souplesse et la longueur de tes membres. Cela renforce aussi les muscles stabilisateurs du buste et des épaules."
+      ]
+    },
+    "Quad_Stretch": {
+      "name": "Étirement des quadriceps à la sangle, sur le côté",
+      "steps": [
+        "Allonge-toi sur le côté. Passe une ceinture, une corde ou un élastique autour du pied du dessus. Plie le genou et tends la hanche, comme pour toucher tes fessiers avec le pied, en tenant la sangle avec les mains. C'est la position de départ.",
+        "La sangle tenue au-dessus de l'épaule ou de la tête, tire doucement pour accentuer l'étirement du quadriceps. Tiens 10 à 20 secondes, puis change de côté."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Quadriceps-SMR": {
+      "name": "Massage des quadriceps au rouleau",
+      "steps": [
+        "Allonge-toi sur le ventre, appuyé sur les mains ou les avant-bras. Place un rouleau de massage sous le quadriceps d'une jambe, le pied décollé du sol. Relâche la jambe autant que possible. C'est la position de départ.",
+        "Mets sur la jambe travaillée autant de poids que tu peux le supporter, et fais rouler de au-dessus du genou à sous la hanche, en restant 10 à 30 secondes sur les points sensibles. Change de côté."
+      ]
+    },
+    "Rear_Leg_Raises": {
+      "name": "Jambe tendue en arrière, à quatre pattes",
+      "steps": [
+        "Mets-toi à quatre pattes sur un tapis, le regard vers l'avant, les genoux pliés à angle droit. C'est la position de départ.",
+        "Tends une jambe vers le haut et vers l'arrière : le genou et la hanche se tendent. Fais 5 à 10 répétitions, puis change de côté."
+      ]
+    },
+    "Rhomboids-SMR": {
+      "name": "Massage des rhomboïdes au rouleau",
+      "steps": [
+        "Allonge-toi sur le dos et place un rouleau de massage sous le haut du dos. Croise les bras devant toi en avançant les épaules. C'est la position de départ.",
+        "Décolle les hanches du sol, ton poids sur le rouleau. Porte ton poids d'un côté puis de l'autre, en faisant rouler le milieu et le haut du dos. Reste 10 à 30 secondes sur les points sensibles."
+      ]
+    },
+    "Round_The_World_Shoulder_Stretch": {
+      "name": "Tour d'épaules au bâton",
+      "steps": [
+        "Tiens-toi bien droit, les jambes serrées, avec une barre légère ou un manche à balai.",
+        "Tiens le bâton derrière les hanches, les mains plus écartées que les épaules, les paumes vers le bas et les pouces vers l'extérieur.",
+        "Monte lentement les bras derrière toi, jusqu'au-dessus de la tête. Ne force pas si ça devient difficile."
+      ],
+      "equipment": ["bâton"]
+    },
+    "Runners_Stretch": {
+      "name": "Étirement du coureur",
+      "steps": [
+        "Le plus simple est de partir debout : recule une jambe et descends lentement le buste vers le sol.",
+        "Garde le talon avant au sol ; s'il se soulève, recule un peu plus l'autre jambe.",
+        "Pose les mains de chaque côté de la jambe avant. Pour aller plus loin, monte les fesses vers le plafond, puis redescends-les peu à peu vers le sol. Tu étires le fléchisseur de la hanche de la jambe arrière, et les ischio-jambiers et les fessiers de la jambe avant."
+      ]
+    },
+    "Scissor_Kick": {
+      "name": "Battements en ciseaux",
+      "steps": [
+        "Allonge-toi sur le dos, le dos plaqué au sol ou sur un tapis. Les bras sont tendus sur les côtés, paumes vers le bas, et ne bougent pas de tout l'exercice.",
+        "Les genoux légèrement fléchis, lève les jambes pour que les talons soient à 15 cm environ du sol. C'est la position de départ.",
+        "Monte la jambe gauche à 45 degrés environ pendant que tu descends la jambe droite jusqu'à 5 à 8 cm du sol.",
+        "Inverse : monte la jambe droite et descends la gauche. Pense à respirer pendant l'exercice.",
+        "Fais le nombre de répétitions prévu."
+      ]
+    },
+    "Seated_Biceps": {
+      "name": "Étirement des biceps assis, à deux",
+      "steps": [
+        "Assieds-toi au sol, les genoux pliés, ton partenaire debout derrière toi. Tends les bras derrière toi, les paumes face à face. Ton partenaire tient tes poignets. C'est la position de départ.",
+        "Essaie de plier les coudes pendant que ton partenaire empêche tout mouvement.",
+        "Après 10 à 20 secondes, relâche les bras pendant que ton partenaire monte doucement tes poignets pour étirer les biceps. Dis-lui quand l'étirement suffit, pour éviter de te blesser ou de trop t'étirer."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Seated_Calf_Stretch": {
+      "name": "Étirement du mollet assis",
+      "steps": [
+        "Assieds-toi bien droit sur un tapis.",
+        "Plie un genou et pose ce pied au sol pour stabiliser le buste.",
+        "Tends l'autre jambe et tire la pointe du pied vers toi.",
+        "Avec un élastique, une serviette, ou la main si tu y arrives, tire les orteils vers toi. Tiens 10 à 20 secondes, puis change de côté."
+      ]
+    },
+    "Seated_Floor_Hamstring_Stretch": {
+      "name": "Étirement des ischio-jambiers assis au sol",
+      "steps": [
+        "Assieds-toi sur un tapis, la jambe droite tendue devant toi et la jambe gauche pliée, le pied contre l'intérieur de la cuisse droite.",
+        "Penche-toi en avant depuis les hanches et va chercher ta cheville jusqu'à sentir l'étirement dans les ischio-jambiers. Tiens 15 secondes, puis recommence de l'autre côté."
+      ]
+    },
+    "Seated_Front_Deltoid": {
+      "name": "Étirement de l'avant des épaules assis, à deux",
+      "steps": [
+        "Assieds-toi bien droit au sol, les jambes pliées, ton partenaire debout derrière toi. Tends les bras sur les côtés, paumes vers le sol, et emmène-les le plus loin possible derrière toi, pendant que ton partenaire tient tes poignets. C'est la position de départ.",
+        "Les coudes tendus, essaie d'amener les bras vers l'avant pendant 10 à 20 secondes, ton partenaire te retenant doucement pour empêcher tout mouvement.",
+        "Relâche ensuite les muscles et laisse ton partenaire accentuer doucement l'étirement des épaules et de la poitrine. Tiens 10 à 20 secondes."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Seated_Glute": {
+      "name": "Étirement des fessiers assis, à deux",
+      "steps": [
+        "Assis, les genoux pliés, croise une cheville sur le genou opposé. Ton partenaire se tient debout derrière toi. Penche-toi en avant pendant qu'il retient tes épaules avec les mains. C'est la position de départ.",
+        "Essaie de repousser ton buste vers l'arrière pendant 10 à 20 secondes, pendant que ton partenaire empêche tout mouvement.",
+        "Relâche ensuite les muscles pendant que ton partenaire accentue l'étirement en poussant doucement ton buste vers l'avant, 10 à 20 secondes."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Seated_Hamstring": {
+      "name": "Étirement des ischio-jambiers assis, à deux",
+      "steps": [
+        "Assis, les jambes tendues, ton partenaire debout derrière toi. Penche-toi en avant pendant qu'il retient tes épaules avec les mains. C'est la position de départ.",
+        "Essaie de repousser ton buste vers l'arrière pendant 10 à 20 secondes, pendant que ton partenaire empêche tout mouvement.",
+        "Relâche ensuite les muscles pendant que ton partenaire accentue l'étirement en poussant doucement ton buste vers l'avant, 10 à 20 secondes."
+      ],
+      "equipment": ["partenaire"]
+    },
+    "Seated_Hamstring_and_Calf_Stretch": {
+      "name": "Étirement des ischio-jambiers et du mollet assis, à la sangle",
+      "steps": [
+        "Passe une ceinture, une corde ou un élastique autour d'un pied. Assieds-toi, les deux jambes tendues. C'est la position de départ.",
+        "En te penchant légèrement en avant, tire sur la sangle pour ramener les orteils vers toi. Tiens 10 à 20 secondes, puis recommence avec l'autre jambe."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Seated_Overhead_Stretch": {
+      "name": "Étirement latéral assis, plantes de pieds jointes",
+      "steps": [
+        "Assieds-toi bien droit sur un tapis.",
+        "Colle les plantes de pieds l'une contre l'autre, les pieds à 15 ou 20 cm devant les hanches.",
+        "Pose une main au sol à côté de toi et l'autre derrière la tête.",
+        "Monte le coude vers le plafond en inclinant le buste de l'autre côté. Tiens 10 à 20 secondes, puis change de côté."
+      ]
+    },
+    "Shoulder_Circles": {
+      "name": "Cercles des épaules",
+      "steps": [
+        "Les épaules relâchées et les bras pendant le long du corps (ou posés sur les cuisses si tu es assis), roule doucement les épaules vers l'avant, vers le haut, vers l'arrière, puis vers le bas.",
+        "Change de sens. Tu peux alterner les épaules ou faire les deux en même temps."
+      ]
+    },
+    "Shoulder_Raise": {
+      "name": "Haussements d'épaules",
+      "steps": [
+        "Les bras relâchés le long du corps, monte les épaules vers les oreilles, puis redescends-les."
+      ]
+    },
+    "Shoulder_Stretch": {
+      "name": "Étirement de l'épaule bras croisé",
+      "steps": ["Passe le bras gauche en travers de ton corps et tiens-le tendu."]
+    },
+    "Side-Lying_Floor_Stretch": {
+      "name": "Étirement latéral allongé au sol",
+      "steps": [
+        "Allonge-toi sur le côté gauche, le genou gauche plié devant toi pour stabiliser le buste ; serre aussi les abdominaux pour rester bien droit.",
+        "Tends la jambe droite et pose le pied droit au sol derrière le gauche. Tends le bras droit au-dessus de la tête et tire doucement sur le poignet droit pour étirer tout le côté droit du corps. Change de côté."
+      ]
+    },
+    "Side_Leg_Raises": {
+      "name": "Balancés de jambe sur le côté",
+      "steps": [
+        "Tiens-toi debout à côté d'une chaise, sur laquelle tu peux t'appuyer, en équilibre sur une jambe. C'est la position de départ.",
+        "La jambe tendue, monte-la sur le côté aussi haut que possible, puis laisse-la redescendre en la croisant devant la jambe d'appui.",
+        "Fais 5 à 10 balancés, en allant un peu plus loin à chaque fois."
+      ]
+    },
+    "Side_Lying_Groin_Stretch": {
+      "name": "Étirement de l'aine allongé sur le côté",
+      "steps": [
+        "Allonge-toi sur le côté droit et plie le genou droit devant toi pour stabiliser le buste.",
+        "Pose la tête sur la main ou l'épaule droite. Lève la jambe gauche et tiens-la par l'arrière du genou (plus facile) ou par le pied (plus difficile).",
+        "Ramène le genou gauche vers l'épaule gauche tout en poussant le pied ou le genou vers le sol. Pour accentuer l'étirement, tends la jambe gauche. Change de côté."
+      ]
+    },
+    "Side_Neck_Stretch": {
+      "name": "Étirement latéral du cou",
+      "steps": [
+        "Les épaules relâchées, penche doucement la tête vers une épaule.",
+        "Accentue l'étirement en tirant doucement sur le côté de la tête avec la main."
+      ]
+    },
+    "Side_Wrist_Pull": {
+      "name": "Traction du poignet sur le côté",
+      "steps": [
+        "Cet étirement se fait mieux debout. Croise le bras gauche devant toi et tiens le poignet gauche dans la main droite, à hauteur des hanches. Commence le bras gauche plié.",
+        "Tends lentement le bras, tire-le et monte-le jusqu'à hauteur d'épaule, comme sur la photo. L'étirement doit partir du dos, pas des épaules : ne tire pas trop sur l'articulation de l'épaule. Change de côté."
+      ]
+    },
+    "Sit_Squats": {
+      "name": "Demi-squats rapides",
+      "steps": [
+        "Tiens-toi debout, les pieds à l'écartement des épaules. C'est la position de départ.",
+        "Plie les genoux et les hanches en reculant les fesses, comme pour t'asseoir.",
+        "Descends seulement en partie, les cuisses au-dessus de l'horizontale, puis remonte vite jusqu'à la position de départ. Fais 5 à 10 répétitions."
+      ]
+    },
+    "Spinal_Stretch": {
+      "name": "Rotation de la colonne sur une chaise",
+      "steps": [
+        "Assieds-toi sur une chaise, le dos droit et les pieds bien à plat au sol.",
+        "Croise les doigts derrière la tête, les coudes ouverts et le menton rentré.",
+        "Tourne le haut du corps d'un côté, autant que tu peux, 3 fois environ. Penche-toi ensuite en avant et tourne le buste pour amener le coude vers le sol, à l'intérieur du genou.",
+        "Redresse-toi, puis recommence de l'autre côté."
+      ],
+      "equipment": ["chaise"]
+    },
+    "Split_Squats": {
+      "name": "Fentes sautées",
+      "steps": [
+        "Debout, saute en position de fente, une jambe devant et l'autre derrière, en pliant les genoux et en descendant un peu les hanches.",
+        "En descendant, repars aussitôt vers le haut et saute en inversant les jambes. Fais 5 à 10 répétitions par jambe."
+      ]
+    },
+    "Standing_Biceps_Stretch": {
+      "name": "Étirement des biceps debout",
+      "steps": [
+        "Croise les mains dans le dos, les paumes l'une contre l'autre, tends les bras, puis tourne-les pour que les paumes regardent vers le bas.",
+        "Monte les bras et tiens jusqu'à sentir l'étirement dans les biceps."
+      ],
+      "equipment": ["poids du corps"]
+    },
+    "Standing_Elevated_Quad_Stretch": {
+      "name": "Étirement des quadriceps debout, pied sur un banc",
+      "steps": [
+        "Tiens-toi debout, dos à un banc ou à une marche, à 60 à 90 cm environ.",
+        "Lève une jambe derrière toi et pose le pied sur le banc, sur le dessus du pied ou sur l'avant de la plante, selon ce qui est le plus confortable.",
+        "Garde le genou d'appui légèrement fléchi, sans le laisser dépasser la pointe du pied. Change de côté."
+      ],
+      "equipment": ["banc"]
+    },
+    "Standing_Gastrocnemius_Calf_Stretch": {
+      "name": "Étirement du mollet debout, talon sur une marche",
+      "steps": [
+        "Pose le talon droit sur une marche, le genou tendu, et penche-toi en avant pour attraper les orteils du pied droit avec la main droite. Le genou gauche est légèrement fléchi et le dos droit.",
+        "Mets ton poids sur la jambe gauche et pose la main gauche sur la cuisse gauche.",
+        "Tire les orteils du pied droit vers le genou jusqu'à sentir l'étirement dans le mollet."
+      ],
+      "equipment": ["marche"]
+    },
+    "Standing_Hamstring_and_Calf_Stretch": {
+      "name": "Étirement des ischio-jambiers et du mollet debout, à la sangle",
+      "steps": [
+        "Passe une ceinture, un élastique ou une corde autour d'un pied. Debout, avance ce pied devant toi.",
+        "Plie la jambe arrière en gardant la jambe avant tendue. Décolle ensuite les orteils du pied avant du sol et penche-toi en avant.",
+        "Avec la sangle, tire sur le dessus du pied pour accentuer l'étirement du mollet. Tiens 10 à 20 secondes, puis recommence avec l'autre pied."
+      ],
+      "equipment": ["sangle"]
+    },
+    "Standing_Hip_Circles": {
+      "name": "Cercles de hanche debout",
+      "steps": [
+        "Tiens-toi debout sur une jambe, une main sur un appui vertical.",
+        "Monte le genou libre à 90 degrés. C'est la position de départ.",
+        "Ouvre la hanche autant que possible, comme pour dessiner un grand cercle avec le genou.",
+        "Fais ce mouvement lentement, plusieurs fois, puis change de côté."
+      ]
+    },
+    "Standing_Hip_Flexors": {
+      "name": "Étirement des fléchisseurs de hanche debout",
+      "steps": [
+        "Tiens-toi bien droit, la colonne verticale, le pied gauche légèrement devant le droit.",
+        "Plie les deux genoux et décolle le talon arrière du sol en poussant la hanche droite vers l'avant. Cette position ne permet pas un étirement profond, car il est difficile de relâcher le fléchisseur de la hanche tout en tenant debout dessus. Change de côté."
+      ]
+    },
+    "Standing_Lateral_Stretch": {
+      "name": "Étirement latéral debout",
+      "steps": [
+        "Écarte les pieds un peu plus que la largeur des hanches, les genoux légèrement fléchis.",
+        "Pose la main droite sur la hanche droite pour soutenir la colonne.",
+        "Monte le bras gauche à la verticale et pose la main gauche derrière la tête. Garde-la là pendant que tu inclines le buste vers la droite.",
+        "Répartis bien ton poids sur les deux jambes, sans te reposer sur la hanche gauche. Change de côté."
+      ]
+    },
+    "Standing_Pelvic_Tilt": {
+      "name": "Bascule du bassin debout",
+      "steps": [
+        "Tiens-toi debout, les pieds à l'écartement des hanches.",
+        "Plie légèrement les genoux pour qu'ils restent souples.",
+        "Tu peux basculer le bassin d'avant en arrière quelques fois avant de tenir l'étirement, le coccyx basculé vers l'avant."
+      ]
+    },
+    "Standing_Soleus_And_Achilles_Stretch": {
+      "name": "Étirement du soléaire et du tendon d'Achille debout",
+      "steps": [
+        "Tiens-toi debout, les pieds à l'écartement des hanches, un pied légèrement devant l'autre.",
+        "Plie les deux genoux en gardant le talon arrière au sol. Change de côté."
+      ]
+    },
+    "Standing_Toe_Touches": {
+      "name": "Toucher les orteils debout",
+      "steps": [
+        "Tiens-toi debout, avec de la place devant et derrière toi.",
+        "Penche-toi en avant depuis la taille, les jambes tendues, jusqu'à pouvoir te relâcher et laisser pendre le haut du corps devant toi. Laisse les bras et les mains pendre naturellement. Tiens 10 à 20 secondes."
+      ]
+    },
+    "Stomach_Vacuum": {
+      "name": "Vacuum abdominal",
+      "steps": [
+        "Tiens-toi bien droit, les pieds à l'écartement des épaules et les mains sur les hanches. C'est la position de départ.",
+        "Inspire lentement autant d'air que possible, puis expire au maximum en rentrant le ventre le plus possible, et tiens cette position. Imagine ton nombril qui touche ta colonne.",
+        "Une contraction dure environ 20 secondes. Pendant ces 20 secondes, essaie de respirer normalement. Inspire ensuite et relâche le ventre jusqu'à la position de départ.",
+        "Avec l'habitude, essaie de tenir plus de 20 secondes. Conseil : tu peux progresser jusqu'à 40 à 60 secondes.",
+        "Fais le nombre de séries prévu."
+      ]
+    },
+    "Superman": {
+      "name": "Superman au sol",
+      "steps": [
+        "Allonge-toi bien droit, sur le ventre, au sol ou sur un tapis, les bras tendus devant toi. C'est la position de départ.",
+        "Décolle en même temps les bras, les jambes et la poitrine du sol, et tiens la contraction 2 secondes. Serre le bas du dos pour tirer le meilleur de l'exercice, et expire pendant le mouvement.",
+        "Redescends lentement les bras, les jambes et la poitrine jusqu'à la position de départ en inspirant.",
+        "Fais le nombre de répétitions prévu par ton programme."
+      ]
+    },
+    "The_Straddle": {
+      "name": "Jambes écartées en V, assis",
+      "steps": [
+        "Assieds-toi bien droit, les jambes tendues et écartées devant toi en V.",
+        "Les mains au sol, penche-toi en avant aussi loin que possible. Tiens 10 à 20 secondes."
+      ]
+    },
+    "Toe_Touchers": {
+      "name": "Crunch mains aux pieds",
+      "steps": [
+        "Allonge-toi sur le dos, au sol ou sur un tapis, le dos plaqué au sol, les bras le long du corps, paumes vers le bas.",
+        "Les jambes serrées, monte-les lentement jusqu'à ce qu'elles soient presque à la verticale, les genoux légèrement fléchis. La plante des pieds est parallèle au plafond.",
+        "Lève les bras tendus à 45 degrés environ du sol. C'est la position de départ.",
+        "En gardant le bas du dos plaqué au sol, monte lentement le buste et essaie de toucher tes orteils avec les mains. Expire pendant cette phase.",
+        "Redescends lentement le buste et les bras jusqu'à la position de départ en inspirant, les bras toujours tendus vers les orteils.",
+        "Fais le nombre de répétitions prévu."
+      ]
+    },
+    "Torso_Rotation": {
+      "name": "Rotation du buste avec ballon de gym",
+      "steps": [
+        "Tiens-toi debout, un ballon de gym dans les deux mains, les bras tendus devant toi. C'est la position de départ.",
+        "Tourne le buste d'un côté, les yeux sur le ballon, puis de l'autre côté. Fais 10 à 20 répétitions."
+      ]
+    },
+    "Tricep_Side_Stretch": {
+      "name": "Étirement du triceps bras croisé",
+      "steps": [
+        "Passe le bras droit en travers de ton corps, par-dessus l'épaule gauche, en tenant le coude avec la main gauche, jusqu'à sentir l'étirement dans le triceps. Recommence avec l'autre bras."
+      ]
+    },
+    "Triceps_Stretch": {
+      "name": "Étirement du triceps derrière la tête",
+      "steps": [
+        "Passe la main derrière la tête, attrape le coude avec l'autre main et tire doucement. Tiens 10 à 20 secondes, puis change de côté."
+      ]
+    },
+    "Upper_Back-Leg_Grab": {
+      "name": "Étirement du dos, bras autour des cuisses",
+      "steps": [
+        "Assis, penche-toi en avant et entoure tes cuisses par-dessous avec les deux bras.",
+        "Garde les genoux serrés et les jambes tendues, et descends la poitrine vers les genoux. Tu peux aussi étirer le milieu du dos en éloignant ton dos des genoux tout en les tenant."
+      ]
+    },
+    "Upper_Back_Stretch": {
+      "name": "Étirement du haut du dos",
+      "steps": [
+        "Croise les doigts, les pouces vers le bas, et arrondis les épaules en poussant les mains vers l'avant."
+      ]
+    },
+    "Upward_Stretch": {
+      "name": "Étirement vers le haut",
+      "steps": [
+        "Tends les deux bras au-dessus de la tête, les paumes l'une contre l'autre.",
+        "Pousse lentement les mains vers le haut et vers l'arrière, en gardant le dos droit."
+      ]
+    },
+    "Windmills": {
+      "name": "Moulins, jambe croisée au sol",
+      "steps": [
+        "Allonge-toi sur le dos, les bras écartés sur les côtés et les jambes tendues. C'est la position de départ.",
+        "Lève une jambe et fais-la passer vite en travers de ton corps, comme pour toucher le sol près de la main opposée.",
+        "Reviens à la position de départ et recommence avec l'autre jambe. Alterne pendant 10 à 20 répétitions."
+      ]
+    },
+    "Worlds_Greatest_Stretch": {
+      "name": "Le meilleur étirement du monde",
+      "steps": [
+        "Cet étirement se fait en trois temps. Fais d'abord une fente avant, le pied avant à plat au sol, sur la pointe du pied arrière. Les genoux pliés, descends jusqu'à ce que le genou arrière touche presque le sol. Garde le buste droit et tiens 10 à 20 secondes.",
+        "Pose ensuite au sol l'avant-bras du côté de la jambe avant, le coude près du pied. Pose l'autre main au sol, parallèle à la jambe avant, pour te soutenir pendant cette partie.",
+        "Après 10 à 20 secondes, pose les mains de chaque côté du pied avant. Décolle les orteils du pied avant et tends la jambe ; tu devras peut-être replacer la jambe arrière. Tiens 10 à 20 secondes, puis refais tout l'enchaînement de l'autre côté."
+      ]
+    },
+    "Wrist_Circles": {
+      "name": "Cercles des poignets",
+      "steps": [
+        "Tiens-toi bien droit, les pieds à l'écartement des épaules. Monte les bras sur les côtés jusqu'à ce qu'ils soient tendus et parallèles au sol, à hauteur des épaules : le buste et les bras forment un T. Les paumes regardent vers le bas. C'est la position de départ.",
+        "Sans bouger le reste du corps, fais tourner les deux poignets vers l'avant, en cercles, comme si tes mains étaient des pinceaux. Respire normalement pendant l'exercice.",
+        "Fais le nombre de répétitions prévu."
+      ]
+    }
+  }
+}

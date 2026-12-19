@@ -159,8 +159,15 @@
     {
       "idx": 22,
       "version": "6",
-      "when": 1797677409651,
-      "tag": "0022_documents",
+      "when": 1797676159356,
+      "tag": "0022_exercises_free_exercise_db",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797691365020,
+      "tag": "0023_documents",
       "breakpoints": true
     }
   ]
