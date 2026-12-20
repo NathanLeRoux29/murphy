@@ -3,7 +3,13 @@ import { StyleSheet, Text } from 'react-native';
 
 import { colors, fontFamily, fontSize } from '../theme';
 import { BottomSheet, SheetAction, sheetStyles } from './BottomSheet';
-import { calendarStateOf } from './CalendarRow';
+
+/** The word after « Agenda Google · » in the panel's title, for each state of the connection. */
+const TITLES: Readonly<Record<CalendarStatusResponse['state'], string>> = Object.freeze({
+  connected: 'Connecté',
+  disconnected: 'Non connecté',
+  expired: 'Accès expiré',
+});
 
 export interface CalendarPanelProps {
   /** The state last read from the server; the panel mirrors it, nothing is sent from here. */
@@ -46,13 +52,14 @@ function calendarLine({
 /**
  * The detail of the Google Calendar, in a panel sliding up from the bottom (maquette de l'agenda,
  * partie 6) : where the connection was made (the PC, never here), the calendars read, the time
- * zone. The panel mirrors the state the line read; it sends nothing.
+ * zone. « Agenda › » of Réglages › Google opens it (#442). The panel mirrors the state read; it
+ * sends nothing.
  */
 export function CalendarPanel({ status, onClose }: CalendarPanelProps) {
   return (
     <BottomSheet
       testID={TEST_ID}
-      title={`Agenda Google · ${calendarStateOf(status).title}`}
+      title={`Agenda Google · ${TITLES[status.state]}`}
       onClose={onClose}
     >
       {status.state === 'connected' ? (
