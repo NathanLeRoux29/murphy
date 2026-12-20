@@ -661,6 +661,8 @@ describe('createListsTool: the fixed list « À faire » (#457)', () => {
     expect(LISTS_INSTRUCTIONS).toContain('« À faire »');
     expect(LISTS_INSTRUCTIONS).toContain('sans nommer de liste');
     expect(LISTS_INSTRUCTIONS).toContain('reste un rappel');
+    // Without any hour, neither rule decides alone: Murphy asks.
+    expect(LISTS_INSTRUCTIONS).toContain('sans aucune heure');
     expect(LISTS_INSTRUCTIONS).toContain('ni renommée ni supprimée');
   });
 });

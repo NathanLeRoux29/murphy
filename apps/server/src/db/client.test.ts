@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { conversationSchema, listSchema, messageSchema } from '@murphy/shared';
+import {
+  conversationSchema,
+  listNameKey,
+  listSchema,
+  MAX_LISTS,
+  messageSchema,
+} from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -803,18 +809,22 @@ describe('the upgrade to the fixed list « À faire » (#457)', () => {
   });
 
   it.each([
-    ['A faire', 'a faire'],
-    ['à faire', 'a faire'],
-    ['Tâche', 'tache'],
-    ['To do', 'to do'],
-    ['Todo', 'todo'],
-    ['To-do', 'to-do'],
-    ['To do list', 'to do list'],
-    ['Choses à faire', 'choses a faire'],
-    ['Liste de tâches', 'liste de taches'],
-    ['Mes tâches', 'mes taches'],
-  ])('knows « %s » for a list of things to do', (name, key) => {
-    const lists = upgrade([['t1', name, key]]);
+    'A faire',
+    'à faire',
+    'Tâches',
+    'Tâche',
+    'To do',
+    'Todo',
+    'To-do',
+    'To do list',
+    'Todo list',
+    'To-do list',
+    'Choses à faire',
+    'Liste de tâches',
+    'Liste des tâches',
+    'Mes tâches',
+  ])('knows « %s » for a list of things to do, by the key the lists give it', (name) => {
+    const lists = upgrade([['t1', name, listNameKey(name)]]);
     expect([...lists.values()]).toEqual([
       expect.objectContaining({ id: 't1', name: 'À faire', fixed: 1 }),
     ]);
@@ -845,6 +855,18 @@ describe('the upgrade to the fixed list « À faire » (#457)', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
     return upgrade(lists);
   }
+
+  it('creates it on a full shelf of lists too: one past the ceiling, until the owner removes some', () => {
+    const lists = upgrade(
+      Array.from({ length: MAX_LISTS }, (_, index): [string, string, string] => [
+        `l${String(index)}`,
+        `Liste ${String(index)}`,
+        `liste ${String(index)}`,
+      ]),
+    );
+    expect(lists.size).toBe(MAX_LISTS + 1);
+    expect(lists.get('À faire')).toMatchObject({ fixed: 1 });
+  });
 
   it('leaves alone a list that only looks like one: « Faire les courses »', () => {
     const lists = upgrade([['c1', 'Faire les courses', 'faire les courses']]);

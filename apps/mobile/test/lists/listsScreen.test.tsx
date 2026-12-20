@@ -193,6 +193,7 @@ describe('écran Listes', () => {
   });
 
   it('sans aucune liste, montre l’état vide et garde « Nouvelle liste » ouvrable', async () => {
+    // Le serveur a toujours « À faire » depuis #457 : cet état ne reste qu'un filet de sécurité.
     await openScreen(stateOf([], []));
 
     expect(

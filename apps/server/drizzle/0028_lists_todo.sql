@@ -26,7 +26,8 @@ WHERE `id` = (
 	LIMIT 1
 );--> statement-breakpoint
 -- None: « À faire » is created, empty, with a random UUID of version 4 (as `randomUUID` gives)
--- and the dates of the upgrade, in milliseconds.
+-- and the dates of the upgrade, in milliseconds. On a shelf already holding the 50 lists, it is
+-- one past the ceiling: nothing breaks, the owner creates a list again once two are removed.
 INSERT INTO `lists` (`id`, `name`, `name_key`, `fixed`, `created_at`, `updated_at`)
 SELECT
 	lower(hex(randomblob(4))) || '-' || lower(hex(randomblob(2))) || '-4' || substr(lower(hex(randomblob(2))), 2) || '-' || substr('89ab', 1 + (random() & 3), 1) || substr(lower(hex(randomblob(2))), 2) || '-' || lower(hex(randomblob(6))),
