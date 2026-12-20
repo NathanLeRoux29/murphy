@@ -383,13 +383,14 @@ describe('écran d’une liste', () => {
 
     await press('Ajouter');
 
-    // La lecture seule, hors celles du bilan de la semaine (#336), du briefing (#385) et de la voix
-    // (#413) au démarrage.
+    // La lecture seule, hors celles du bilan de la semaine (#336), du briefing (#385), des mails
+    // importants (#443) et de la voix (#413) au démarrage.
     expect(
       requests.filter(
         (request) =>
           !request.path.startsWith('/training/') &&
           request.path !== '/briefing/settings' &&
+          request.path !== '/google/status' &&
           request.path !== '/voice',
       ),
     ).toHaveLength(1);
@@ -1048,12 +1049,14 @@ describe('écran d’une liste', () => {
 
     expect(await screen.findByTestId('list-failed')).toBeOnTheScreen();
     // Aucune requête de la liste ; le démarrage lit seulement le bilan de la semaine (#336), les
-    // réglages du briefing (#385) et l'état de la voix (#413).
+    // réglages du briefing (#385), l'interrupteur des mails importants (#443) et l'état de la voix
+    // (#413).
     expect(
       requests.filter(
         (request) =>
           !request.path.startsWith('/training/') &&
           request.path !== '/briefing/settings' &&
+          request.path !== '/google/status' &&
           request.path !== '/voice',
       ),
     ).toHaveLength(0);

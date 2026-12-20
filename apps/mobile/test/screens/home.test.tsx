@@ -535,6 +535,8 @@ describe('ouverture de l’appli', () => {
       'GET /briefing/settings',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
+      // L'interrupteur des notifications des mails importants (#443).
+      'GET /google/status',
       'GET /reminders',
       'GET /timers',
     ]);
@@ -759,13 +761,15 @@ describe('premier envoi', () => {
       'GET /briefing/settings',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
+      // L'interrupteur des notifications des mails importants (#443).
+      'GET /google/status',
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[8]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[9]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -884,6 +888,8 @@ describe('échec de la création', () => {
       'GET /briefing/settings',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
+      // L'interrupteur des notifications des mails importants (#443).
+      'GET /google/status',
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
@@ -905,7 +911,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(7)).toEqual([
+    expect(summary(server.requests).slice(8)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

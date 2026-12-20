@@ -9,6 +9,7 @@ import { CalendarPanel } from '../components/CalendarPanel';
 import { Icon } from '../components/Icon';
 import { Ban, Check, ChevronRight, TriangleAlert } from '../components/icons';
 import { useFocusLoad } from '../components/useFocusLoad';
+import { syncMailAlerts } from '../mail/app';
 import { listenForeground } from '../state/conversations';
 import {
   colors,
@@ -132,7 +133,8 @@ export default function GoogleSettingsScreen() {
 
   /**
    * Shows the change at once and stores it; refused, the switch goes back and the screen says
-   * why. Either way, the state is read again: a 409 means Gmail is not connected any more.
+   * why. Stored, the background task follows (#443). Either way, the state is read again: a 409
+   * means Gmail is not connected any more.
    */
   async function toggle() {
     const next = !checked;
@@ -141,6 +143,9 @@ export default function GoogleSettingsScreen() {
     setPending(next);
     try {
       alerts = (await googleApi.putGmailSettings({ alerts: next })).alerts;
+      // Allumé : la permission des notifications au besoin, puis la tâche de fond et une
+      // première relève ; coupé, la tâche est retirée (#443).
+      void syncMailAlerts({ alerts });
     } catch (failure) {
       setError(`Réglage non enregistré. ${failureMessage(failureOf(failure))}`);
     }

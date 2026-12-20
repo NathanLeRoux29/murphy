@@ -1,5 +1,6 @@
 import * as ExpoNotifications from 'expo-notifications';
 
+import { GOOGLE_EXPIRED_MARK, MAIL_MARK } from '../mail/alerts';
 import {
   capQueue,
   mergeAction,
@@ -37,6 +38,14 @@ export interface RespondDeps {
    * the owner.
    */
   openBriefing?(): Promise<void>;
+  /**
+   * Opens the conversation of a batch of important mails and launches Murphy's turn there, unless
+   * it is written (#443): the body of the mails' notification. Never throws: a failure is told to
+   * the owner.
+   */
+  openMailAlerts?(batchId: string): Promise<void>;
+  /** Opens Réglages › Google: the body of the notification of an expired Google access (#443). */
+  openGoogleSettings?(): void;
   /**
    * Sends the action now, or queues it (`act` below). The title is the notification's own. A list
    * is one press with several answers (the pains of the next morning, #435): all queued before the
@@ -109,6 +118,25 @@ function isBriefing(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false;
   const { murphy } = data as Record<string, unknown>;
   return murphy === 'briefing';
+}
+
+/** A batch's identifier, as the server draws it: anything else never reaches a route. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The batch the data of the important mails speak of (#443), when they are the app's own. */
+function mailBatchOfData(data: unknown): string | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, batchId } = data as Record<string, unknown>;
+  return murphy === MAIL_MARK && typeof batchId === 'string' && UUID.test(batchId)
+    ? batchId
+    : undefined;
+}
+
+/** Whether the data are the ones of the expired Google access (#443), the app's own. */
+function isGoogleExpired(data: unknown): boolean {
+  if (typeof data !== 'object' || data === null) return false;
+  const { murphy } = data as Record<string, unknown>;
+  return murphy === GOOGLE_EXPIRED_MARK;
 }
 
 /** The buttons of the next morning's notification, and the answer each one gives. */
@@ -191,6 +219,15 @@ export async function respondToData(
   }
   if (isBriefing(data) && deps.openBriefing !== undefined) {
     await deps.openBriefing();
+    return 'opened';
+  }
+  const batchId = mailBatchOfData(data);
+  if (batchId !== undefined && deps.openMailAlerts !== undefined) {
+    await deps.openMailAlerts(batchId);
+    return 'opened';
+  }
+  if (isGoogleExpired(data) && deps.openGoogleSettings !== undefined) {
+    deps.openGoogleSettings();
     return 'opened';
   }
   return 'ignored';

@@ -724,6 +724,50 @@ describe('l’autorisation des notifications', () => {
   });
 });
 
+describe('le mot de l’appli donné par l’appelant (#443)', () => {
+  it('montre le texte donné, et la question ne revient pas pour un autre texte', async () => {
+    const said: (string | undefined)[] = [];
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'denied', canAskAgain: true }),
+      },
+      explain: (message) => {
+        said.push(message);
+        return Promise.resolve(true);
+      },
+    });
+
+    await askReminderPermissions(built.deps, { explanation: 'Pour tes mails importants.' });
+    await askReminderPermissions(built.deps);
+
+    expect(said).toEqual(['Pour tes mails importants.']);
+    expect(built.marks.value).toContain('true');
+  });
+
+  it('sans texte donné, laisse le mot par défaut à l’appli', async () => {
+    const said: (string | undefined)[] = [];
+    const built = build({
+      permissions: {
+        getPermissionsAsync: () =>
+          Promise.resolve({ granted: false, status: 'undetermined', canAskAgain: true }),
+        requestPermissionsAsync: () =>
+          Promise.resolve({ granted: true, status: 'granted', canAskAgain: true }),
+      },
+      explain: (message) => {
+        said.push(message);
+        return Promise.resolve(true);
+      },
+    });
+
+    await askReminderPermissions(built.deps);
+
+    expect(said).toEqual([undefined]);
+  });
+});
+
 describe('la demande explicite, depuis la page Rappels', () => {
   it('redemande sans tenir compte de la marque, au premier plan', async () => {
     const built = build({

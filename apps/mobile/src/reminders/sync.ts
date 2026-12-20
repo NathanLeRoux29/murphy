@@ -55,9 +55,10 @@ export interface SyncDeps {
   isForeground(): boolean;
   /**
    * The app's own word before the system's dialog: shown once per ask, answered `true` when the
-   * user wants to go on to the system's question.
+   * user wants to go on to the system's question. `message` is the caller's own word (the
+   * important mails say why they ask); without it, the app's default one (the reminders').
    */
-  explain(): Promise<boolean>;
+  explain(message?: string): Promise<boolean>;
   /** Told how the permission stands, for the Rappels page. */
   onPermission(state: PermissionState, canAskAgain: boolean): void;
   /** Told how the exact alarms stand, for the Rappels page. */
@@ -190,6 +191,7 @@ async function askPermissionFlow(
   deps: SyncDeps,
   somethingRings: boolean,
   explicit = false,
+  explanation?: string,
 ): Promise<boolean> {
   const status = await deps.permissions.getPermissionsAsync();
   deps.onPermission(permissionStateOf(status), status.canAskAgain);
@@ -198,7 +200,7 @@ async function askPermissionFlow(
   if (!granted && status.canAskAgain) {
     const dueNow = explicit || (somethingRings && deps.isForeground());
     const alreadyAsked = !explicit && deps.markStorage.get() !== null;
-    if (dueNow && !alreadyAsked && (await deps.explain())) {
+    if (dueNow && !alreadyAsked && (await deps.explain(explanation))) {
       const answer = await deps.permissions.requestPermissionsAsync();
       granted = answer.granted;
       asked = true;
@@ -219,8 +221,13 @@ async function askPermissionFlow(
 const pendingAsks = new WeakMap<SyncDeps, Promise<boolean>>();
 
 /** Opens one ask and remembers it as the one in flight, by dependencies. */
-function openAsk(deps: SyncDeps, somethingRings: boolean, explicit: boolean): Promise<boolean> {
-  const run = askPermissionFlow(deps, somethingRings, explicit).finally(() => {
+function openAsk(
+  deps: SyncDeps,
+  somethingRings: boolean,
+  explicit: boolean,
+  explanation?: string,
+): Promise<boolean> {
+  const run = askPermissionFlow(deps, somethingRings, explicit, explanation).finally(() => {
     pendingAsks.delete(deps);
   });
   pendingAsks.set(deps, run);
@@ -237,6 +244,7 @@ function askPermissions(
   deps: SyncDeps,
   somethingRings: boolean,
   explicit = false,
+  explanation?: string,
 ): Promise<boolean> {
   const pending = pendingAsks.get(deps);
   if (pending !== undefined) {
@@ -246,10 +254,10 @@ function askPermissions(
       .then(() => {
         // Une autre demande a pu s'ouvrir entre-temps : elle passe devant, la nôtre s'efface.
         if (pendingAsks.get(deps) !== undefined) return false;
-        return openAsk(deps, somethingRings, explicit);
+        return openAsk(deps, somethingRings, explicit, explanation);
       });
   }
-  return openAsk(deps, somethingRings, explicit);
+  return openAsk(deps, somethingRings, explicit, explanation);
 }
 
 /**
@@ -289,9 +297,9 @@ async function askExactAlarm(deps: SyncDeps, mayAsk: boolean): Promise<void> {
  */
 export async function askReminderPermissions(
   deps: SyncDeps,
-  options: { explicit?: boolean } = {},
+  options: { explicit?: boolean; explanation?: string } = {},
 ): Promise<void> {
-  await askPermissions(deps, true, options.explicit === true);
+  await askPermissions(deps, true, options.explicit === true, options.explanation);
 }
 
 /**

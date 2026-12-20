@@ -12,6 +12,7 @@ import { fetch } from './fetch';
 import { createGoogleClient } from './google';
 import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createListsClient } from './lists';
+import { createMailAlertsClient } from './mailAlerts';
 import { createMemoryClient } from './memory';
 import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
@@ -64,6 +65,12 @@ export const calendarApi = createCalendarClient({ getSettings: currentSettings, 
  * « Google » of the Réglages and its screen.
  */
 export const googleApi = createGoogleClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the important mails' routes (`/mail/alerts`, #443): the check of the
+ * background task and of the foreground, and the touch on their notification.
+ */
+export const mailAlertsApi = createMailAlertsClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the lists' routes (`/lists`): the Lists screen, a list's screen and the

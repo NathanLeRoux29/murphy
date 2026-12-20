@@ -48,11 +48,22 @@ describe('app.json', () => {
     ]);
   });
 
+  /** Les réglages d'Android donnés à expo-build-properties. */
+  function buildProperties(): { usesCleartextTraffic?: boolean; extraProguardRules?: string } {
+    const entry = expo.plugins.find(
+      (plugin) => Array.isArray(plugin) && plugin[0] === 'expo-build-properties',
+    ) as [string, { android: { usesCleartextTraffic?: boolean; extraProguardRules?: string } }];
+    return entry[1].android;
+  }
+
   it('autorise le HTTP en clair sur Android via expo-build-properties', () => {
-    expect(expo.plugins).toContainEqual([
-      'expo-build-properties',
-      { android: { usesCleartextTraffic: true } },
-    ]);
+    expect(buildProperties().usesCleartextTraffic).toBe(true);
+  });
+
+  it('garde pour R8 le constructeur des bases Room : sans lui, WorkManager (expo-background-task) plante l’APK au lancement', () => {
+    expect(buildProperties().extraProguardRules).toContain(
+      '-keep class * extends androidx.room.RoomDatabase { <init>(); }',
+    );
   });
 
   it('déclare expo-secure-store, sans demande d’accès à Face ID', () => {
