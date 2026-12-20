@@ -30,16 +30,16 @@ export const MAIL_RETENTION_MS = 30 * 24 * 3_600_000;
 export const ALERT_WINDOW_MS = 24 * 3_600_000;
 
 /** The most mails judged in one reading; the others wait for the next. */
-export const MAX_JUDGED_PER_READING = 50;
+const MAX_JUDGED_PER_READING = 50;
 
 /** How many mails one call of the model judges. */
-export const TRIAGE_GROUP_SIZE = 10;
+const TRIAGE_GROUP_SIZE = 10;
 
 /** After this many answers the model failed to give, a mail is left. */
-export const MAX_TRIAGE_ATTEMPTS = 3;
+const MAX_TRIAGE_ATTEMPTS = 3;
 
 /** The most new mails one reading takes from the history: the newest. */
-export const MAX_NEW_PER_READING = 100;
+const MAX_NEW_PER_READING = 100;
 
 /** How long the judgement waits for the replies of Murphy in progress, at most. */
 export const REPLY_WAIT_MS = 2 * 60_000;
@@ -48,7 +48,7 @@ export const REPLY_WAIT_MS = 2 * 60_000;
 const REPLY_CHECK_MS = 5_000;
 
 /** How long one call of the judgement may take. */
-export const TRIAGE_TIMEOUT_MS = 60_000;
+const TRIAGE_TIMEOUT_MS = 60_000;
 
 /** How many mails are read from Gmail at the same time. */
 const READ_GROUP_SIZE = 10;

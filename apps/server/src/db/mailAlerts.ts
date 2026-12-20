@@ -14,7 +14,7 @@ import { conversations, gmailWatch, mailAlertBatches, mailAlerts, mailTriage } f
 const WATCH_ROW = 1;
 
 /** The longest reason kept of a judgement: a short phrase for the model of the next turn. */
-export const MAX_ALERT_REASON_LENGTH = 200;
+const MAX_ALERT_REASON_LENGTH = 200;
 
 /** Where the reading of the inbox stands (`gmail_watch`), as a fresh base reads it at first. */
 interface MailWatchState {

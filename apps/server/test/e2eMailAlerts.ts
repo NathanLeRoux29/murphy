@@ -11,7 +11,7 @@ import type { StreamScenario } from './fakeLlm.js';
  * The word that makes the fake model judge a mail important, in its subject, whatever its case:
  * none of the mails of the fake Gmail holds it.
  */
-export const E2E_MAIL_IMPORTANT_WORD = 'urgent';
+const E2E_MAIL_IMPORTANT_WORD = 'urgent';
 
 /** The important mail the test route drops in the fake Gmail: invented, `exemple.test`. */
 export const E2E_IMPORTANT_MAIL = {
@@ -21,19 +21,19 @@ export const E2E_IMPORTANT_MAIL = {
 } as const;
 
 /** The summary the fake model writes of an important mail, from its subject. */
-export function e2eMailSummary(subject: string): string {
+function e2eMailSummary(subject: string): string {
   return `À regarder : ${subject}`.slice(0, 120);
 }
 
 /** The reason the fake model gives of an important mail. */
-export const E2E_MAIL_REASON = 'il est marqué urgent';
+const E2E_MAIL_REASON = 'il est marqué urgent';
 
 /** Murphy's reply in the conversation of a notification, once the mails are read and shown. */
 export const E2E_MAIL_TURN_REPLY =
   'La banque te signale un prélèvement inhabituel de 480 €. Je t’ai prévenu parce qu’il est marqué urgent. Veux-tu que je prépare une réponse, ou un rappel pour vérifier ton compte ?';
 
 /** Murphy's reply there when Gmail failed. */
-export const E2E_MAIL_TURN_FAILED_REPLY =
+const E2E_MAIL_TURN_FAILED_REPLY =
   "Je n'ai pas pu relire ces mails : l'accès Google a expiré, refais la connexion depuis le PC.";
 
 /** The address of the test route that drops an important mail, then reads the inbox at once. */
