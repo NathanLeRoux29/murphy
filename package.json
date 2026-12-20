@@ -22,15 +22,15 @@
   "packageManager": "pnpm@12.23.0+sha512.02da94ffaf133f46074322afe552f90d40b5f71ae259aefbccdacc5085b1d617e98d65e0131f5748b9b67445978ee5055d7d59a473f1eef0d504854fefcd5975",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "eslint": "^10.16.0",
-    "eslint-config-prettier": "^10.1.9",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
-    "knip": "^6.52.0",
-    "lefthook": "^2.3.1",
+    "knip": "^6.55.0",
+    "lefthook": "^2.3.2",
     "prettier": "^3.10.2",
     "secretlint": "^14.1.0",
     "typescript": "catalog:",
-    "typescript-eslint": "^8.74.0"
+    "typescript-eslint": "^8.75.0"
   }
 }

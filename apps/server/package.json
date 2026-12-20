@@ -24,15 +24,15 @@
     "exercises:import": "tsx --env-file-if-exists=.env src/exercises/importCli.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "^3.0.100",
+    "@ai-sdk/openai-compatible": "^3.0.105",
     "@fastify/rate-limit": "^11.3.0",
-    "ai": "^7.1.1",
+    "ai": "^7.1.5",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
-    "fastify": "^5.12.8",
+    "fastify": "^5.12.9",
     "ipaddr.js": "catalog:",
     "mathjs": "catalog:",
-    "tldts": "^7.6.6",
+    "tldts": "^7.6.8",
     "undici": "^8.14.1",
     "zod": "catalog:"
   },
@@ -50,8 +50,8 @@
     "papaparse": "^5.7.1",
     "parse5": "^8.1.1",
     "pdfjs-dist": "^6.5.438",
-    "tsdown": "^0.23.8",
-    "tsx": "^4.23.15",
+    "tsdown": "^0.23.10",
+    "tsx": "^4.23.16",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
