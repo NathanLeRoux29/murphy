@@ -8,7 +8,8 @@ Chaque matin, Murphy prépare la journée du propriétaire en quelques lignes : 
 
 ## Décisions
 
-- **Contenu** : météo, agenda du jour, séance du jour, rappels du jour, listes qui ont des éléments non cochés. Les rubriques vides sont omises.
+- **Contenu** : météo, agenda du jour, séance du jour, rappels du jour, éléments non cochés de la liste fixe « À faire ». Les rubriques vides sont omises.
+- **Listes** (modifié le 2026-12-20, #457) : le briefing ne lit plus que la liste fixe « À faire ». Les autres listes (Films, Courses…) n'en sont pas : elles ne sont pas toutes des choses à faire.
 - **Forme** : une ligne par rubrique, son nom en gras, puis 1 ou 2 conseils en texte simple quand Murphy en voit (« Pluie à midi : ta course passe mieux ce soir. »). Pas de rendu spécial dans l'appli.
 - **Moment** : une notification locale chaque jour à une heure réglable (7 h 30 par défaut), avec un interrupteur pour la couper.
 - **Endroit** : une discussion par jour, « Briefing du vendredi 18 décembre ». Le propriétaire peut y répondre comme dans toute discussion.
@@ -38,7 +39,7 @@ Le mécanisme est celui du bilan de la semaine de l'entraînement (#336) : une n
 - **Réglages** : rangés dans la table `settings` (clé `briefing`), lus et écrits par `GET` et `PUT /briefing/settings`. Une valeur absente ou illisible donne le défaut.
 - **Discussion du jour** : une table `briefing_conversations` (`day` unique → `conversation_id`, cascade à la suppression de la discussion). `POST /briefing/conversation` avec `{ date }` crée ou retrouve la discussion du jour ; le titre « Briefing du vendredi 18 décembre » est posé à la création (pas de titre généré). Une date à plus d'un jour de celle du serveur est refusée (400), comme pour les phrases d'accueil.
 - **Tour** : `POST /conversations/:id/briefing-turn` lance la réponse, seulement dans une discussion de briefing (409 sinon). La consigne est refusée si elle a déjà reçu une réponse complète (409 `ALREADY_ANSWERED`, comme pour l'entraînement) ; une réponse incomplète est régénérée.
-- **Consigne** (en français, dans le code, insérée par `promptNote`) : rédiger le briefing du jour indiqué ; lire l'agenda (`calendar_events`), la séance (`training_read`, partie `week`), les rappels (`reminders`, action `list`, ceux qui sonnent ce jour-là) et les listes (`lists`, action `list`, celles qui ont des éléments à faire) ; chercher la météo de la ville de la fiche mémoire avec `web_search` ; une ligne par rubrique, nom en gras, rubriques vides omises ; 1 ou 2 conseils seulement s'ils sont utiles ; sans ville connue, omettre la météo et la demander à la fin. La consigne ne contient que la date : aucun texte de l'utilisateur.
+- **Consigne** (en français, dans le code, insérée par `promptNote`) : rédiger le briefing du jour indiqué ; lire l'agenda (`calendar_events`), la séance (`training_read`, partie `week`), les rappels (`reminders`, action `list`, ceux qui sonnent ce jour-là) et la liste « À faire » (`lists`, action `read`, ses éléments à faire seulement ; aucune autre liste, modifié le 2026-12-20, #457) ; chercher la météo de la ville de la fiche mémoire avec `web_search` ; une ligne par rubrique, nom en gras, rubriques vides omises ; 1 ou 2 conseils seulement s'ils sont utiles ; sans ville connue, omettre la météo et la demander à la fin. La consigne ne contient que la date : aucun texte de l'utilisateur.
 - **Ce qui manque** : agenda Google déconnecté, la rubrique est omise et Murphy le dit en une phrase ; recherche web en échec, pas de météo ; aucune autre erreur n'empêche le briefing.
 
 ### Appli

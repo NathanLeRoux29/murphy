@@ -99,7 +99,7 @@ const CHUNK_DELAY_MS = 150;
 const BRIEFING_CHUNKS = [
   '**Agenda** : réunion d’équipe à 10 h.\n\n',
   '**Séance** : footing de 40 minutes.\n\n',
-  '**Listes** : 2 éléments à faire dans Courses.\n\n',
+  '**Listes** : 2 éléments dans « À faire ».\n\n',
   'Pars un peu plus tôt pour ta réunion.\n\n',
   'Dis-moi ta ville et je te donnerai la météo chaque matin.',
 ];

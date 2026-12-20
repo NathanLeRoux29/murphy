@@ -1,8 +1,9 @@
-# La page d'une liste, à la main (#278) : le menu des outils ouvre les listes, « Nouvelle liste »
-# crée Bricolage, deux éléments ajoutés depuis le champ du haut, l'un coché descend sous
-# « Cochés (1) », puis « Vider les cochés » le retire. La liste est supprimée à la fin depuis son
-# menu : le compteur du menu des outils, lu par listes-cartes.yaml, n'en garde rien. Demander à
-# Murphy d'ajouter à une liste et la supprimer par la carte de confirmation : listes-cartes.yaml.
+# La page d'une liste, à la main (#278) : le menu des outils ouvre les listes, « À faire » est en
+# tête et sans menu (#457), « Nouvelle liste » crée Bricolage, deux éléments ajoutés depuis le
+# champ du haut, l'un coché descend sous « Cochés (1) », puis « Vider les cochés » le retire. La
+# liste est supprimée à la fin depuis son menu : le compteur du menu des outils, lu par
+# listes-cartes.yaml, n'en garde rien. Demander à Murphy d'ajouter à une liste et la supprimer par
+# la carte de confirmation : listes-cartes.yaml.
 appId: dev.murphy.app
 name: Page d'une liste
 tags:
@@ -18,6 +19,30 @@ env:
     visible:
       id: lists-screen
     timeout: 15000
+
+# « À faire », la liste fixe (#457), vient en tête : elle s'ouvre comme les autres, mais sans
+# menu, puisqu'elle ne peut être ni renommée ni supprimée.
+- extendedWaitUntil:
+    visible:
+      id: lists-row
+    timeout: 10000
+- tapOn:
+    id: lists-row
+    index: 0
+- extendedWaitUntil:
+    visible:
+      id: list-screen
+    timeout: 10000
+- assertVisible:
+    id: list-title
+    text: À faire
+- assertNotVisible: Menu de la liste
+- takeScreenshot: listes-a-faire
+- tapOn: Retour aux listes
+- extendedWaitUntil:
+    visible:
+      id: lists-screen
+    timeout: 10000
 
 # « Nouvelle liste » : le nom, puis « Créer » ; la liste s'ajoute à la page.
 - extendedWaitUntil:

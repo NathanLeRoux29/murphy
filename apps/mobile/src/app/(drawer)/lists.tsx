@@ -135,8 +135,9 @@ export default function ListsScreen() {
   /**
    * A list was created: its row goes in at once (the creation's answer says so), with nothing to
    * do yet, then the page is read again to take the server's order and counts. A failed re-read
-   * keeps the row: the list exists. The row goes first, like the server's own order (the most
-   * recently touched first): the creation must not jump from the bottom to the top at the re-read.
+   * keeps the row: the list exists. The row goes first after the fixed « À faire », like the
+   * server's own order (the fixed list, then the most recently touched first): the creation must
+   * not jump from the bottom to the top at the re-read.
    */
   function created(list: List): void {
     setCreating(false);
@@ -145,7 +146,11 @@ export default function ListsScreen() {
       current.stage === 'ready'
         ? {
             ...current,
-            lists: [{ ...list, todoCount: 0, itemCount: 0 }, ...current.lists],
+            lists: [
+              ...current.lists.filter((shown) => shown.fixed),
+              { ...list, todoCount: 0, itemCount: 0 },
+              ...current.lists.filter((shown) => !shown.fixed),
+            ],
           }
         : current,
     );
@@ -237,7 +242,7 @@ export default function ListsScreen() {
         <ListNamePanel
           testID="lists-new"
           title="Nouvelle liste"
-          hint="Une liste de choses à cocher : « Courses », « À faire »…"
+          hint="Une liste de choses à cocher : « Courses », « Films »…"
           save={async (name) => {
             const outcome = await change(() => listsApi.createList(name));
             if (outcome.ok) created(outcome.value);
