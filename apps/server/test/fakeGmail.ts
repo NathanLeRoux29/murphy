@@ -16,7 +16,7 @@ export const FAKE_GMAIL_LIMIT_WORD = 'limite42';
 export const FAKE_GMAIL_REFUSED_DOMAIN = 'refuse.exemple.test';
 
 /** An attachment of a mail of the fake. */
-export interface FakeMailAttachment {
+interface FakeMailAttachment {
   attachmentId: string;
   filename: string;
   mimeType: string;
@@ -24,7 +24,7 @@ export interface FakeMailAttachment {
 }
 
 /** A mail of the fake Gmail: invented people (`exemple.test`), invented contents. */
-export interface FakeMail {
+interface FakeMail {
   id: string;
   threadId: string;
   labelIds: string[];
@@ -47,7 +47,7 @@ export interface FakeMail {
 }
 
 /** A label of the account. */
-export interface FakeLabel {
+interface FakeLabel {
   id: string;
   name: string;
   type: 'system' | 'user';

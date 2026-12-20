@@ -45,7 +45,7 @@ const MAX_HISTORY_PAGES = 10;
 const SUMMARY_HEADERS = ['From', 'To', 'Cc', 'Subject', 'Date'] as const;
 
 /** A mail as a search, or a read in `metadata`, gives it. */
-export interface MailSummary {
+interface MailSummary {
   id: string;
   threadId: string;
   /** Who sent it; `null` when its `From` holds no address that reads. */
@@ -64,7 +64,7 @@ export interface MailSummary {
 }
 
 /** An attachment of a mail: what `attachment()` needs, and what the owner sees of it. */
-export interface MailAttachmentInfo {
+interface MailAttachmentInfo {
   attachmentId: string;
   filename: string;
   mimeType: string;
@@ -73,7 +73,7 @@ export interface MailAttachmentInfo {
 }
 
 /** A mail of a thread, read in full. */
-export interface ThreadMail extends MailSummary {
+interface ThreadMail extends MailSummary {
   /** Where an answer goes instead of `from`, when the mail says so. */
   replyTo: MailAddress[];
   /** Its `Message-ID`, what a reply's `In-Reply-To` gives back; `null` without one. */
@@ -88,20 +88,20 @@ export interface ThreadMail extends MailSummary {
 }
 
 /** A thread, its mails from the oldest to the newest. */
-export interface MailThread {
+interface MailThread {
   id: string;
   mails: ThreadMail[];
 }
 
 /** A mail added to the inbox, as the history tells it. */
-export interface AddedMail {
+interface AddedMail {
   id: string;
   threadId: string;
   labelIds: string[];
 }
 
 /** What the history of the account holds since a history id. */
-export interface MailHistory {
+interface MailHistory {
   /** Where the next read starts: the account's, or the last record read when cut short. */
   historyId: string;
   added: AddedMail[];
@@ -110,21 +110,21 @@ export interface MailHistory {
 }
 
 /** A label of the account. */
-export interface GmailLabel {
+interface GmailLabel {
   id: string;
   name: string;
   type: 'system' | 'user';
 }
 
 /** A mail Murphy may have written: its `X-Murphy-Action`, `null` without one. */
-export interface MarkedMail {
+interface MarkedMail {
   id: string;
   threadId: string;
   murphyAction: string | null;
 }
 
 /** A draft of the account, and its mail. */
-export interface DraftMail extends MarkedMail {
+interface DraftMail extends MarkedMail {
   draftId: string;
 }
 
