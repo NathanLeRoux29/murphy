@@ -245,8 +245,12 @@ describe('le démarrage des rappels', () => {
 });
 
 describe('un report pressé sur une notification', () => {
+  // L'occurrence reportée par le serveur, toujours à venir : la synchronisation ne programme rien
+  // de passé, et une date figée finirait par l'être.
+  const snoozedDue = new Date(Date.now() + 10 * 60_000).toISOString();
+
   it('en ligne : envoyé au serveur, puis la synchronisation programme la nouvelle occurrence', async () => {
-    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    const reportée = { ...reminder, dueAt: snoozedDue };
     serve(({ url }) => {
       if (new URL(url).pathname === '/reminders') {
         return Promise.resolve(json({ reminders: [reportée] }));
@@ -268,7 +272,7 @@ describe('un report pressé sur une notification', () => {
         const data = (one as { content: { data: Record<string, string> } }).content.data;
         return data['dueAt'];
       }),
-    ).toEqual(['2026-12-20T17:40:00.000Z']);
+    ).toEqual([snoozedDue]);
   });
 
   it('hors ligne : mis en file, et une sonnerie de secours à maintenant + 10 min', async () => {
@@ -295,7 +299,7 @@ describe('un report pressé sur une notification', () => {
   });
 
   it('en ligne : la sonnerie de secours est programmée avant toute synchronisation', async () => {
-    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    const reportée = { ...reminder, dueAt: snoozedDue };
     // La lecture du serveur note ce qui est déjà programmé à ce moment : la sonnerie de secours
     // doit y être, pour sonner même si l'appli meurt avant la fin de la synchronisation.
     let programméesÀLaLecture = -1;
@@ -319,7 +323,7 @@ describe('un report pressé sur une notification', () => {
       const data = (one as { content: { data: Record<string, string> } }).content.data;
       return data['dueAt'];
     });
-    expect(restantes).toEqual(['2026-12-20T17:40:00.000Z']);
+    expect(restantes).toEqual([snoozedDue]);
   });
 
   it('la synchronisation suivante remplace la sonnerie de secours par l’occurrence du serveur', async () => {
@@ -329,7 +333,7 @@ describe('un report pressé sur une notification', () => {
       { title: 'Appeler le garage' },
     );
     // Le serveur redevient joignable, et place l'occurrence reportée ailleurs.
-    const reportée = { ...reminder, dueAt: '2026-12-20T17:40:00.000Z' };
+    const reportée = { ...reminder, dueAt: snoozedDue };
     serve(({ url }) => {
       if (new URL(url).pathname === '/reminders') {
         return Promise.resolve(json({ reminders: [reportée] }));
@@ -344,7 +348,7 @@ describe('un report pressé sur une notification', () => {
       return data['dueAt'];
     });
     // La sonnerie de secours est partie ; l'occurrence du serveur est là.
-    expect(restantes).toEqual(['2026-12-20T17:40:00.000Z']);
+    expect(restantes).toEqual([snoozedDue]);
   });
 });
 
