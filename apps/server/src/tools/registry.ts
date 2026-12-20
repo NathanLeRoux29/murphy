@@ -4,6 +4,7 @@ import {
   type Action,
   type ActionFailure,
   type ActionProposal,
+  type ActionRefusalReason,
   type ClientInfo,
 } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
@@ -77,11 +78,19 @@ export interface ToolContext {
  * confirmable again, and `changed` alone offers « Revoir ». It must stay free of the owner's data:
  * it goes to the app, and to the model in the note of the history. A failure after part of the
  * writes went through carries `halfDone` as well: the app says so, and confirming again finishes
- * the work.
+ * the work. A failure of the reason `refused` (the service refused it for good: Gmail refusing a
+ * sending) may carry `refusal`, why: the action is then never confirmed again, only cancelled.
  */
 export type ToolResult =
   | { ok: true; value: JSONValue }
-  | { ok: false; error: string; outage?: true; failure?: ActionFailure; halfDone?: true };
+  | {
+      ok: false;
+      error: string;
+      outage?: true;
+      failure?: ActionFailure;
+      halfDone?: true;
+      refusal?: ActionRefusalReason;
+    };
 
 /**
  * One wording of a call's bubble, French text that follows « Murphy » in the app: a verb in the

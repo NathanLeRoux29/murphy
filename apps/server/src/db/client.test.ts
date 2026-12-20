@@ -585,6 +585,82 @@ describe('the upgrade to the failure column', () => {
   });
 });
 
+describe('the upgrade to the actions Gmail refuses', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('keeps the actions and what they wrote, and checks the reason and the refusal', () => {
+    const file = path.join(dir, 'upgrade.sqlite');
+    // A database of the version before: every migration up to 0024, an action half done and the
+    // record of a card of the training it wrote.
+    const before = new Database(file);
+    for (const name of fs
+      .readdirSync(migrationsFolder)
+      .filter((name) => name.endsWith('.sql') && name < '0025')
+      .sort()) {
+      before.exec(fs.readFileSync(path.join(migrationsFolder, name), 'utf8'));
+    }
+    before.exec(
+      "INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('c1', NULL, 0, 0)",
+    );
+    before.exec(
+      'INSERT INTO messages (id, conversation_id, role, content, status, created_at, seq) ' +
+        "VALUES ('m1', 'c1', 'assistant', 'Je te le propose.', 'complete', 0, 1)",
+    );
+    before.exec(
+      'INSERT INTO actions (id, message_id, tool, state, args, proposal, failure, half_done, ' +
+        "created_at, updated_at) VALUES ('a1', 'm1', 'training_week', 'failed', '{}', " +
+        '\'{"title":"T","detail":"D"}\', \'outage\', 1, 0, 5)',
+    );
+    before.exec("INSERT INTO training_card_writes (action_id, created_at) VALUES ('a1', 3)");
+    before.close();
+
+    // As the migrator runs it: in one transaction, the foreign keys on.
+    const upgraded = new Database(file);
+    upgraded.pragma('foreign_keys = ON');
+    upgraded.exec('BEGIN');
+    upgraded.exec(fs.readFileSync(path.join(migrationsFolder, '0025_actions_refused.sql'), 'utf8'));
+    upgraded.exec('COMMIT');
+    expect(upgraded.prepare("SELECT * FROM actions WHERE id = 'a1'").get()).toMatchObject({
+      id: 'a1',
+      state: 'failed',
+      failure: 'outage',
+      refusal: null,
+      half_done: 1,
+      updated_at: 5,
+    });
+    // What the action wrote is still known: confirmed again, it would not write twice.
+    expect(upgraded.prepare('SELECT action_id FROM training_card_writes').all()).toEqual([
+      { action_id: 'a1' },
+    ]);
+    expect(upgraded.pragma('foreign_key_check')).toEqual([]);
+    // Both columns are checked from then on.
+    expect(() =>
+      upgraded
+        .prepare(
+          "UPDATE actions SET failure = 'refused', refusal = 'sending_limit' WHERE id = 'a1'",
+        )
+        .run(),
+    ).not.toThrow();
+    expect(() =>
+      upgraded.prepare("UPDATE actions SET refusal = 'weird' WHERE id = 'a1'").run(),
+    ).toThrow(/CHECK/);
+    expect(() =>
+      upgraded.prepare("UPDATE actions SET failure = 'weird' WHERE id = 'a1'").run(),
+    ).toThrow(/CHECK/);
+    // Its action gone, what it wrote goes with it, as before.
+    upgraded.exec("DELETE FROM actions WHERE id = 'a1'");
+    expect(upgraded.prepare('SELECT action_id FROM training_card_writes').all()).toEqual([]);
+    upgraded.close();
+  });
+});
+
 describe('Db.transaction', () => {
   function seed() {
     const db = createDb(':memory:', { migrationsFolder, now: () => 1_000, newId: makeIds() });

@@ -146,6 +146,7 @@ async function outcomeOf(
             state: 'failed',
             failure: result.failure,
             ...(result.halfDone === true && { halfDone: true }),
+            ...(result.refusal !== undefined && { refusal: result.refusal }),
           };
     }
     const shownResult = actionResultSchema.safeParse(result.value);

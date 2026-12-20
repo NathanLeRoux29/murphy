@@ -11,6 +11,7 @@ export * from './documents';
 export * from './google';
 export * from './greetings';
 export * from './lists';
+export * from './mailActionCards';
 export * from './memory';
 export * from './occurrences';
 export * from './personality';

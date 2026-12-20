@@ -322,7 +322,11 @@ export function calendarContent(action: Action, card: CalendarCard): ActionConte
     lead: FAILURES.gone.announcement,
     label: lineLabel(card, FAILURES.gone.announcement),
   };
-  const failure = action.failure === undefined ? undefined : FAILURES[action.failure];
+  // A write of the agenda is never refused for good (`refused` is Gmail's): read as any other.
+  const failure =
+    action.failure === undefined || action.failure === 'refused'
+      ? undefined
+      : FAILURES[action.failure];
   const gone = action.state === 'failed' && action.failure === 'gone';
   const line =
     action.state === 'done'

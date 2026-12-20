@@ -4,6 +4,7 @@ import {
   actionDecisionRequestSchema,
   actionFailureSchema,
   actionProposalSchema,
+  actionRefusalSchema,
   actionResultSchema,
   actionSchema,
   actionStateSchema,
@@ -66,7 +67,17 @@ describe('actionSchema', () => {
 
 describe('actionFailureSchema', () => {
   it('pins the reasons a carried-out action may have failed', () => {
-    expect(actionFailureSchema.options).toEqual(['outage', 'disconnected', 'changed', 'gone']);
+    expect(actionFailureSchema.options).toEqual([
+      'outage',
+      'disconnected',
+      'changed',
+      'gone',
+      'refused',
+    ]);
+  });
+
+  it('pins why a service refused an action for good', () => {
+    expect(actionRefusalSchema.options).toEqual(['sending_limit', 'address', 'other']);
   });
 
   it('takes a failed action with its reason', () => {
