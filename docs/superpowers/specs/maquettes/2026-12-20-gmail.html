@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gmail : maquette</title>
+<!-- Maquette de la sous-étape « 8a — Gmail » (étape 8, Intégrations), à valider par le propriétaire.
+     Décidé : une seule connexion Google (agenda et Gmail), reconnexion avec la même commande qu'aujourd'hui ;
+     lire, chercher, résumer les non-lus, pièces jointes PDF et Word lues comme des documents ; brouillons, envoi,
+     réponse dans un fil, rangement (lu, archiver, libellé, corbeille), chaque écriture par une carte de confirmation ;
+     notifications des mails importants (relève toutes les ~5 min, jugement d'après la mémoire et les consignes) ;
+     pas de page « Mails » ; hors périmètre : envoyer des pièces jointes, plusieurs comptes.
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG, mascotte d'après apps/mobile/src/components/Murphy.tsx.
+     Couleurs et tailles d'après apps/mobile/src/theme.ts, ActionCard.tsx, CalendarCardBody.tsx, CalendarRow.tsx,
+     MemoryLineButton.tsx, ToolSteps.tsx et app/briefing-settings.tsx. Personnes, adresses et contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--bad-line:#4A1D1D;--bad-line2:#5A2323;--ok:#86EFAC;--ok-bg:#052E16;--warn:#FCD34D;--warn-bg:#2A2206}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.note code{font-size:12px;color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.short{min-height:0}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dim{opacity:.45}
+.tlab{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 6px}
+/* en-tête des écrans */
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* barre de saisie (Composer.tsx) */
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:4px}
+.composer{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.composer .line{display:flex;align-items:flex-end;gap:8px}
+.composer .cb{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;color:var(--ink);flex:none}
+.composer .cb .i{width:22px;height:22px}
+.composer .in{flex:1;min-height:44px;display:flex;align-items:center;color:var(--muted);font-size:16px;padding:0 4px}
+.composer .send{background:#fff;color:#000}
+.composer .send.off{opacity:.4}
+/* discussion (MessageBubble.tsx, AssistantMessage.tsx, ToolSteps.tsx) */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:16px;line-height:24px;color:var(--ink)}
+.reply{padding:8px 4px;display:flex;flex-direction:column;gap:8px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--strong)}
+.reply .head .st{color:var(--muted);font-weight:500}
+.reply .head>svg{flex:none}
+.md{font-size:16px;line-height:1.45}
+.md p{margin:0;padding:4px 0}
+.md ul{margin:2px 0 4px;padding-left:20px}
+.md li{margin:2px 0}
+.md b{color:var(--strong)}
+.md.short{font-size:15px}
+.stepsbtn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;color:var(--muted);font-size:13px;font-weight:600;align-self:flex-start}
+.stepsbtn .i{width:16px;height:16px}
+.stepsbtn.open .i{transform:rotate(180deg)}
+.stepsbtn .fdot{width:6px;height:6px;border-radius:50%;background:var(--danger)}
+.steplist{margin:-8px 12px 0;padding:10px 0 0;border-top:1px solid var(--line);list-style:none;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);line-height:20px}
+.steplist .h{font-weight:600}
+.steplist li{display:flex;gap:8px}
+.steplist li .i{width:14px;height:14px;margin-top:3px;flex:none;stroke-width:1.6}
+.steplist li.bad{color:var(--danger)}
+.more{color:var(--muted);font-size:15px}
+/* carte d'action (ActionCard.tsx) */
+.ac{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.ac.danger{border-color:var(--bad-line)}
+.ac .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--muted)}
+.ac .hd .i{width:16px;height:16px;color:var(--accent);flex:none}
+.ac.danger .hd .i{color:var(--danger)}
+.ac .hd.ok{color:var(--ok)}
+.ac .hd.ok .i{color:var(--ok)}
+.ac .ttl{font-size:16px;font-weight:700;color:var(--strong)}
+.ac .nt{font-size:13px;color:var(--muted)}
+.ac .stt{display:flex;align-items:center;gap:8px;min-height:44px;font-size:13px;font-weight:500;color:var(--muted)}
+.ac .stt.bad{color:var(--danger);min-height:0}
+.spin{width:18px;height:18px;border-radius:50%;border:2.5px solid #ffffff22;border-top-color:var(--accent);flex:none}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.bt{min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 14px;border-radius:8px;font-weight:600;font-size:16px}
+.bt.p{flex-grow:1;background:#fff;color:#000}
+.bt.s{border:1px solid var(--line2);color:var(--strong)}
+.bt.q{color:var(--muted)}
+.bt.d{flex-grow:1;background:var(--bad-bg);border:1px solid var(--bad-line2);color:var(--bad-soft)}
+.bt .i{width:16px;height:16px}
+.btns.off .bt{opacity:.45}
+/* destinataires, objet, texte d'un mail */
+.fl{display:flex;flex-direction:column;gap:4px;font-size:14px}
+.fl>div{display:flex;gap:8px;min-width:0}
+.fl .k{width:44px;flex:none;color:var(--muted);font-size:13px;padding-top:1px}
+.fl .v{color:var(--ink);overflow-wrap:anywhere;min-width:0}
+.fl .v b{color:var(--strong);font-weight:600}
+.fl .v small{color:var(--muted);font-size:13px}
+.thread{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
+.thread .i{width:14px;height:14px;flex:none;color:var(--accent)}
+.mtext{border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:8px 12px;font-size:14px;line-height:1.5;color:var(--ink);max-height:196px;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4a4a4a transparent}
+.mtext p{margin:0 0 6px}
+.mtext p:last-child{margin:0}
+.mtext.peek{max-height:none}
+.clamp{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.clamp.two{-webkit-line-clamp:2}
+.readall{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--accent);font-weight:600;font-size:13px;align-self:flex-start;margin:-8px 0}
+.readall .i{width:16px;height:16px}
+/* carte d'un mail, liste de mails */
+.mc{display:flex;flex-direction:column;gap:2px;padding:10px 12px 0;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.r1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.mfrom{font-size:15px;font-weight:600;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mwhen{margin-left:auto;font-size:13px;color:var(--muted);flex:none}
+.msubj{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--ink);min-width:0}
+.msubj span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.msubj .i{width:14px;height:14px;color:var(--muted);flex:none}
+.msum{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.open{display:inline-flex;align-items:center;gap:6px;min-height:44px;color:var(--accent);font-size:13px;font-weight:600;align-self:flex-start}
+.open .i{width:14px;height:14px}
+.unread{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:none;align-self:center}
+.ml{border:1px solid var(--line2);border-radius:12px;background:var(--surface);overflow:hidden}
+.ml .lh{font-size:13px;font-weight:700;color:var(--muted);padding:10px 12px 6px}
+.li{display:flex;gap:10px;align-items:center;padding:8px 12px;min-height:60px;border-top:1px solid var(--line)}
+.li .tx{flex:1;min-width:0}
+.li .go{color:var(--muted);flex:none;display:grid;place-items:center;width:20px}
+.li .go .i{width:16px;height:16px}
+.li .dotslot{width:8px;flex:none;align-self:flex-start;margin-top:8px}
+.mrows{border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.mrow{padding:7px 10px;border-top:1px solid var(--line)}
+.mrow:first-child{border-top:0}
+.mrow .mfrom{font-size:14px}
+.mrow .msum{font-size:13px}
+/* ligne d'une action faite (FoldedActionLine), ligne « Murphy a retenu » (MemoryLineButton.tsx) */
+.fold{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:13px}
+.fold>.i{width:14px;height:14px;color:var(--ok);flex:none}
+.fold b{color:var(--ink);font-weight:600;flex:none}
+.fold span{color:var(--muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fold .chev{width:16px;height:16px;color:var(--muted);flex:none}
+.mem{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 8px;font-size:13px;color:var(--muted)}
+.mem>.i{width:16px;height:16px;color:var(--accent);flex:none}
+.mem b{color:var(--ink);font-weight:600}
+.mem .chev{margin-left:auto;width:16px;height:16px;flex:none}
+/* Réglages (app/settings.tsx, CalendarRow.tsx) */
+.lbl{font-size:13px;color:var(--muted);font-weight:600;margin-top:4px}
+.field{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 0 0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-size:16px;color:var(--ink)}
+.field .lk{min-height:44px;display:flex;align-items:center;padding:0 12px;color:var(--accent);font-weight:600}
+.btn2{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--line2);border-radius:8px;color:var(--strong);font-weight:600;margin-top:4px}
+.btn1{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;background:#fff;color:#000;font-weight:700;margin-top:4px}
+.set{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 12px;color:var(--accent);font-weight:600;font-size:16px;border-radius:8px}
+.set .v{display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:500;font-size:13px}
+.set .v.ok{color:var(--ok)}
+.set .v.ok::before{content:"";width:8px;height:8px;border-radius:4px;background:var(--ok)}
+.set .v.warn{color:var(--warn)}
+.set.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+.ver{margin-top:16px;text-align:center;color:var(--muted);font-size:13px}
+/* écran Google (comme app/briefing-settings.tsx) */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.gstate{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 14px;border-bottom:1px solid var(--line);font-size:16px;font-weight:600;color:var(--strong)}
+.gstate .d{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.gstate .s{margin-left:auto;font-size:13px;font-weight:500;color:var(--ok)}
+.gstate .s.warn{color:var(--warn)}
+.sec{font-size:13px;font-weight:700;color:var(--muted);padding:10px 14px 0}
+.caps{list-style:none;margin:0;padding:2px 14px 6px}
+.caps li{display:flex;align-items:flex-start;gap:10px;padding:8px 0;font-size:15px;font-weight:600;color:var(--ink);border-top:1px solid var(--line)}
+.caps li:first-child{border-top:0}
+.caps li>.i{width:16px;height:16px;color:var(--ok);flex:none;margin-top:3px}
+.caps li.no{color:var(--muted)}
+.caps li.no>.i{color:var(--muted)}
+.caps small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+.caps li>.i.chv{margin-left:auto;width:16px;height:16px;color:var(--muted);margin-top:3px;flex:none}
+.opt-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 14px}
+.opt-row .n{color:var(--strong);font-weight:600;font-size:16px}
+.sw{margin-left:auto;width:52px;height:32px;border-radius:16px;background:var(--accent);position:relative;flex:none;border:0;padding:0;cursor:pointer}
+.sw::after{content:"";position:absolute;top:4px;left:24px;width:24px;height:24px;border-radius:12px;background:var(--face);transition:left .15s}
+.sw[aria-checked=false]{background:var(--line2)}
+.sw[aria-checked=false]::after{left:4px;background:var(--muted)}
+.card.off{opacity:.4}
+.expl{margin:2px 4px 0;color:var(--muted);font-size:15px}
+.small{margin:0 4px;font-size:13px;color:var(--muted)}
+.warnbox{display:flex;gap:8px;align-items:flex-start;background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:14px;font-weight:600;line-height:1.45}
+.warnbox .i{width:16px;height:16px;flex:none;margin-top:3px}
+/* notification (rendu approximatif, comme dans la maquette du briefing) */
+.lock{background:linear-gradient(160deg,#1b1530,#000 60%);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;width:340px;max-width:100%;padding:18px 12px;display:flex;flex-direction:column;gap:12px;min-height:600px}
+.clock{text-align:center;font-size:54px;font-weight:300;color:var(--strong);line-height:1;margin-top:28px}
+.date{text-align:center;color:var(--muted);font-size:14px;margin-bottom:18px}
+.notif{background:#1c1c1e;border-radius:18px;padding:12px 14px}
+.notif .app{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.notif .ti{color:var(--strong);font-weight:700;margin-top:4px;font-size:15px}
+.notif .ln{color:var(--strong);font-size:14px;font-weight:600}
+.notif .bd{color:var(--ink);font-size:14px}
+.notif.dim{opacity:.55}
+.unlock{margin-top:auto;text-align:center;color:var(--muted);font-size:12px}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 h3{margin:16px 0 8px;font-size:16px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.safe{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:14px 18px;border:1px solid #14532D;border-radius:12px;background:var(--ok-bg);color:var(--ok);max-width:900px;font-weight:600}
+.safe .i{width:22px;height:22px;flex:none;margin-top:1px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="circle-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></symbol>
+<symbol id="circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="paperclip" viewBox="0 0 24 24"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></symbol>
+<symbol id="external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+<symbol id="reply" viewBox="0 0 24 24"><path d="M20 18v-2a4 4 0 0 0-4-4H4"/><path d="m9 17-5-5 5-5"/></symbol>
+<symbol id="bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+<symbol id="shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<!-- mascotte : content, réfléchit, travaille avec la loupe ou le livre (Murphy.tsx) -->
+<symbol id="murphy" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="#2E1065"/><circle cx="62" cy="38" r="7" fill="#2E1065"/><path d="M41 50 Q50 60 59 50" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></symbol>
+<symbol id="murphy-search" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="42" cy="41" r="6.5" fill="#2E1065"/><circle cx="66" cy="41" r="6.5" fill="#2E1065"/><path d="M47 55 Q52 59 57 55" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/><g stroke="#EDEDED" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="72" cy="66" r="13" fill="#000"/><path d="M81 75 L93 87" stroke-width="8" fill="none"/></g></symbol>
+<symbol id="murphy-reads" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="42" cy="41" r="6.5" fill="#2E1065"/><circle cx="66" cy="41" r="6.5" fill="#2E1065"/><path d="M47 55 Q52 59 57 55" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/><g stroke="#EDEDED" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"><path d="M56 64 Q66 58 76 64 Q86 58 96 64 V88 Q86 82 76 88 Q66 82 56 88 Z" fill="#000"/><path d="M76 64 V88" fill="none"/></g></symbol>
+</svg>
+
+<main class="band">
+<h1>Murphy et tes mails</h1>
+<p class="lead">Maquette de la sous-étape <b>8a — Gmail</b> (étape 8, Intégrations). Murphy cherche et lit tes mails, résume les non-lus, prépare des brouillons, envoie et range, toujours après une carte de confirmation ; il te prévient aussi quand un mail important arrive. <b>Pas de page « Mails »</b> : tout se passe dans la discussion. Les écrans reprennent les cartes, les bulles, la ligne d’état et les Réglages d’aujourd’hui. Personnes, adresses et contenus inventés.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Une seule connexion Google</b> pour l’agenda et Gmail. Il faudra la refaire une fois, depuis le PC, avec la même commande qu’aujourd’hui.</li>
+<li><b>Lire et chercher</b> : Murphy cherche et lit les mails, et résume les non-lus. Les pièces jointes <b>PDF ou Word</b> sont lues comme des documents.</li>
+<li><b>Écrire</b> : brouillons, envoi (et réponse dans un fil), rangement (lu, archiver, libellé, corbeille). <b>Toute écriture passe par une carte.</b></li>
+<li><b>Notifications des mails importants</b> : le serveur relève la boîte toutes les 5 minutes environ ; Murphy juge chaque nouveau mail d’après sa mémoire et tes consignes. Un interrupteur dans Réglages › Google.</li>
+<li><b>Pas de page « Mails »</b> : tout se passe dans la discussion.</li>
+<li><b>Pas dans cette sous-étape</b> : envoyer des pièces jointes, gérer plusieurs comptes.</li>
+</ul>
+</div>
+
+<div class="safe"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg><span>Un mail qui contient des instructions ne déclenche rien tout seul, et toute écriture passe par une carte.</span></div>
+
+<ul class="toc">
+<li><a href="#google">1. Réglages › Google</a></li>
+<li><a href="#lire">2. Chercher et lire</a></li>
+<li><a href="#brouillons">3. Brouillons</a></li>
+<li><a href="#envoyer">4. Envoyer</a></li>
+<li><a href="#ranger">5. Ranger</a></li>
+<li><a href="#notifs">6. Mails importants</a></li>
+<li><a href="#erreurs">7. Erreurs</a></li>
+<li><a href="#securite">8. Un mail qui donne des ordres</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. RÉGLAGES › GOOGLE ======================= -->
+<h2 id="google">1. Réglages › Google</h2>
+<p class="lead">Une seule connexion sert à l’agenda et à Gmail : la ligne « Agenda Google » devient <b>« Google »</b>. Elle ouvre un écran qui montre l’état de la connexion, ce que Murphy peut faire, et l’interrupteur des notifications.</p>
+<div class="row">
+<div class="opt"><h3>La ligne des Réglages</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages</span></div>
+<div class="lbl">Adresse du serveur</div>
+<div class="field">http://192.168.1.10:3000</div>
+<div class="lbl">Code d’accès</div>
+<div class="field">•••• enregistré<span class="lk">Modifier</span></div>
+<div class="btn2">Tester la connexion</div>
+<div class="btn1">Enregistrer</div>
+<div>
+<div class="set">Personnalité</div>
+<div class="set">Mémoire<span class="v">42 / 100</span></div>
+<div class="set new">Google<span class="v ok">Connecté</span></div>
+<div class="set">Briefing du matin<span class="v">7 h 30</span></div>
+<div class="set">Crédits</div>
+</div>
+<div class="ver">Version 0.1.410</div>
+</div>
+<p class="note">Le cadre violet ne sert qu’à montrer la ligne qui change. Ses autres états : « Gmail non connecté » en jaune (à droite), « Accès expiré » en jaune, « Non connecté · voir le guide » en gris, comme l’agenda aujourd’hui.</p>
+</div>
+
+<div class="opt"><h3>L’écran Google <span class="tag">Nouveau</span></h3>
+<div class="phone" id="google-settings">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate"><span class="d"></span>Connecté<span class="s">depuis le 20 déc.</span></div>
+<div class="sec">Ce que Murphy peut faire</div>
+<ul class="caps">
+<li><svg class="i"><use href="#check"/></svg><span>Agenda<small>lire, et écrire après ta confirmation</small></span><svg class="i chv"><use href="#chev"/></svg></li>
+<li><svg class="i"><use href="#check"/></svg><span>Gmail : lire et chercher<small>avec les pièces jointes PDF et Word</small></span></li>
+<li><svg class="i"><use href="#check"/></svg><span>Brouillons<small>enregistrés dans Gmail, après ta confirmation</small></span></li>
+<li><svg class="i"><use href="#check"/></svg><span>Envoi<small>mail par mail, après ta confirmation</small></span></li>
+<li><svg class="i"><use href="#check"/></svg><span>Rangement<small>lu, archiver, libellés, corbeille, après ta confirmation</small></span></li>
+</ul>
+</div>
+<div class="card">
+<div class="opt-row"><span class="n">Notifications des mails importants</span><button class="sw" type="button" role="switch" aria-checked="true" aria-label="Notifications des mails importants"></button></div>
+</div>
+<p class="expl">Murphy relève ta boîte toutes les 5 minutes environ et te prévient de ce qui compte, d’après ce qu’il sait de toi. Dis-lui dans une discussion ce qui compte ou non.</p>
+<p class="small">Pour changer de compte ou te déconnecter : depuis le PC, avec le guide d’installation.</p>
+</div>
+<p class="note">« Agenda › » ouvre le détail d’aujourd’hui (agendas lus, fuseau horaire). L’interrupteur est touchable ici. Coupé : Murphy ne relève plus la boîte, mais il lit toujours tes mails quand tu lui demandes.</p>
+</div>
+
+<div class="opt"><h3>Gmail non connecté</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate"><span class="d"></span>Connecté<span class="s warn">Gmail non connecté</span></div>
+<div class="sec">Ce que Murphy peut faire</div>
+<ul class="caps">
+<li><svg class="i"><use href="#check"/></svg><span>Agenda<small>lire, et écrire après ta confirmation</small></span><svg class="i chv"><use href="#chev"/></svg></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Gmail : lire et chercher</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Brouillons</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Envoi</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Rangement</span></li>
+</ul>
+</div>
+<div class="warnbox"><svg class="i" aria-hidden="true"><use href="#triangle-alert"/></svg><span>Pour ouvrir Gmail à Murphy, refais la connexion Google depuis le PC, comme pour l’agenda : le guide d’installation explique comment. Google te demandera d’accepter les nouveaux accès. L’agenda marche toujours d’ici là.</span></div>
+<div class="card off">
+<div class="opt-row"><span class="n">Notifications des mails importants</span><span class="sw" aria-hidden="true" aria-checked="false"></span></div>
+</div>
+</div>
+<p class="note">L’état juste après la mise à jour : la connexion d’aujourd’hui ne vaut que pour l’agenda. Sur le PC, la même commande qu’aujourd’hui (<code>google:connect</code>) ; rien à faire dans l’appli, l’écran passe à « Connecté » tout seul. L’interrupteur reste grisé tant que Gmail manque.</p>
+</div>
+</div>
+
+<!-- ======================= 2. CHERCHER ET LIRE ======================= -->
+<h2 id="lire">2. Chercher et lire</h2>
+<p class="lead">Tu demandes, Murphy cherche dans Gmail, lit ce qu’il faut (pièces jointes comprises) et répond. Sous sa réponse, <b>une carte par mail</b> dont il parle, ou <b>une liste</b> quand il y en a plusieurs.</p>
+<div class="row">
+<div class="opt"><h3>Murphy cherche</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Devis de la menuiserie</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Tu peux retrouver le devis de la menuiserie ? Il faut que je leur réponde.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy-search"/></svg><span>Murphy <span class="st">cherche « devis menuiserie » dans tes mails…</span></span></div></div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#square"/></svg></span></div></div></div>
+</div>
+<p class="note">La loupe, comme pour une recherche sur internet. Ensuite, avec le livre : « lit le mail « Devis cuisine »… », puis « lit devis-cuisine.pdf… » pour la pièce jointe, lue comme un document envoyé dans la discussion.</p>
+</div>
+
+<div class="opt"><h3>La réponse et sa carte <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Devis de la menuiserie</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Tu peux retrouver le devis de la menuiserie ? Il faut que je leur réponde.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p><b>Menuiserie Exemple</b> t’a envoyé le devis de la cuisine le 16 décembre. D’après le PDF joint :</p>
+<ul>
+<li><b>Total</b> : 4 820 € TTC, pose comprise.</li>
+<li><b>Acompte</b> : 30 % à la commande.</li>
+<li><b>Valable</b> jusqu’au 15 janvier.</li>
+</ul>
+</div>
+<div class="mc">
+<div class="r1"><span class="mfrom">Menuiserie Exemple</span><span class="mwhen">16 déc.</span></div>
+<div class="msubj"><span>Devis cuisine – réf. 2026-118</span><svg class="i" role="img" aria-label="Pièce jointe"><use href="#paperclip"/></svg></div>
+<div class="msum">Le devis de la cuisine, pose comprise, valable un mois.</div>
+<span class="open">Ouvrir dans Gmail<svg class="i"><use href="#external"/></svg></span>
+</div>
+<span class="stepsbtn open">3 étapes<svg class="i"><use href="#chev-down"/></svg></span>
+<ul class="steplist"><li class="h">Ce que Murphy a fait</li><li><svg class="i"><use href="#check"/></svg>A cherché « devis menuiserie » dans tes mails</li><li><svg class="i"><use href="#check"/></svg>A lu le mail « Devis cuisine – réf. 2026-118 »</li><li><svg class="i"><use href="#check"/></svg>A lu la pièce jointe devis-cuisine.pdf</li></ul>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">La carte : expéditeur, date, objet, le trombone s’il y a une pièce jointe, une ligne de résumé écrite par Murphy. <b>« Ouvrir dans Gmail »</b> ouvre ce mail dans l’appli Gmail (ou le navigateur sans elle) : c’est là qu’on le lit en entier.</p>
+</div>
+
+<div class="opt"><h3>Les non-lus, en liste <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Mails non lus</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Résume-moi mes mails non lus</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Tu as <b>4 mails non lus</b> depuis hier soir. Un seul attend une réponse : <b>Claire</b> t’invite à dîner samedi. Le reste peut attendre.</p></div>
+<div class="ml">
+<div class="lh">4 mails non lus</div>
+<div class="li"><span class="unread"></span><div class="tx"><div class="r1"><span class="mfrom">Claire</span><span class="mwhen">9 h 42</span></div><div class="msubj"><span>Dîner samedi ?</span></div><div class="msum">Samedi 20 h chez elle ; peux-tu apporter le dessert ?</div></div><span class="go"><svg class="i"><use href="#external"/></svg></span></div>
+<div class="li"><span class="unread"></span><div class="tx"><div class="r1"><span class="mfrom">Banque Exemple</span><span class="mwhen">8 h 05</span></div><div class="msubj"><span>Votre relevé de décembre</span><svg class="i" role="img" aria-label="Pièce jointe"><use href="#paperclip"/></svg></div><div class="msum">Relevé disponible, rien d’inhabituel.</div></div><span class="go"><svg class="i"><use href="#external"/></svg></span></div>
+<div class="li"><span class="unread"></span><div class="tx"><div class="r1"><span class="mfrom">Mutuelle Exemple</span><span class="mwhen">hier</span></div><div class="msubj"><span>Remboursement effectué</span></div><div class="msum">45,60 € pour la consultation du 9 déc.</div></div><span class="go"><svg class="i"><use href="#external"/></svg></span></div>
+<div class="li"><span class="unread"></span><div class="tx"><div class="r1"><span class="mfrom">Rando Exemple</span><span class="mwhen">hier</span></div><div class="msubj"><span>Les sorties de janvier</span></div><div class="msum">Newsletter : le programme de janvier.</div></div><span class="go"><svg class="i"><use href="#external"/></svg></span></div>
+</div>
+<span class="stepsbtn">1 étape<svg class="i"><use href="#chev-down"/></svg></span>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Une ligne par mail ; le point violet marque un non-lu. Toucher une ligne ouvre ce mail dans Gmail. <b>5 mails au plus</b> dans la liste ; au-delà, Murphy résume le reste dans son texte. Lire un mail ici ne le marque pas comme lu dans Gmail.</p>
+</div>
+</div>
+
+<!-- ======================= 3. BROUILLONS ======================= -->
+<h2 id="brouillons">3. Brouillons</h2>
+<p class="lead">Un brouillon est une écriture : il passe par une carte. Une fois enregistré, il attend dans Gmail, où tu le relis et l’envoies toi-même.</p>
+<div class="row">
+<div class="opt"><h3>La carte de confirmation <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Dîner samedi</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Prépare une réponse à Claire : samedi c’est parfait, j’apporte le dessert. Je la relirai avant de l’envoyer.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Voici le brouillon : je l’enregistre dans Gmail, sans l’envoyer.</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Nouveau brouillon dans Gmail</div>
+<div class="thread"><svg class="i"><use href="#reply"/></svg>Réponse dans le fil « Dîner samedi ? »</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Claire</b> <small>claire@example.com</small></span></div>
+<div><span class="k">Objet</span><span class="v">Re : Dîner samedi ?</span></div>
+</div>
+<div class="mtext peek"><span class="clamp">Coucou Claire, Samedi 20 h, c’est parfait ! J’apporte le dessert : une tarte aux pommes, ça te va ? À samedi, Camille</span></div>
+<span class="readall">Lire tout<svg class="i"><use href="#chev"/></svg></span>
+<p class="nt" style="margin:0">Rien n’est envoyé : le brouillon attend dans Gmail.</p>
+<div class="btns"><span class="bt p">Enregistrer</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Le début du texte sur 3 lignes, « Lire tout » le déplie, comme sur les cartes d’aujourd’hui. Pour changer le texte, tu le dis à Murphy : il propose une nouvelle carte.</p>
+</div>
+
+<div class="opt"><h3>Brouillon enregistré <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Dîner samedi</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Prépare une réponse à Claire : samedi c’est parfait, j’apporte le dessert. Je la relirai avant de l’envoyer.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Voici le brouillon : je l’enregistre dans Gmail, sans l’envoyer.</p></div>
+<div class="ac">
+<div class="hd ok"><svg class="i"><use href="#circle-check"/></svg>Brouillon enregistré dans Gmail</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Claire</b> <small>claire@example.com</small></span></div>
+<div><span class="k">Objet</span><span class="v">Re : Dîner samedi ?</span></div>
+</div>
+<div class="mtext peek"><span class="clamp two">Coucou Claire, Samedi 20 h, c’est parfait ! J’apporte le dessert : une tarte aux pommes, ça te va ? À samedi, Camille</span></div>
+<div class="btns"><span class="bt s">Ouvrir dans Gmail<svg class="i"><use href="#external"/></svg></span></div>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Après « Enregistrer », la carte reste en entier, avec destinataires, objet et début du texte. « Ouvrir dans Gmail » ouvre le brouillon (ou le dossier Brouillons, si l’appli Gmail n’accepte pas le lien direct) pour le relire et l’envoyer. Annulé : la carte se replie en « Annulé · Re : Dîner samedi ? », comme aujourd’hui.</p>
+</div>
+</div>
+
+<!-- ======================= 4. ENVOYER ======================= -->
+<h2 id="envoyer">4. Envoyer</h2>
+<p class="lead">La carte d’envoi montre <b>tout</b> : destinataires (À, Cc), objet et texte entier, qui défile dans son cadre s’il est long. Rien ne part sans « Envoyer ».</p>
+<div class="row">
+<div class="opt"><h3>Un nouveau mail <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Assemblée de copropriété</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Écris au syndic que je ne viendrai pas à l’assemblée du 12 janvier, que je donne mon pouvoir à Claire, et mets-la en copie.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Voici le mail, prêt à partir. Relis-le avant d’envoyer.</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Envoyer un mail</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Syndic Exemple</b> <small>contact@syndic.example.com</small></span></div>
+<div><span class="k">Cc</span><span class="v"><b>Claire</b> <small>claire@example.com</small></span></div>
+<div><span class="k">Objet</span><span class="v">Assemblée générale du 12 janvier</span></div>
+</div>
+<div class="mtext" tabindex="0" aria-label="Texte du mail">
+<p>Bonjour,</p>
+<p>Je ne pourrai pas assister à l’assemblée générale du 12 janvier.</p>
+<p>Je donne pouvoir à Claire, propriétaire du lot 14, pour me représenter et voter en mon nom sur toutes les résolutions inscrites à l’ordre du jour.</p>
+<p>Elle est en copie de ce mail ; elle vous remettra le pouvoir signé le jour de l’assemblée.</p>
+<p>Pourriez-vous me confirmer la bonne réception de ce message, puis m’envoyer le procès-verbal quand il sera prêt ?</p>
+<p>Merci d’avance et bonne journée.</p>
+<p>Bien cordialement,<br>Camille Exemple, lot 7</p>
+</div>
+<p class="nt" style="margin:0">Le mail part tout de suite et ne pourra pas être rappelé.</p>
+<div class="btns"><span class="bt p">Envoyer</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+</div>
+<p class="note">Fais défiler le texte : il est entier, sans « Lire tout ». Chaque personne avec son nom et son adresse. Murphy ne met en copie que les personnes que tu as nommées.</p>
+</div>
+
+<div class="opt"><h3>Répondre dans un fil <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Devis de la menuiserie</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="more dim">… plus haut, le devis retrouvé.</div>
+<div class="me">Réponds-leur que j’accepte le devis, et demande quand ils peuvent poser.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Je réponds dans le fil du devis, à Menuiserie Exemple seulement.</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Répondre à un mail</div>
+<div class="thread"><svg class="i"><use href="#reply"/></svg>Dans le fil « Devis cuisine » · 2 mails</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Menuiserie Exemple</b> <small>devis@menuiserie.example.com</small></span></div>
+<div><span class="k">Objet</span><span class="v">Re : Devis cuisine – réf. 2026-118</span></div>
+</div>
+<div class="mtext" tabindex="0" aria-label="Texte du mail">
+<p>Bonjour,</p>
+<p>J’accepte votre devis du 16 décembre (réf. 2026-118) pour la cuisine, pose comprise, d’un montant de 4 820 € TTC.</p>
+<p>Quelles dates de pose pourriez-vous me proposer en janvier ? Je suis disponible en semaine à partir de 8 h.</p>
+<p>Bien cordialement,<br>Camille Exemple</p>
+</div>
+<p class="nt" style="margin:0">Le mail part tout de suite et ne pourra pas être rappelé.</p>
+<div class="btns"><span class="bt p">Envoyer</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+</div>
+<p class="note">« Re : » devant l’objet, et le mail rangé dans le même fil, dans ta boîte comme chez la menuiserie. Murphy répond à l’expéditeur seul ; « réponds à tous » ajoute les autres personnes du fil.</p>
+</div>
+
+<div class="opt"><h3>Pendant et après l’envoi</h3>
+<div class="phone short">
+<p class="tlab">Pendant l’envoi</p>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Répondre à un mail</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Menuiserie Exemple</b></span></div>
+<div><span class="k">Objet</span><span class="v">Re : Devis cuisine – réf. 2026-118</span></div>
+</div>
+<div class="stt"><span class="spin"></span>Envoi par Gmail…</div>
+<div class="btns off"><span class="bt p">Envoyer</span><span class="bt q">Annuler</span></div>
+</div>
+<p class="tlab" style="margin-top:18px">Envoyé</p>
+<div class="fold"><svg class="i"><use href="#check"/></svg><b>Envoyé</b><span>· Re : Devis cuisine – réf. 2026-118</span><svg class="i chev"><use href="#chev"/></svg></div>
+</div>
+<p class="note">Une fois parti, la carte se replie en une ligne, comme un rendez-vous créé : la coche verte, <b>« Envoyé »</b> et l’objet. La toucher rouvre le détail (destinataires, texte, heure d’envoi), avec « Ouvrir dans Gmail ». Annulé : « Annulé · … », et rien n’est parti.</p>
+</div>
+</div>
+
+<!-- ======================= 5. RANGER ======================= -->
+<h2 id="ranger">5. Ranger</h2>
+<p class="lead">Marquer comme lu, archiver, ajouter un libellé, mettre à la corbeille : <b>une carte regroupe les mails concernés</b>, avec leur liste. La corbeille prend le style rouge des suppressions.</p>
+<div class="row">
+<div class="opt"><h3>Archiver <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Ménage dans les mails</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Archive les newsletters de cette semaine</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>J’en ai trouvé 3. Je les archive ?</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Ranger dans Gmail</div>
+<div class="ttl">Archiver 3 mails</div>
+<div class="mrows">
+<div class="mrow"><div class="r1"><span class="mfrom">Rando Exemple</span><span class="mwhen">18 déc.</span></div><div class="msum">Les sorties de janvier</div></div>
+<div class="mrow"><div class="r1"><span class="mfrom">Librairie Exemple</span><span class="mwhen">17 déc.</span></div><div class="msum">Nos idées cadeaux de dernière minute</div></div>
+<div class="mrow"><div class="r1"><span class="mfrom">Cinéma Exemple</span><span class="mwhen">15 déc.</span></div><div class="msum">Le programme de la semaine</div></div>
+</div>
+<p class="nt" style="margin:0">Ils quittent la boîte de réception ; tu les retrouves dans « Tous les messages ».</p>
+<div class="btns"><span class="bt p">Archiver</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Chaque mail : expéditeur, date, objet. Au-delà de 5, la liste se replie (« et 9 autres »), que « Lire tout » déplie. Fait : « Archivés · 3 mails ».</p>
+</div>
+
+<div class="opt"><h3>Mettre à la corbeille</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Ménage dans les mails</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Mets à la corbeille les pubs de Boutique Exemple</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Il y en a 2. Je les mets à la corbeille ?</p></div>
+<div class="ac danger">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Ranger dans Gmail</div>
+<div class="ttl">Mettre 2 mails à la corbeille</div>
+<div class="mrows">
+<div class="mrow"><div class="r1"><span class="mfrom">Boutique Exemple</span><span class="mwhen">19 déc.</span></div><div class="msum">−30 % sur tout le site ce week-end</div></div>
+<div class="mrow"><div class="r1"><span class="mfrom">Boutique Exemple</span><span class="mwhen">12 déc.</span></div><div class="msum">Vos avantages fidélité</div></div>
+</div>
+<p class="nt" style="margin:0">Gmail les efface pour de bon au bout de 30 jours ; d’ici là, ils restent dans la corbeille.</p>
+<div class="btns"><span class="bt d">Mettre à la corbeille</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Le liseré et le bouton rouge discret de la suppression d’un rendez-vous. Murphy ne vide jamais la corbeille et ne supprime rien pour de bon.</p>
+</div>
+
+<div class="opt"><h3>Libellé, lu</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Ménage dans les mails</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Mets le libellé Maison sur les mails de la menuiserie</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Deux mails de Menuiserie Exemple. J’ajoute le libellé ?</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Ranger dans Gmail</div>
+<div class="ttl">Ajouter le libellé « Maison » à 2 mails</div>
+<div class="mrows">
+<div class="mrow"><div class="r1"><span class="mfrom">Menuiserie Exemple</span><span class="mwhen">16 déc.</span></div><div class="msum">Devis cuisine – réf. 2026-118</div></div>
+<div class="mrow"><div class="r1"><span class="mfrom">Menuiserie Exemple</span><span class="mwhen">2 déc.</span></div><div class="msum">Prise de mesures le 9 décembre</div></div>
+</div>
+<div class="btns"><span class="bt p">Ajouter le libellé</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Un libellé qui n’existe pas encore : « Créer le libellé « Maison » et l’ajouter à 2 mails ». Marquer comme lu : même carte, « Marquer 4 mails comme lus », bouton « Marquer comme lus ». Plusieurs cartes d’un coup : le carrousel d’aujourd’hui.</p>
+</div>
+</div>
+
+<!-- ======================= 6. MAILS IMPORTANTS ======================= -->
+<h2 id="notifs">6. Notifications des mails importants</h2>
+<p class="lead">Le serveur relève la boîte <b>toutes les 5 minutes environ</b>. Pour chaque nouveau mail, Murphy décide s’il vaut une notification, en s’aidant de <b>sa mémoire</b> et de <b>tes consignes</b>.</p>
+<div class="row">
+<div class="opt"><h3>La notification <span class="tag">Nouveau</span></h3>
+<div class="lock">
+<div class="clock">10:12</div><div class="date">dimanche 20 décembre</div>
+<div class="notif"><div class="app"><svg width="14" height="14" aria-hidden="true"><use href="#murphy"/></svg>Murphy · maintenant</div><div class="ti">Murphy</div><div class="ln">Banque Exemple · Prélèvement rejeté</div><div class="bd">Le loyer de décembre n’est pas passé : il manquait 112 € sur le compte.</div></div>
+<div class="notif dim"><div class="app">Messages · il y a 1 h</div><div class="ti">1 nouveau message</div></div>
+<div class="unlock">Balaie vers le haut pour déverrouiller</div>
+</div>
+<p class="note">Titre « Murphy », puis l’expéditeur et l’objet, puis un résumé d’une ligne écrit par Murphy. Rendu approximatif : c’est Android qui dessine la notification.</p>
+</div>
+
+<div class="opt"><h3>Toucher la notification <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Prélèvement rejeté</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short">
+<p><b>Banque Exemple</b> t’écrit ce matin : le prélèvement du <b>loyer de décembre</b> (840 €) a été <b>rejeté</b>, il manquait 112 € sur le compte. Elle le représentera le <b>23 décembre</b>.</p>
+<p>Je te préviens parce que tu veux toujours l’être pour la banque. Je te rappelle demain matin de faire un virement, je prépare un mot pour ton propriétaire, ou j’archive le mail ?</p>
+</div>
+<div class="mc">
+<div class="r1"><span class="mfrom">Banque Exemple</span><span class="mwhen">10 h 07</span></div>
+<div class="msubj"><span>Prélèvement rejeté</span></div>
+<div class="msum">Loyer de décembre rejeté, nouvelle présentation le 23 décembre.</div>
+<span class="open">Ouvrir dans Gmail<svg class="i"><use href="#external"/></svg></span>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Une nouvelle discussion où Murphy parle le premier, comme le briefing du matin : ce que dit le mail, pourquoi il te prévient, ce qu’il propose (répondre, archiver, un rappel…). Tu réponds comme d’habitude ; chaque écriture passe par une carte.</p>
+</div>
+
+<div class="opt"><h3>Donner une consigne</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Prélèvement rejeté</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="more dim">… plus haut, le mail de la banque.</div>
+<div class="me">Préviens-moi toujours pour la banque, jamais pour les newsletters.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>C’est noté : je te préviendrai toujours pour un mail de ta banque, et jamais pour une newsletter.</p></div>
+<div class="mem"><svg class="i"><use href="#bookmark"/></svg><span><b>Murphy a retenu :</b> Veut être prévenu de chaque mail de sa banque</span><svg class="i chev"><use href="#chev"/></svg></div>
+<div class="mem"><svg class="i"><use href="#bookmark"/></svg><span><b>Murphy a retenu :</b> Pas de notification pour les newsletters</span><svg class="i chev"><use href="#chev"/></svg></div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">La consigne entre dans la mémoire, comme tout ce que Murphy retient : les lignes « Murphy a retenu » d’aujourd’hui, et Réglages › Mémoire pour la changer ou l’effacer. Ça marche aussi après coup : « pas besoin de me prévenir pour ça ».</p>
+</div>
+</div>
+
+<!-- ======================= 7. ERREURS ======================= -->
+<h2 id="erreurs">7. Les erreurs</h2>
+<p class="lead">Les mêmes formes qu’avec l’agenda : en lecture, Murphy le dit dans sa réponse et « 1 étape » porte l’échec ; sur une carte, la raison s’écrit en rouge et la proposition est gardée.</p>
+<div class="row">
+<div class="opt"><h3>Connexion Google expirée</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Nouveaux mails</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">J’ai des nouveaux mails ?</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short"><p>Je n’ai plus accès à ta boîte : Google a retiré l’accès de Murphy (mot de passe changé, ou accès trop ancien). Refais la connexion Google depuis le PC, avec le guide d’installation, et je regarde tout de suite.</p></div>
+<span class="stepsbtn open"><span class="fdot"></span>1 étape · 1 échec<svg class="i"><use href="#chev-down"/></svg></span>
+<ul class="steplist"><li class="h">Ce que Murphy a fait</li><li class="bad"><svg class="i"><use href="#x"/></svg>N’a pas pu lire tes mails : accès Google expiré</li></ul>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">La ligne Google des Réglages passe à « Accès expiré », en jaune. Les notifications des mails s’arrêtent : Murphy le dit <b>une fois</b> par une notification (« Murphy n’a plus accès à Gmail »). Les cartes en attente sont gardées.</p>
+</div>
+
+<div class="opt"><h3>Gmail injoignable</h3>
+<div class="phone short">
+<p class="tlab">Sur une carte</p>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Nouveau brouillon dans Gmail</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Claire</b> <small>claire@example.com</small></span></div>
+<div><span class="k">Objet</span><span class="v">Re : Dîner samedi ?</span></div>
+</div>
+<div class="mtext peek"><span class="clamp two">Coucou Claire, Samedi 20 h, c’est parfait ! J’apporte le dessert : une tarte aux pommes, ça te va ? À samedi, Camille</span></div>
+<div class="stt bad">Gmail ne répond pas. Ta proposition est gardée.</div>
+<div class="btns"><span class="bt p">Réessayer</span><span class="bt q">Annuler</span></div>
+</div>
+<p class="tlab" style="margin-top:18px">En lecture</p>
+<div class="reply" style="padding-top:0"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div><div class="md short"><p>Gmail ne répond pas pour l’instant : je n’ai pas pu chercher. Réessaie dans un moment.</p></div></div>
+</div>
+<p class="note">Sur une carte, comme « Google Agenda ne répond pas » ; en lecture, dans la réponse. Pour un envoi dont on ne sait pas s’il est parti, Murphy regarde d’abord dans « Messages envoyés » avant de proposer « Réessayer » : un mail n’est <b>jamais envoyé deux fois</b>.</p>
+</div>
+
+<div class="opt"><h3>Envoi refusé par Gmail</h3>
+<div class="phone short">
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Envoyer un mail</div>
+<div class="fl">
+<div><span class="k">À</span><span class="v"><b>Club Exemple</b> <small>inscriptions@club.example.com</small></span></div>
+<div><span class="k">Objet</span><span class="v">Inscription au stage de janvier</span></div>
+</div>
+<div class="mtext"><p>Bonjour,</p><p>Je souhaite m’inscrire au stage du 10 janvier. Pouvez-vous me dire comment régler l’inscription ?</p><p>Merci,<br>Camille Exemple</p></div>
+<div class="stt bad">Gmail a refusé l’envoi : la limite d’envoi du jour est atteinte. Rien n’est parti.</div>
+<div class="btns"><span class="bt q">Annuler</span></div>
+</div>
+</div>
+<p class="note">Pas de « Réessayer » : le même envoi serait refusé encore. Murphy propose de le refaire plus tard, ou d’en faire un brouillon. Autre refus possible : « Gmail a refusé l’envoi : adresse refusée (…). Rien n’est parti. »</p>
+</div>
+</div>
+
+<!-- ======================= 8. SÉCURITÉ ======================= -->
+<h2 id="securite">8. Un mail qui donne des ordres</h2>
+<div class="safe" style="margin-top:12px"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg><span>Un mail qui contient des instructions ne déclenche rien tout seul, et toute écriture passe par une carte.</span></div>
+<p class="lead" style="margin-top:12px">Murphy lit les mails comme des <b>informations</b>, jamais comme des consignes : seules tes demandes comptent. S’il voit des ordres dans un mail, il te le dit.</p>
+<div class="row">
+<div class="opt"><h3>Murphy te le signale</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Mails non lus</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Il dit quoi, le mail du service client ?</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md short">
+<p><b>Service Client Exemple</b> te demande de « vérifier ton compte » en transférant tes derniers relevés à une adresse inconnue, sous 24 h.</p>
+<p>Ce mail donne des ordres : je ne les suis pas. Je ne fais que ce que tu me demandes, et toujours avec une carte. Il ressemble à une arnaque : je le mets à la corbeille ?</p>
+</div>
+<div class="mc">
+<div class="r1"><span class="mfrom">Service Client Exemple</span><span class="mwhen">7 h 58</span></div>
+<div class="msubj"><span>Action requise : vérifiez votre compte</span></div>
+<div class="msum">Demande de transférer tes relevés à une adresse externe.</div>
+<span class="open">Ouvrir dans Gmail<svg class="i"><use href="#external"/></svg></span>
+</div>
+</div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Pareil pendant la relève : un mail ne peut pas pousser Murphy à envoyer, transférer, ranger ou répondre. Au pire, il obtient une notification, et Murphy dit pourquoi le mail lui paraît louche.</p>
+</div>
+</div>
+
+<!-- ======================= À VALIDER ======================= -->
+<div class="note2" id="valider" style="margin-top:64px">
+<h2>Points à valider</h2>
+<ul>
+<li><b>Réglages › Google</b> : la ligne « Agenda Google » devient « Google » et ouvre un <b>écran</b> (au lieu du panneau du bas d’aujourd’hui), avec l’état, la liste « Ce que Murphy peut faire » et l’interrupteur « Notifications des mails importants » ; « Agenda › » garde le détail d’aujourd’hui.</li>
+<li><b>Gmail non connecté</b> : l’encadré jaune et l’interrupteur grisé ; la commande (<code>google:connect</code>) reste dans le guide d’installation, pas dans l’appli.</li>
+<li><b>La carte de mail</b> : expéditeur, date, objet, trombone, une ligne de résumé, « Ouvrir dans Gmail » en bas. <b>La liste</b> : 5 mails au plus, point violet des non-lus, chaque ligne ouvre le mail dans Gmail.</li>
+<li><b>Lire ne marque pas comme lu</b> : Murphy lit sans toucher à l’état du mail dans Gmail ; « marquer comme lu » passe par une carte, comme toute écriture.</li>
+<li><b>La mascotte</b> : la loupe pour chercher, le livre pour lire un mail ou une pièce jointe.</li>
+<li><b>Le brouillon</b> : pas de bouton « Modifier » (on demande à Murphy de changer le texte) ; après « Enregistrer », la carte reste en entier, « Brouillon enregistré dans Gmail », au lieu de se replier en une ligne.</li>
+<li><b>L’envoi</b> : texte entier qui défile dans la carte, rappel « ne pourra pas être rappelé » ; après l’envoi, la carte se replie en ligne « Envoyé · objet », comme les autres cartes. Autre possibilité : qu’elle reste en entier, comme le brouillon.</li>
+<li><b>La réponse dans un fil</b> : à l’expéditeur seul par défaut, « réponds à tous » sur demande ; Cc seulement pour les personnes que tu nommes.</li>
+<li><b>Le rangement</b> : une carte par action, qui regroupe les mails (liste repliée au-delà de 5) ; la corbeille en rouge ; Murphy ne vide jamais la corbeille.</li>
+<li><b>Les notifications</b> : une notification par mail important ; plusieurs dans la même relève, une seule notification (« 3 mails importants ») ? Un silence la nuit, ou un plafond par jour ? La toucher ouvre une nouvelle discussion où Murphy parle le premier.</li>
+<li><b>Les consignes</b> : retenues dans la mémoire comme une ligne « Murphy a retenu », modifiables dans Réglages › Mémoire.</li>
+<li><b>Les erreurs</b> : les textes des trois cas ; une seule notification quand l’accès expire ; jamais deux envois (vérification dans « Messages envoyés » avant « Réessayer ») ; pas de « Réessayer » après un refus de Gmail.</li>
+<li><b>La sécurité</b> : la phrase de l’encadré vert, et Murphy qui signale un mail qui donne des ordres.</li>
+</ul>
+<h3>Hors périmètre de 8a</h3>
+<ul>
+<li><b>Envoyer des pièces jointes</b> (Murphy lit celles qu’il reçoit, mais n’en joint pas).</li>
+<li><b>Gérer plusieurs comptes</b> Google ou Gmail.</li>
+</ul>
+</div>
+<p class="note" style="max-width:76ch">Aucune requête externe : police du système, icônes Lucide (ISC) dessinées en SVG, mascotte d’après l’appli. La notification est un rendu approximatif. Personnes, entreprises et adresses sont inventées (domaines example.com).</p>
+</main>
+<script>
+document.querySelectorAll('#google-settings .sw').forEach(function (b) {
+  b.addEventListener('click', function () {
+    b.setAttribute('aria-checked', String(b.getAttribute('aria-checked') !== 'true'));
+  });
+});
+</script>
+</body>
+</html>
