@@ -302,12 +302,14 @@ function DotList({
  * Texts are not selectable, so that a long press copies the whole message.
  *
  * Source numbers are drawn from the Markdown tokens, never from the raw reply: react-native-marked
- * calls `text` with the raw text of each text token (code, raw HTML and escapes such as `\[3]`
- * are other tokens), and `strong`, `em`, `del` and `heading` with their own text when a single
- * text token makes it. In those texts only, `findCitations` finds the citations, the one reading
- * `renumberCitations` makes of them: a citation whose numbers all have a source becomes a source
- * number, any other stays text. A link never draws one: what it shows is a string, or rendered
- * text whose source numbers make it look like a citation, and so plain text.
+ * calls `text` with the decoded text of each text token, its character references decoded
+ * (`&lsqb;1&rsqb;` arrives as `[1]`; code, raw HTML and escapes such as `\[3]` are other tokens),
+ * and `strong`, `em`, `del` and `heading` with their own decoded text when a single text token
+ * makes it. In those texts only, `findCitations` finds the citations, the one reading
+ * `renumberCitations` makes of them, since it decodes the text the same way: a citation whose
+ * numbers all have a source becomes a source number, any other stays text. A link never draws
+ * one: what it shows is a string, or rendered text whose source numbers make it look like a
+ * citation, and so plain text.
  */
 class ReplyRenderer extends Renderer {
   private readonly citations: ReplyCitations;

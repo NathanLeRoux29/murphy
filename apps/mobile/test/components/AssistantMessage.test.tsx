@@ -1,4 +1,4 @@
-import type { ListToolResult, Source } from '@murphy/shared';
+import { renumberCitations, type ListToolResult, type Source } from '@murphy/shared';
 import { act, fireEvent, render, screen, userEvent, within } from '@testing-library/react-native';
 import {
   AccessibilityInfo,
@@ -1125,6 +1125,19 @@ describe('numéros des sources dans le texte', () => {
     expect(numbers()).toEqual(['Source 1 : recettes.exemple.test']);
     expect(screen.getByTestId('assistant-message')).toHaveTextContent(
       /Pâte 1, beurre \[4\], lait \[1, 4\]\.$/,
+    );
+  });
+
+  it('n’affiche aucune pastille pour `&lsqb;1&rsqb;`, décodé en texte comme renumberCitations le lit', async () => {
+    // Le texte arrive renuméroté. react-native-marked décode les références de caractères :
+    // `renumberCitations` le sait et neutralise tout ce qui s’afficherait en citation.
+    const reply = renumberCitations('Pâte [2][3]. Année &lsqb;1&rsqb; et [1&comma; 2].', sources);
+    // Même avec toutes les sources sous la main, aucun numéro n’est dessiné.
+    await renderCited(reply.text, sources);
+
+    expect(numbers()).toEqual([]);
+    expect(screen.getByTestId('assistant-message')).toHaveTextContent(
+      /Pâte \[2\]\[3\]\. Année \[1\] et \[1, 2\]\.$/,
     );
   });
 
