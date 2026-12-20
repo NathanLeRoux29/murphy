@@ -302,7 +302,8 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     );
   });
 
-  // A turn of Murphy the app launches (#333), in the conversation of a week of the training.
+  // A turn of Murphy the app launches (#333), in the conversation of a week of the training, or
+  // of a session for the turn after it (#449).
   app.post('/conversations/:id/training-turn', async (request, reply) => {
     const conversationId = parseId(request.params);
     const turn = trainingTurnRequestSchema.safeParse(request.body);

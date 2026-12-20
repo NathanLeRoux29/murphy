@@ -1,5 +1,5 @@
 import { eq } from 'drizzle-orm';
-import { MONTHS, WEEKDAYS } from '../greetings/dates';
+import { frenchDayTitle } from '../greetings/dates';
 import type { DrizzleDb } from './client';
 import { briefingConversations, conversations } from './schema';
 
@@ -21,11 +21,7 @@ export interface BriefingStore {
  * The owner may rename it, the link stays.
  */
 export function briefingTitle(day: string): string {
-  const at = new Date(Date.parse(`${day}T00:00:00Z`));
-  const weekday = WEEKDAYS[(at.getUTCDay() + 6) % 7] ?? '';
-  const month = MONTHS[at.getUTCMonth()] ?? '';
-  const date = at.getUTCDate();
-  return `Briefing du ${weekday} ${date === 1 ? '1er' : String(date)} ${month}`;
+  return `Briefing du ${frenchDayTitle(day)}`;
 }
 
 export function createBriefingStore(

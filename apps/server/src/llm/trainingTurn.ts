@@ -1,7 +1,10 @@
-import { MAX_ACTIONS_PER_REPLY, type TrainingTurnRequest } from '@murphy/shared';
+import {
+  MAX_ACTIONS_PER_REPLY,
+  type TrainingTurnConversationResponse,
+  type TrainingTurnRequest,
+} from '@murphy/shared';
 import type { Db } from '../db/client.js';
 import { SESSION_NOT_FOUND } from '../db/trainingError.js';
-import type { TrainingWeek } from '../db/trainingTurns.js';
 import { conflict, invalidRequest, notFound } from '../errors.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { CALENDAR_CREATE_TOOL_NAME, CALENDAR_UPDATE_TOOL_NAME } from '../tools/calendarWrite.js';
@@ -11,10 +14,11 @@ import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
 
 /*
  * The turns the app launches (#333): the review of the week and the turn after a session. The
- * app names the reason only; the server finds the week and writes the instruction, in French, that
- * the model reads as the turn ahead of its reply (`promptNote`). The owner never sees it, and it
- * holds no text the owner or a page wrote (the title of a session, a note): only numbers, a day
- * and an id. Nor any health data: the model reads the feeling with its tools.
+ * app names the reason only; the server finds the conversation, of the week or of the session
+ * (#449), and writes the instruction, in French, that the model reads as the turn ahead of its
+ * reply (`promptNote`). The owner never sees it, and it holds no text the owner or a page wrote
+ * (the title of a session, a note): only numbers, a day and an id. Nor any health data: the model
+ * reads the feeling with its tools.
  */
 
 const NO_ACTIVE_PROGRAM = "Aucun programme d'entraînement en cours.";
@@ -22,20 +26,22 @@ const NOT_A_TRAINING_CONVERSATION =
   "Cette discussion n'est pas celle d'une semaine d'entraînement.";
 const PROGRAM_NO_LONGER_ACTIVE =
   "Cette discussion est celle d'un programme qui n'est plus en cours.";
-const SESSION_OF_ANOTHER_WEEK = "Cette séance n'est pas de la semaine de cette discussion.";
+const NOT_THE_SESSION_CONVERSATION = "Cette discussion n'est pas celle de cette séance.";
 const NOT_A_VALIDATED_WEEK = "Cette carte n'est pas une semaine validée de cette discussion.";
 export const INVALID_TURN = 'Demande de tour invalide.';
 
 /**
- * The week of a turn, in the active program: the current one (`today`, the server's day) for the
- * review, the week of the session for the turn after it. A French 404 without an active program,
- * or for a session that is not one of its sessions.
+ * The conversation of a turn, in the active program, and its week: for the review, the
+ * conversation « Entraînement · semaine N » of the current week (`today`, the server's day); for
+ * the turn after a session, the conversation of that session (#449), « Séance du jeudi 17
+ * décembre », in its week. Created or found again. A French 404 without an active program, or for
+ * a session that is not one of its sessions.
  */
-export function trainingTurnWeek(
+export function trainingTurnConversation(
   db: Db,
   request: TrainingTurnRequest,
   today: string,
-): TrainingWeek {
+): TrainingTurnConversationResponse {
   // The turn after a week validated runs in the conversation of its card: none to find.
   if (request.reason === 'week-validated') throw invalidRequest(INVALID_TURN);
   const program = db.training.activeProgram();
@@ -43,11 +49,17 @@ export function trainingTurnWeek(
   if (request.reason === 'session-done') {
     const session = db.training.getSession(request.sessionId);
     if (session?.programId !== program.id) throw notFound(SESSION_NOT_FOUND);
-    return { programId: program.id, weekNumber: session.weekNumber };
+    return {
+      conversationId: db.training.sessionConversation(session),
+      weekNumber: session.weekNumber,
+    };
   }
   const weekNumber = db.training.currentWeek(today);
   if (weekNumber === undefined) throw notFound(NO_ACTIVE_PROGRAM);
-  return { programId: program.id, weekNumber };
+  return {
+    conversationId: db.training.weekConversation({ programId: program.id, weekNumber }),
+    weekNumber,
+  };
 }
 
 /**
@@ -84,9 +96,32 @@ function weekValidatedPrompt(db: Db, conversationId: string, actionId: string): 
 }
 
 /**
- * The instruction of a turn in the conversation `conversationId`, which must be the one of a week
- * of the active program (French 409 otherwise), the session of the turn after a session in that
- * very week; or, for the turn after a week validated, the conversation of its card.
+ * The instruction of the turn after a session (#449), in the conversation of that very session
+ * (French 409 otherwise), of the active program. The conversation is new: Murphy reads with its
+ * tools what a conversation of the week held before, the sessions before it and the pains.
+ */
+function sessionDonePrompt(db: Db, conversationId: string, sessionId: string): string {
+  if (db.training.conversationSession(conversationId) !== sessionId) {
+    throw conflict(NOT_THE_SESSION_CONVERSATION);
+  }
+  const session = db.training.getSession(sessionId);
+  // The tools read the active program: a session of an archived one would be read in another.
+  if (session === undefined || db.training.activeProgram()?.id !== session.programId) {
+    throw conflict(PROGRAM_NO_LONGER_ACTIVE);
+  }
+  const n = String(session.weekNumber);
+  return [
+    `Le propriétaire vient de noter la séance du ${session.day} (id ${session.id}), dans la semaine ${n}.`,
+    `Cette discussion est neuve, propre à cette séance : lis-la avec ${TRAINING_READ_TOOL_NAME} (part week, semaine ${n}), où sont aussi les séances précédentes de la semaine et leurs ressentis, et les douleurs suivies avec ${TRAINING_READ_TOOL_NAME} (part overview).`,
+    "Puis réagis en quelques phrases à ce qu'il a fait et à son ressenti.",
+    `Seulement si ses réponses le justifient, propose un ajustement de la prochaine séance avec ${TRAINING_SESSION_CHANGE_TOOL_NAME}.`,
+  ].join(' ');
+}
+
+/**
+ * The instruction of a turn in the conversation `conversationId`: for the review, the one of a
+ * week of the active program (French 409 otherwise); for the turn after a session, the one of
+ * that session; for the turn after a week validated, the conversation of its card.
  */
 export function trainingTurnPrompt(
   db: Db,
@@ -96,6 +131,9 @@ export function trainingTurnPrompt(
   if (request.reason === 'week-validated') {
     return weekValidatedPrompt(db, conversationId, request.actionId);
   }
+  if (request.reason === 'session-done') {
+    return sessionDonePrompt(db, conversationId, request.sessionId);
+  }
   const week = db.training.conversationWeek(conversationId);
   if (week === undefined) throw conflict(NOT_A_TRAINING_CONVERSATION);
   // The tools read the active program: a week of an archived one would be read in another.
@@ -103,20 +141,9 @@ export function trainingTurnPrompt(
     throw conflict(PROGRAM_NO_LONGER_ACTIVE);
   }
   const n = String(week.weekNumber);
-  if (request.reason === 'week-review') {
-    return [
-      `Le propriétaire ouvre le bilan de la semaine ${n} de son programme : fais le bilan de la semaine ${n}.`,
-      `Lis-la d'abord avec ${TRAINING_READ_TOOL_NAME} (part week, semaine ${n}), puis dis en quelques lignes ce qui a été fait, sauté ou reporté, et ce que disent les ressentis et les douleurs notés.`,
-      `Si le programme a une semaine suivante, propose-la avec ${TRAINING_WEEK_TOOL_NAME}, ajustée selon ce bilan.`,
-    ].join(' ');
-  }
-  const session = db.training.getSession(request.sessionId);
-  if (session?.programId !== week.programId || session.weekNumber !== week.weekNumber) {
-    throw conflict(SESSION_OF_ANOTHER_WEEK);
-  }
   return [
-    `Le propriétaire vient de noter la séance du ${session.day} (id ${session.id}), dans la semaine ${n}.`,
-    `Lis-la avec ${TRAINING_READ_TOOL_NAME} (part week, semaine ${n}), puis réagis en quelques phrases à ce qu'il a fait et à son ressenti.`,
-    `Seulement si ses réponses le justifient, propose un ajustement de la prochaine séance avec ${TRAINING_SESSION_CHANGE_TOOL_NAME}.`,
+    `Le propriétaire ouvre le bilan de la semaine ${n} de son programme : fais le bilan de la semaine ${n}.`,
+    `Lis-la d'abord avec ${TRAINING_READ_TOOL_NAME} (part week, semaine ${n}), puis dis en quelques lignes ce qui a été fait, sauté ou reporté, et ce que disent les ressentis et les douleurs notés.`,
+    `Si le programme a une semaine suivante, propose-la avec ${TRAINING_WEEK_TOOL_NAME}, ajustée selon ce bilan.`,
   ].join(' ');
 }
