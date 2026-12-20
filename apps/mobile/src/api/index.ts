@@ -9,6 +9,7 @@ import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
 import { createExercisesClient } from './exercises';
 import { fetch } from './fetch';
+import { createGoogleClient } from './google';
 import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createListsClient } from './lists';
 import { createMemoryClient } from './memory';
@@ -53,10 +54,16 @@ export const exercisesApi = createExercisesClient({ getSettings: currentSettings
 export const remindersApi = createRemindersClient({ getSettings: currentSettings, fetch });
 
 /**
- * The app's client of the Google Calendar's status (`/calendar`): the line « Agenda Google » of
- * the Réglages uses it.
+ * The app's client of the Google Calendar's status (`/calendar`): « Agenda › » of the screen
+ * Réglages › Google uses it for the calendar's detail.
  */
 export const calendarApi = createCalendarClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the Google connection (`/google/status`, `/gmail/settings`, #442): the line
+ * « Google » of the Réglages and its screen.
+ */
+export const googleApi = createGoogleClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the lists' routes (`/lists`): the Lists screen, a list's screen and the
