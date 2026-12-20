@@ -1424,6 +1424,7 @@ export async function startE2eServer({
         githubApiUrl: github.url,
         googleOAuthUrl: google.oauthUrl,
         googleApiUrl: google.apiUrl,
+        googleGmailApiUrl: google.gmailApiUrl,
         rates: {
           rates: () =>
             Promise.resolve({
