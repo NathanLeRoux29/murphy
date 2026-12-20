@@ -1,12 +1,9 @@
 import { CALENDAR_COLOR_PATTERN, CALENDAR_NAME_MAX_LENGTH } from '@murphy/shared';
-import { array, boolean, enum as zodEnum, object, string, unknown, type ZodType } from 'zod';
+import { array, boolean, enum as zodEnum, object, string, unknown } from 'zod';
 
-import type { Db } from '../db/client.js';
 import { shortened } from '../text.js';
-import type { Timers } from '../timers.js';
-import { createGoogleAccess, type GoogleAccess, type GoogleLog } from './access.js';
-import { createGoogleHttp, GoogleError, type GoogleHttp, type GoogleRequest } from './http.js';
-import type { GoogleClient } from './oauth.js';
+import { authorizedRequests, type GoogleAccess } from './access.js';
+import { GoogleError, type GoogleHttp } from './http.js';
 
 /** Google Calendar's API, unless a test gives its fake's (`startFakeGoogle`). */
 const GOOGLE_CALENDAR_API_URL = 'https://www.googleapis.com/calendar/v3';
@@ -537,38 +534,7 @@ export function createCalendarClient({
   http: GoogleHttp;
   apiUrl?: string;
 }): WritableCalendarClient {
-  /** One request of the API, its answer as JSON, with one more try after a refused token. */
-  async function call<T>(
-    request: GoogleRequest,
-    schema: ZodType<T>,
-    signal: AbortSignal,
-  ): Promise<T> {
-    for (let attempt = 1; ; attempt += 1) {
-      const accessToken = await access.accessToken(signal);
-      try {
-        return await http.json({ ...request, accessToken }, schema, signal);
-      } catch (error) {
-        if (!(error instanceof GoogleError) || error.status !== 401) throw error;
-        access.forget(accessToken);
-        if (attempt === 2) throw new GoogleError('unavailable', 401);
-      }
-    }
-  }
-
-  /** One request of the API whose answer is not read, with the same one more try. */
-  async function requestVoid(request: GoogleRequest, signal: AbortSignal): Promise<void> {
-    for (let attempt = 1; ; attempt += 1) {
-      const accessToken = await access.accessToken(signal);
-      try {
-        await http.send({ ...request, accessToken }, signal);
-        return;
-      } catch (error) {
-        if (!(error instanceof GoogleError) || error.status !== 401) throw error;
-        access.forget(accessToken);
-        if (attempt === 2) throw new GoogleError('unavailable', 401);
-      }
-    }
-  }
+  const { json: call, send: requestVoid } = authorizedRequests(access, http);
 
   /** The address of one event of a calendar. */
   const eventUrl = (calendarId: string, eventId: string): string =>
@@ -744,36 +710,4 @@ export function createCalendarClient({
       }
     },
   };
-}
-
-/**
- * The owner's Google Calendar for the server: the stored connection, its access tokens, and the
- * client of the API, all on Google's own addresses unless a test gives its fake's.
- */
-export function createGoogleCalendar({
-  db,
-  google,
-  oauthUrl,
-  apiUrl,
-  timers,
-  log,
-}: {
-  db: Pick<Db, 'googleConnection'>;
-  google: GoogleClient;
-  oauthUrl?: string | undefined;
-  apiUrl?: string | undefined;
-  timers?: Timers | undefined;
-  log: GoogleLog;
-}): WritableCalendarClient {
-  const seams = {
-    ...(timers === undefined ? {} : { timers }),
-    ...(oauthUrl === undefined ? {} : { oauthUrl }),
-  };
-  // One assistant for the renewals of the access token and the requests of the API alike.
-  const http = createGoogleHttp(timers === undefined ? {} : { timers });
-  return createCalendarClient({
-    access: createGoogleAccess({ db, google, log, http, ...seams }),
-    http,
-    ...(apiUrl === undefined ? {} : { apiUrl }),
-  });
 }

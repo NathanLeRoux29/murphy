@@ -1,6 +1,8 @@
+import type { ZodType } from 'zod';
+
 import type { Db } from '../db/client.js';
 import { NEVER, type Timers } from '../timers.js';
-import { createGoogleHttp, GoogleError, type GoogleHttp } from './http.js';
+import { createGoogleHttp, GoogleError, type GoogleHttp, type GoogleRequest } from './http.js';
 import { createGoogleOAuth, type GoogleClient } from './oauth.js';
 
 /** An access token is renewed this long before it expires: never used on its last minute. */
@@ -114,5 +116,41 @@ export function createGoogleAccess({
     forget(accessToken) {
       if (kept?.accessToken === accessToken) kept = undefined;
     },
+  };
+}
+
+/** The requests of an API of Google, each with a valid access token of the connection. */
+export interface AuthorizedRequests {
+  /** The answer, checked by `schema`; rejects like `GoogleHttp.json`. */
+  json: <T>(request: GoogleRequest, schema: ZodType<T>, signal: AbortSignal) => Promise<T>;
+  /** Sends the request, its answer left unread; rejects like `GoogleHttp.send`. */
+  send: (request: GoogleRequest, signal: AbortSignal) => Promise<void>;
+}
+
+/**
+ * The requests of an API with the access tokens of `access`: an access token Google refuses (401)
+ * is forgotten and renewed once, never more; a second 401 is an outage.
+ */
+export function authorizedRequests(access: GoogleAccess, http: GoogleHttp): AuthorizedRequests {
+  async function authorized<T>(
+    signal: AbortSignal,
+    carry: (accessToken: string) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      const accessToken = await access.accessToken(signal);
+      try {
+        return await carry(accessToken);
+      } catch (error) {
+        if (!(error instanceof GoogleError) || error.status !== 401) throw error;
+        access.forget(accessToken);
+        if (attempt === 2) throw new GoogleError('unavailable', 401);
+      }
+    }
+  }
+  return {
+    json: (request, schema, signal) =>
+      authorized(signal, (accessToken) => http.json({ ...request, accessToken }, schema, signal)),
+    send: (request, signal) =>
+      authorized(signal, (accessToken) => http.send({ ...request, accessToken }, signal)),
   };
 }

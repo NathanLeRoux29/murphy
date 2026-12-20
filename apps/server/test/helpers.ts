@@ -9,7 +9,7 @@ import { onTestFinished } from 'vitest';
 import { buildApp, type AppOptions, type LogStream } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDb, type CreateDbOptions, type Db } from '../src/db/client.js';
-import { createGoogleCalendar } from '../src/google/calendar.js';
+import { createGoogleClients } from '../src/google/clients.js';
 import { createLlmClient, type LlmClient } from '../src/llm/client.js';
 import type { Timers } from '../src/timers.js';
 import { createProductionTools } from '../src/tools/production.js';
@@ -128,13 +128,16 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   const calendar =
     config.google === null || overrides.google === undefined
       ? undefined
-      : createGoogleCalendar({
+      : createGoogleClients({
           db,
           google: config.google,
-          ...overrides.google,
+          oauthUrl: overrides.google.oauthUrl,
+          calendarApiUrl: overrides.google.apiUrl,
+          // The mails are not read by the app's tests yet: no HTML goes through it.
+          extractor: { extractArticle: () => Promise.resolve(null) },
           timers: overrides.timers,
           log: { warn: (message) => built.app?.log.warn(message) },
-        });
+        }).calendar;
   const app = await buildApp({
     config,
     db,

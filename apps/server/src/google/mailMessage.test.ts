@@ -174,6 +174,7 @@ describe('parseAddresses', () => {
       '=?UTF-8?Q?=C3=89lodie?= <elodie@exemple.test>',
       [{ name: 'Élodie', address: 'elodie@exemple.test' }],
     ],
+    ['"Le \\"chef\\"" <chef@exemple.test>', [{ name: 'Le "chef"', address: 'chef@exemple.test' }]],
     ['Pas une adresse, ni celle-ci <x>', []],
     ['', []],
   ])('reads « %s »', (header, expected) => {

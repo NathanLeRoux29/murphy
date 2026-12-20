@@ -4,7 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
-import { createGoogleCalendar } from './google/calendar.js';
+import { createGoogleClients } from './google/clients.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import { documentsDirFor } from './documents/service.js';
@@ -19,7 +19,7 @@ import { createProductionTools } from './tools/production.js';
 import { createToolRegistry, type ToolDefinition } from './tools/registry.js';
 import { createSearxngClient } from './tools/searxng.js';
 import type { WebSearchServices } from './tools/webSearch.js';
-import type { ExtractionLog } from './web/extraction.js';
+import { createExtractor, type ExtractionLog } from './web/extraction.js';
 import { createPageReader } from './web/pageReader.js';
 
 interface StopResult {
@@ -96,16 +96,19 @@ export async function startServer(
       app?.log.warn(details, message);
     },
   };
-  const calendar =
+  // One connection for the calendar and Gmail; the Gmail client is handed to its tools later on.
+  const google =
     config.google === null
       ? undefined
-      : createGoogleCalendar({
+      : createGoogleClients({
           db,
           google: config.google,
           oauthUrl: options.googleOAuthUrl,
-          apiUrl: options.googleApiUrl,
+          calendarApiUrl: options.googleApiUrl,
+          extractor: createExtractor(log),
           log: { warn: (message) => app?.log.warn(message) },
         });
+  const calendar = google?.calendar;
   try {
     app = await buildApp({
       config,
