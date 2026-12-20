@@ -129,6 +129,12 @@ describe('le texte du lendemain matin', () => {
     ).toBe('Genou droit, sous la rotule et bas du dos : ce matin ?');
   });
 
+  it('une zone nommée par un code de vertèbres garde ses capitales au milieu du titre', () => {
+    expect(
+      nextMorningContent(['Genou', 'L5-S1'], '2026-12-30', local(2026, 12, 31, 8, 15)).title,
+    ).toBe('Genou et L5-S1 : ce matin ?');
+  });
+
   it('une zone écrite en capitales garde ses capitales au milieu du titre', () => {
     expect(
       nextMorningContent(['Genou', 'ATM', 'Épaule'], '2026-12-30', local(2026, 12, 31, 8, 15))
@@ -185,6 +191,31 @@ describe('la programmation du lendemain matin', () => {
     expect(notifications.scheduleCalls).toEqual([
       expect.objectContaining({
         identifier: `next-morning:${SESSION_ID}`,
+        content: expect.objectContaining({
+          title: 'Genou droit : ce matin ?',
+          data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },
+        }) as unknown,
+      }),
+    ]);
+  });
+
+  it('une douleur notée deux fois n’est citée qu’une fois', async () => {
+    const notifications = fakeNotifications();
+    await scheduleNextMorning(
+      { notifications },
+      {
+        id: SESSION_ID,
+        day: '2026-12-30',
+        painsDuring: [
+          { painId: KNEE_ID, value: 3 },
+          { painId: KNEE_ID, value: 4 },
+        ],
+      },
+      pains,
+      now,
+    );
+    expect(notifications.scheduleCalls).toEqual([
+      expect.objectContaining({
         content: expect.objectContaining({
           title: 'Genou droit : ce matin ?',
           data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },

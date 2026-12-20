@@ -65,14 +65,14 @@ export function nextMorningAt(
 }
 
 /**
- * A zone after the first in the title: its first letter lowered (« Genou et épaule »), unless the
- * zone is written in capitals (« ATM »).
+ * A zone after the first in the title: its first letter lowered (« Genou et épaule »), unless its
+ * first word is written in capitals (« ATM », « L5-S1 »).
  */
 function inTitle(zone: string): string {
-  const [first = '', second = ''] = zone;
-  return second !== '' && second === second.toUpperCase() && second !== second.toLowerCase()
-    ? zone
-    : first.toLowerCase() + zone.slice(first.length);
+  const [head = ''] = zone.split(/\s/);
+  if (head !== head.toLowerCase() && head === head.toUpperCase()) return zone;
+  const [first = ''] = zone;
+  return first.toLowerCase() + zone.slice(first.length);
 }
 
 /**
@@ -123,7 +123,8 @@ export async function scheduleNextMorning(
   now: number,
 ): Promise<void> {
   const ringsAt = nextMorningAt(session.day, now);
-  const named = session.painsDuring.flatMap(({ painId }) => {
+  // Une douleur notée deux fois n'est citée, et ne reçoit de réponse, qu'une fois.
+  const named = [...new Set(session.painsDuring.map(({ painId }) => painId))].flatMap((painId) => {
     const pain = pains.find((one) => one.id === painId);
     return pain === undefined ? [] : [pain];
   });
