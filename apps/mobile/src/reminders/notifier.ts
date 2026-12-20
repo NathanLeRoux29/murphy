@@ -3,6 +3,7 @@ import {
   AndroidAudioUsage,
   AndroidImportance,
   SchedulableTriggerInputTypes,
+  type ChannelAwareTriggerInput,
   type DailyTriggerInput,
   type DateTriggerInput,
   type NotificationAction,
@@ -41,9 +42,10 @@ export interface NotificationsModule {
     content: NotificationContentInput;
     /**
      * A date for the reminders, the timers and the next morning; a week for the review (#336); a
-     * day for the morning briefing (#385).
+     * day for the morning briefing (#385); a channel alone, shown at once, for the important mails
+     * (#443).
      */
-    trigger: DateTriggerInput | WeeklyTriggerInput | DailyTriggerInput;
+    trigger: DateTriggerInput | WeeklyTriggerInput | DailyTriggerInput | ChannelAwareTriggerInput;
   }): Promise<string>;
   cancelScheduledNotificationAsync(id: string): Promise<void>;
   deleteNotificationChannelAsync(id: string): Promise<void>;

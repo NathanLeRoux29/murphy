@@ -11,6 +11,8 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { colors, MIN_TOUCH } from '../../src/theme';
+import { MAIL_TASK } from '../../src/mail/alerts';
+import { expoBackgroundTaskMemory, resetExpoBackgroundTask } from '../expoBackgroundTaskStandIn';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { resetSecureStore, seedSettings } from '../secureStore';
 
@@ -144,6 +146,7 @@ let listRead: jest.SpyInstance;
 
 beforeEach(() => {
   changes.length = 0;
+  resetExpoBackgroundTask();
   resetSecureStore();
   seedSettings();
   fetchMock.mockReset();
@@ -281,6 +284,8 @@ describe('écran Réglages › Google (#442)', () => {
     expect(puts).toEqual([{ alerts: true }]);
     expect(alertsSwitch()).toBeChecked();
     expect(screen.queryByTestId('google-alerts-error')).toBeNull();
+    // Allumé, la tâche de fond de la relève est enregistrée (#443).
+    expect(expoBackgroundTaskMemory.registered.get(MAIL_TASK)).toEqual({ minimumInterval: 15 });
   });
 
   it('couper l’interrupteur l’enregistre tout de suite', async () => {
@@ -293,6 +298,9 @@ describe('écran Réglages › Google (#442)', () => {
 
     expect(puts).toEqual([{ alerts: false }]);
     expect(alertsSwitch()).not.toBeChecked();
+    // Coupé, la tâche de fond est retirée (#443).
+    expect(expoBackgroundTaskMemory.calls.at(-1)).toBe(`unregister:${MAIL_TASK}`);
+    expect(expoBackgroundTaskMemory.registered.has(MAIL_TASK)).toBe(false);
   });
 
   it('allumé alors que Gmail manque, l’interrupteur reste touchable pour le couper', async () => {

@@ -1724,4 +1724,17 @@ describe('startAppTurn', () => {
     expect(call?.init.body).toBeUndefined();
     expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
   });
+
+  it('lance le tour des mails importants sur sa route, sans corps : le lot est celui de la discussion (#443)', async () => {
+    const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
+    const harness = setup((call) => sseText(sse(turnStart, delta('La banque'), done), call));
+    const rec = recorder();
+    startAppTurn(harness.deps, ID, { reason: 'mail' }, rec.handlers);
+    await rec.ended;
+    const [call] = harness.calls;
+    expect(call?.url).toBe(`${BASE}/conversations/${ID}/mail-turn`);
+    expect(call?.init.method).toBe('POST');
+    expect(call?.init.body).toBeUndefined();
+    expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
+  });
 });

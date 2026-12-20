@@ -15,14 +15,17 @@ import { useShareReceiver } from '../share/useShareReceiver';
 import {
   handleInitialResponse,
   setBriefingOpener,
+  setMailAlertsOpener,
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
   syncBriefing,
   syncTrainingReview,
 } from '../reminders/app';
+import { syncMailAlerts } from '../mail/app';
 import { openBriefing } from '../state/briefing';
 import { listenForeground, useConversationStore } from '../state/conversations';
+import { openMailAlerts } from '../state/mailAlerts';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
 import { openTrainingTurn } from '../state/trainingTurn';
@@ -42,6 +45,8 @@ setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
 // Le toucher du briefing du matin (#386) ouvre la discussion du jour, et y lance le briefing s'il
 // n'est pas encore rédigé.
 setBriefingOpener(openBriefing);
+// Le toucher des mails importants (#443) ouvre la discussion du lot, et y lance le tour de Murphy.
+setMailAlertsOpener(openMailAlerts);
 
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;
@@ -56,6 +61,9 @@ function useRefresh(settings: Settings | null | undefined): void {
       void syncAppReminders();
       void syncTrainingReview();
       void syncBriefing();
+      // La tâche de fond des mails importants suit l'interrupteur, et une relève part tout de
+      // suite (#443).
+      void syncMailAlerts();
       // Le micro et le haut-parleur suivent les services vocaux du serveur (#413) : relus sans le
       // cache, le serveur a pu changer avec les réglages.
       void useVoiceStore.getState().refresh({ force: true });
@@ -75,6 +83,7 @@ function useRefresh(settings: Settings | null | undefined): void {
           void syncAppReminders();
           void syncTrainingReview();
           void syncBriefing();
+          void syncMailAlerts();
           void useVoiceStore.getState().refresh();
         },
         // In the background, a running action is no longer read again: it is at the return.

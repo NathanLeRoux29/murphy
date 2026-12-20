@@ -778,3 +778,51 @@ describe('toucher la notification du briefing du matin (#386)', () => {
     await expect(respondToData(briefingData, null, deps())).resolves.toBe('ignored');
   });
 });
+
+describe('toucher la notification des mails importants (#443)', () => {
+  const BATCH_ID = '8c1d6e4f-3a2b-4d9c-8e7f-2b3c4d5e6f70';
+  const mailData = { murphy: 'mail', batchId: BATCH_ID };
+
+  it('ouvre la discussion du lot, et attend qu’elle soit ouverte', async () => {
+    const built = deps();
+    const batches: string[] = [];
+    built.openMailAlerts = (batchId) => {
+      batches.push(batchId);
+      return Promise.resolve();
+    };
+    await expect(
+      respondToData(mailData, 'expo.modules.notifications.actions.DEFAULT', built),
+    ).resolves.toBe('opened');
+    expect(batches).toEqual([BATCH_ID]);
+    expect(built.opened).toBe(0);
+    expect(built.actions).toEqual([]);
+  });
+
+  it('ignore un lot dont l’identifiant n’est pas un uuid', async () => {
+    const built = deps();
+    const batches: string[] = [];
+    built.openMailAlerts = (batchId) => {
+      batches.push(batchId);
+      return Promise.resolve();
+    };
+    await expect(
+      respondToData({ murphy: 'mail', batchId: '../conversations' }, null, built),
+    ).resolves.toBe('ignored');
+    await expect(respondToData({ murphy: 'mail' }, null, built)).resolves.toBe('ignored');
+    expect(batches).toEqual([]);
+  });
+
+  it('sans ouverture branchée, ne fait rien', async () => {
+    await expect(respondToData(mailData, null, deps())).resolves.toBe('ignored');
+  });
+
+  it('l’accès Google expiré ouvre Réglages › Google', async () => {
+    const built = deps();
+    let opened = 0;
+    built.openGoogleSettings = () => {
+      opened += 1;
+    };
+    await expect(respondToData({ murphy: 'google-expired' }, null, built)).resolves.toBe('opened');
+    expect(opened).toBe(1);
+  });
+});

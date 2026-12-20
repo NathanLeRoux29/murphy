@@ -62,6 +62,9 @@ describe('jest.config.js', () => {
     expect(config.moduleNameMapper?.['^expo-task-manager$']).toBe(
       '<rootDir>/test/expoTaskManagerStandIn.ts',
     );
+    expect(config.moduleNameMapper?.['^expo-background-task$']).toBe(
+      '<rootDir>/test/expoBackgroundTaskStandIn.ts',
+    );
   });
 
   it('remplace le micro et le lecteur d’expo-audio par leur doublure', () => {

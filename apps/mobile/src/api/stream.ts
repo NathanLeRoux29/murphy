@@ -161,14 +161,18 @@ export function retryLastReply(
 
 /**
  * A turn of Murphy the app launches, without a message of the owner: a turn of the training in
- * the conversation of a week (#333), or the morning briefing in the conversation of a day (#386).
+ * the conversation of a week (#333), the morning briefing in the conversation of a day (#386), or
+ * the important mails in the conversation of a batch (#443).
  */
-export type AppTurn = TrainingTurnRequest | { reason: 'briefing' };
+export type AppTurn = TrainingTurnRequest | { reason: 'briefing' } | { reason: 'mail' };
+
+/** The routes of the turns that send no body: the conversation itself says the day or the batch. */
+const BODYLESS_TURNS = { briefing: 'briefing-turn', mail: 'mail-turn' } as const;
 
 /**
  * Launches a turn of Murphy the app asks for: the app names the reason only, the server writes
  * the instruction, and the reply streams as any other, without a message of the owner. The
- * briefing sends no body: its day is the conversation's own.
+ * briefing and the mails send no body: their day, or their batch, is the conversation's own.
  */
 export function startAppTurn(
   deps: StreamDeps,
@@ -179,8 +183,12 @@ export function startAppTurn(
   const headers = clientHeaders(deps.clientInfo ?? {});
   return openStream(
     deps,
-    turn.reason === 'briefing'
-      ? { method: 'POST', path: `${conversationPath(conversationId)}/briefing-turn`, headers }
+    turn.reason === 'briefing' || turn.reason === 'mail'
+      ? {
+          method: 'POST',
+          path: `${conversationPath(conversationId)}/${BODYLESS_TURNS[turn.reason]}`,
+          headers,
+        }
       : {
           method: 'POST',
           path: `${conversationPath(conversationId)}/training-turn`,

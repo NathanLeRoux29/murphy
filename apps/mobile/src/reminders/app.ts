@@ -41,8 +41,11 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
-/** A storage over `expo-secure-store`: an unreadable value reads as absent. */
-function secureStorage(key: string): {
+/**
+ * A storage over `expo-secure-store`: an unreadable value reads as absent. The check of the
+ * important mails keeps its claim there too (#443).
+ */
+export function secureStorage(key: string): {
   get(): string | null;
   set(value: string): Promise<void>;
 } {
@@ -139,6 +142,14 @@ const syncDeps: SyncDeps = remindersSyncDeps(Platform.OS);
 
 export function askRemindersPermission(): Promise<void> {
   return askReminderPermissions(syncDeps, { explicit: true });
+}
+
+/**
+ * Asks the notification permission when it is missing, as a reminder or the briefing does: the
+ * notifications of the important mails, switched on (#443). Never throws.
+ */
+export function askNotificationsPermission(): Promise<void> {
+  return askReminderPermissions(syncDeps).catch(() => undefined);
 }
 
 /** The one synchronisation at a time, shared by the app and the touches on the notifications. */
@@ -252,11 +263,39 @@ async function openBriefing(): Promise<void> {
   }
 }
 
+/**
+ * How the important mails of a batch open (#443): `openMailAlerts`, given by the root layout,
+ * which tells a failure itself. Not imported here, as for the briefing: the background tasks load
+ * this module. Before the layout gives it, a touch on the mails does nothing.
+ */
+let mailAlertsOpener: ((batchId: string) => Promise<unknown>) | undefined;
+
+export function setMailAlertsOpener(
+  open: ((batchId: string) => Promise<unknown>) | undefined,
+): void {
+  mailAlertsOpener = open;
+}
+
+/** The touch on the notification of a batch: the mails opened, or an opening that threw, said. */
+async function openMailAlerts(batchId: string): Promise<void> {
+  const open = mailAlertsOpener;
+  if (open === undefined) return;
+  try {
+    await open(batchId);
+  } catch {
+    Alert.alert('Mails importants', 'Murphy n’a pas pu ouvrir ces mails.');
+  }
+}
+
 /** What a touch on a notification does, wired to the real app. */
 export function respondDeps(): RespondDeps {
   return {
     openWeekReview,
     openBriefing,
+    openMailAlerts,
+    openGoogleSettings: () => {
+      router.push('/google-settings');
+    },
     openPage: () => {
       router.push('/reminders');
     },

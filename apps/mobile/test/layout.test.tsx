@@ -210,6 +210,25 @@ describe('layout racine', () => {
     alert.mockRestore();
   });
 
+  it('branche le toucher des mails importants sur l’ouverture du lot (#443)', async () => {
+    mockedUseFonts.mockReturnValue([true, null]);
+    await renderRouter('./src/app');
+    jest.mocked(appFetch).mockClear();
+
+    // Hors ligne, l'ouverture demande la discussion du lot, puis dit l'échec.
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await act(() => respondDeps().openMailAlerts?.('8c1d6e4f-3a2b-4d9c-8e7f-2b3c4d5e6f70'));
+    expect(alert).toHaveBeenCalledWith('Mails importants', expect.any(String));
+    const paths = jest
+      .mocked(appFetch)
+      .mock.calls.map(([input]) => new URL(input as string).pathname)
+      .filter(
+        (path) => path === '/mail/alerts/batches/8c1d6e4f-3a2b-4d9c-8e7f-2b3c4d5e6f70/conversation',
+      );
+    expect(paths).toHaveLength(1);
+    alert.mockRestore();
+  });
+
   it('rend quand même l’appli, avec la police du système, si la police ne se charge pas', async () => {
     mockedUseFonts.mockReturnValue([false, new Error('police introuvable')]);
 
@@ -381,6 +400,26 @@ describe('layout racine', () => {
         for (const change of changes) change('active');
       });
       expect(briefingReads()).toHaveLength(2);
+    });
+
+    it('aligne la relève des mails importants au démarrage et au retour au premier plan (#443)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      jest.mocked(appFetch).mockClear();
+      const statusReads = () =>
+        jest
+          .mocked(appFetch)
+          .mock.calls.filter(([input]) => new URL(input as string).pathname === '/google/status');
+
+      await renderRouter('./src/app');
+      expect(statusReads()).toHaveLength(1);
+
+      await act(() => {
+        for (const change of changes) change('background');
+      });
+      await act(() => {
+        for (const change of changes) change('active');
+      });
+      expect(statusReads()).toHaveLength(2);
     });
 
     it('lit l’état de la voix au démarrage, sans attendre, et au retour au premier plan (#413)', async () => {
