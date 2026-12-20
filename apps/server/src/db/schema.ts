@@ -773,6 +773,21 @@ export const trainingWeekConversations = sqliteTable(
 );
 
 /**
+ * The conversation « Séance du jeudi 17 décembre » of a session, where the app launches the turn
+ * after it (#449): one per session, created when its feeling is saved. Gone with its session or
+ * with its conversation: the next turn after that session creates another one.
+ */
+export const trainingSessionConversations = sqliteTable('training_session_conversations', {
+  sessionId: text('session_id')
+    .primaryKey()
+    .references(() => trainingSessions.id, { onDelete: 'cascade' }),
+  conversationId: text('conversation_id')
+    .notNull()
+    .unique()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+});
+
+/**
  * The conversation « Briefing du vendredi 18 décembre » of a day, where the app launches the
  * morning briefing: one per day, its local day `YYYY-MM-DD`. Gone with its conversation: the
  * next opening of that day creates another one.

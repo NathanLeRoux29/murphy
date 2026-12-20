@@ -40,8 +40,8 @@ export function greetingDateProblem(
   return Math.abs(asked - now) > DAY_MS ? 'too_far' : undefined;
 }
 
-/** The days of the week in French, Monday first: the greetings and the briefing share them. */
-export const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+/** The days of the week in French, Monday first: the dates as the model reads them, the titles. */
+const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
 /** The months in French, January first: the greetings and the card of the agenda share them. */
 export const MONTHS = [
   'janvier',
@@ -64,6 +64,18 @@ export function formatFrenchDate(date: string): string {
   const weekday = WEEKDAYS[(at.getUTCDay() + 6) % 7] ?? '';
   const month = MONTHS[at.getUTCMonth()] ?? '';
   return `${weekday} ${String(at.getUTCDate())} ${month} ${String(at.getUTCFullYear())}`;
+}
+
+/**
+ * The day as a title names it: its weekday and its month in full, without the year (« vendredi
+ * 18 décembre », « vendredi 1er janvier »).
+ */
+export function frenchDayTitle(date: string): string {
+  const at = new Date(Date.parse(`${date}T00:00:00Z`));
+  const weekday = WEEKDAYS[(at.getUTCDay() + 6) % 7] ?? '';
+  const month = MONTHS[at.getUTCMonth()] ?? '';
+  const day = at.getUTCDate();
+  return `${weekday} ${day === 1 ? '1er' : String(day)} ${month}`;
 }
 
 /** The seasons as the calendar of the owner turns them, the 1st of the month: « hiver »… */
