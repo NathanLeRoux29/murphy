@@ -3,8 +3,8 @@ import { calendarStatusResponseSchema, type CalendarStatusResponse } from '@murp
 import { createRequester, validate, type ApiClientDeps } from './client';
 
 /**
- * The client of the calendar's routes (`/calendar`): the Settings line « Agenda Google » uses it.
- * Same rules as the API client (access code, no redirect, timeout).
+ * The client of the calendar's routes (`/calendar`): « Agenda › » of the screen Réglages › Google
+ * uses it. Same rules as the API client (access code, no redirect, timeout).
  */
 export interface CalendarClient {
   /**

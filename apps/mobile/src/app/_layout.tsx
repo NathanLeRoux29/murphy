@@ -227,6 +227,14 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="google-settings"
+            options={{
+              title: 'Google',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
             name="voice-settings"
             options={{
               title: 'Voix',

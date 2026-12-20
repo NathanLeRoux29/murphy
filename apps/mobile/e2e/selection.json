@@ -11,7 +11,7 @@
     "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec",
     "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran",
     "documents": "Documents : un document choisi dans le sélecteur de fichiers, envoyé seul, sa carte dans la bulle et la réponse, puis un type de fichier refusé sur le téléphone",
-    "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages",
+    "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Google » des Réglages et son écran",
     "listes": "Listes et rappels : page d’une liste (créer, ajouter, cocher, vider les cochés), cartes des listes dans la discussion (carte d’action, « Voir la liste », suppression confirmée, compteur du menu), cartes des rappels et des minuteurs (« Annuler », « Arrêter », heure demandée), page Rappels (créer, modifier)",
     "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
     "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
@@ -50,6 +50,7 @@
     "apps/mobile/src/app/personality.tsx": ["reglages"],
     "apps/mobile/src/app/briefing-settings.tsx": ["reglages", "briefing"],
     "apps/mobile/src/app/voice-settings.tsx": ["reglages", "voix"],
+    "apps/mobile/src/app/google-settings.tsx": ["reglages", "agenda"],
     "apps/mobile/src/app/hands-free.tsx": ["voix"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
     "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
@@ -608,7 +609,7 @@
       "agenda",
       "voix"
     ],
-    "apps/mobile/src/components/CalendarRow.tsx": ["*"],
+    "apps/mobile/src/components/GoogleRow.tsx": ["*"],
     "apps/mobile/src/components/CalendarPanel.tsx": ["*"],
     "apps/mobile/src/components/CalendarEditPanel.tsx": [
       "discussion",
@@ -805,7 +806,7 @@
     "apps/mobile/src/components/sessionTimer.ts": ["listes", "reglages", "entrainement"],
     "apps/mobile/src/components/SessionTimerBar.tsx": ["listes", "reglages", "entrainement"],
     "apps/mobile/src/format/trainingRun.ts": ["listes", "entrainement"],
-    "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement"],
+    "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement", "reglages", "agenda"],
     "apps/mobile/src/format/reminders.ts": [
       "discussion",
       "sources",
