@@ -657,6 +657,16 @@ describe('createListsTool: the fixed list « À faire » (#457)', () => {
     ).toMatchObject({ action: 'removed_item' });
   });
 
+  it('tells the model to choose the list by the nature of the item, « À faire » by default', () => {
+    // « note le film Dune » goes to Films when the owner keeps one: the lists are read first.
+    expect(LISTS_INSTRUCTIONS).toContain("nature de l'élément");
+    expect(LISTS_INSTRUCTIONS).toContain('Films');
+    expect(LISTS_INSTRUCTIONS).toContain('action list');
+    expect(LISTS_INSTRUCTIONS).toContain('par défaut');
+    expect(LISTS_INSTRUCTIONS).toContain('demande-lui laquelle');
+    expect(tool.description).toContain('nature of the item');
+  });
+
   it('hands the model the rule of the things to do and of the reminders', () => {
     expect(LISTS_INSTRUCTIONS).toContain('« À faire »');
     expect(LISTS_INSTRUCTIONS).toContain('sans nommer de liste');

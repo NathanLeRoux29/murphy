@@ -120,7 +120,7 @@ Elles sont derrière le code d'accès, comme le reste :
   - renommer.
 - **Retrouver une liste.** Murphy la trouve par son nom, sans tenir compte de la casse ni des accents. « Ajoute du lait aux courses » vise la liste « Courses ». Si aucune liste ne correspond, il le dit au lieu d'en créer une en silence.
 - **Supprimer une liste entière.** C'est une **proposition** sur la confirmation asynchrone existante : une carte à confirmer, comme pour les issues.
-- **« À faire »** (modifié le 2026-12-20, #457). Une chose à faire demandée sans liste nommée (« ajoute appeler le plombier à faire », « note qu'il faut que je… ») va dans « À faire ». Une demande avec une heure (« rappelle-moi à 18 h… ») reste un rappel. Murphy ne renomme ni ne propose de supprimer « À faire » : l'outil refuse, en français, et il l'explique au propriétaire.
+- **« À faire »** (modifié le 2026-12-20, #457). Sans liste nommée, Murphy réfléchit à la nature de l'élément : il lit les listes existantes si besoin et range l'élément dans celle qui lui correspond (« ajoute Dune », « note le film Dune » vont dans Films si cette liste existe). « À faire » est le choix par défaut, pour une vraie chose à faire quand aucune autre liste ne correspond (« ajoute appeler le plombier », « note qu'il faut que je… »). En cas de doute entre plusieurs listes, il demande au lieu de deviner. Une demande avec une heure (« rappelle-moi à 18 h… ») reste un rappel. Murphy ne renomme ni ne propose de supprimer « À faire » : l'outil refuse, en français, et il l'explique au propriétaire.
 - **Dans la discussion**, chaque action sur une liste affiche une petite carte (« Ajouté à Courses : lait, œufs ») avec un lien vers la liste.
 
 ### Appli
