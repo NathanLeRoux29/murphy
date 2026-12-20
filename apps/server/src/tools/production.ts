@@ -1,5 +1,6 @@
 import { storedSourceUrls } from '../db/storedSources.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
+import type { GmailClient } from '../google/gmail.js';
 import { createCalculateTool } from './calculate.js';
 import type { CurrencyRatesService } from './currencyRates.js';
 import { createCalendarEventsTool } from './calendarEvents.js';
@@ -11,6 +12,7 @@ import {
 } from './calendarWrite.js';
 import { createDateTimeTool } from './date.js';
 import { createDocumentsTool } from './documents.js';
+import { createGmailWriteTools } from './gmailWrite.js';
 import type { IssueTracker } from './github.js';
 import { createListsTool } from './lists.js';
 import { createListsDeleteTool } from './listsDelete.js';
@@ -31,12 +33,14 @@ import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
  * The services Murphy's tools run on. Without `web`, there is no web search nor page read at all;
  * without `issues` (the repository's, on GitHub), no `report_issue`; without `calendar` (the
  * owner's Google Calendar), neither `calendar_events` nor the three writes of the agenda; without
- * `rates` (the daily file of the ECB), `calculate` knows no currency.
+ * `rates` (the daily file of the ECB), `calculate` knows no currency; without `gmail` (the owner's
+ * Gmail), none of its writes.
  */
 export interface ToolServices {
   web?: WebSearchServices | undefined;
   issues?: IssueTracker | undefined;
   calendar?: WritableCalendarClient | undefined;
+  gmail?: GmailClient | undefined;
   rates?: CurrencyRatesService | undefined;
   /** Where a breakdown of a tool that relies on the base alone is told (`documents`). */
   log?: { warn(details: object, message: string): void } | undefined;
@@ -53,6 +57,7 @@ export function createProductionTools({
   web,
   issues,
   calendar,
+  gmail,
   rates,
   log,
 }: ToolServices): ToolRegistry {
@@ -83,6 +88,8 @@ export function createProductionTools({
           withSessionUnlinking(createCalendarUpdateTool({ calendar }), 'update'),
           withSessionUnlinking(createCalendarDeleteTool({ calendar }), 'delete'),
         ]),
+    // The writes of Gmail: a draft, a mail sent, mails tidied, each one by a card.
+    ...(gmail === undefined ? [] : createGmailWriteTools({ gmail })),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
     // read_page may also open again the sources stored with the conversation's replies.
     ...(web === undefined

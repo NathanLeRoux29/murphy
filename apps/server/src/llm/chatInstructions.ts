@@ -8,6 +8,7 @@ import {
 import type { Db } from '../db/client.js';
 import { PERSONALITY_KEY } from '../db/settings.js';
 import type { CardFact } from '../memory/replyMemory.js';
+import { GMAIL_WRITE_INSTRUCTIONS } from './gmailWriteInstructions.js';
 import { CALCULATE_TOOL_NAME } from '../tools/calculate.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { DATETIME_TOOL_NAME } from '../tools/date.js';
@@ -312,6 +313,8 @@ export interface InstructionBlocks {
    * not wired. Neither when not given.
    */
   calendar?: boolean | undefined;
+  /** Whether the model is offered the writes of Gmail: their rules then. Not when not given. */
+  gmailWrite?: boolean | undefined;
   /**
    * Whether the model is offered `report_issue`: its rules, or the line saying it is not wired.
    * Neither when not given.
@@ -339,7 +342,8 @@ export interface InstructionBlocks {
  * card when the model is offered `memory`, then the photo rules when the conversation holds
  * photos, then the document rules when it holds documents, then the web search rules when it is offered `web_search`, then those of the search in
  * the conversations when it is offered `search_conversations` (without the rule against a list
- * of the sources when the web ones hold it), then those of `report_issue` (or
+ * of the sources when the web ones hold it), then those of the agenda, then those of the writes
+ * of Gmail when they are offered, then those of `report_issue` (or
  * the line saying it is not wired), then, last, those of a reply to be heard when the owner said
  * the message aloud. Defensive against values written outside the API (empty or
  * oversized): they are not sent.
@@ -351,6 +355,7 @@ export function chatInstructions(
     conversationSearch,
     memoryCard,
     calendar,
+    gmailWrite,
     reportIssue,
     photos,
     documents,
@@ -373,6 +378,7 @@ export function chatInstructions(
       ? [webSearch ? CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS : CONVERSATION_SEARCH_INSTRUCTIONS]
       : []),
     ...(calendar === undefined ? [] : [calendar ? CALENDAR_INSTRUCTIONS : CALENDAR_UNAVAILABLE]),
+    ...(gmailWrite === true ? [GMAIL_WRITE_INSTRUCTIONS] : []),
     ...(reportIssue === undefined
       ? []
       : [reportIssue ? REPORT_ISSUE_INSTRUCTIONS : REPORT_ISSUE_UNAVAILABLE]),

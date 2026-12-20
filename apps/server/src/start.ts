@@ -96,7 +96,7 @@ export async function startServer(
       app?.log.warn(details, message);
     },
   };
-  // One connection for the calendar and Gmail; the Gmail client is handed to its tools later on.
+  // One connection for the calendar and Gmail, whose clients are handed to their tools.
   const google =
     config.google === null
       ? undefined
@@ -122,6 +122,7 @@ export async function startServer(
           web: webSearchServices(config, options.web, log),
           issues: repositoryIssues(config, options.githubApiUrl),
           calendar,
+          gmail: google?.gmail,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
           log,
         }).all(),

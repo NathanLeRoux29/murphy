@@ -19,6 +19,7 @@ import type { Timers } from '../timers.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
+import { GMAIL_SEND_TOOL_NAME } from '../tools/gmailWrite.js';
 import { DOCUMENTS_TOOL_NAME } from '../tools/documents.js';
 import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
@@ -554,6 +555,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
           memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
+          gmailWrite: offered(GMAIL_SEND_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
           documents: offered(DOCUMENTS_TOOL_NAME),

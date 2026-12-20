@@ -4,6 +4,7 @@ import { fakePageReader } from '../../test/fakePageReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
+import type { GmailClient } from '../google/gmail.js';
 import type { CurrencyRatesService, RatesOutcome } from './currencyRates.js';
 import { createProductionTools } from './production.js';
 
@@ -95,6 +96,19 @@ describe('createProductionTools', () => {
         trainingSessionId: session,
       }),
     ).toMatchObject({ success: true, data: { trainingSessionId: session } });
+  });
+
+  it('adds the writes of Gmail after the agenda when it is given the Gmail client', () => {
+    const gmail = {} as GmailClient;
+    const names = createProductionTools({ gmail })
+      .all()
+      .map((tool) => tool.name);
+    expect(names.slice(-3)).toEqual(['gmail_draft', 'gmail_send', 'gmail_organize']);
+    expect(
+      createProductionTools({})
+        .all()
+        .map((tool) => tool.name),
+    ).not.toContain('gmail_send');
   });
 
   it('adds report_issue, last, when it is given the issues of the repository', () => {
