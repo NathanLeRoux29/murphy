@@ -15,6 +15,7 @@ import { createDateTimeTool } from './date.js';
 import { createDocumentsTool } from './documents.js';
 import type { GmailAccount } from './gmailCommon.js';
 import { createGmailReadTools } from './gmailRead.js';
+import { createGmailWriteTools } from './gmailWrite.js';
 import type { IssueTracker } from './github.js';
 import { createListsTool } from './lists.js';
 import { createListsDeleteTool } from './listsDelete.js';
@@ -100,14 +101,18 @@ export function createProductionTools({
           withSessionUnlinking(createCalendarUpdateTool({ calendar }), 'update'),
           withSessionUnlinking(createCalendarDeleteTool({ calendar }), 'delete'),
         ]),
-    // Offered only while the connection holds the right of Gmail (`streamAssistantReply`).
+    // Offered only while the connection holds the right of Gmail (`streamAssistantReply`): the
+    // reads, then the writes (a draft, a mail sent, mails tidied, each one by a card).
     ...(gmail === undefined
       ? []
-      : createGmailReadTools({
-          gmail: gmail.client,
-          documents: gmail.documents,
-          account: gmail.account,
-        })),
+      : [
+          ...createGmailReadTools({
+            gmail: gmail.client,
+            documents: gmail.documents,
+            account: gmail.account,
+          }),
+          ...createGmailWriteTools({ gmail: gmail.client, account: gmail.account }),
+        ]),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
     // read_page may also open again the sources stored with the conversation's replies.
     ...(web === undefined

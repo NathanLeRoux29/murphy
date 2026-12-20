@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { calendarCardSchema } from './calendar';
 import { displayTextSchema, toolNameSchema } from './display';
+import { mailCardSchema } from './mailActionCards';
 import { readEach } from './readEach';
 import { trainingCardSchema } from './trainingCards';
 
@@ -22,9 +23,18 @@ export function isKnownActionState(state: unknown): boolean {
 /**
  * Why a carried-out action failed, as its tool says it: `outage`, the service broke down;
  * `disconnected`, the owner's access to it was withdrawn; `changed`, what the action acted on
- * changed elsewhere since it was proposed; `gone`, it is no longer there at all.
+ * changed elsewhere since it was proposed; `gone`, it is no longer there at all; `refused`, the
+ * service refused it for good (Gmail refusing a sending): nothing was done, and the same action
+ * would be refused again, so it may only be cancelled.
  */
-export const actionFailureSchema = z.enum(['outage', 'disconnected', 'changed', 'gone']);
+export const actionFailureSchema = z.enum(['outage', 'disconnected', 'changed', 'gone', 'refused']);
+
+/**
+ * Why the service refused an action for good (`refused`): its limit of mails sent a day reached
+ * (`sending_limit`), an address it does not take (`address`), or another reason (`other`). Never
+ * a word of the service's own answer, nor any data of the owner.
+ */
+export const actionRefusalSchema = z.enum(['sending_limit', 'address', 'other']);
 
 /**
  * The most actions one reply of Murphy proposes, retries of the reply included: each one its own
@@ -46,23 +56,25 @@ const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
  * before deciding, exactly what will be done. The detail may hold several lines. A write in the
  * owner's agenda comes with `calendar`, the part of the card that says what will change (a
  * `calendarCardSchema`); an app that does not know it reads the detail alone, which stays
- * complete. A write of the training comes with `training`, the same way (a `trainingCardSchema`).
- * This schema is the one the server builds a card with: a card it cannot read is refused there.
+ * complete. A write of the training comes with `training`, the same way (a `trainingCardSchema`),
+ * and a write in Gmail with `mail` (a `mailCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
  */
 export const actionProposalSchema = z.object({
   title: displayTextSchema,
   detail: z.string().trim().min(1).max(MAX_ACTION_DETAIL_LENGTH),
   calendar: calendarCardSchema.optional(),
   training: trainingCardSchema.optional(),
+  mail: mailCardSchema.optional(),
 });
 
 /**
- * A card as an action is read back (`actionSchema`): its card of the training read with
- * tolerance — one of a kind this version does not know, or a damaged one, reads as none, the
+ * A card as an action is read back (`actionSchema`): its cards of the training and of Gmail read
+ * with tolerance — one of a kind this version does not know, or a damaged one, reads as none, the
  * detail standing alone.
  */
 const actionProposalReadSchema = actionProposalSchema.extend({
   training: trainingCardSchema.optional().catch(undefined),
+  mail: mailCardSchema.optional().catch(undefined),
 });
 
 /** What an action carried out left, for the app: « Issue #182 », and where to see it. */
@@ -97,6 +109,11 @@ export const actionSchema = z.object({
    */
   failure: actionFailureSchema.optional().catch(undefined),
   /**
+   * Once `failed` of the reason `refused`, why the service refused, when it said: read with
+   * tolerance, like the reason.
+   */
+  refusal: actionRefusalSchema.optional().catch(undefined),
+  /**
    * Once `failed`, whether part of what the action does is already in place (a run cut short
    * after its first write): the app may say so, and confirming again finishes the work. A server
    * that does not know it sends none.
@@ -123,7 +140,8 @@ export const messageActionsSchema = readEach(actionSchema).optional().catch(unde
 export const editActionRequestSchema = z.object({ args: actionArgsSchema });
 
 /**
- * `confirm` carries the action out on its saved arguments; `cancel` drops it; `review` rereads
+ * `confirm` carries the action out on its saved arguments — never again once `failed` of the
+ * reason `refused`, which answers 409: the service would refuse it again; `cancel` drops it; `review` rereads
  * the service and rebuilds the card of a `failed` action whose reason is `changed`, which goes
  * back to `pending` (the owner reads the current version and decides again).
  */
@@ -133,6 +151,7 @@ export const actionDecisionRequestSchema = z.object({
 
 export type ActionState = z.infer<typeof actionStateSchema>;
 export type ActionFailure = z.infer<typeof actionFailureSchema>;
+export type ActionRefusalReason = z.infer<typeof actionRefusalSchema>;
 export type ActionProposal = z.infer<typeof actionProposalSchema>;
 export type ActionResult = z.infer<typeof actionResultSchema>;
 export type ActionArgs = z.infer<typeof actionArgsSchema>;

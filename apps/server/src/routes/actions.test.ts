@@ -784,6 +784,42 @@ describe('action routes', () => {
       });
     });
 
+    it('fails refused, with why, and refuses to run it again: it may only be cancelled', async () => {
+      const run = vi.fn(() =>
+        Promise.resolve<ToolResult>({
+          ok: false,
+          error: 'Gmail refused the sending.',
+          failure: 'refused',
+          refusal: 'sending_limit',
+        }),
+      );
+      const t = await setup(run);
+      const { action, conversationId } = seedAction(t.db);
+
+      const refused = actionSchema.parse((await t.confirm(action.id)).json());
+      expect(refused).toMatchObject({
+        state: 'failed',
+        failure: 'refused',
+        refusal: 'sending_limit',
+      });
+      expect((await t.actionsOf(conversationId))[1]?.[0]).toMatchObject({
+        failure: 'refused',
+        refusal: 'sending_limit',
+      });
+      // « Réessayer » of an older app: refused, nothing run again.
+      expectError(
+        await t.confirm(action.id),
+        409,
+        'conflict',
+        'Gmail a refusé cet envoi : il ne peut pas être réessayé.',
+      );
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(actionSchema.parse((await t.cancel(action.id)).json())).toEqual({
+        ...action,
+        state: 'cancelled',
+      });
+    });
+
     it('sends once at a time: a second confirmation during the run is refused', async () => {
       let finish: (result: ToolResult) => void = () => undefined;
       const run = vi.fn(

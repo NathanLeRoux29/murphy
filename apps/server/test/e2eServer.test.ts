@@ -481,7 +481,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     expect(reviewPrompt).toContain('{"greetings":[');
   });
 
-  it('offers the model the agenda, the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {
+  it('offers the model the agenda, the writes of Gmail, the search in the conversations, the memory, the web search, the page reading, the issue report and the test write tools', async () => {
     const { fake, url } = await startWithFake();
 
     await sendInNewConversation(url, 'Cherche des crêpes');
@@ -513,6 +513,9 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       GMAIL_READ_TOOL_NAME,
       GMAIL_ATTACHMENT_TOOL_NAME,
       GMAIL_SHOW_TOOL_NAME,
+      'gmail_draft',
+      'gmail_send',
+      'gmail_organize',
       'web_search',
       'read_page',
       REPORT_ISSUE_TOOL_NAME,

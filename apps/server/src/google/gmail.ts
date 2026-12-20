@@ -168,6 +168,11 @@ export interface GmailClient {
     threadId: string | undefined,
     signal: AbortSignal,
   ): Promise<{ draftId: string; id: string; threadId: string }>;
+  /**
+   * The mails of a thread, drafts and mails sent included, oldest first, each with its
+   * `X-Murphy-Action`: one read in `metadata`, whatever the length of the thread.
+   */
+  threadMarks(id: string, signal: AbortSignal): Promise<(MarkedMail & { labelIds: string[] })[]>;
   /** The latest drafts, `max` of them, each with its `X-Murphy-Action`. */
   drafts(max: number, signal: AbortSignal): Promise<DraftMail[]>;
   /** Sends `raw` (`mailRaw`), in the thread given. A refusal of Gmail fails as `refused`. */
@@ -646,6 +651,24 @@ export function createGmailClient({
         signal,
       );
       return { draftId: draft.id, id: draft.message.id, threadId: draft.message.threadId };
+    },
+
+    async threadMarks(id, signal) {
+      const query = new URLSearchParams({ format: 'metadata', metadataHeaders: 'X-Murphy-Action' });
+      const answer = await json(
+        { url: `${apiUrl}/threads/${encodeURIComponent(id)}?${query.toString()}` },
+        threadSchema,
+        signal,
+      );
+      return answer.messages
+        .flatMap((raw) => messageSchema.safeParse(raw).data ?? [])
+        .sort((left, right) => (dateOf(left) ?? '').localeCompare(dateOf(right) ?? ''))
+        .map((message) => ({
+          id: message.id,
+          threadId: message.threadId,
+          murphyAction: headerOf(message.payload, 'X-Murphy-Action')?.trim() ?? null,
+          labelIds: message.labelIds,
+        }));
     },
 
     async drafts(max, signal) {

@@ -78,10 +78,13 @@ function checkedText(value: string): string {
   return value;
 }
 
+/** Whether `address` is one Murphy may write in a header: `local@domain`, nothing around it. */
+export function isMailAddress(address: string): boolean {
+  return address.length <= MAX_ADDRESS_LENGTH && ADDRESS_PATTERN.test(address);
+}
+
 function checkedAddress(address: string): string {
-  if (address.length > MAX_ADDRESS_LENGTH || !ADDRESS_PATTERN.test(address)) {
-    throw new MailMessageError();
-  }
+  if (!isMailAddress(address)) throw new MailMessageError();
   return address;
 }
 
@@ -284,7 +287,7 @@ export function parseAddresses(header: string): MailAddress[] {
     const trimmed = piece.trim();
     const angled = /^(.*)<([^<>]*)>$/s.exec(trimmed);
     const address = (angled?.[2] ?? trimmed).trim();
-    if (address.length > MAX_ADDRESS_LENGTH || !ADDRESS_PATTERN.test(address)) return [];
+    if (!isMailAddress(address)) return [];
     const name = angled === null ? '' : decodeHeader(unquoted(angled[1] ?? '')).trim();
     return [name === '' ? { address } : { name, address }];
   });

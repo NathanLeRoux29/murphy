@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isMailAddress,
   buildMail,
   decodeHeader,
   MailMessageError,
@@ -153,6 +154,23 @@ describe('buildMail', () => {
     const raw = mailRaw(mail);
     expect(raw).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(Buffer.from(raw, 'base64url').toString('utf8')).toBe(buildMail(mail));
+  });
+});
+
+describe('isMailAddress', () => {
+  it('takes an address Murphy may write, `local@domain`, and nothing else', () => {
+    expect(isMailAddress('claire@exemple.test')).toBe(true);
+    expect(isMailAddress('prenom.nom+mails@sous.exemple.test')).toBe(true);
+    for (const address of [
+      'claire',
+      'claire@exemple',
+      'Claire <claire@exemple.test>',
+      'claire@exemple.test\r\nBcc: x@exemple.test',
+      ' claire@exemple.test',
+      `${'a'.repeat(250)}@exemple.test`,
+    ]) {
+      expect(isMailAddress(address)).toBe(false);
+    }
   });
 });
 

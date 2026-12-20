@@ -36,6 +36,10 @@ import {
 import { CALENDAR_SCOPE, GMAIL_SCOPE } from '../google/oauth.js';
 import { createCalendarEventsTool } from '../tools/calendarEvents.js';
 import type { CalendarClient } from '../google/calendar.js';
+import type { GmailClient } from '../google/gmail.js';
+import { createGmailAccount } from '../tools/gmailCommon.js';
+import { createGmailWriteTools } from '../tools/gmailWrite.js';
+import { GMAIL_WRITE_INSTRUCTIONS } from '../llm/gmailWriteInstructions.js';
 import { createTrainingReadTool } from '../tools/trainingRead.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
@@ -869,6 +873,42 @@ describe('streamAssistantReply', () => {
       expect(llm.calls[0]?.instructions).toBe(
         `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       );
+    });
+
+    it('offers the writes of Gmail along the same right, their rules right after those of Gmail', async () => {
+      const llm = scriptedLlm([text('Il est midi.')]);
+      const client = {} as GmailClient;
+      const writes = createGmailWriteTools({ gmail: client, account: createGmailAccount(client) });
+      const t = await setup(llm, { tools: [...gmailTools(), ...writes] });
+      t.db.googleConnection.save({
+        refreshToken: 'jeton',
+        scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE}`,
+      });
+      await streamAssistantReply(t.context);
+
+      expect(offered(llm)).toEqual([
+        'gmail_search',
+        'gmail_show',
+        'gmail_draft',
+        'gmail_send',
+        'gmail_organize',
+      ]);
+      expect(llm.calls[0]?.instructions).toBe(
+        `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${GMAIL_WRITE_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      );
+    });
+
+    it('offers none of the writes of Gmail to a connection made for the agenda alone', async () => {
+      const llm = scriptedLlm([text('Il est midi.')]);
+      const client = {} as GmailClient;
+      const writes = createGmailWriteTools({ gmail: client, account: createGmailAccount(client) });
+      const t = await setup(llm, { tools: [createDateTimeTool(), ...writes] });
+      t.db.googleConnection.save({ refreshToken: 'jeton', scope: CALENDAR_SCOPE });
+      await streamAssistantReply(t.context);
+
+      expect(offered(llm)).toEqual(['datetime']);
+      expect(llm.calls[0]?.instructions).toContain(GMAIL_UNAVAILABLE);
+      expect(llm.calls[0]?.instructions).not.toContain(GMAIL_WRITE_INSTRUCTIONS);
     });
   });
 

@@ -5,10 +5,11 @@ import {
   type ActionArgs,
   type ActionFailure,
   type ActionProposal,
+  type ActionRefusalReason,
   type ActionResult,
   type ActionState,
 } from '@murphy/shared';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
 import { actions, messages } from './schema';
@@ -67,6 +68,7 @@ export function shownAction({
   args,
   result,
   failure,
+  refusal,
   halfDone,
 }: StoredAction): Action {
   return {
@@ -77,6 +79,7 @@ export function shownAction({
     args: argsForApp(args),
     ...(result === undefined ? {} : { result }),
     ...(failure === undefined ? {} : { failure }),
+    ...(failure === 'refused' && refusal !== undefined ? { refusal } : {}),
     // The flag says what a retry will find: it means something on a failed action alone.
     ...(state === 'failed' && halfDone === true ? { halfDone } : {}),
   };
@@ -85,11 +88,17 @@ export function shownAction({
 /**
  * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
  * service broke down or the run was cut short, after writing or not), with the reason the tool
- * gave, when it knows one, and whether part of the writes went through before (`halfDone`).
+ * gave, when it knows one, and whether part of the writes went through before (`halfDone`). A
+ * failure of the reason `refused` says why the service refused (`refusal`), when it said.
  */
 export type ActionOutcome =
   | { state: 'done'; result?: ActionResult }
-  | { state: 'failed'; failure?: ActionFailure; halfDone?: boolean };
+  | {
+      state: 'failed';
+      failure?: ActionFailure;
+      halfDone?: boolean;
+      refusal?: ActionRefusalReason;
+    };
 
 export interface ActionStore {
   /**
@@ -116,7 +125,8 @@ export interface ActionStore {
   ): StoredAction;
   /**
    * `pending` or `failed` → `running`, in one statement: of two confirmations at once, only one
-   * gets the action to run.
+   * gets the action to run. Never a failed action of the reason `refused`: the service would
+   * refuse it again, it may only be cancelled.
    */
   start(id: string): StoredAction;
   /** `running` → `done` or `failed`; `undefined`, nothing changed, for an action not running. */
@@ -172,6 +182,9 @@ const CONFLICTS: Record<ActionState, string> = {
   failed: "Le résultat de cette action n'est pas confirmé.",
   cancelled: 'Cette action est annulée.',
 };
+
+/** Why a failed action of the reason `refused` is never started again: Gmail's own refusal. */
+const REFUSED = 'Gmail a refusé cet envoi : il ne peut pas être réessayé.';
 
 /** A review, or the reason `gone`, found another state than the one the service was read for. */
 const REVIEW_CHANGED = "Cette action a changé d'état pendant la relecture. Réessaie.";
@@ -232,6 +245,7 @@ function toAction(row: Row): Action | undefined {
     args: readJson(row.args),
     ...(result === undefined ? {} : { result }),
     ...(row.failure === null ? {} : { failure: row.failure }),
+    ...(row.refusal === null ? {} : { refusal: row.refusal }),
     ...(row.halfDone === null ? {} : { halfDone: row.halfDone }),
   });
   return parsed.success ? parsed.data : undefined;
@@ -376,12 +390,30 @@ export function createActionStore(
     },
     start(id) {
       // A new attempt knows no reason of failure yet: the last one goes with it. What was half
-      // done stays: the cut an earlier attempt made is still in place, nothing undoes it.
-      return transition(id, OPEN, { state: 'running', failure: null });
+      // done stays: the cut an earlier attempt made is still in place, nothing undoes it. A
+      // refusal of the service for good is never tried again.
+      const [row] = db
+        .update(actions)
+        .set({ state: 'running', failure: null, refusal: null, updatedAt: version() })
+        .where(
+          and(
+            eq(actions.id, id),
+            inArray(actions.state, OPEN),
+            or(isNull(actions.failure), ne(actions.failure, 'refused')),
+          ),
+        )
+        .returning()
+        .all();
+      if (row !== undefined) return stored(row);
+      if (rowOf(id)?.failure === 'refused') throw new ActionError('conflict', REFUSED);
+      return refuse(id, CONFLICTS);
     },
     finish(id, outcome) {
       const result = outcome.state === 'done' ? outcome.result : undefined;
       const failure = outcome.state === 'failed' ? outcome.failure : undefined;
+      // Why the service refused stands with the reason `refused` alone.
+      const refusal =
+        outcome.state === 'failed' && failure === 'refused' ? outcome.refusal : undefined;
       // On a failure, the flag of an earlier attempt stands until the action ends: this attempt
       // may have stopped before the cut it tells of, which is still there all the same.
       const previous = rowOf(id);
@@ -397,6 +429,7 @@ export function createActionStore(
           state: outcome.state,
           result: result === undefined ? null : JSON.stringify(result),
           failure: failure ?? null,
+          refusal: refusal ?? null,
           halfDone,
           updatedAt: version(),
         })
@@ -407,7 +440,12 @@ export function createActionStore(
     },
     cancel(id) {
       // Nothing of a failed attempt is left: its reason goes with it.
-      return transition(id, OPEN, { state: 'cancelled', failure: null, halfDone: null });
+      return transition(id, OPEN, {
+        state: 'cancelled',
+        failure: null,
+        refusal: null,
+        halfDone: null,
+      });
     },
     failRunning() {
       db.update(actions).set({ state: 'failed' }).where(eq(actions.state, 'running')).run();
