@@ -136,7 +136,7 @@ Chaque écriture repose sur la **confirmation asynchrone existante** (`proposeAc
 Deux moments ouvrent une réponse de Murphy sans message tapé par le propriétaire : le **bilan de la semaine** et l'**après-séance**.
 
 **Le mécanisme.**
-- L'appli appelle une route du serveur qui crée ou reprend la discussion « Entraînement · semaine N ».
+- L'appli appelle une route du serveur qui crée ou reprend la discussion du tour : « Entraînement · semaine N » pour le bilan, une discussion propre à la séance pour l'après-séance (voir plus bas).
 - Le serveur y lance un tour de Murphy avec une **consigne du serveur**, qui n'est pas une bulle du propriétaire : « fais le bilan de la semaine N » ou « la séance X vient d'être notée ».
 - La réponse arrive en direct, comme une réponse normale.
 - Le mécanisme est commun aux deux cas. Il est conçu et testé une seule fois, avec le faux modèle.
@@ -147,7 +147,9 @@ Deux moments ouvrent une réponse de Murphy sans message tapé par le propriéta
 - **Écart avec la maquette.** La maquette dit que le bilan est prêt à l'ouverture. Il est en réalité écrit au moment de l'ouverture, en direct, en quelques secondes. Un bilan préparé à l'avance demanderait des tâches planifiées côté serveur, que le projet n'a pas encore.
 
 **L'après-séance.**
-- Après « Enregistrer » sur le ressenti, l'appli ouvre la discussion de la semaine et lance le tour.
+- Après « Enregistrer » sur le ressenti, l'appli ouvre la discussion de la séance et lance le tour.
+- **Une discussion par séance** (modifié le 2026-12-20, #449). Elle est créée à la validation de la séance, titrée par son jour, par exemple « Séance du jeudi 17 décembre ». Enregistrer de nouveau le ressenti de la même séance reprend la même discussion. Le bilan de la semaine reste dans la discussion « Entraînement · semaine N ».
+- La discussion étant neuve, la consigne demande à Murphy de lire la semaine (les séances précédentes et leurs ressentis) et les douleurs suivies avec ses outils.
 - Murphy réagit et peut proposer un ajustement avec une carte.
 
 **Le lendemain matin.**
