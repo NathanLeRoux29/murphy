@@ -50,7 +50,12 @@ const UNNAMED_ATTACHMENT = 'piece-jointe';
 const SYSTEM_LABELS = new Set(['INBOX', 'STARRED', 'IMPORTANT', 'SENT', 'DRAFT', 'SPAM', 'TRASH']);
 
 /** An id of Gmail, a mail's, a thread's or an attachment's: never a path. */
-const gmailId = (max: number) => z.string().regex(new RegExp(`^[A-Za-z0-9_-]{1,${String(max)}}$`));
+const gmailId = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .regex(/^[A-Za-z0-9_-]+$/);
 
 // For the model, which may relay them: fixed, without anything of the mails.
 const NOTHING_FOUND =
