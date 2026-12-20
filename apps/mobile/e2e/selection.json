@@ -15,7 +15,8 @@
     "listes": "Listes et rappels : page d’une liste (créer, ajouter, cocher, vider les cochés), cartes des listes dans la discussion (carte d’action, « Voir la liste », suppression confirmée, compteur du menu), cartes des rappels et des minuteurs (« Annuler », « Arrêter », heure demandée), page Rappels (créer, modifier)",
     "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
     "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
-    "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai), mode mains libres ouvert depuis l’accueil puis une discussion (« Je t’écoute… », Pause, Reprendre, Terminer et retour à l’écran d’avant)"
+    "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai), mode mains libres ouvert depuis l’accueil puis une discussion (« Je t’écoute… », Pause, Reprendre, Terminer et retour à l’écran d’avant)",
+    "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -50,7 +51,7 @@
     "apps/mobile/src/app/personality.tsx": ["reglages"],
     "apps/mobile/src/app/briefing-settings.tsx": ["reglages", "briefing"],
     "apps/mobile/src/app/voice-settings.tsx": ["reglages", "voix"],
-    "apps/mobile/src/app/google-settings.tsx": ["reglages", "agenda"],
+    "apps/mobile/src/app/google-settings.tsx": ["reglages", "agenda", "gmail"],
     "apps/mobile/src/app/hands-free.tsx": ["voix"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
     "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
@@ -68,6 +69,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne"
     ],
     "apps/mobile/src/app/(drawer)/c/": [
@@ -79,7 +81,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/ActionCard.tsx": [
       "discussion",
@@ -91,6 +94,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/components/ActionCards.tsx": [
@@ -103,6 +107,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/components/common.ts": ["*"],
@@ -116,6 +121,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes",
       "entrainement",
       "voix"
@@ -130,6 +136,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/components/useSender.ts": [
@@ -142,6 +149,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes",
       "entrainement",
       "voix"
@@ -156,6 +164,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "entrainement",
       "voix"
     ],
@@ -169,6 +178,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "listes",
       "reglages",
@@ -184,7 +194,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/ListCards.tsx": [
       "discussion",
@@ -196,6 +207,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/ReminderCards.tsx": [
@@ -208,6 +220,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/BackButton.tsx": [
@@ -220,6 +233,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes",
       "reglages",
       "entrainement"
@@ -234,6 +248,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/CitedSources.tsx": [
@@ -245,7 +260,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/Composer.tsx": [
       "discussion",
@@ -257,6 +273,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -270,6 +287,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -283,6 +301,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix",
       "reglages"
@@ -304,6 +323,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -317,6 +337,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -330,6 +351,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -343,6 +365,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -356,6 +379,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -368,7 +392,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/MemoryLineButton.tsx": [
       "discussion",
@@ -379,7 +404,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/MemoryLinePanel.tsx": [
       "discussion",
@@ -390,7 +416,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/MemoryLines.tsx": [
       "discussion",
@@ -401,7 +428,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/MemoryPanel.tsx": [
       "discussion",
@@ -412,7 +440,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/MessageBubble.tsx": [
       "discussion",
@@ -424,6 +453,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne"
     ],
     "apps/mobile/src/components/MessageList.tsx": [
@@ -435,7 +465,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/DocumentCards.tsx": [
       "discussion",
@@ -447,6 +478,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne"
     ],
     "apps/mobile/src/documents/": [
@@ -459,6 +491,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -474,6 +507,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -487,6 +521,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -500,6 +535,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "voix"
     ],
@@ -512,7 +548,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/useFade.ts": [
       "discussion",
@@ -523,7 +560,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/format/addresses.ts": [
       "discussion",
@@ -535,6 +573,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/format/conversationSources.ts": [
@@ -546,7 +585,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/format/links.ts": [
       "discussion",
@@ -558,6 +598,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/format/memoryLine.ts": [
@@ -569,7 +610,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/format/sites.ts": [
       "discussion",
@@ -580,7 +622,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/format/textLength.ts": [
       "reglages",
@@ -593,6 +636,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes",
       "entrainement",
       "voix"
@@ -607,6 +651,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/components/GoogleRow.tsx": ["*"],
@@ -621,6 +666,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/format/calendarCard.ts": [
@@ -633,6 +679,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "entrainement",
       "voix"
     ],
@@ -646,6 +693,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "entrainement",
       "voix"
     ],
@@ -659,6 +707,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "entrainement",
       "voix"
     ],
@@ -671,7 +720,8 @@
       "outils",
       "photos",
       "documents",
-      "agenda"
+      "agenda",
+      "gmail"
     ],
     "apps/mobile/src/components/MailCardBody.tsx": [
       "discussion",
@@ -683,6 +733,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "voix"
     ],
     "apps/mobile/src/format/mailCard.ts": [
@@ -695,6 +746,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "entrainement",
       "voix"
     ],
@@ -709,6 +761,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/app/lists/[id].tsx": [
@@ -721,6 +774,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/ListNamePanel.tsx": [
@@ -733,6 +787,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/ListItemPanel.tsx": [
@@ -745,6 +800,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/ListMenuPanel.tsx": [
@@ -757,6 +813,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "listes"
     ],
     "apps/mobile/src/components/ToolsDrawer.tsx": [
@@ -769,6 +826,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "listes",
       "briefing"
@@ -783,6 +841,7 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "listes",
       "briefing"
@@ -806,7 +865,13 @@
     "apps/mobile/src/components/sessionTimer.ts": ["listes", "reglages", "entrainement"],
     "apps/mobile/src/components/SessionTimerBar.tsx": ["listes", "reglages", "entrainement"],
     "apps/mobile/src/format/trainingRun.ts": ["listes", "entrainement"],
-    "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement", "reglages", "agenda"],
+    "apps/mobile/src/components/useFocusLoad.ts": [
+      "listes",
+      "entrainement",
+      "reglages",
+      "agenda",
+      "gmail"
+    ],
     "apps/mobile/src/format/reminders.ts": [
       "discussion",
       "sources",
@@ -817,12 +882,14 @@
       "photos",
       "documents",
       "agenda",
+      "gmail",
       "hors-ligne",
       "listes",
       "briefing"
     ],
     "apps/mobile/src/app/reminders.tsx": ["listes"],
-    "apps/mobile/src/components/ReminderPanel.tsx": ["listes"]
+    "apps/mobile/src/components/ReminderPanel.tsx": ["listes"],
+    "apps/mobile/src/app/mails/": ["gmail"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",
@@ -858,6 +925,9 @@
     "entrainement-cartes.yaml": 90,
     "entrainement-deplacer.yaml": 100,
     "entrainement-seance.yaml": 150,
+    "gmail-envoyer.yaml": 100,
+    "gmail-lire.yaml": 90,
+    "gmail-notifications.yaml": 110,
     "hors-ligne.yaml": 30,
     "listes-cartes.yaml": 100,
     "listes-page.yaml": 80,

@@ -1,0 +1,102 @@
+# Cartes d'écriture de Gmail. « reponds au devis » fait proposer au faux modèle une réponse dans le
+# fil du devis (E2E_GMAIL_SEND_TRIGGER, dans apps/server/test/e2eGmail.ts) : la carte entière dit à
+# qui, l'objet repris du fil, le texte et le rappel que le mail part tout de suite ; « Envoyer » la
+# replie en ligne « Envoyé », qui rouvre le détail. Puis « brouillon pour claire » propose un
+# brouillon de réponse à Claire (E2E_GMAIL_DRAFT_TRIGGER) : « Enregistrer » garde la carte entière,
+# titrée « Brouillon enregistré dans Gmail ». Les liens « Ouvrir dans Gmail » ne sont jamais
+# touchés : ils quitteraient l'appli. Les textes des mails, sur plusieurs lignes, ne sont pas
+# comparés.
+appId: dev.murphy.app
+name: Réponse envoyée, puis brouillon enregistré
+tags:
+  - gmail
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Reponds au devis de la menuiserie, c est bon pour moi
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+- extendedWaitUntil:
+    visible: 'Relis la carte : rien ne part sans ton accord\.'
+    timeout: 15000
+# La carte entière : la réponse va à l'expéditeur seul, dans le fil, avec l'objet du fil.
+- assertVisible: Répondre à un mail
+- assertVisible:
+    id: action-card-mail-to
+    text: 'À : Menuiserie Exemple, devis@menuiserie\.exemple\.test'
+- assertVisible:
+    id: action-card-mail-subject
+    text: 'Objet : Re: Devis cuisine – réf\. 2026-118'
+- assertVisible:
+    id: action-card-mail-text
+- assertVisible: Le mail part tout de suite et ne pourra pas être rappelé\.
+- assertVisible:
+    id: action-card-confirm
+    text: Envoyer
+- takeScreenshot: gmail-carte-reponse
+
+# « Envoyer » : la carte se replie en ligne « Envoyé », qui rouvre le détail.
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Envoyé : Re: Devis cuisine – réf\. 2026-118\. Ouvrir le détail'
+    timeout: 20000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: gmail-envoye
+- tapOn:
+    id: action-line
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-detail-link
+    text: 'Ouvrir dans Gmail.*'
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
+
+# Un brouillon : « Enregistrer » garde la carte entière, son titre devenu celui du résultat.
+- tapOn: Message pour Murphy
+- inputText: Prepare un brouillon pour Claire, je prends le dessert
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+- assertVisible: Nouveau brouillon dans Gmail
+- assertVisible:
+    id: action-card-mail-to
+    text: 'À : Claire, claire@exemple\.test'
+- assertVisible:
+    id: action-card-mail-subject
+    text: 'Objet : Re: Dîner samedi \?'
+- assertVisible: 'Rien n’est envoyé : le brouillon attend dans Gmail\.'
+- assertVisible:
+    id: action-card-confirm
+    text: Enregistrer
+- takeScreenshot: gmail-carte-brouillon
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible: Brouillon enregistré dans Gmail
+    timeout: 20000
+- assertVisible:
+    id: action-card-open
+- assertNotVisible:
+    id: action-card-confirm
+- takeScreenshot: gmail-brouillon-enregistre
