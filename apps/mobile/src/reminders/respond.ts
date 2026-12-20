@@ -37,8 +37,12 @@ export interface RespondDeps {
    * the owner.
    */
   openBriefing?(): Promise<void>;
-  /** Sends the action now, or queues it (`act` below). The title is the notification's own. */
-  act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
+  /**
+   * Sends the action now, or queues it (`act` below). The title is the notification's own. A list
+   * is one press with several answers (the pains of the next morning, #435): all queued before the
+   * first send, so a killed app loses none.
+   */
+  act(action: QueuedAction | QueuedAction[], meta?: { title?: string }): Promise<void>;
   /** Closes the notification that was touched. */
   dismiss(notificationId: string): Promise<void>;
   /**
@@ -75,14 +79,21 @@ function timerOfData(data: unknown): string | undefined {
   return murphy === 'timer' && typeof timerId === 'string' ? timerId : undefined;
 }
 
-/** The pain and session the next morning's data speak of, when they are the app's own. */
-function morningOfData(data: unknown): { painId: string; sessionId: string } | undefined {
+/**
+ * The pains and session the next morning's data speak of, when they are the app's own: one
+ * notification for all the pains of a session (#435), or one pain alone for a notification
+ * scheduled before — still shown, it is answered the same way.
+ */
+function morningOfData(data: unknown): { painIds: string[]; sessionId: string } | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const { murphy, painId, sessionId } = data as Record<string, unknown>;
-  return murphy === 'training-morning' &&
-    typeof painId === 'string' &&
-    typeof sessionId === 'string'
-    ? { painId, sessionId }
+  const { murphy, painId, painIds, sessionId } = data as Record<string, unknown>;
+  if (murphy !== 'training-morning' || typeof sessionId !== 'string') return undefined;
+  if (painIds === undefined)
+    return typeof painId === 'string' ? { painIds: [painId], sessionId } : undefined;
+  return Array.isArray(painIds) &&
+    painIds.length > 0 &&
+    painIds.every((one): one is string => typeof one === 'string')
+    ? { painIds, sessionId }
     : undefined;
 }
 
@@ -157,7 +168,17 @@ export async function respondToData(
     const value = MORNING_ANSWERS.get(actionIdentifier ?? '');
     if (value !== undefined) {
       // Le moment de la réponse part avec elle : rejouée plus tard, elle garde l'heure du matin.
-      await deps.act({ kind: 'training-morning', ...morning, value, at: new Date().toISOString() });
+      // La même réponse pour chaque douleur de la séance (#435), en un seul appel.
+      const at = new Date().toISOString();
+      await deps.act(
+        morning.painIds.map((painId) => ({
+          kind: 'training-morning' as const,
+          painId,
+          sessionId: morning.sessionId,
+          value,
+          at,
+        })),
+      );
       if (notificationId !== '') await deps.dismiss(notificationId);
       return 'acted';
     }
@@ -295,6 +316,20 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
       },
     },
   };
+}
+
+/**
+ * Writes actions to the queue, merged and capped as `act` does, without sending them: the answers
+ * of one press are all on the phone before the first send, so a killed app loses none (#435).
+ */
+export async function enqueue(
+  actions: readonly QueuedAction[],
+  deps: { queueStorage: QueueStorage; now?: () => number },
+): Promise<void> {
+  const now = deps.now ?? (() => Date.now());
+  let queue = parseQueue(deps.queueStorage);
+  for (const action of actions) queue = mergeAction(queue, { ...action, queuedAt: now() });
+  await saveQueue(deps.queueStorage, capQueue(queue));
 }
 
 /**

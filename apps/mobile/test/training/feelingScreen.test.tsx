@@ -256,7 +256,7 @@ describe('écran « C’était comment ? »', () => {
     expect(startTurn).toHaveBeenCalledWith(CONVERSATION_ID, turn);
   });
 
-  it('le serveur a pris le ressenti : la notification du lendemain matin de chaque douleur notée est programmée (#335)', async () => {
+  it('le serveur a pris le ressenti : la notification du lendemain matin des douleurs notées est programmée (#335, #435)', async () => {
     await openFeeling();
 
     await choose('Difficulté 6 sur 10');
@@ -267,7 +267,7 @@ describe('écran « C’était comment ? »', () => {
     expect(mornings()).toEqual([
       {
         title: `${KNEE} : ce matin ?`,
-        data: { murphy: 'training-morning', painId: KNEE_ID, sessionId: wednesdayGym.id },
+        data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: wednesdayGym.id },
       },
     ]);
   });

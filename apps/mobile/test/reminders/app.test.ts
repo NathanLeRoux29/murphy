@@ -599,6 +599,94 @@ describe('la notification du lendemain matin (#335)', () => {
     expect(router.push).toHaveBeenCalledWith('/training');
   });
 
+  describe('une seule notification pour toutes les douleurs de la séance (#435)', () => {
+    const BACK_ID = '88888888-8888-4888-8888-888888888888';
+    const grouped = (actionIdentifier: string) => ({
+      actionIdentifier,
+      notification: {
+        request: {
+          identifier: `next-morning:${SESSION_ID}`,
+          content: {
+            data: {
+              murphy: 'training-morning',
+              painIds: [PAIN_ID, BACK_ID],
+              sessionId: SESSION_ID,
+            },
+          },
+        },
+      },
+    });
+
+    it('« Mieux » en ligne : une réponse par douleur, la même, puis une seule synchronisation', async () => {
+      const bodies: unknown[] = [];
+      serve(({ url, init }) => {
+        const path = new URL(url).pathname;
+        if (path === '/training/next-morning') {
+          const body = JSON.parse(init.body as string) as { painId: string; at: string };
+          bodies.push(body);
+          return Promise.resolve(
+            json({
+              id: 'a1b2c3d4-0000-4000-b000-000000000009',
+              painId: body.painId,
+              at: body.at,
+              moment: 'next_morning',
+              value: 'better',
+              sessionId: SESSION_ID,
+            }),
+          );
+        }
+        if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+        if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+        throw new Error(`route inattendue : ${url}`);
+      });
+      await respondToResponse(grouped('better'), respondDeps());
+      expect(seen.map(pathOf)).toEqual([
+        '/training/next-morning',
+        '/training/next-morning',
+        '/reminders',
+        '/timers',
+      ]);
+      expect(bodies).toEqual([
+        expect.objectContaining({ painId: PAIN_ID, sessionId: SESSION_ID, value: 'better' }),
+        expect.objectContaining({ painId: BACK_ID, sessionId: SESSION_ID, value: 'better' }),
+      ]);
+      expect(JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]')).toEqual([]);
+      expect(expoNotificationsMemory.responses).toContainEqual({
+        dismissed: `next-morning:${SESSION_ID}`,
+      });
+    });
+
+    it('« Pareil » hors ligne : toutes les réponses attendent dans la file, avec la même valeur', async () => {
+      await respondToResponse(grouped('same'), respondDeps());
+      const queue = JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]') as unknown[];
+      expect(queue).toEqual([
+        expect.objectContaining({ kind: 'training-morning', painId: PAIN_ID, value: 'same' }),
+        expect.objectContaining({ kind: 'training-morning', painId: BACK_ID, value: 'same' }),
+      ]);
+    });
+
+    it('toutes les réponses sont en file avant le premier envoi : une appli tuée n’en perd aucune', async () => {
+      let queuedAtFirstSend: unknown[] = [];
+      serve(({ url }) => {
+        if (new URL(url).pathname === '/training/next-morning' && queuedAtFirstSend.length === 0) {
+          queuedAtFirstSend = JSON.parse(
+            secureStoreData.get('murphy.reminders.queue') ?? '[]',
+          ) as unknown[];
+        }
+        return Promise.reject(new TypeError('Le serveur est injoignable'));
+      });
+      await respondToResponse(grouped('worse'), respondDeps());
+      // L'ordre de la file importe peu : les deux réponses y sont, avec la même valeur.
+      expect(queuedAtFirstSend).toHaveLength(2);
+      expect(queuedAtFirstSend).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ painId: PAIN_ID, value: 'worse' }),
+          expect.objectContaining({ painId: BACK_ID, value: 'worse' }),
+        ]),
+      );
+    });
+  });
+
   it('la programmation ne lève jamais : sans notification, le ressenti reste enregistré', async () => {
     const schedule = jest
       .spyOn(ExpoNotifications, 'scheduleNotificationAsync')

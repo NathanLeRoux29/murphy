@@ -55,7 +55,7 @@ function deps(): RespondDeps & {
       state.trainingOpened += 1;
     },
     act: (action, meta) => {
-      state.actions.push(action);
+      state.actions.push(...(Array.isArray(action) ? action : [action]));
       state.titles.push(meta?.title);
       return Promise.resolve();
     },
@@ -275,7 +275,14 @@ describe('une même réponse n’agit qu’une fois, même en parallèle', () =>
             },
           },
         },
-        { ...deps(), act: (action) => (actions.push(action), Promise.resolve()), seen },
+        {
+          ...deps(),
+          act: (action) => (
+            actions.push(...(Array.isArray(action) ? action : [action])),
+            Promise.resolve()
+          ),
+          seen,
+        },
       ),
       respondToResponse(
         {
@@ -287,7 +294,14 @@ describe('une même réponse n’agit qu’une fois, même en parallèle', () =>
             },
           },
         },
-        { ...deps(), act: (action) => (actions.push(action), Promise.resolve()), seen },
+        {
+          ...deps(),
+          act: (action) => (
+            actions.push(...(Array.isArray(action) ? action : [action])),
+            Promise.resolve()
+          ),
+          seen,
+        },
       ),
     ]);
     expect(actions).toEqual([{ kind: 'timer-cancel', timerId: TIMER_ID }]);
@@ -661,7 +675,59 @@ describe('toucher la notification du lendemain matin (#335)', () => {
     await expect(
       respondToData({ murphy: 'training-morning', painId: PAIN_ID }, 'same', built),
     ).resolves.toBe('ignored');
+    await expect(
+      respondToData(
+        { murphy: 'training-morning', painIds: [], sessionId: SESSION_ID },
+        'same',
+        built,
+      ),
+    ).resolves.toBe('ignored');
+    await expect(
+      respondToData(
+        { murphy: 'training-morning', painIds: [PAIN_ID, 3], sessionId: SESSION_ID },
+        'same',
+        built,
+      ),
+    ).resolves.toBe('ignored');
     expect(built.actions).toEqual([]);
+  });
+
+  describe('une seule notification pour toutes les douleurs de la séance (#435)', () => {
+    const BACK_ID = '88888888-8888-4888-8888-888888888888';
+    const grouped = {
+      murphy: 'training-morning',
+      painIds: [PAIN_ID, BACK_ID],
+      sessionId: SESSION_ID,
+    };
+
+    it('un bouton donne la même réponse à chaque douleur, en un seul envoi groupé', async () => {
+      const batches: (QueuedAction | QueuedAction[])[] = [];
+      const built = deps();
+      const recording: RespondDeps = {
+        ...built,
+        act: (actions) => (batches.push(actions), Promise.resolve()),
+      };
+      await expect(respondToData(grouped, 'worse', recording, NOTIFICATION_ID)).resolves.toBe(
+        'acted',
+      );
+      const answer = (painId: string) => ({
+        kind: 'training-morning',
+        painId,
+        sessionId: SESSION_ID,
+        value: 'worse',
+        at: '2026-12-31T07:20:00.000Z',
+      });
+      // Un seul appel : toutes les réponses sont mises en file ensemble, avant le moindre envoi.
+      expect(batches).toEqual([[answer(PAIN_ID), answer(BACK_ID)]]);
+      expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    });
+
+    it('le corps ouvre la page Entraînement, sans rien envoyer', async () => {
+      const built = deps();
+      await expect(respondToData(grouped, null, built)).resolves.toBe('opened');
+      expect(built.trainingOpened).toBe(1);
+      expect(built.actions).toEqual([]);
+    });
   });
 });
 
