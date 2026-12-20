@@ -390,6 +390,23 @@ describe('la synchronisation avalée par l’appli', () => {
   });
 
   it('après une réponse complète, relit le serveur et aligne les notifications', async () => {
+    // L'horloge seule est figée avant le rappel et le minuteur : sans elle, le test casse dès que
+    // l'heure réelle dépasse leurs dates.
+    jest.useFakeTimers({
+      now: new Date('2026-12-20T09:00:00.000Z'),
+      doNotFake: [
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+        'setImmediate',
+        'clearImmediate',
+        'nextTick',
+        'queueMicrotask',
+        'hrtime',
+        'performance',
+      ],
+    });
     serve(({ url }) => {
       if (new URL(url).pathname === '/reminders') {
         return Promise.resolve(json({ reminders: [reminder] }));
@@ -400,6 +417,7 @@ describe('la synchronisation avalée par l’appli', () => {
     await syncAppReminders();
     expect(seen.map(pathOf)).toEqual(['/reminders', '/timers']);
     expect(expoNotificationsMemory.scheduled.size).toBe(2);
+    jest.useRealTimers();
   });
 });
 

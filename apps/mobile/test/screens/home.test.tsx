@@ -533,10 +533,10 @@ describe('ouverture de l’appli', () => {
       'GET /training/program',
       'GET /training/profile',
       'GET /briefing/settings',
-      // L'interrupteur des notifications des mails importants (#443).
-      'GET /google/status',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
+      // L'interrupteur des notifications des mails importants (#443).
+      'GET /google/status',
       'GET /reminders',
       'GET /timers',
     ]);
@@ -759,10 +759,10 @@ describe('premier envoi', () => {
       'GET /training/profile',
       // Le briefing du matin (#385) suit ses réglages.
       'GET /briefing/settings',
-      // L'interrupteur des notifications des mails importants (#443).
-      'GET /google/status',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
+      // L'interrupteur des notifications des mails importants (#443).
+      'GET /google/status',
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
@@ -886,10 +886,10 @@ describe('échec de la création', () => {
       'GET /training/program',
       'GET /training/profile',
       'GET /briefing/settings',
-      // L'interrupteur des notifications des mails importants (#443).
-      'GET /google/status',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
+      // L'interrupteur des notifications des mails importants (#443).
+      'GET /google/status',
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
