@@ -1,4 +1,4 @@
-import { mailCardResultSchema } from '@murphy/shared';
+import { MAX_MAIL_SUBJECT_LENGTH, mailCardResultSchema } from '@murphy/shared';
 import type { JSONValue } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,6 +27,7 @@ import {
   GMAIL_READ_TOOL_NAME,
   GMAIL_SEARCH_TOOL_NAME,
   GMAIL_SHOW_TOOL_NAME,
+  MAX_THREAD_MAILS,
 } from './gmailRead.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 import { ReplySources } from './sources.js';
@@ -265,7 +266,6 @@ describe('the tools that read Gmail', () => {
           {
             attachmentId: 'pj-devis-pdf',
             untrustedName: 'devis-cuisine.pdf',
-            mimeType: 'application/pdf',
             size: expect.any(Number) as unknown,
           },
         ],
@@ -292,6 +292,50 @@ describe('the tools that read Gmail', () => {
       expect(mails[0]?.['untrustedText']).toBe(
         'Votre relevé de décembre est disponible dans votre espace.',
       );
+    });
+
+    it('cuts a long subject, and names 20 people at most in To and in Cc, then how many others', async () => {
+      const people = (domain: string) =>
+        Array.from({ length: 25 }, (_, i) => `p${String(i)}@${domain}.exemple.test`).join(', ');
+      fake.gmail.receive({
+        id: 'm-foule',
+        from: 'x@exemple.test',
+        subject: 'S'.repeat(MAX_MAIL_SUBJECT_LENGTH + 50),
+        to: people('to'),
+        cc: people('cc'),
+      });
+      const { result } = await run(GMAIL_READ_TOOL_NAME, { threadId: 'm-foule' });
+      const value = valueOf(result);
+      const [mail] = value['mails'] as Record<string, unknown>[];
+      expect(Array.from(mail?.['untrustedSubject'] as string)).toHaveLength(
+        MAX_MAIL_SUBJECT_LENGTH,
+      );
+      for (const key of ['untrustedTo', 'untrustedCc']) {
+        const listed = mail?.[key] as string[];
+        expect(listed).toHaveLength(21);
+        expect(listed.at(-1)).toBe('et 5 autres');
+      }
+      expect(value['note']).toEqual(expect.stringContaining('20 people'));
+    });
+
+    it(`gives the ${String(MAX_THREAD_MAILS)} newest mails of a long thread, and says the others were left out`, async () => {
+      for (let i = 0; i < MAX_THREAD_MAILS + 3; i += 1) {
+        fake.gmail.receive({
+          id: `m-fil-${String(i)}`,
+          threadId: 't-fil',
+          from: 'x@exemple.test',
+          subject: 'Fil',
+          text: `Message ${String(i)}`,
+          receivedAt: new Date(Date.UTC(2026, 11, 1, 0, i)),
+        });
+      }
+      const { result } = await run(GMAIL_READ_TOOL_NAME, { threadId: 't-fil' });
+      const value = valueOf(result);
+      const mails = value['mails'] as Record<string, unknown>[];
+      expect(mails).toHaveLength(MAX_THREAD_MAILS);
+      expect(mails[0]?.['id']).toBe('m-fil-3');
+      expect(mails.at(-1)?.['id']).toBe(`m-fil-${String(MAX_THREAD_MAILS + 2)}`);
+      expect(value['note']).toEqual(expect.stringContaining('3 oldest'));
     });
 
     it('says when a text was cut', async () => {
@@ -463,6 +507,32 @@ describe('the tools that read Gmail', () => {
       expect(result.ok).toBe(false);
     });
 
+    it('leaves out the pages without text, and says so', async () => {
+      const pdf: DocumentExtraction = {
+        ok: true,
+        kind: 'pdf',
+        mediaType: MEDIA_TYPES.pdf,
+        pages: 3,
+        parts: [
+          { position: 1, text: 'Première page' },
+          { position: 2, text: '  ' },
+          { position: 3, text: 'Dernière page' },
+        ],
+      };
+      documents = { extract: () => Promise.resolve(pdf) };
+      build();
+      const { result } = await run(GMAIL_ATTACHMENT_TOOL_NAME, {
+        messageId: 'm-devis-1',
+        attachmentId: 'pj-devis-pdf',
+      });
+      const value = valueOf(result);
+      expect(value['parts']).toEqual([
+        { page: 1, untrustedText: 'Première page' },
+        { page: 3, untrustedText: 'Dernière page' },
+      ]);
+      expect(value['note']).toEqual(expect.stringContaining('without any text'));
+    });
+
     it(`cuts the text at ${String(MAX_READ_CHARACTERS)} characters, and says so`, async () => {
       const text: DocumentExtraction = {
         ok: true,
@@ -500,9 +570,9 @@ describe('the tools that read Gmail', () => {
       });
       sources.mails.addAttachment('m-devis-1', 'pj-devis-pdf', 'devis-cuisine.pdf');
       expect(labelsOf(GMAIL_ATTACHMENT_TOOL_NAME, args)[0]).toEqual({
-        running: 'lit devis-cuisine.pdf',
+        running: 'lit la pièce jointe devis-cuisine.pdf',
         done: 'a lu la pièce jointe devis-cuisine.pdf',
-        failed: "n'a pas pu lire devis-cuisine.pdf",
+        failed: "n'a pas pu lire la pièce jointe devis-cuisine.pdf",
       });
     });
   });

@@ -359,11 +359,7 @@ function toolBubbles(tools: ChatTools, random: () => number) {
         label: run.labels[state],
         state,
       };
-      if (card === undefined) return base;
-      if (run.resultCard === 'list') return { ...base, list: card as ListToolResult };
-      if (run.resultCard === 'reminder') return { ...base, reminder: card as ReminderToolResult };
-      if (run.resultCard === 'mail') return { ...base, mail: card as MailCardResult };
-      return { ...base, timer: card as TimerToolResult };
+      return card === undefined ? base : { ...base, ...card };
     },
   };
 }
@@ -375,24 +371,44 @@ function toolBubbles(tools: ChatTools, random: () => number) {
  * the app shows the same data under `name` and `text`, like the routes do. The kind of the card
  * (`resultCard`) says which schema reads it.
  */
-function cardOf(
-  run: ToolRun,
-  output: unknown,
-): ListToolResult | ReminderToolResult | TimerToolResult | MailCardResult | undefined {
+function cardOf(run: ToolRun, output: unknown): ToolCard | undefined {
   if (run.resultCard === undefined) return undefined;
   const result = output as ToolResult | undefined;
   if (!result?.ok) return undefined;
   const value = withoutUntrustedKeys(result.value);
-  const parsed =
-    run.resultCard === 'list'
-      ? listToolResultSchema.safeParse(value)
-      : run.resultCard === 'reminder'
-        ? reminderToolResultSchema.safeParse(value)
-        : run.resultCard === 'mail'
-          ? mailCardResultSchema.safeParse(value)
-          : timerToolResultSchema.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
+  const kind = run.resultCard;
+  switch (kind) {
+    case 'list': {
+      const parsed = listToolResultSchema.safeParse(value);
+      return parsed.success ? { list: parsed.data } : undefined;
+    }
+    case 'reminder': {
+      const parsed = reminderToolResultSchema.safeParse(value);
+      return parsed.success ? { reminder: parsed.data } : undefined;
+    }
+    case 'timer': {
+      const parsed = timerToolResultSchema.safeParse(value);
+      return parsed.success ? { timer: parsed.data } : undefined;
+    }
+    case 'mail': {
+      const parsed = mailCardResultSchema.safeParse(value);
+      return parsed.success ? { mail: parsed.data } : undefined;
+    }
+    default: {
+      // Every kind has its case: a new one breaks the build here. A kind the types forbid (a
+      // faulty registry) rides no card.
+      kind satisfies never;
+      return undefined;
+    }
+  }
 }
+
+/** A card, under the key the app reads it by. */
+type ToolCard =
+  | { list: ListToolResult }
+  | { reminder: ReminderToolResult }
+  | { timer: TimerToolResult }
+  | { mail: MailCardResult };
 
 /** The value with every `untrusted…` key renamed to the plain one the app reads (`untrustedName` → `name`). */
 function withoutUntrustedKeys(value: unknown): unknown {

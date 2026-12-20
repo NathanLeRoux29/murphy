@@ -9,7 +9,12 @@ import { createDb, type Db } from '../db/client.js';
 import { migrationsFolder } from '../../test/helpers.js';
 import { ACTION_PROPOSED } from '../tools/proposeAction.js';
 import { createListsTool } from '../tools/lists.js';
-import type { ReplyActions, ToolDefinition, ToolLabels } from '../tools/registry.js';
+import type {
+  ReplyActions,
+  ToolDefinition,
+  ToolLabels,
+  ToolResultCard,
+} from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import {
@@ -1322,6 +1327,34 @@ describe('streamChat with tools: the card a result carries for the app', () => {
         },
       },
     });
+  });
+
+  it('rides no card for a kind of card it does not know, never a timer by default', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            action: 'launched',
+            timer: {
+              id: '44444444-5555-4666-8777-888888888888',
+              untrustedLabel: 'Pâtes',
+              endsAt: '2026-12-14T08:12:00.000Z',
+              durationMs: 720_000,
+            },
+          },
+        }),
+        // A kind the types forbid, as a faulty registry would give it.
+        { resultCard: 'unknown' as unknown as ToolResultCard },
+      ),
+    ]);
+
+    expect(chunks[1]).not.toHaveProperty('timer');
   });
 
   it("builds a wording with the reply's sources: what the earlier calls of the reply were given", async () => {

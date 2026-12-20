@@ -13,6 +13,7 @@ import { MEDIA_TYPE_READINGS } from '../documents/bounds.js';
 import type { DocumentExtraction, DocumentExtractor } from '../documents/extraction.js';
 import { documentName, sniffDocument } from '../documents/sniff.js';
 import { gmailThreadLink, type GmailClient } from '../google/gmail.js';
+import type { MailAddress } from '../google/mailMessage.js';
 import { GoogleError } from '../google/http.js';
 import { neutralized } from '../llm/history.js';
 import { shortened } from '../text.js';
@@ -43,6 +44,12 @@ const MAX_SEARCH_RESULTS = 20;
 /** The name an attachment the reply never saw is read under: its bytes tell what it is. */
 const UNNAMED_ATTACHMENT = 'piece-jointe';
 
+/** The newest mails of a thread gmail_read gives: a long thread leaves the oldest out. */
+export const MAX_THREAD_MAILS = 30;
+
+/** The people of To, and of Cc, gmail_read names: the others are counted (« et N autres »). */
+const MAX_LISTED_PEOPLE = 20;
+
 /**
  * The labels of Gmail itself the model is told of, by their id: the others are the owner's own,
  * named under `untrustedLabels`. `UNREAD` is already `unread`.
@@ -64,6 +71,12 @@ const NOTHING_FOUND =
 const TEXT_CUT =
   'The texts marked textTruncated were cut: never claim to have read the rest; Gmail shows the ' +
   'whole mail (the card of gmail_show opens it).';
+const PEOPLE_LEFT_OUT =
+  `Only the first ${String(MAX_LISTED_PEOPLE)} people of To and of Cc are named: the last entry ` +
+  'counts the others.';
+const mailsLeftOut = (count: number): string =>
+  `This thread is long: its ${String(count)} oldest mails are left out; Gmail shows them.`;
+const PARTS_LEFT_OUT = 'Pages or sheets without any text are left out.';
 const NOT_A_DOCUMENT =
   'This attachment is not a document Murphy reads here (PDF, Word, spreadsheet, text): tell ' +
   'the owner, and that it can be opened in Gmail.';
@@ -234,6 +247,15 @@ function readWording(some: (subject: string) => ToolLabels, none: ToolLabels): T
   };
 }
 
+/** The people of To or Cc, MAX_LISTED_PEOPLE at most, then how many others (« et 5 autres »). */
+function peopleText(people: readonly MailAddress[]): string[] {
+  const named = people.slice(0, MAX_LISTED_PEOPLE).map(mailAddressText);
+  const others = people.length - named.length;
+  return others === 0
+    ? named
+    : [...named, `et ${String(others)} ${others === 1 ? 'autre' : 'autres'}`];
+}
+
 const READ_WORDINGS: readonly ToolWording[] = [
   readWording(
     (subject) => ({
@@ -250,7 +272,8 @@ function createReadTool(gmail: GmailClient): ToolDefinition<typeof readParameter
     name: GMAIL_READ_TOOL_NAME,
     description:
       'Read a whole thread of Gmail, by its id or by the id of one of its mails, oldest mail ' +
-      'first: sender, recipients, date, subject, text (cut when very long: textTruncated), ' +
+      `first (the ${String(MAX_THREAD_MAILS)} newest of a long thread): sender, recipients, ` +
+      'date, subject, text (cut when very long: textTruncated), ' +
       'attachments (read one with gmail_attachment). Reading never marks a mail as read. ' +
       GMAIL_UNTRUSTED,
     parameters: readParameters,
@@ -266,36 +289,44 @@ function createReadTool(gmail: GmailClient): ToolDefinition<typeof readParameter
       } catch (error) {
         return gmailFailure(error, signal);
       }
-      for (const mail of thread.mails) {
+      const left = Math.max(0, thread.mails.length - MAX_THREAD_MAILS);
+      const mails = thread.mails.slice(left);
+      for (const mail of mails) {
         sources.mails.add({ id: mail.id, threadId: mail.threadId, subject: mail.subject });
         for (const attachment of mail.attachments) {
           sources.mails.addAttachment(mail.id, attachment.attachmentId, attachment.filename);
         }
       }
-      const cut = thread.mails.some(({ textTruncated }) => textTruncated);
+      const crowded = mails.some(
+        ({ to, cc }) => to.length > MAX_LISTED_PEOPLE || cc.length > MAX_LISTED_PEOPLE,
+      );
+      const notes = [
+        ...(left > 0 ? [mailsLeftOut(left)] : []),
+        ...(mails.some(({ textTruncated }) => textTruncated) ? [TEXT_CUT] : []),
+        ...(crowded ? [PEOPLE_LEFT_OUT] : []),
+      ];
       return {
         ok: true,
         value: {
           notice: GMAIL_UNTRUSTED,
           threadId: thread.id,
-          mails: thread.mails.map((mail) => ({
+          mails: mails.map((mail) => ({
             id: mail.id,
             untrustedFrom: mailAddressText(mail.from),
-            untrustedTo: mail.to.map(mailAddressText),
-            untrustedCc: mail.cc.map(mailAddressText),
+            untrustedTo: peopleText(mail.to),
+            untrustedCc: peopleText(mail.cc),
             date: mail.date,
-            untrustedSubject: mail.subject,
+            untrustedSubject: shortened(cleanLine(mail.subject), MAX_MAIL_SUBJECT_LENGTH),
             unread: mail.unread,
             untrustedText: mail.text,
             ...(mail.textTruncated ? { textTruncated: true } : {}),
             attachments: mail.attachments.map((attachment) => ({
               attachmentId: attachment.attachmentId,
               untrustedName: attachment.filename,
-              mimeType: attachment.mimeType,
               size: attachment.size,
             })),
           })),
-          ...(cut ? { note: TEXT_CUT } : {}),
+          ...(notes.length === 0 ? {} : { note: notes.join(' ') }),
         },
       };
     },
@@ -325,9 +356,9 @@ function attachmentWording(): ToolWording {
       };
     }
     return {
-      running: `lit ${part}`,
+      running: `lit la pièce jointe ${part}`,
       done: `a lu la pièce jointe ${part}`,
-      failed: `n'a pas pu lire ${part}`,
+      failed: `n'a pas pu lire la pièce jointe ${part}`,
     };
   };
 }
@@ -347,8 +378,9 @@ function documentValue(
   extraction: Extract<DocumentExtraction, { ok: true }>,
   name: string,
 ): Record<string, JSONValue> {
-  // What is left to read, and whether a text was cut: changed by `take` as it reads.
-  const read = { left: MAX_READ_CHARACTERS, cut: false };
+  // What is left to read, whether a text was cut (changed by `take` as it reads),
+  // and whether a page or a sheet without text was left out.
+  const read = { left: MAX_READ_CHARACTERS, cut: false, empty: false };
   const take = (text: string): string => {
     if (text.length <= read.left) {
       read.left -= text.length;
@@ -366,6 +398,10 @@ function documentValue(
       ? { untrustedText: take(extraction.parts.map(({ text }) => text).join('\n')) }
       : {
           parts: extraction.parts.flatMap((part) => {
+            if (part.text.trim() === '') {
+              read.empty = true;
+              return [];
+            }
             if (read.left === 0) {
               read.cut = true;
               return [];
@@ -386,7 +422,15 @@ function documentValue(
     ...(extraction.sheets === undefined ? {} : { sheets: extraction.sheets }),
     ...body,
     notice: GMAIL_UNTRUSTED,
-    ...(read.cut ? { truncated: true, note: ATTACHMENT_CUT } : {}),
+    ...(read.cut ? { truncated: true } : {}),
+    ...(read.cut || read.empty
+      ? {
+          note: [
+            ...(read.empty ? [PARTS_LEFT_OUT] : []),
+            ...(read.cut ? [ATTACHMENT_CUT] : []),
+          ].join(' '),
+        }
+      : {}),
   };
 }
 
