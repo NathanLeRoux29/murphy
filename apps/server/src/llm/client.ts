@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   listToolResultSchema,
+  mailCardResultSchema,
   reminderToolResultSchema,
   timerToolResultSchema,
   type ListToolResult,
+  type MailCardResult,
   type ReminderToolResult,
   type TimerToolResult,
   type ToolResultState,
@@ -30,6 +32,7 @@ import {
   type ToolDefinition,
   type ToolLabels,
   type ToolResult,
+  type ToolResultCard,
   type WordingContext,
 } from '../tools/registry.js';
 import type { ReplySources } from '../tools/sources.js';
@@ -91,10 +94,12 @@ export type LlmChunk =
       label: string;
       state: ToolResultState;
       /** The structured result of a tool whose result is a card for the app, when it holds together:
-       * the lists under `list`, the reminders under `reminder`, the timers under `timer`. */
+       * the lists under `list`, the reminders under `reminder`, the timers under `timer`, the
+       * mails Murphy shows under `mail`. */
       list?: ListToolResult;
       reminder?: ReminderToolResult;
       timer?: TimerToolResult;
+      mail?: MailCardResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -289,7 +294,7 @@ interface ToolRun {
   /** The wording the call got: the same from its start to its result. */
   labels: ToolLabels;
   /** The kind of structured card the success `value` of the tool carries, when it carries one. */
-  resultCard: 'list' | 'reminder' | 'timer' | undefined;
+  resultCard: ToolResultCard | undefined;
 }
 
 /**
@@ -317,8 +322,8 @@ function toolBubbles(tools: ChatTools, random: () => number) {
       const parsed = validate(definition, part.input);
       if (parsed === undefined || !admit() || definition.bubble === false) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
-      const { db, conversationId } = tools;
-      const labels = pickLabels(definition, parsed.args, random, { db, conversationId });
+      const { db, conversationId, sources } = tools;
+      const labels = pickLabels(definition, parsed.args, random, { db, conversationId, sources });
       const run: ToolRun = {
         toolCallId: randomUUID(),
         tool: definition.name,
@@ -357,6 +362,7 @@ function toolBubbles(tools: ChatTools, random: () => number) {
       if (card === undefined) return base;
       if (run.resultCard === 'list') return { ...base, list: card as ListToolResult };
       if (run.resultCard === 'reminder') return { ...base, reminder: card as ReminderToolResult };
+      if (run.resultCard === 'mail') return { ...base, mail: card as MailCardResult };
       return { ...base, timer: card as TimerToolResult };
     },
   };
@@ -372,7 +378,7 @@ function toolBubbles(tools: ChatTools, random: () => number) {
 function cardOf(
   run: ToolRun,
   output: unknown,
-): ListToolResult | ReminderToolResult | TimerToolResult | undefined {
+): ListToolResult | ReminderToolResult | TimerToolResult | MailCardResult | undefined {
   if (run.resultCard === undefined) return undefined;
   const result = output as ToolResult | undefined;
   if (!result?.ok) return undefined;
@@ -382,7 +388,9 @@ function cardOf(
       ? listToolResultSchema.safeParse(value)
       : run.resultCard === 'reminder'
         ? reminderToolResultSchema.safeParse(value)
-        : timerToolResultSchema.safeParse(value);
+        : run.resultCard === 'mail'
+          ? mailCardResultSchema.safeParse(value)
+          : timerToolResultSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
 

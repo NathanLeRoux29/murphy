@@ -776,7 +776,14 @@ describe('streamChat with tools: rounds and failures', () => {
     expect(execute).toHaveBeenCalledWith({ key: 3 }, expect.objectContaining({ db: DB }));
     // The labels, the failure one included, only ever get the validated arguments, with the
     // database and the conversation of the reply (to name what the arguments point at).
-    expect(wording).toHaveBeenCalledWith({ key: 3 }, { db: DB, conversationId: CONVERSATION_ID });
+    expect(wording).toHaveBeenCalledWith(
+      { key: 3 },
+      {
+        db: DB,
+        conversationId: CONVERSATION_ID,
+        sources: expect.any(ReplySources) as unknown,
+      },
+    );
     expect(chunks.at(0)).toMatchObject({ type: 'tool-start', label: 'cherche 3' });
     expect(chunks.at(1)).toMatchObject({
       type: 'tool-result',
@@ -1314,6 +1321,81 @@ describe('streamChat with tools: the card a result carries for the app', () => {
           durationMs: 720_000,
         },
       },
+    });
+  });
+
+  it("builds a wording with the reply's sources: what the earlier calls of the reply were given", async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"m-1"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+    const sources = new ReplySources();
+    sources.mails.add({ id: 'm-1', threadId: 't-1', subject: 'Devis cuisine' });
+
+    const { chunks } = await streamWithTools(
+      [
+        lookupTool(found('vert'), {
+          labels: [
+            (args, context) =>
+              lookupLabels(
+                context?.sources?.mails.subjectOf({ messageId: (args as { key: string }).key }) ??
+                  '?',
+              ),
+          ],
+        }),
+      ],
+      signal(),
+      client,
+      sources,
+    );
+
+    expect(chunks[0]).toMatchObject({ type: 'tool-start', label: 'cherche Devis cuisine' });
+  });
+
+  it('rides the card of the mails the same way, under `mail`, the untrusted keys made plain', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+    const mail = {
+      id: 'm-devis-1',
+      threadId: 't-devis',
+      from: 'Menuiserie Exemple',
+      date: '2026-12-16T09:30:00.000Z',
+      subject: 'Devis cuisine',
+      unread: false,
+      attachment: true,
+      summary: 'Le devis de la cuisine.',
+      url: 'https://mail.google.com/mail/?authuser=proprietaire%40exemple.test#all/t-devis',
+    };
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({
+          ok: true,
+          value: {
+            mails: [
+              {
+                ...mail,
+                from: undefined,
+                subject: undefined,
+                untrustedFrom: mail.from,
+                untrustedSubject: mail.subject,
+              },
+            ],
+          },
+        }),
+        { resultCard: 'mail' },
+      ),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: 'a cherché cle',
+      state: 'done',
+      mail: { mails: [mail] },
     });
   });
 

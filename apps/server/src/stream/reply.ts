@@ -20,6 +20,7 @@ import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { DOCUMENTS_TOOL_NAME } from '../tools/documents.js';
+import { gmailOffered, isGmailTool } from '../tools/gmailCommon.js';
 import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
@@ -522,10 +523,14 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       const holdsDocuments = history.some(
         ({ documents }) => documents !== undefined && documents.length > 0,
       );
-      // The documents tool reads those of the conversation: offered only when it holds any.
-      const tools = holdsDocuments
-        ? context.tools
-        : context.tools.filter(({ name }) => name !== DOCUMENTS_TOOL_NAME);
+      // The documents tool reads those of the conversation: offered only when it holds any. The
+      // tools of Gmail, only while the connection holds its right: read at each reply, so that a
+      // connection made again on the PC opens them at the next one.
+      const gmail = gmailOffered(db);
+      const tools = context.tools.filter(
+        ({ name }) =>
+          (holdsDocuments || name !== DOCUMENTS_TOOL_NAME) && (gmail || !isGmailTool(name)),
+      );
       const offered = (name: string): boolean => tools.some((tool) => tool.name === name);
       // The card as the reply starts, under refs that hold for this reply only.
       const memory = new ReplyMemory({
@@ -554,6 +559,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
           memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
+          gmail: tools.some(({ name }) => isGmailTool(name)),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
           documents: offered(DOCUMENTS_TOOL_NAME),
@@ -591,6 +597,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             ...(chunk.list === undefined ? {} : { list: chunk.list }),
             ...(chunk.reminder === undefined ? {} : { reminder: chunk.reminder }),
             ...(chunk.timer === undefined ? {} : { timer: chunk.timer }),
+            ...(chunk.mail === undefined ? {} : { mail: chunk.mail }),
           };
           const label = activity.finish(toolCallId, chunk.label, state, cards);
           if (label !== undefined) {

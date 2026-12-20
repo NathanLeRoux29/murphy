@@ -2,6 +2,7 @@ import {
   MAX_DISPLAY_TEXT_LENGTH,
   type ActivityEntry,
   type ListToolResult,
+  type MailCardResult,
   type ReminderToolResult,
   type TimerToolResult,
   type ToolResultState,
@@ -14,6 +15,7 @@ interface ToolResultCards {
   list?: ListToolResult;
   reminder?: ReminderToolResult;
   timer?: TimerToolResult;
+  mail?: MailCardResult;
 }
 
 /** The bubble texts when a tool's wording gives nothing to show. */
@@ -88,6 +90,7 @@ export class ReplyActivity {
     if (cards?.list !== undefined) entry.list = cards.list;
     if (cards?.reminder !== undefined) entry.reminder = cards.reminder;
     if (cards?.timer !== undefined) entry.timer = cards.timer;
+    if (cards?.mail !== undefined) entry.mail = cards.mail;
     return entry.label;
   }
 

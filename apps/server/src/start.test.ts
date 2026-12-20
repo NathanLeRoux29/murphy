@@ -19,7 +19,7 @@ import { plainJpeg } from '../test/jpeg.js';
 import type { AppOptions } from './app.js';
 import { ConfigError } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
-import { CALENDAR_SCOPE } from './google/oauth.js';
+import { CALENDAR_SCOPE, GMAIL_SCOPE } from './google/oauth.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import type { LlmClient } from './llm/client.js';
 import type { CurrencyRatesService } from './tools/currencyRates.js';
@@ -83,6 +83,7 @@ describe('startServer', { timeout: 20_000 }, () => {
       githubApiUrl?: string;
       googleOAuthUrl?: string;
       googleApiUrl?: string;
+      gmailApiUrl?: string;
     } = {},
   ) {
     const server = await startServer(env(overrides), {
@@ -322,6 +323,44 @@ describe('startServer', { timeout: 20_000 }, () => {
         'training_log',
         'training_pain_update',
       ]);
+    });
+
+    it('offers the tools of Gmail once the connection holds its right, on the Gmail given', async () => {
+      const google = await startFakeGoogle();
+      onTestFinished(() => google.close());
+      google.refreshTokens.push('faux-rafraichir-gmail');
+      const stored = createDb(dbPath, { migrationsFolder: MIGRATIONS_FOLDER });
+      stored.googleConnection.save({
+        refreshToken: 'faux-rafraichir-gmail',
+        scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE}`,
+      });
+      stored.close();
+      const { llm, inputs } = recordingLlm();
+      await chat(
+        await start(
+          {
+            GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
+            GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
+          },
+          {
+            llm,
+            googleOAuthUrl: google.oauthUrl,
+            googleApiUrl: google.apiUrl,
+            gmailApiUrl: google.gmailApiUrl,
+          },
+        ),
+      );
+
+      const names = inputs[0]?.tools?.definitions.map((definition) => definition.name) ?? [];
+      expect(names).toEqual(
+        expect.arrayContaining(['gmail_search', 'gmail_read', 'gmail_attachment', 'gmail_show']),
+      );
+      const { tool, context } = toolOf(inputs[0], 'gmail_search');
+      const result = await tool.execute({ query: 'devis', max: null }, context);
+      expect(result).toMatchObject({
+        ok: true,
+        value: { mails: [{ id: 'm-devis-2' }, { id: 'm-devis-1' }] },
+      });
     });
 
     /** A local HTTP server answering every request with `body`; the paths it was asked. */

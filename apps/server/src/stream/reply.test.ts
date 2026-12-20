@@ -10,6 +10,7 @@ import {
   type StreamEvent,
 } from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { object } from 'zod';
 import { fakePageReader } from '../../test/fakePageReader.js';
 import { fakeSearxng } from '../../test/fakeSearxng.js';
 import { buildTestApp } from '../../test/helpers.js';
@@ -29,7 +30,10 @@ import {
   REPORT_ISSUE_INSTRUCTIONS,
   REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
+  GMAIL_INSTRUCTIONS,
+  GMAIL_UNAVAILABLE,
 } from '../llm/chatInstructions.js';
+import { CALENDAR_SCOPE, GMAIL_SCOPE } from '../google/oauth.js';
 import { createCalendarEventsTool } from '../tools/calendarEvents.js';
 import type { CalendarClient } from '../google/calendar.js';
 import { createTrainingReadTool } from '../tools/trainingRead.js';
@@ -38,7 +42,7 @@ import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool } from '../tools/date.js';
 import { createMemoryTool } from '../tools/memory.js';
 import { ACTION_PROPOSED } from '../tools/proposeAction.js';
-import { toSdkTools } from '../tools/registry.js';
+import { toSdkTools, type ToolDefinition } from '../tools/registry.js';
 import { createSearchConversationsTool } from '../tools/searchConversations.js';
 import { ReplySources } from '../tools/sources.js';
 import { createWebSearchTool } from '../tools/webSearch.js';
@@ -632,7 +636,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -644,7 +648,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -654,7 +658,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -667,7 +671,7 @@ describe('streamAssistantReply', () => {
 
     const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
     expect(llm.calls[0]?.instructions).toBe(
-      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -786,7 +790,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
@@ -797,7 +801,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
     );
   });
 
@@ -811,8 +815,61 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
+  });
+
+  describe('the tools of Gmail, offered along the right of the connection', () => {
+    /** Tools named as Gmail's, never run: only their offer is looked at. */
+    function gmailTools(): ToolDefinition[] {
+      return ['gmail_search', 'gmail_show'].map((name) => ({
+        name,
+        description: 'Unused.',
+        parameters: object({}),
+        kind: 'read',
+        labels: [() => ({ running: 'lit', done: 'a lu', failed: "n'a pas pu lire" })],
+        execute: () => Promise.reject(new Error('unused')),
+      }));
+    }
+
+    function offered(llm: ReturnType<typeof scriptedLlm>): string[] {
+      return (llm.calls[0]?.tools?.definitions ?? []).map(({ name }) => name);
+    }
+
+    it('offers none of them, and says in one line Gmail is not wired, without a connection', async () => {
+      const llm = scriptedLlm([text('Il est midi.')]);
+      const t = await setup(llm, { tools: [createDateTimeTool(), ...gmailTools()] });
+      await streamAssistantReply(t.context);
+
+      expect(offered(llm)).toEqual(['datetime']);
+      expect(llm.calls[0]?.instructions).toContain(GMAIL_UNAVAILABLE);
+      expect(llm.calls[0]?.instructions).not.toContain(GMAIL_INSTRUCTIONS);
+    });
+
+    it('offers none of them to a connection made for the agenda alone', async () => {
+      const llm = scriptedLlm([text('Il est midi.')]);
+      const t = await setup(llm, { tools: [createDateTimeTool(), ...gmailTools()] });
+      t.db.googleConnection.save({ refreshToken: 'jeton', scope: CALENDAR_SCOPE });
+      await streamAssistantReply(t.context);
+
+      expect(offered(llm)).toEqual(['datetime']);
+      expect(llm.calls[0]?.instructions).toContain(GMAIL_UNAVAILABLE);
+    });
+
+    it('offers them, with their rules, once the connection holds the right of Gmail', async () => {
+      const llm = scriptedLlm([text('Il est midi.')]);
+      const t = await setup(llm, { tools: [createDateTimeTool(), ...gmailTools()] });
+      t.db.googleConnection.save({
+        refreshToken: 'jeton',
+        scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE}`,
+      });
+      await streamAssistantReply(t.context);
+
+      expect(offered(llm)).toEqual(['datetime', 'gmail_search', 'gmail_show']);
+      expect(llm.calls[0]?.instructions).toBe(
+        `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      );
+    });
   });
 
   it('adds the rules of the training after the reminders when training_read is offered', async () => {
@@ -821,7 +878,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     expect(llm.calls[0]?.instructions).toBe(
-      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
 
