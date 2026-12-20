@@ -145,10 +145,8 @@ export default function RootLayout() {
   // screens are there, settings included.
   useShareReceiver(ready && !settingsMissing);
   // The touch that opened the app (the body of a notification) is answered once the screens are
-  // ready to receive the navigation.
-  useEffect(() => {
-    if (ready) handleInitialResponse();
-  }, [ready]);
+  // ready to receive the navigation; unmounted, they no longer take one (#434).
+  useEffect(() => (ready ? handleInitialResponse() : undefined), [ready]);
 
   if (!ready) return null;
 

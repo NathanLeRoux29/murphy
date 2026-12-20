@@ -331,7 +331,9 @@ export function startReminders(): void {
     });
   });
   // Au retour au premier plan, la dernière réponse gardée par le module est relue : un toucher
-  // dont l'événement n'a pas été traité n'est pas perdu. La déduplication l'empêche d'agir deux fois.
+  // dont l'événement n'a pas été traité n'est pas perdu. Un bouton que ni la tâche ni l'écouteur
+  // n'a pris (pressé juste en quittant l'appli) agit alors, en retard plutôt que jamais. La
+  // déduplication l'empêche d'agir deux fois.
   AppState.addEventListener('change', (state) => {
     if (state === 'active' && screensReady) answerLastResponse();
   });
@@ -394,10 +396,15 @@ export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
  * The response the app was opened by, when it was (a touch on the body of a notification while
  * it was not running): the touch is handled once the screens are ready. Called by the root
  * layout at that moment, which also lets the listener and the return to the foreground navigate.
+ * Gives back what to call when the screens go: Android may recreate the activity while the
+ * JavaScript lives on, and a touch must then wait for the next initial response.
  */
-export function handleInitialResponse(): void {
+export function handleInitialResponse(): () => void {
   screensReady = true;
   answerLastResponse();
+  return () => {
+    screensReady = false;
+  };
 }
 
 /** The last response kept by `expo-notifications`, answered once, then cleared. */

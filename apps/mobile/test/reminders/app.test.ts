@@ -151,7 +151,7 @@ async function flush(): Promise<void> {
 // les tests suivants (la mémoire de la doublure est vidée entre deux tests).
 let responseListener: ((response: unknown) => void) | undefined;
 
-// Les changements d'état de l'appli, drivés à la main : l'implémentation réelle n'a pas
+// Les changements d'état de l'appli, pilotés à la main : l'implémentation réelle n'a pas
 // d'abonnement utilisable sous Jest. L'abonnement est posé au démarrage, une fois par lancement.
 const appStateChanges: ((state: string) => void)[] = [];
 jest.spyOn(AppState, 'addEventListener').mockImplementation((type, handler) => {
@@ -207,6 +207,7 @@ describe('le démarrage des rappels', () => {
     expect(expoNotificationsMemory.channels.size).toBeLessThanOrEqual(3);
   });
 
+  // Avant tout appel à `handleInitialResponse` du fichier : c'est lui qui dit les écrans prêts.
   it('avant que les écrans soient prêts, le toucher du corps attend la réponse initiale (#434)', async () => {
     const listener = responseListener;
     if (listener === undefined) throw new Error('écouteur manquant');
@@ -1369,5 +1370,21 @@ describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', 
     appStateBecomes('active');
     await flush();
     expect(seen.filter((call) => pathOf(call) === `/timers/${TIMER_ID}/cancel`)).toHaveLength(1);
+  });
+
+  it('les écrans démontés, le toucher du corps attend qu’ils reviennent', async () => {
+    // Android recrée parfois l'activité sans tuer le moteur JS : le routeur n'est plus monté.
+    const leave = handleInitialResponse();
+    leave();
+    const touch = bodyTouch('morning-briefing', { murphy: 'briefing', time: '07:30' });
+    listener()(touch);
+    appStateBecomes('active');
+    await flush();
+    expect(briefingOpener).not.toHaveBeenCalled();
+    // Remontés : la réponse initiale le traite, il n'a pas été pris pour déjà vu.
+    jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue(touch as never);
+    handleInitialResponse();
+    await flush();
+    expect(briefingOpener).toHaveBeenCalledTimes(1);
   });
 });

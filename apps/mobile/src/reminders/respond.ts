@@ -43,8 +43,8 @@ export interface RespondDeps {
   dismiss(notificationId: string): Promise<void>;
   /**
    * The memory of the responses already handled, persisted on the phone: the same response can
-   * come twice (through the listener, then out of the remembered initial response) and must act
-   * only once. Absent in the unit tests that do not need it.
+   * come several times (the listener, the task, the last response read again at start-up or at
+   * the return to the foreground) and must act only once. Absent in the unit tests that do not need it.
    */
   seen?: QueueStorage;
 }
@@ -213,8 +213,8 @@ function responseKey(response: ResponseLike): string {
 
 /**
  * The responses being handled right now: the memory persisted on the phone only shows a write
- * once it is done, so two identical responses launched together (the listener, and the initial
- * response at start-up) both read an empty memory. This set is checked and filled in the same
+ * once it is done, so two identical responses launched together (the listener, and the last
+ * response read again) both read an empty memory. This set is checked and filled in the same
  * synchronous step, before any `await`, and emptied once the response is done — from then on
  * the persisted memory takes over.
  */
@@ -225,8 +225,8 @@ export async function respondToResponse(
   response: ResponseLike,
   deps: RespondDeps,
 ): Promise<'opened' | 'acted' | 'ignored'> {
-  // Une même réponse peut arriver deux fois (l'écouteur, puis la réponse initiale sortie de la
-  // mémoire d'expo-notifications) : elle n'agit qu'une fois — ni en parallèle (le Set ci-dessus,
+  // Une même réponse peut arriver plusieurs fois (l'écouteur, la tâche, puis la dernière réponse
+  // relue au démarrage ou au retour au premier plan) : elle n'agit qu'une fois — ni en parallèle (le Set ci-dessus,
   // rempli avant tout `await`), ni de près en près (la mémoire persistée).
   const key = responseKey(response);
   if (handling.has(key) || (deps.seen !== undefined && seenKeys(deps.seen).includes(key))) {
