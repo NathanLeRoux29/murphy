@@ -60,6 +60,12 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { gmailReadScenario, joinDevisPdf } from './e2eGmail.js';
+import {
+  e2eMailRoutes,
+  e2eTriageAnswer,
+  isMailTriageRequest,
+  mailTurnScenario,
+} from './e2eMailAlerts.js';
 import { fakeSearxng } from './fakeSearxng.js';
 import { startFakeVoiceService, type FakeVoiceService } from './fakeVoice.js';
 import {
@@ -176,6 +182,11 @@ export {
   E2E_GMAIL_UNREAD_REPLY,
   E2E_GMAIL_UNREAD_TRIGGER,
 } from './e2eGmail.js';
+export {
+  E2E_IMPORTANT_MAIL,
+  E2E_IMPORTANT_MAIL_ROUTE,
+  E2E_MAIL_TURN_REPLY,
+} from './e2eMailAlerts.js';
 
 /** Murphy's reply once the memory took the change. */
 export const E2E_MEMORY_REPLY = "C'est noté.";
@@ -1049,6 +1060,9 @@ function e2eReply(body: unknown): StreamScenario {
   if (issue !== undefined) return afterIssue(issue);
   const search = endingResultOf(body, WEB_SEARCH_TOOL_NAME);
   if (search !== undefined) return afterSearch(search);
+  // The turn of a notification of important mails (#440): its readings, its card, its reply.
+  const mailTurn = mailTurnScenario(body, { endingResultOf, userTextOf, asksFor });
+  if (mailTurn !== undefined) return mailTurn;
   // The reading of Gmail (#438): its search, its thread, its attachment, its card.
   const mails = gmailReadScenario(body, { endingResultOf, userTextOf, asksFor });
   if (mails !== undefined) return mails;
@@ -1327,7 +1341,11 @@ export interface E2eServer extends RunningServer {
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
  * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one holding
  * `E2E_GMAIL_DEVIS_TRIGGER` or `E2E_GMAIL_UNREAD_TRIGGER` reads the fake Gmail, then shows the
- * mails on a card (`gmailReadScenario`); one that carries documents
+ * mails on a card (`gmailReadScenario`); the turn of a notification of important mails reads
+ * them and shows them on a card (`mailTurnScenario`), and the judgement of new mails calls
+ * important those whose subject says « urgent » (`e2eTriageAnswer`): the test route
+ * `E2E_IMPORTANT_MAIL_ROUTE` drops one in the fake Gmail and reads the inbox at once; one that
+ * carries documents
  * gets « J’ai lu contrat.pdf », see `e2eDocumentReply`; one that
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`; one said
  * aloud gets `E2E_SPOKEN_REPLY`, or `E2E_SPOKEN_CARD_REPLY` once a card is proposed) and titles
@@ -1361,10 +1379,14 @@ export async function startE2eServer({
         if (google !== undefined) resetAgendaScenarios(google, body);
         return spokenReply(body, e2eReply(body));
       },
-      json: (body) =>
-        isGreetingRequest(body)
-          ? { kind: 'json', content: e2eGreetingsBatch() }
-          : { kind: 'json', content: e2eTitle(body) },
+      json: (body) => {
+        if (isGreetingRequest(body)) return { kind: 'json', content: e2eGreetingsBatch() };
+        // The judgement of the new mails (#440): important when the subject says urgent.
+        if (isMailTriageRequest(body)) {
+          return { kind: 'json', content: e2eTriageAnswer(userTextOf(body)) };
+        }
+        return { kind: 'json', content: e2eTitle(body) };
+      },
     },
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
@@ -1454,6 +1476,8 @@ export async function startE2eServer({
             }),
         },
         extraTools: [createTestWriteTool()],
+        // The test route that drops an important mail, then reads the inbox at once.
+        extraRoutes: e2eMailRoutes(google),
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },
     );

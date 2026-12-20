@@ -146,6 +146,11 @@ export interface GmailClient {
   search(query: string, max: number, signal: AbortSignal): Promise<MailSummary[]>;
   /** One mail, read in `metadata`. */
   message(id: string, signal: AbortSignal): Promise<MailSummary>;
+  /**
+   * One mail read in full, its text cut at `maxText` characters, `MAX_MAIL_TEXT` at most: what the
+   * judgement of a new mail reads of it.
+   */
+  mail(id: string, maxText: number, signal: AbortSignal): Promise<ThreadMail>;
   /** A thread read in full, its texts cut (`MAX_MAIL_TEXT`, `MAX_THREAD_TEXT`). */
   thread(id: string, signal: AbortSignal): Promise<MailThread>;
   /** The bytes of an attachment, 20 MB at most once decoded (`unreadable` past it). */
@@ -489,6 +494,25 @@ export function createGmailClient({
     }
   }
 
+  /** A mail read in full, its text cut at `maxText` characters. */
+  async function fullMail(
+    message: GmailMessage,
+    maxText: number,
+    signal: AbortSignal,
+  ): Promise<ThreadMail> {
+    const full = await textOf(message.payload, signal);
+    const text = cutAt(full.text, maxText);
+    return {
+      ...summaryOf(message),
+      replyTo: parseAddresses(decodeHeader(headerOf(message.payload, 'Reply-To') ?? '')),
+      messageIdHeader: messageIds(headerOf(message.payload, 'Message-ID'))[0] ?? null,
+      references: messageIds(headerOf(message.payload, 'References')),
+      text,
+      textTruncated: full.truncated || text.length < full.text.length,
+      attachments: attachmentsOf(message.payload),
+    };
+  }
+
   /** The mail marked by Murphy, read in `metadata` for its `X-Murphy-Action`. */
   async function marked(id: string, signal: AbortSignal): Promise<MarkedMail> {
     const message = await metadata(id, ['X-Murphy-Action'], signal);
@@ -523,6 +547,11 @@ export function createGmailClient({
       return summaryOf(await metadata(id, SUMMARY_HEADERS, signal));
     },
 
+    async mail(id, maxText, signal) {
+      const message = await json({ url: `${messageUrl(id)}?format=full` }, messageSchema, signal);
+      return fullMail(message, Math.min(MAX_MAIL_TEXT, Math.max(0, Math.trunc(maxText))), signal);
+    },
+
     async thread(id, signal) {
       const answer = await json(
         { url: `${apiUrl}/threads/${encodeURIComponent(id)}?format=full` },
@@ -535,18 +564,9 @@ export function createGmailClient({
       const mails: ThreadMail[] = [];
       let left = MAX_THREAD_TEXT;
       for (const message of messages) {
-        const full = await textOf(message.payload, signal);
-        const text = cutAt(full.text, Math.min(MAX_MAIL_TEXT, left));
-        left -= text.length;
-        mails.push({
-          ...summaryOf(message),
-          replyTo: parseAddresses(decodeHeader(headerOf(message.payload, 'Reply-To') ?? '')),
-          messageIdHeader: messageIds(headerOf(message.payload, 'Message-ID'))[0] ?? null,
-          references: messageIds(headerOf(message.payload, 'References')),
-          text,
-          textTruncated: full.truncated || text.length < full.text.length,
-          attachments: attachmentsOf(message.payload),
-        });
+        const mail = await fullMail(message, Math.min(MAX_MAIL_TEXT, left), signal);
+        left -= mail.text.length;
+        mails.push(mail);
       }
       return { id: answer.id, mails };
     },

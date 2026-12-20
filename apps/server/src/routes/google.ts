@@ -1,24 +1,13 @@
 import type { GoogleStatusResponse } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
-import { boolean, object } from 'zod';
 import type { Db } from '../db/client.js';
-import { readJson } from '../db/json.js';
-import { GMAIL_KEY } from '../db/settings.js';
+import { readGmailSettings } from '../gmail/watch.js';
 import { grantedRights } from '../google/oauth.js';
 
 interface GoogleRoutesOptions {
   db: Db;
   /** `GOOGLE_CLIENT_ID` and its secret are set: without them, Google is never connected. */
   configured: boolean;
-}
-
-const gmailSettingsSchema = object({ alerts: boolean() });
-
-/** The switch of the alerts of important mails, off unless stored on. */
-function mailAlertsOn(db: Db): boolean {
-  const stored = db.settings.get(GMAIL_KEY);
-  if (stored === undefined) return false;
-  return gmailSettingsSchema.safeParse(readJson(stored)).data?.alerts ?? false;
 }
 
 export const googleRoutes: FastifyPluginCallback<GoogleRoutesOptions> = (
@@ -32,7 +21,7 @@ export const googleRoutes: FastifyPluginCallback<GoogleRoutesOptions> = (
    * connection made before Gmail holds the calendar alone, and Gmail is then not connected.
    */
   app.get('/google/status', (): GoogleStatusResponse => {
-    const mailAlerts = mailAlertsOn(db);
+    const mailAlerts = readGmailSettings(db).alerts;
     const connection = configured ? db.googleConnection.get() : undefined;
     if (connection === undefined) {
       return { state: 'disconnected', calendar: false, gmail: false, mailAlerts };

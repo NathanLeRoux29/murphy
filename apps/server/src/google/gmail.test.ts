@@ -192,6 +192,45 @@ describe('the Gmail client', () => {
     });
   });
 
+  describe('mail', () => {
+    it('reads one mail in full, its text cut at the bound given, without changing it', async () => {
+      const mail = await client.mail('m-devis-1', 30, signal);
+      expect(mail).toMatchObject({
+        id: 'm-devis-1',
+        threadId: 't-devis',
+        from: { name: 'Menuiserie Exemple', address: 'devis@menuiserie.exemple.test' },
+        subject: 'Devis cuisine – réf. 2026-118',
+        date: '2026-12-16T09:30:00.000Z',
+        labelIds: ['INBOX'],
+        text: 'Bonjour,\nVeuillez trouver ci-j',
+        textTruncated: true,
+      });
+      const [request] = gmailRequests();
+      expect(request?.url.pathname).toBe('/gmail/v1/users/me/messages/m-devis-1');
+      expect(request?.url.searchParams.get('format')).toBe('full');
+      expectNoWrite();
+    });
+
+    it('reads a mail in HTML alone through the extractor, never past 8 000 characters', async () => {
+      expect((await client.mail('m-releve', MAX_MAIL_TEXT + 1, signal)).text).toBe(
+        'Votre relevé de décembre est disponible dans votre espace.',
+      );
+      fake.gmail.receive({
+        id: 'm-long',
+        from: 'a@exemple.test',
+        subject: 'L',
+        text: 'a'.repeat(9_000),
+      });
+      expect((await client.mail('m-long', 10_000, signal)).text).toHaveLength(MAX_MAIL_TEXT);
+    });
+
+    it('fails as not found on a mail gone', async () => {
+      await expect(client.mail('m-inconnu', 100, signal)).rejects.toMatchObject({
+        reason: 'notFound',
+      });
+    });
+  });
+
   describe('thread', () => {
     it('reads a thread, oldest first: people, text, attachments, headers of a reply', async () => {
       const thread = await client.thread('t-devis', signal);

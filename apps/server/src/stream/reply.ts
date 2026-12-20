@@ -498,6 +498,15 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       armIdleTimer();
       const history = db.messages.list(conversationId);
       const prompts = db.messages.prompts(conversationId);
+      // The mails of the batch a notification opened (#440) come from the server: the replies of
+      // its conversation may show them (`gmail_show`), as if a search of the reply found them.
+      for (const alert of db.mailAlerts.conversationBatch(conversationId) ?? []) {
+        sources.mails.add({
+          id: alert.messageId,
+          threadId: alert.threadId,
+          subject: alert.subject,
+        });
+      }
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const sent = history.find(({ id }) => id === context.userMessageId)?.documents ?? [];
       const messages = selectHistory(history, undefined, assistantMessageId, {

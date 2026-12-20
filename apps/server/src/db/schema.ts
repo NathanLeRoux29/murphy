@@ -775,3 +775,87 @@ export const briefingConversations = sqliteTable('briefing_conversations', {
     .unique()
     .references(() => conversations.id, { onDelete: 'cascade' }),
 });
+
+/**
+ * Where the reading of the inbox stands (#440), one row at most: the history id the next reading
+ * starts from (`null` until the first one, or once the history was too old), the `connectedAt` of
+ * the Google connection it was read with (another one means a new connection: the reading starts
+ * again from now), whether the one notice of an expired access was given, and the last reading.
+ */
+export const gmailWatch = sqliteTable(
+  'gmail_watch',
+  {
+    id: integer('id').primaryKey(),
+    historyId: text('history_id'),
+    connectedAt: integer('connected_at'),
+    expiryNotified: integer('expiry_notified', { mode: 'boolean' }).notNull().default(false),
+    lastPollAt: integer('last_poll_at'),
+  },
+  (table) => [check('gmail_watch_single_row', sql`${table.id} = 1`)],
+);
+
+/** What Murphy made of a new mail of the inbox: still to judge, important, ordinary, or left. */
+export const MAIL_TRIAGE_STATES = ['pending', 'important', 'ordinary', 'skipped'] as const;
+
+/**
+ * The new mails of the inbox the reading found, by their Gmail id: nothing of their content, only
+ * where their judgement stands and how many times the model failed to give it. Purged after 30
+ * days.
+ */
+export const mailTriage = sqliteTable(
+  'mail_triage',
+  {
+    messageId: text('message_id').primaryKey(),
+    state: text('state', { enum: MAIL_TRIAGE_STATES }).notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    /** When Gmail received the mail, in milliseconds since the epoch. */
+    receivedAt: integer('received_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    check(
+      'mail_triage_state_check',
+      sql`${table.state} IN ('pending', 'important', 'ordinary', 'skipped')`,
+    ),
+    index('mail_triage_state_received_at_idx').on(table.state, table.receivedAt),
+  ],
+);
+
+/**
+ * What the phone took of the alerts, one row per claim (`claimId`, drawn by the phone): the same
+ * claim gives back the same batch and the same notice of an expired access. Its conversation is
+ * the one the notification opens, `null` until then, or once the owner deleted it.
+ */
+export const mailAlertBatches = sqliteTable('mail_alert_batches', {
+  id: text('id').primaryKey(),
+  claimId: text('claim_id').notNull().unique(),
+  accessExpired: integer('access_expired', { mode: 'boolean' }).notNull(),
+  createdAt: integer('created_at').notNull(),
+  conversationId: text('conversation_id').references(() => conversations.id, {
+    onDelete: 'set null',
+  }),
+});
+
+/**
+ * The mails Murphy judged important, each with the one-line summary and the short reason the
+ * model gave, and its sender and subject, cut: what the notification shows. `seq` keeps the order
+ * of the judgement; `batchId` stays `null` until a claim delivers the alert, and goes with its
+ * batch.
+ */
+export const mailAlerts = sqliteTable(
+  'mail_alerts',
+  {
+    id: text('id').primaryKey(),
+    seq: integer('seq').notNull().unique(),
+    messageId: text('message_id').notNull().unique(),
+    threadId: text('thread_id').notNull(),
+    sender: text('sender').notNull(),
+    subject: text('subject').notNull(),
+    summary: text('summary').notNull(),
+    reason: text('reason').notNull(),
+    /** When Gmail received the mail, in milliseconds since the epoch. */
+    receivedAt: integer('received_at').notNull(),
+    batchId: text('batch_id').references(() => mailAlertBatches.id, { onDelete: 'cascade' }),
+  },
+  (table) => [index('mail_alerts_batch_id_idx').on(table.batchId)],
+);

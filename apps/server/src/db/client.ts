@@ -12,6 +12,7 @@ import { createExerciseStore, type ExerciseStore } from './exercises';
 import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createListStore, type ListStore } from './lists';
+import { createMailAlertStore, type MailAlertStore } from './mailAlerts';
 import { createMemoryStore, type MemoryStore } from './memory';
 import {
   createReminderStore,
@@ -57,6 +58,11 @@ export interface Db {
   exercises: ExerciseStore;
   /** The conversation of each day's morning briefing. */
   briefing: BriefingStore;
+  /**
+   * The reading of the inbox, the judgement of each new mail, and the alerts of the important ones
+   * with the batches the phone took (#440).
+   */
+  mailAlerts: MailAlertStore;
   /**
    * The training: the profile, the pains followed, the programs and their sessions, and what was
    * done of them. The pains and the feelings are health data: never in a journal nor an error.
@@ -203,6 +209,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     lists: createListStore(db, now, newId, afterErase),
     exercises: createExerciseStore(db),
     briefing: createBriefingStore(db, now, newId),
+    mailAlerts: createMailAlertStore(db, now, newId, afterErase),
     training: {
       ...trainingProfile,
       ...trainingPains,

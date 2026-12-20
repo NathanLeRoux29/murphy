@@ -1,7 +1,7 @@
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { buildApp, type AppOptions, type LogStream } from './app.js';
+import { buildApp, type AppDeps, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
 import { createGoogleClients } from './google/clients.js';
@@ -46,7 +46,8 @@ export interface StartOptions {
    * endpoints, calendar API and Gmail API (a fake Google; both still need `GOOGLE_CLIENT_ID` and
    * `GOOGLE_CLIENT_SECRET`), the daily rates of the ECB (a fake bank; the real one is the
    * default), tools offered besides those of production (the test write tool of the end-to-end
-   * server), and the app's default options.
+   * server), routes besides those of production (the test routes of the end-to-end server), and
+   * the app's default options.
    */
   llm?: LlmClient;
   web?: WebSearchServices;
@@ -56,6 +57,8 @@ export interface StartOptions {
   googleApiUrl?: string;
   gmailApiUrl?: string;
   extraTools?: readonly ToolDefinition[];
+  /** Routes of the tests registered last (the end-to-end server's); none in production. */
+  extraRoutes?: AppDeps['extraRoutes'];
   options?: Partial<AppOptions>;
 }
 
@@ -99,7 +102,8 @@ export async function startServer(
       app?.log.warn(details, message);
     },
   };
-  // One connection for the calendar and Gmail; the Gmail client is handed to its tools later on.
+  // One connection for the calendar and Gmail: the Gmail client goes to its tools and to the
+  // reading of the inbox.
   const google =
     config.google === null
       ? undefined
@@ -142,6 +146,8 @@ export async function startServer(
         ...(options.extraTools ?? []),
       ]),
       ...(calendar === undefined ? {} : { calendar }),
+      ...(gmail === undefined ? {} : { gmail: { client: gmail.client, account: gmail.account } }),
+      ...(options.extraRoutes === undefined ? {} : { extraRoutes: options.extraRoutes }),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },
