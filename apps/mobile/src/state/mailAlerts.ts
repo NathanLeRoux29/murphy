@@ -27,14 +27,16 @@ export interface MailAlertsOpenerDeps {
 /**
  * The opening of the important mails of a batch (#443), from its notification: finds the
  * conversation of the batch, launches Murphy's turn there unless it is already written (Murphy
- * speaks first, as for the briefing), then opens it. One at a time: a touch while one is opening
- * gets the same answer, and launches nothing more. A failure is told to the owner (the server's
+ * speaks first, as for the briefing), then opens it. One batch at a time: a touch on a batch
+ * while it is opening gets the same answer, and launches nothing more; a touch on another batch
+ * is not lost, it opens after. A failure is told to the owner (the server's
  * « Ces mails importants ne sont plus connus. », say), nothing opens.
  */
 export function createMailAlertsOpener(
   deps: MailAlertsOpenerDeps,
 ): (batchId: string) => Promise<MailAlertsResult> {
-  let opening: Promise<MailAlertsResult> | null = null;
+  const opening = new Map<string, Promise<MailAlertsResult>>();
+  let last: Promise<unknown> = Promise.resolve();
 
   async function open(batchId: string): Promise<MailAlertsResult> {
     let found: MailBatchConversationResponse;
@@ -54,10 +56,16 @@ export function createMailAlertsOpener(
   }
 
   return (batchId) => {
-    opening ??= open(batchId).finally(() => {
-      opening = null;
-    });
-    return opening;
+    const known = opening.get(batchId);
+    if (known !== undefined) return known;
+    const next = last
+      .then(() => open(batchId))
+      .finally(() => {
+        opening.delete(batchId);
+      });
+    opening.set(batchId, next);
+    last = next.catch(() => undefined);
+    return next;
   };
 }
 

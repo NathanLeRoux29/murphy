@@ -786,13 +786,26 @@ describe('toucher la notification des mails importants (#443)', () => {
   it('ouvre la discussion du lot, et attend qu’elle soit ouverte', async () => {
     const built = deps();
     const batches: string[] = [];
+    let finishOpening: () => void = () => undefined;
     built.openMailAlerts = (batchId) => {
       batches.push(batchId);
-      return Promise.resolve();
+      return new Promise((resolve) => {
+        finishOpening = resolve;
+      });
     };
-    await expect(
-      respondToData(mailData, 'expo.modules.notifications.actions.DEFAULT', built),
-    ).resolves.toBe('opened');
+    let answered = false;
+    const answer = respondToData(
+      mailData,
+      'expo.modules.notifications.actions.DEFAULT',
+      built,
+    ).then((result) => {
+      answered = true;
+      return result;
+    });
+    await Promise.resolve();
+    expect(answered).toBe(false);
+    finishOpening();
+    await expect(answer).resolves.toBe('opened');
     expect(batches).toEqual([BATCH_ID]);
     expect(built.opened).toBe(0);
     expect(built.actions).toEqual([]);

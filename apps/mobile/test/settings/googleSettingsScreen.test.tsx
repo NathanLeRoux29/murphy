@@ -12,6 +12,8 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import { MAIL_TASK } from '../../src/mail/alerts';
+// La tâche de fond est définie au chargement de l'entrée de l'appli : sans elle, rien ne s'enregistre.
+import '../../src/mail/task';
 import { expoBackgroundTaskMemory, resetExpoBackgroundTask } from '../expoBackgroundTaskStandIn';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { resetSecureStore, seedSettings } from '../secureStore';

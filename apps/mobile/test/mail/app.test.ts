@@ -1,5 +1,6 @@
 import * as ExpoNotifications from 'expo-notifications';
 import { router } from 'expo-router';
+import { Alert, AppState } from 'react-native';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -182,6 +183,18 @@ describe('la tâche de fond des mails importants (#443)', () => {
     await expect(checkAppMailAlerts()).resolves.toBe('failed');
     expect(mailNotifications()).toEqual([]);
   });
+
+  it('sans la permission des notifications, ne réclame rien au serveur', async () => {
+    serve({ batch: { id: BATCH_ID, alerts: [ALERT] }, accessExpired: false });
+    const read = jest
+      .spyOn(ExpoNotifications, 'getPermissionsAsync')
+      .mockResolvedValue({ granted: false, status: 'denied', canAskAgain: true } as never);
+
+    await expect(checkAppMailAlerts()).resolves.toBe('none');
+
+    expect(claims()).toEqual([]);
+    read.mockRestore();
+  });
 });
 
 describe('l’alignement de la tâche sur l’interrupteur (#443)', () => {
@@ -196,6 +209,51 @@ describe('l’alignement de la tâche sur l’interrupteur (#443)', () => {
     expect(claims()).toHaveLength(1);
     expect(mailNotifications()).toHaveLength(1);
     ask.mockRestore();
+  });
+
+  it('allumé : relève après la réponse à la question de la permission, pas avant', async () => {
+    serve({ batch: { id: BATCH_ID, alerts: [ALERT] }, accessExpired: false });
+    let granted = false;
+    let answer: () => void = () => undefined;
+    const read = jest.spyOn(ExpoNotifications, 'getPermissionsAsync').mockImplementation(() =>
+      Promise.resolve({
+        granted,
+        status: granted ? 'granted' : 'undetermined',
+        canAskAgain: true,
+      } as never),
+    );
+    const request = jest.spyOn(ExpoNotifications, 'requestPermissionsAsync').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = () => {
+            granted = true;
+            resolve({ granted: true, status: 'granted', canAskAgain: true } as never);
+          };
+        }),
+    );
+
+    // Le mot de l'appli avant la question du système : le propriétaire touche « Continuer ».
+    const explain = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
+      buttons?.[0]?.onPress?.();
+    });
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+
+    const syncing = syncMailAlerts({ alerts: true });
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    // La tâche est rangée sans attendre la réponse ; la relève, elle, l'attend.
+    expect(expoBackgroundTaskMemory.registered.has(MAIL_TASK)).toBe(true);
+    expect(request).toHaveBeenCalled();
+    expect(claims()).toEqual([]);
+
+    answer();
+    await syncing;
+
+    expect(claims()).toHaveLength(1);
+    expect(mailNotifications()).toHaveLength(1);
+    expect(explain).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+    request.mockRestore();
+    explain.mockRestore();
   });
 
   it('coupé : retire la tâche, sans relever', async () => {

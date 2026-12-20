@@ -53,16 +53,31 @@ describe('ouverture des mails importants d’un lot (#443)', () => {
     expect(deps.navigate).toHaveBeenCalledWith(CONVERSATION_ID);
   });
 
-  it('une ouverture à la fois : un double toucher ne demande la discussion qu’une fois', async () => {
+  it('une ouverture à la fois par lot : un double toucher ne demande la discussion qu’une fois', async () => {
     const { deps, open } = setup();
 
-    const [first, second] = await Promise.all([open(BATCH_ID), open(OTHER_BATCH_ID)]);
+    const [first, second] = await Promise.all([open(BATCH_ID), open(BATCH_ID)]);
 
     expect(first).toEqual(second);
     expect(deps.batchConversation).toHaveBeenCalledTimes(1);
     expect(deps.startTurn).toHaveBeenCalledTimes(1);
-    await open(OTHER_BATCH_ID);
-    expect(deps.batchConversation).toHaveBeenLastCalledWith(OTHER_BATCH_ID);
+  });
+
+  it('le toucher d’un autre lot pendant une ouverture n’est pas perdu : il s’ouvre après', async () => {
+    const { deps, open } = setup((batchId) =>
+      Promise.resolve({
+        conversationId: batchId === BATCH_ID ? CONVERSATION_ID : OTHER_BATCH_ID,
+        written: false,
+      }),
+    );
+
+    const [first, second] = await Promise.all([open(BATCH_ID), open(OTHER_BATCH_ID)]);
+
+    expect(first).toEqual({ ok: true, conversationId: CONVERSATION_ID });
+    expect(second).toEqual({ ok: true, conversationId: OTHER_BATCH_ID });
+    expect(deps.batchConversation.mock.calls).toEqual([[BATCH_ID], [OTHER_BATCH_ID]]);
+    // L'une après l'autre : la seconde discussion s'affiche en dernier.
+    expect(deps.navigate.mock.calls).toEqual([[CONVERSATION_ID], [OTHER_BATCH_ID]]);
   });
 
   it('un lot qui n’est plus connu : le message du serveur, rien ne s’ouvre', async () => {

@@ -20,7 +20,7 @@ const STORAGE_KEY = 'murphy.mail.alerts';
 
 /**
  * The least time between two runs of the background task, in minutes: Android's own minimum.
- * WorkManager runs it later, with network and enough battery only.
+ * WorkManager runs it later, when the network is there.
  */
 const TASK_INTERVAL_MINUTES = 15;
 
@@ -29,6 +29,7 @@ const notifications = ExpoNotifications as unknown as NotificationsModule;
 /** The one check at a time of the app, shared by the background task and the foreground. */
 const check = createMailCheck({
   now: () => new Date(),
+  canNotify: async () => (await ExpoNotifications.getPermissionsAsync()).granted,
   newClaimId,
   claim: (request) => mailAlertsApi.claim(request),
   storage: secureStorage(STORAGE_KEY),
@@ -48,8 +49,9 @@ export async function checkAppMailAlerts(): Promise<MailCheckResult> {
  * Aligns the background task on the switch « Notifications des mails importants »: at the
  * start-up and the return to the foreground (the switch read from the server), and after a change
  * on the screen Réglages › Google (the settings the server gave back). Switched on, the
- * notification permission is asked when missing, the task is registered (nothing done when it
- * already is), and a check runs at once: a notification does not wait for the task. Switched off,
+ * task is registered (nothing done when it already is), the notification permission is asked
+ * when missing, and a check runs once it is answered: a notification does not wait for the task.
+ * Without the permission the check claims nothing, and the alerts wait on the server. Switched off,
  * the task is removed. Never throws: out of reach, the phone keeps what it has.
  */
 export async function syncMailAlerts(settings?: GmailSettings): Promise<void> {
@@ -61,9 +63,9 @@ export async function syncMailAlerts(settings?: GmailSettings): Promise<void> {
     }
     // Le canal existe dès l'allumage : il se règle à part dans Android avant la première alerte.
     await ensureMailChannel({ notifications });
-    // Non attendue, comme pour le briefing : la question attend le propriétaire.
-    void askNotificationsPermission();
     await BackgroundTask.registerTaskAsync(MAIL_TASK, { minimumInterval: TASK_INTERVAL_MINUTES });
+    // Attendue : sans la permission, Android jetterait la notification sans rien dire.
+    await askNotificationsPermission();
     await checkAppMailAlerts();
   } catch {
     // Jamais au propriétaire : le prochain retour au premier plan refera l'essai.

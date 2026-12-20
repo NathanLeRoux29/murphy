@@ -43,13 +43,15 @@ function memoryStorage(initial: string | null = null) {
   };
 }
 
-function setup(answers: (MailAlertsClaimResponse | Error)[], now = at(10)) {
+function setup(answers: (MailAlertsClaimResponse | Error)[], initialNow = at(10)) {
   const notifications = fakeNotifications();
   const storage = memoryStorage();
   const claims: string[] = [];
+  const clock = { now: initialNow, granted: true };
   let drawn = 0;
   const deps: MailCheckDeps = {
-    now: () => now,
+    now: () => clock.now,
+    canNotify: () => Promise.resolve(clock.granted),
     newClaimId: () => CLAIM_IDS[drawn++] ?? 'épuisé',
     claim: ({ claimId }) => {
       claims.push(claimId);
@@ -59,7 +61,7 @@ function setup(answers: (MailAlertsClaimResponse | Error)[], now = at(10)) {
     storage,
     notifications,
   };
-  return { deps, notifications, storage, claims, check: createMailCheck(deps) };
+  return { deps, notifications, storage, claims, clock, check: createMailCheck(deps) };
 }
 
 describe('silence de nuit (22 h – 7 h, heure du téléphone)', () => {
@@ -246,6 +248,83 @@ describe('relève des mails importants', () => {
         trigger: { channelId: MAIL_CHANNEL },
       },
     ]);
+  });
+
+  it('sans la permission des notifications, ne réclame rien : les alertes attendent sur le serveur', async () => {
+    const { check, claims, clock, notifications } = setup([
+      { batch: { id: BATCH_ID, alerts: [BANK] }, accessExpired: false },
+    ]);
+    clock.granted = false;
+
+    await expect(check()).resolves.toBe('none');
+    expect(claims).toEqual([]);
+
+    clock.granted = true;
+    await expect(check()).resolves.toBe('shown');
+    expect(notifications.scheduleCalls).toHaveLength(1);
+  });
+
+  it('un claimId en attente reste rangé pendant la nuit, et repart au réveil', async () => {
+    const { check, claims, clock } = setup([
+      new TypeError('Network request failed'),
+      { batch: { id: BATCH_ID, alerts: [BANK] }, accessExpired: false },
+    ]);
+
+    await check();
+    clock.now = at(23);
+    await expect(check()).resolves.toBe('quiet');
+    clock.now = at(7, 5);
+    await expect(check()).resolves.toBe('shown');
+
+    expect(claims).toEqual([CLAIM_IDS[0], CLAIM_IDS[0]]);
+  });
+
+  it('le lot montré est retenu même si l’avis d’expiration échoue ensuite : il ne sonne pas deux fois', async () => {
+    const answer = { batch: { id: BATCH_ID, alerts: [BANK] }, accessExpired: true };
+    const { deps, claims } = setup([answer, answer]);
+    const scheduled: (string | undefined)[] = [];
+    let expiryFailures = 1;
+    const check = createMailCheck({
+      ...deps,
+      notifications: {
+        ...deps.notifications,
+        scheduleNotificationAsync: (request) => {
+          if (request.identifier === 'google-expired' && expiryFailures > 0) {
+            expiryFailures -= 1;
+            return Promise.reject(new Error('notifications coupées'));
+          }
+          scheduled.push(request.identifier);
+          return deps.notifications.scheduleNotificationAsync(request);
+        },
+      },
+    });
+
+    await expect(check()).resolves.toBe('failed');
+    await expect(check()).resolves.toBe('shown');
+
+    // Le même claimId repart et rend la même réponse : seul l'avis manquant est montré.
+    expect(claims).toEqual([CLAIM_IDS[0], CLAIM_IDS[0]]);
+    expect(scheduled).toEqual([`mail-${BATCH_ID}`, 'google-expired']);
+  });
+
+  it('ne retient que les 20 derniers lots montrés', async () => {
+    const ids = Array.from(
+      { length: 21 },
+      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    const { check, storage, notifications } = setup(
+      ids.map((id) => ({ batch: { id, alerts: [BANK] }, accessExpired: false })),
+    );
+
+    for (const id of ids) {
+      await expect(check()).resolves.toBe('shown');
+      expect(notifications.scheduleCalls.at(-1)?.identifier).toBe(`mail-${id}`);
+    }
+
+    const kept = (JSON.parse(storage.get() ?? '{}') as { shown: string[] }).shown;
+    expect(kept).toHaveLength(20);
+    expect(kept).not.toContain(ids[0]);
+    expect(kept.at(-1)).toBe(ids[20]);
   });
 
   it('lit une mémoire illisible comme vide', async () => {

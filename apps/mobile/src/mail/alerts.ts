@@ -78,6 +78,11 @@ function writeStored(storage: QueueStorage, stored: Stored): Promise<void> {
 export interface MailCheckDeps {
   /** The phone's clock: read at each check, for the silence of the night. */
   now(): Date;
+  /**
+   * Whether the phone lets the app notify. Without it Android drops the notification silently:
+   * nothing is claimed then, and the alerts wait on the server.
+   */
+  canNotify(): Promise<boolean>;
   /** A new uuid for a claim. */
   newClaimId(): string;
   /** `POST /mail/alerts/claim`. */
@@ -119,13 +124,22 @@ export function ensureMailChannel({
 export function createMailCheck(deps: MailCheckDeps): () => Promise<MailCheckResult> {
   let running: Promise<MailCheckResult> | null = null;
 
-  async function show(answer: MailAlertsClaimResponse, stored: Stored): Promise<boolean> {
+  /**
+   * Shows what the answer holds. The batch shown is written down at once, the claim kept: should
+   * the notice of expiry fail after it, the next check (same claim, same answer) shows only that.
+   */
+  async function show(
+    answer: MailAlertsClaimResponse,
+    stored: Stored,
+    claimId: string,
+  ): Promise<{ shown: boolean; ids: string[] }> {
     let shown = false;
+    let ids = stored.shown;
     const { batch } = answer;
-    if (answer.accessExpired || (batch !== null && !stored.shown.includes(batch.id))) {
+    if (answer.accessExpired || (batch !== null && !ids.includes(batch.id))) {
       await ensureMailChannel(deps);
     }
-    if (batch !== null && !stored.shown.includes(batch.id)) {
+    if (batch !== null && !ids.includes(batch.id)) {
       await deps.notifications.scheduleNotificationAsync({
         identifier: `mail-${batch.id}`,
         content: {
@@ -136,6 +150,8 @@ export function createMailCheck(deps: MailCheckDeps): () => Promise<MailCheckRes
         trigger: { channelId: MAIL_CHANNEL },
       });
       shown = true;
+      ids = [...new Set([...ids, batch.id])].slice(-SHOWN_LIMIT);
+      await writeStored(deps.storage, { claimId, shown: ids });
     }
     if (answer.accessExpired) {
       await deps.notifications.scheduleNotificationAsync({
@@ -149,32 +165,27 @@ export function createMailCheck(deps: MailCheckDeps): () => Promise<MailCheckRes
       });
       shown = true;
     }
-    return shown;
+    return { shown, ids };
   }
 
   async function run(): Promise<MailCheckResult> {
     if (isQuietHour(deps.now())) return 'quiet';
+    if (!(await deps.canNotify())) return 'none';
     const stored = readStored(deps.storage);
     let { claimId } = stored;
     if (claimId === null) {
       claimId = deps.newClaimId();
       await writeStored(deps.storage, { ...stored, claimId });
     }
-    let shown: boolean;
-    let answer: MailAlertsClaimResponse;
     try {
-      answer = await deps.claim({ claimId });
-      shown = await show(answer, stored);
+      const answer = await deps.claim({ claimId });
+      const { shown, ids } = await show(answer, stored, claimId);
+      await writeStored(deps.storage, { claimId: null, shown: ids });
+      return shown ? 'shown' : 'none';
     } catch {
       // Le claimId reste rangé : la prochaine relève le renvoie et récupère la même réponse.
       return 'failed';
     }
-    const ids = answer.batch === null ? stored.shown : [...stored.shown, answer.batch.id];
-    await writeStored(deps.storage, {
-      claimId: null,
-      shown: [...new Set(ids)].slice(-SHOWN_LIMIT),
-    });
-    return shown ? 'shown' : 'none';
   }
 
   return () => {
