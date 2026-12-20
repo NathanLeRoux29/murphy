@@ -151,6 +151,20 @@ async function flush(): Promise<void> {
 // les tests suivants (la mémoire de la doublure est vidée entre deux tests).
 let responseListener: ((response: unknown) => void) | undefined;
 
+// Les changements d'état de l'appli, drivés à la main : l'implémentation réelle n'a pas
+// d'abonnement utilisable sous Jest. L'abonnement est posé au démarrage, une fois par lancement.
+const appStateChanges: ((state: string) => void)[] = [];
+jest.spyOn(AppState, 'addEventListener').mockImplementation((type, handler) => {
+  if (type === 'change') appStateChanges.push(handler as (state: string) => void);
+  return { remove: () => undefined };
+});
+
+/** L'appli passe à cet état : chaque abonné l'apprend, comme sur le téléphone. */
+function appStateBecomes(state: string): void {
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: state });
+  for (const handler of appStateChanges) handler(state);
+}
+
 describe('le démarrage des rappels', () => {
   it('crée les canaux et les catégories, et écoute les touches', async () => {
     // Une sonnerie de fin de série restée d'un lancement tué en pleine série (#407), et un rappel.
@@ -191,6 +205,41 @@ describe('le démarrage des rappels', () => {
     // Le démarrage est unique : un second appel ne redemande rien.
     startReminders();
     expect(expoNotificationsMemory.channels.size).toBeLessThanOrEqual(3);
+  });
+
+  it('avant que les écrans soient prêts, le toucher du corps attend la réponse initiale (#434)', async () => {
+    const listener = responseListener;
+    if (listener === undefined) throw new Error('écouteur manquant');
+    const response = {
+      actionIdentifier: ExpoNotifications.DEFAULT_ACTION_IDENTIFIER,
+      notification: {
+        date: 1_766_210_000_000,
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    };
+    // Appli lancée par le toucher : l'écouteur l'entend avant que le routeur ne soit monté, la
+    // navigation ne peut pas encore partir. Le retour au premier plan non plus n'y touche pas.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'background' });
+    const spy = jest
+      .spyOn(ExpoNotifications, 'getLastNotificationResponse')
+      .mockReturnValue(response as never);
+    try {
+      listener(response);
+      appStateBecomes('active');
+      await flush();
+      expect(router.push).not.toHaveBeenCalled();
+      expect(expoNotificationsMemory.clearedLastResponse).toBe(false);
+      // Les écrans prêts, la réponse initiale le traite : il n'a pas été pris pour déjà vu.
+      handleInitialResponse();
+      await flush();
+      expect(router.push).toHaveBeenCalledTimes(1);
+      expect(router.push).toHaveBeenCalledWith('/reminders');
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -1177,5 +1226,148 @@ describe('le toucher du briefing du matin (#386)', () => {
     await flush();
     expect(opener).toHaveBeenCalledTimes(1);
     expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+  });
+});
+
+describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', () => {
+  const PAIN_ID = '77777777-7777-4777-8777-777777777777';
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const DELIVERED = 1_766_210_000_000;
+
+  /** Le toucher du corps d'une notification livrée à `date`. */
+  function bodyTouch(identifier: string, data: unknown, date = DELIVERED) {
+    return {
+      actionIdentifier: ExpoNotifications.DEFAULT_ACTION_IDENTIFIER,
+      notification: { date, request: { identifier, content: { data } } },
+    };
+  }
+
+  const briefingOpener = jest.fn(() => Promise.resolve());
+  const reviewOpener = jest.fn(() => Promise.resolve({ ok: false as const, message: 'x' }));
+
+  beforeEach(() => {
+    briefingOpener.mockClear();
+    reviewOpener.mockClear();
+    setBriefingOpener(briefingOpener);
+    setWeekReviewOpener(reviewOpener);
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    // Le téléphone ramène l'appli au premier plan : à l'arrivée du toucher, elle n'est pas
+    // encore active.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'background' });
+  });
+
+  afterEach(() => {
+    setBriefingOpener(undefined);
+    setWeekReviewOpener(undefined);
+    jest.restoreAllMocks();
+  });
+
+  function listener(): (response: unknown) => void {
+    if (responseListener === undefined) throw new Error('écouteur manquant');
+    return responseListener;
+  }
+
+  it('le briefing du matin ouvre le briefing, pas le dernier écran affiché', async () => {
+    listener()(bodyTouch('morning-briefing', { murphy: 'briefing', time: '07:30' }));
+    await flush();
+    expect(briefingOpener).toHaveBeenCalledTimes(1);
+  });
+
+  it('le bilan de la semaine lance le bilan', async () => {
+    listener()(bodyTouch('week-review', { murphy: 'training-review', weekday: 0, time: '19:00' }));
+    await flush();
+    expect(reviewOpener).toHaveBeenCalledTimes(1);
+  });
+
+  it('un rappel ouvre la page Rappels', async () => {
+    listener()(
+      bodyTouch('reminder-1', { murphy: 'reminder', reminderId: REMINDER_ID, dueAt: OCCURRENCE }),
+    );
+    await flush();
+    expect(router.push).toHaveBeenCalledWith('/reminders');
+  });
+
+  it('la notification du lendemain ouvre la page Entraînement', async () => {
+    listener()(
+      bodyTouch('next-morning', {
+        murphy: 'training-morning',
+        painId: PAIN_ID,
+        sessionId: SESSION_ID,
+      }),
+    );
+    await flush();
+    expect(router.push).toHaveBeenCalledWith('/training');
+  });
+
+  it('au retour au premier plan, la dernière réponse est relue : le toucher n’est pas perdu', async () => {
+    // L'événement de l'écouteur n'est pas arrivé ; la réponse est dans la mémoire du module.
+    const touch = bodyTouch('morning-briefing', { murphy: 'briefing', time: '07:30' });
+    jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue(touch as never);
+    appStateBecomes('active');
+    await flush();
+    expect(briefingOpener).toHaveBeenCalledTimes(1);
+    expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+  });
+
+  it('entendu par l’écouteur puis relu au retour au premier plan : traité une seule fois', async () => {
+    const touch = bodyTouch('morning-briefing', { murphy: 'briefing', time: '07:30' });
+    jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue(touch as never);
+    listener()(touch);
+    appStateBecomes('active');
+    await flush();
+    appStateBecomes('background');
+    appStateBecomes('active');
+    await flush();
+    expect(briefingOpener).toHaveBeenCalledTimes(1);
+  });
+
+  it('le briefing du lendemain, même identifiant, n’est pas pris pour celui de la veille', async () => {
+    listener()(bodyTouch('morning-briefing', { murphy: 'briefing', time: '07:30' }));
+    await flush();
+    listener()(
+      bodyTouch('morning-briefing', { murphy: 'briefing', time: '07:30' }, DELIVERED + 86_400_000),
+    );
+    await flush();
+    expect(briefingOpener).toHaveBeenCalledTimes(2);
+  });
+
+  it('un bouton pressé en arrière-plan, traité par la tâche, n’est pas rejoué au retour au premier plan', async () => {
+    serve(({ url }) => {
+      const path = new URL(url).pathname;
+      if (path === `/timers/${TIMER_ID}/cancel`) {
+        return Promise.resolve(json({ ...timer, status: 'cancelled' }));
+      }
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      throw new Error(`route inattendue : ${url}`);
+    });
+    const executor = expoTaskManagerMemory.tasks.get('murphy-reminders-response');
+    await executor?.({
+      data: {
+        actionIdentifier: 'stop',
+        notification: {
+          date: DELIVERED,
+          request: {
+            identifier: 'scheduled-1',
+            content: { dataString: JSON.stringify({ murphy: 'timer', timerId: TIMER_ID }) },
+          },
+        },
+      },
+      executionInfo: {},
+    });
+    // La même réponse, gardée par le module, ressort au retour au premier plan.
+    jest.spyOn(ExpoNotifications, 'getLastNotificationResponse').mockReturnValue({
+      actionIdentifier: 'stop',
+      notification: {
+        date: DELIVERED,
+        request: {
+          identifier: 'scheduled-1',
+          content: { data: { murphy: 'timer', timerId: TIMER_ID } },
+        },
+      },
+    } as never);
+    appStateBecomes('active');
+    await flush();
+    expect(seen.filter((call) => pathOf(call) === `/timers/${TIMER_ID}/cancel`)).toHaveLength(1);
   });
 });

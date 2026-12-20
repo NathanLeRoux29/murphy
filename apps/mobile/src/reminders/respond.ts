@@ -53,6 +53,8 @@ export interface RespondDeps {
 export interface ResponseLike {
   actionIdentifier?: string | null;
   notification: {
+    /** When the notification was shown: tells apart two days of a repeated one (#434). */
+    date?: number | null;
     request: { identifier: string; content: { data?: unknown; title?: string | null } };
   };
 }
@@ -198,9 +200,15 @@ async function rememberResponse(storage: QueueStorage, key: string): Promise<voi
   await storage.set(JSON.stringify(keys.slice(-SEEN_LIMIT)));
 }
 
-/** The key of one response: the notification's identifier and the action pressed. */
+/**
+ * The key of one response: the notification's identifier, when it was shown, and the action
+ * pressed. The briefing and the review keep one identifier from one ring to the next: without the
+ * date, the touch of a new day would be taken for the one already handled (#434).
+ */
 function responseKey(response: ResponseLike): string {
-  return `${response.notification.request.identifier}#${response.actionIdentifier ?? ''}`;
+  const { date, request } = response.notification;
+  const shown = typeof date === 'number' ? String(date) : '';
+  return `${request.identifier}@${shown}#${response.actionIdentifier ?? ''}`;
 }
 
 /**
@@ -242,7 +250,8 @@ export async function respondToResponse(
 /**
  * The touch on a notification that the background task received, read loosely: `undefined` for
  * anything that is not a press on one of the app's buttons — the touch on the *body* opens the
- * app, and is answered by the initial response instead.
+ * app, and is answered there (the listener, or the last response read once the screens are
+ * ready); Android does not even hand it to the task.
  *
  * Android hands the task a bundle serialised by `NotificationSerializer.toBundle`: for a local
  * notification, the data are a JSON text under `content.dataString`, and there is no
@@ -261,7 +270,7 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
   if (request === null || typeof request !== 'object') return undefined;
   const content = (request as { content?: unknown }).content;
   if (content === null || typeof content !== 'object') return undefined;
-  // Le toucher du corps ouvre l'appli : la réponse initiale le traite, la tâche passe.
+  // Le toucher du corps ouvre l'appli : l'appli le traite elle-même, la tâche passe.
   if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
   const { data, dataString } = content as { data?: unknown; dataString?: unknown };
   let read = data;
@@ -273,9 +282,13 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
     }
   }
   const readRequest = request as ResponseLike['notification']['request'];
+  // La date de la notification fait partie de la clé de la réponse : la même que celle que
+  // l'écouteur ou la réponse relue au retour au premier plan verront.
+  const { date } = notification as { date?: unknown };
   return {
     actionIdentifier,
     notification: {
+      ...(typeof date === 'number' ? { date } : {}),
       request: {
         ...readRequest,
         content: { ...readRequest.content, data: read },

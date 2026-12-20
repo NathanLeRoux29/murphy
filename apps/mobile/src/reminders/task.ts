@@ -13,7 +13,7 @@ import { RESPONSE_TASK, responseOfTask, respondToResponse } from './respond';
  * The dead app has loaded nothing else: the settings are read here, before the action — without
  * them the client of the routes sees none, takes the action for an offline one and leaves it
  * queued for nothing. The touch on the *body* of a notification opens the app instead, and is
- * answered by the initial response.
+ * answered there (`startReminders`, `handleInitialResponse`).
  */
 async function handleResponseTask(payload: unknown): Promise<number> {
   useSettingsStore.getState().load();
