@@ -1,4 +1,10 @@
-import type { Action, ActionState, CalendarCard } from '@murphy/shared';
+import {
+  GMAIL_LINK_PREFIX,
+  type Action,
+  type ActionState,
+  type CalendarCard,
+  type MailCard,
+} from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
@@ -543,7 +549,7 @@ function ProposedAction({
         status={null}
         error={error}
         buttons={
-          url?.startsWith('https://') === true
+          url !== undefined && opensResult(url, mail)
             ? [
                 {
                   label: content.linkLabel,
@@ -678,6 +684,14 @@ function ProposedAction({
   );
 }
 
+/**
+ * Whether the link of a result opens: `https` only, and for a write in Gmail, Gmail itself
+ * (`GMAIL_LINK_PREFIX`), like the cards of the mails Murphy shows.
+ */
+function opensResult(url: string, mail: MailCard | null): boolean {
+  return url.startsWith(mail === null ? 'https://' : GMAIL_LINK_PREFIX);
+}
+
 /** The title a card of the agenda shows: the event's, or the question a deletion asks. */
 function cardTitle(action: Action, card: CalendarCard): string {
   if (card.operation !== 'delete') return card.event.title ?? '(sans titre)';
@@ -790,7 +804,7 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
           </Text>
         </View>
       )}
-      {url?.startsWith('https://') === true && (
+      {url !== undefined && opensResult(url, mail) && (
         <Pressable
           testID="action-detail-link"
           accessibilityRole="link"

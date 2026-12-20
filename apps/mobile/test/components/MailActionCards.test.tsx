@@ -187,6 +187,17 @@ describe('carte d’un brouillon (#441)', () => {
     expect(openURL).toHaveBeenCalledWith(DRAFTS);
   });
 
+  it('n’ouvre qu’un lien de Gmail : un autre lien https ne montre pas « Ouvrir dans Gmail »', async () => {
+    const result = {
+      label: 'Brouillon enregistré dans Gmail',
+      url: 'https://example.org/brouillon',
+    };
+    await renderCards([mailAction(draftCard(), { state: 'done', result })]);
+
+    expect(screen.getByTestId('action-card')).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-card-open')).toBeNull();
+  });
+
   it('annulé : la ligne « Annulé · Re : Dîner samedi ? »', async () => {
     await renderCards([mailAction(draftCard(), { state: 'cancelled' })]);
 
@@ -295,6 +306,16 @@ describe('carte d’un envoi (#441)', () => {
     expect(within(panel).getByTestId('action-detail-done')).toHaveTextContent('Envoyé');
     await fireEvent.press(within(panel).getByRole('link', { name: 'Ouvrir dans Gmail' }));
     expect(openURL).toHaveBeenCalledWith(THREAD);
+  });
+
+  it('le détail d’un envoi n’ouvre qu’un lien de Gmail', async () => {
+    const result = { label: 'Envoyé', url: 'https://example.org/fil' };
+    await renderCards([mailAction(sendCard(), { state: 'done', result })]);
+
+    await fireEvent.press(screen.getByTestId('action-line'));
+
+    expect(screen.getByTestId('action-detail-sheet')).toBeOnTheScreen();
+    expect(screen.queryByTestId('action-detail-link')).toBeNull();
   });
 
   it('Gmail injoignable : le texte de la maquette, « Réessayer » et « Annuler »', async () => {

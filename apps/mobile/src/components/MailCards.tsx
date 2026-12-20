@@ -17,18 +17,11 @@ export interface MailCardsProps {
 }
 
 /**
- * Opens a mail in Gmail by its link (`https://mail.google.com/…`): the Gmail app takes it when it
- * is installed, the browser otherwise — Android chooses. Nothing to say if neither opens it.
- */
-function openInGmail(url: string): void {
-  openWebLink(url);
-}
-
-/**
  * The cards of the mails Murphy speaks of, under his reply (maquette de Gmail, section 2): one
  * mail is a card — sender, date, subject, a paperclip for an attachment, Murphy's one-line
  * summary, « Ouvrir dans Gmail » —, several are a list, one line each, the unread ones with a
- * violet dot; touching a line opens the mail in Gmail. They take the place of the tool bubble they
+ * violet dot; touching a line opens the mail in Gmail — the Gmail app when it takes the link,
+ * the browser otherwise, as Android chooses (`openWebLink`). They take the place of the tool bubble they
  * come with, like the cards of the lists.
  */
 export const MailCards = memo(function MailCards({ cards, now = new Date() }: MailCardsProps) {
@@ -99,7 +92,7 @@ function MailCard({ testID, mail, now }: { testID: string; mail: MailCardMail; n
         accessibilityLabel={`Ouvrir dans Gmail : ${subject}`}
         style={styles.open}
         onPress={() => {
-          openInGmail(mail.url);
+          openWebLink(mail.url);
         }}
       >
         <Text style={styles.openText}>Ouvrir dans Gmail</Text>
@@ -128,14 +121,14 @@ function MailList({
         const rowID = `${testID}-row-${String(index + 1)}`;
         return (
           <Pressable
-            key={mail.id}
+            key={`${mail.id}-${String(index)}`}
             testID={rowID}
             accessibilityRole="link"
             accessibilityLabel={mailLabel(mail, now, mail.unread ? 'Non lu. ' : '')}
             accessibilityHint="Ouvre le mail dans Gmail"
             style={styles.row}
             onPress={() => {
-              openInGmail(mail.url);
+              openWebLink(mail.url);
             }}
           >
             <View style={styles.dotSlot} {...HIDDEN}>

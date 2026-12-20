@@ -28,6 +28,8 @@ export interface MailCardBodyProps {
   title: string;
   /** A draft saved in Gmail: its text on two lines, without its thread nor « Lire tout ». */
   saved?: boolean;
+  /** « Now », for the dates of the mails a tidying lists. */
+  now?: Date;
 }
 
 /**
@@ -37,9 +39,15 @@ export interface MailCardBodyProps {
  * scrolls) —, or the mails a tidying acts on, five until « Lire tout ». Everything in it comes
  * from mails or from the model: plain text.
  */
-export function MailCardBody({ testID, card, title, saved = false }: MailCardBodyProps) {
+export function MailCardBody({
+  testID,
+  card,
+  title,
+  saved = false,
+  now = new Date(),
+}: MailCardBodyProps) {
   if (card.kind === 'organize') {
-    return <ListedMails testID={testID} mails={card.mails} title={title} />;
+    return <ListedMails testID={testID} mails={card.mails} title={title} now={now} />;
   }
   return (
     <>
@@ -193,13 +201,14 @@ function ListedMails({
   testID,
   mails,
   title,
+  now,
 }: {
   testID: string;
   mails: Extract<MailCard, { kind: 'organize' }>['mails'];
   title: string;
+  now: Date;
 }) {
   const [open, setOpen] = useState(false);
-  const now = new Date();
   const shown = open ? mails : mails.slice(0, SHOWN_LISTED_MAILS);
   const others = mails.length - SHOWN_LISTED_MAILS;
   return (
