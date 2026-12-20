@@ -4,7 +4,7 @@ import type { DrizzleDb } from './client';
 import { conversations, trainingSessionConversations, trainingWeekConversations } from './schema';
 
 /** The week of a program a conversation « Entraînement · semaine N » belongs to. */
-export interface TrainingWeek {
+interface TrainingWeek {
   programId: string;
   weekNumber: number;
 }

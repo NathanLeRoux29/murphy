@@ -40,8 +40,8 @@ export function greetingDateProblem(
   return Math.abs(asked - now) > DAY_MS ? 'too_far' : undefined;
 }
 
-/** The days of the week in French, Monday first: the greetings and the briefing share them. */
-export const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+/** The days of the week in French, Monday first: the dates as the model reads them, the titles. */
+const WEEKDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
 /** The months in French, January first: the greetings and the card of the agenda share them. */
 export const MONTHS = [
   'janvier',
