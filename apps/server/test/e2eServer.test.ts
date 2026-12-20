@@ -26,6 +26,7 @@ import {
   GMAIL_SEARCH_TOOL_NAME,
   GMAIL_SHOW_TOOL_NAME,
 } from '../src/tools/gmailRead.js';
+import { GMAIL_DRAFT_TOOL_NAME, GMAIL_SEND_TOOL_NAME } from '../src/tools/gmailWrite.js';
 import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
 import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
 import { REMINDERS_TOOL_NAME } from '../src/tools/reminders.js';
@@ -52,9 +53,15 @@ import {
   E2E_CALENDAR_DELAY_MS,
   E2E_GMAIL_DEVIS_REPLY,
   E2E_GMAIL_DEVIS_TRIGGER,
+  E2E_GMAIL_DRAFT_BODY,
+  E2E_GMAIL_DRAFT_TRIGGER,
   E2E_GMAIL_FAILED_REPLY,
+  E2E_GMAIL_SEND_BODY,
+  E2E_GMAIL_SEND_TRIGGER,
   E2E_GMAIL_UNREAD_REPLY,
   E2E_GMAIL_UNREAD_TRIGGER,
+  E2E_GMAIL_WRITE_REPLY,
+  E2E_MAIL_BATCH_ROUTE,
   E2E_CALENDAR_DISCONNECTED_REPLY,
   E2E_CALENDAR_DISCONNECTED_TRIGGER,
   E2E_CALENDAR_REPLY,
@@ -789,6 +796,74 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       { type: 'tool-result', tool: GMAIL_SEARCH_TOOL_NAME, state: 'failed' },
     ]);
     expect(text).toBe(E2E_GMAIL_FAILED_REPLY);
+  });
+
+  it(`${E2E_GMAIL_SEND_TRIGGER}: the fake model proposes a reply in the thread of the quote, and the owner sends it`, async () => {
+    const { url } = await startWithFake();
+
+    const { id, events, text } = await sendInNewConversation(
+      url,
+      `Stp ${E2E_GMAIL_SEND_TRIGGER.toUpperCase()} de la menuiserie`,
+    );
+
+    expect(text).toBe(E2E_GMAIL_WRITE_REPLY);
+    const action = onlyAction(events);
+    expect(action.tool).toBe(GMAIL_SEND_TOOL_NAME);
+    expect(action.state).toBe('pending');
+    // The server answers the sender of the quote alone, in its thread, with its subject.
+    expect(action.proposal.mail).toEqual({
+      kind: 'send',
+      to: [{ name: 'Menuiserie Exemple', address: 'devis@menuiserie.exemple.test' }],
+      cc: [],
+      subject: 'Re: Devis cuisine – réf. 2026-118',
+      body: E2E_GMAIL_SEND_BODY,
+      thread: { subject: 'Devis cuisine – réf. 2026-118', count: 2 },
+    });
+
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Envoyé', url: expect.stringMatching(/#all\/t-devis$/) as unknown },
+    });
+    expect(await lastMessage(url, id)).toMatchObject({
+      actions: [{ id: action.id, state: 'done' }],
+    });
+  });
+
+  it(`${E2E_GMAIL_DRAFT_TRIGGER}: the fake model proposes a draft of a reply to Claire, and the owner saves it`, async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Tu peux ${E2E_GMAIL_DRAFT_TRIGGER.toUpperCase()} ?`,
+    );
+
+    expect(text).toBe(E2E_GMAIL_WRITE_REPLY);
+    const action = onlyAction(events);
+    expect(action.tool).toBe(GMAIL_DRAFT_TOOL_NAME);
+    expect(action.proposal.mail).toEqual({
+      kind: 'draft',
+      to: [{ name: 'Claire', address: 'claire@exemple.test' }],
+      cc: [],
+      subject: 'Re: Dîner samedi ?',
+      body: E2E_GMAIL_DRAFT_BODY,
+      thread: { subject: 'Dîner samedi ?', count: 1 },
+    });
+
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Brouillon enregistré dans Gmail' },
+    });
+    // Nothing was sent: the mail answered is still unread.
+    const unread = await sendInNewConversation(url, E2E_GMAIL_UNREAD_TRIGGER);
+    expect(mailCard(unread.events)?.mails.find(({ id }) => id === 'm-diner')?.unread).toBe(true);
   });
 
   it('a message asking to search the conversations: the fake model finds an earlier one, and cites it', async () => {
@@ -2293,6 +2368,10 @@ describe('the notifications of important mails (#440)', () => {
     const dropped = await call(`${url}${E2E_IMPORTANT_MAIL_ROUTE}`, { method: 'POST', body: {} });
     expect(dropped.status).toBe(200);
     const claimed = await claim('7b0c5d3e-2f1a-4c8b-9d6e-1a2b3c4d5e6f');
+    // The flows learn the batch claimed, by them or by the phone, from the test route.
+    expect(await (await call(`${url}${E2E_MAIL_BATCH_ROUTE}`)).json()).toEqual({
+      batchId: claimed.batch?.id,
+    });
 
     expect(claimed.accessExpired).toBe(false);
     expect(claimed.batch?.alerts).toEqual([
@@ -2341,5 +2420,20 @@ describe('the notifications of important mails (#440)', () => {
       body: {},
     });
     expect(again.status).toBe(409);
+  });
+
+  it('the test route of the batch says none was claimed while no alert was delivered', async () => {
+    const { url } = await start();
+    await call(`${url}/mail/alerts/claim`, {
+      method: 'POST',
+      body: { claimId: '7b0c5d3e-2f1a-4c8b-9d6e-1a2b3c4d5e6f' },
+    });
+
+    const response = await call(`${url}${E2E_MAIL_BATCH_ROUTE}`);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ batchId: null });
+    // Behind the access code, like every route.
+    expect((await fetch(`${url}${E2E_MAIL_BATCH_ROUTE}`)).status).toBe(401);
   });
 });

@@ -1,0 +1,78 @@
+# Lecture de Gmail dans la discussion. « cherche le devis » fait chercher le devis de la menuiserie
+# au faux modèle dans le faux Gmail, lire son fil, puis son PDF (lu comme un document), et montrer
+# le mail sur une carte (E2E_GMAIL_DEVIS_TRIGGER, dans apps/server/test/e2eGmail.ts) : la réponse
+# cite le PDF, la carte dit l'expéditeur, l'objet et la pièce jointe, et « N étapes » déplie ce que
+# Murphy a lu. « Ouvrir dans Gmail » n'est jamais touché : il quitterait l'appli.
+# Puis « resume mes non lus » montre les non-lus en liste, chacun avec son point violet
+# (E2E_GMAIL_UNREAD_TRIGGER). Le nombre de non-lus n'est pas figé : sur le même serveur, le parcours
+# des notifications peut en avoir déposé un de plus.
+appId: dev.murphy.app
+name: Mails lus, et non-lus en liste
+tags:
+  - gmail
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Tu peux cherche le devis de la menuiserie ?
+- tapOn: Envoyer
+# La réponse cite le PDF lu ; la carte du mail vient sous la réponse.
+- extendedWaitUntil:
+    visible: .*D’après le PDF joint.*pose comprise\.
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: mail-card-1
+    timeout: 15000
+- assertVisible:
+    id: mail-card-1-content
+    text: '.*Mail de Menuiserie Exemple.*Devis cuisine.*avec une pièce jointe\..*'
+- assertVisible:
+    id: mail-card-1-open
+- takeScreenshot: gmail-carte-du-mail
+
+# Les étapes : le fil puis la pièce jointe lus (libellés de fin du serveur, avec une majuscule).
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    visible:
+      id: steps-list
+    timeout: 15000
+- assertVisible:
+    id: step-label
+    text: A lu le mail « Devis cuisine – réf\. 2026-118 »
+- assertVisible:
+    id: step-label
+    text: A lu la pièce jointe devis-cuisine\.pdf
+- takeScreenshot: gmail-etapes
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    notVisible:
+      id: steps-list
+    timeout: 15000
+
+# Les non-lus, en liste : le titre les compte, chaque ligne porte son point violet. La liste, haute,
+# pousse la réponse au-dessus de l'écran : on y remonte ensuite.
+- tapOn: Message pour Murphy
+- inputText: Stp resume mes non lus
+- tapOn: Envoyer
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: mail-list-1
+    timeout: 30000
+- assertVisible: \d+ mails non lus
+- assertVisible:
+    id: mail-list-1-unread-1
+- assertVisible: '.*Claire.*Dîner samedi \?.*'
+- takeScreenshot: gmail-non-lus
+- scrollUntilVisible:
+    element:
+      text: .*Claire t’invite à dîner samedi\.
+    direction: UP
+    timeout: 20000

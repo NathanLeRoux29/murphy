@@ -1,0 +1,133 @@
+# Réglages › Google, puis un mail important. La ligne « Google » des Réglages dit « Connecté » (le
+# faux Google a l'agenda et Gmail) ; son écran montre Gmail ouvert à Murphy, sans encadré, et
+# l'interrupteur « Notifications des mails importants » s'allume.
+# Ensuite, la route de test du serveur dépose « Urgent : prélèvement inhabituel » dans le faux
+# Gmail et relève la boîte aussitôt : le faux modèle le juge important (E2E_IMPORTANT_MAIL_ROUTE,
+# dans apps/server/test/e2eMailAlerts.ts). Le parcours réclame lui-même l'alerte, puis ouvre son lot
+# par le lien murphy://mails/<lot>, comme le toucher de la notification : la discussion du lot
+# s'ouvre, et Murphy y parle le premier, avec la carte du mail.
+# Pourquoi pas la vraie notification : l'appli ne relève rien de 22 h à 7 h à l'heure du téléphone
+# (silence de nuit), et le toucher du volet des notifications est instable sous Maestro. Le
+# parcours ne dépend ainsi ni de l'heure du CI, ni du volet ; la relève de l'appli et le toucher
+# ont leurs tests Jest (test/mail/). Si l'appli a réclamé l'alerte la première, la route
+# E2E_MAIL_BATCH_ROUTE donne quand même son lot.
+# Les requêtes de test partent de la machine qui lance Maestro (evalScript) : le serveur y est
+# en 127.0.0.1, et non en 10.0.2.2 comme pour l'émulateur.
+appId: dev.murphy.app
+name: Réglages Google, puis un mail important ouvert par son lien
+tags:
+  - gmail
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+# Le briefing activé demande les notifications : si l'appli l'explique d'abord, plus tard.
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+
+# L'interrupteur vit sur le serveur : un passage précédent sur le même serveur a pu l'allumer. Il
+# repart éteint, ce qui vide aussi les alertes en attente.
+- evalScript: "${output.reset = http.put(HOST_SERVER_URL + '/gmail/settings', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: false }) }).status}"
+- assertTrue: '${output.reset == 200}'
+
+# Réglages › Google : connecté, Gmail compris.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: google-row
+    timeout: 5000
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: google-state-text
+      text: Connecté
+    timeout: 15000
+- tapOn:
+    id: google-row
+- extendedWaitUntil:
+    visible:
+      id: google-settings-screen
+    timeout: 15000
+- assertVisible:
+    id: google-state
+- assertVisible: 'Gmail : lire et chercher, avec les pièces jointes PDF et Word'
+- assertNotVisible:
+    id: google-box
+
+# L'interrupteur des mails importants : éteint, puis allumé, sans erreur.
+- extendedWaitUntil:
+    visible:
+      id: google-alerts-switch
+      checked: false
+    timeout: 15000
+- tapOn:
+    id: google-alerts-switch
+- extendedWaitUntil:
+    visible:
+      id: google-alerts-switch
+      checked: true
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- assertNotVisible:
+    id: google-alerts-error
+- takeScreenshot: gmail-reglages-google
+- back
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+
+# Le mail important : déposé, jugé, réclamé, puis son lot.
+- evalScript: "${output.dropped = http.post(HOST_SERVER_URL + '/e2e/mails/important', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: '{}' }).status}"
+- assertTrue: '${output.dropped == 200}'
+# Un claimId au format du serveur, neuf à chaque passage (un claimId déjà servi rendrait son
+# ancien lot) et jamais celui de l'appli.
+- evalScript: "${output.claimId = '00000000-0000-4000-8000-' + ('000000000000' + Date.now().toString(16)).slice(-12)}"
+- evalScript: "${output.claimed = http.post(HOST_SERVER_URL + '/mail/alerts/claim', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ claimId: output.claimId }) }).status}"
+- assertTrue: '${output.claimed == 200}'
+- evalScript: "${output.batch = json(http.get(HOST_SERVER_URL + '/e2e/mails/batch', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).batchId}"
+- assertTrue: "${typeof output.batch == 'string'}"
+
+# Le lien du lot : la discussion du lot s'ouvre, et Murphy y parle le premier.
+- openLink: murphy://mails/${output.batch}
+- extendedWaitUntil:
+    visible:
+      id: chat-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible: .*La banque te signale un prélèvement inhabituel de 480 €.*
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: mail-card-1
+    timeout: 15000
+- assertVisible:
+    id: mail-card-1-content
+    text: '.*Mail de Banque Exemple.*Urgent : prélèvement inhabituel.*'
+- assertNotVisible:
+    id: user-message
+- takeScreenshot: gmail-mail-important

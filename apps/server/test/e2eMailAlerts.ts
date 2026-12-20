@@ -1,4 +1,8 @@
+import Database from 'better-sqlite3';
+import { desc, isNotNull } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
 import type { FastifyPluginCallback } from 'fastify';
+import { mailAlerts } from '../src/db/schema.js';
 import type { MailWatch } from '../src/gmail/watch.js';
 import { MAIL_TRIAGE_END, MAIL_TRIAGE_MARKER, MAIL_TRIAGE_START } from '../src/gmail/triage.js';
 import { MAIL_TURN_MARK, MAIL_TURN_NOTES_END, MAIL_TURN_NOTES_START } from '../src/llm/mailTurn.js';
@@ -38,6 +42,13 @@ const E2E_MAIL_TURN_FAILED_REPLY =
 
 /** The address of the test route that drops an important mail, then reads the inbox at once. */
 export const E2E_IMPORTANT_MAIL_ROUTE = '/e2e/mails/important';
+
+/**
+ * The address of the test route that gives the batch of the last alert claimed, by the phone or
+ * by the flow itself: the flows open its conversation by the link `murphy://mails/<batch>`, as the
+ * touch on the notification does.
+ */
+export const E2E_MAIL_BATCH_ROUTE = '/e2e/mails/batch';
 
 /** Whether the request asks for the judgement of new mails: only its instructions hold the marker. */
 export function isMailTriageRequest(body: unknown): boolean {
@@ -129,12 +140,36 @@ export function mailTurnScenario(body: unknown, reader: ScriptReader): StreamSce
   };
 }
 
+/** The batch of the last alert a claim delivered, read in the base of the server; `null` for none. */
+function lastClaimedBatch(dbPath: string): string | null {
+  const sqlite = new Database(dbPath, { readonly: true, fileMustExist: true });
+  try {
+    const last = drizzle(sqlite)
+      .select({ batchId: mailAlerts.batchId })
+      .from(mailAlerts)
+      .where(isNotNull(mailAlerts.batchId))
+      .orderBy(desc(mailAlerts.seq))
+      .limit(1)
+      .get();
+    return last?.batchId ?? null;
+  } finally {
+    sqlite.close();
+  }
+}
+
 /**
- * The test route of the end-to-end server: drops `E2E_IMPORTANT_MAIL` in the fake Gmail, then
- * reads the inbox at once, after the reading in progress if any (the first one, after the switch
- * is turned on, starts from now). Behind the access code, like every route. Never in production.
+ * The test routes of the end-to-end server, behind the access code like every route, never in
+ * production:
+ * - `E2E_IMPORTANT_MAIL_ROUTE` drops `E2E_IMPORTANT_MAIL` in the fake Gmail, then reads the inbox
+ *   at once, after the reading in progress if any (the first one, after the switch is turned on,
+ *   starts from now);
+ * - `E2E_MAIL_BATCH_ROUTE` gives the batch of the last alert claimed, in the base at `dbPath`;
+ *   `null` for none. A flow cannot read the notification: this is how it opens the same batch.
  */
-export function e2eMailRoutes(google: FakeGoogle): FastifyPluginCallback<{ mailWatch: MailWatch }> {
+export function e2eMailRoutes(
+  google: FakeGoogle,
+  dbPath: string,
+): FastifyPluginCallback<{ mailWatch: MailWatch }> {
   return (app, { mailWatch }, done) => {
     app.post(E2E_IMPORTANT_MAIL_ROUTE, async () => {
       await mailWatch.poll();
@@ -142,6 +177,7 @@ export function e2eMailRoutes(google: FakeGoogle): FastifyPluginCallback<{ mailW
       await mailWatch.poll();
       return { ok: true };
     });
+    app.get(E2E_MAIL_BATCH_ROUTE, () => ({ batchId: lastClaimedBatch(dbPath) }));
     done();
   };
 }
