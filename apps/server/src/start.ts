@@ -8,8 +8,10 @@ import { createGoogleClients } from './google/clients.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import { documentsDirFor } from './documents/service.js';
+import { createDocumentExtractor } from './documents/extraction.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
+import { createGmailAccount } from './tools/gmailCommon.js';
 import {
   createCurrencyRatesService,
   createEcbRatesReader,
@@ -52,7 +54,7 @@ export interface StartOptions {
   githubApiUrl?: string;
   googleOAuthUrl?: string;
   googleApiUrl?: string;
-  googleGmailApiUrl?: string;
+  gmailApiUrl?: string;
   extraTools?: readonly ToolDefinition[];
   options?: Partial<AppOptions>;
 }
@@ -106,11 +108,20 @@ export async function startServer(
           google: config.google,
           oauthUrl: options.googleOAuthUrl,
           calendarApiUrl: options.googleApiUrl,
-          gmailApiUrl: options.googleGmailApiUrl,
+          gmailApiUrl: options.gmailApiUrl,
           extractor: createExtractor(log),
           log: { warn: (message) => app?.log.warn(message) },
         });
   const calendar = google?.calendar;
+  // Gmail's tools read the attachments as the documents are read: in a process of their own.
+  const gmail =
+    google === undefined
+      ? undefined
+      : {
+          client: google.gmail,
+          documents: createDocumentExtractor(log),
+          account: createGmailAccount(google.gmail),
+        };
   try {
     app = await buildApp({
       config,
@@ -124,7 +135,7 @@ export async function startServer(
           web: webSearchServices(config, options.web, log),
           issues: repositoryIssues(config, options.githubApiUrl),
           calendar,
-          gmail: google?.gmail,
+          gmail,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
           log,
         }).all(),

@@ -7,6 +7,7 @@ import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
+import { mailCardResultSchema } from './mailResults';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -36,11 +37,13 @@ export const activityEntrySchema = z.object({
    * from a bubble without such a result, and read as absent from a card this version cannot
    * read — one a newer server saved, say. Like `memory`, the bubble survives it. `reminder` and
    * `timer` keep the cards of the reminders and the timers (`reminderToolResultSchema`,
-   * `timerToolResultSchema`) the same way.
+   * `timerToolResultSchema`) the same way, and `mail` the card of the mails Murphy shows
+   * (`mailCardResultSchema`).
    */
   list: listToolResultSchema.optional().catch(undefined),
   reminder: reminderToolResultSchema.optional().catch(undefined),
   timer: timerToolResultSchema.optional().catch(undefined),
+  mail: mailCardResultSchema.optional().catch(undefined),
 });
 /**
  * The most tool calls the server runs for one reply, every tool counted, those without a bubble

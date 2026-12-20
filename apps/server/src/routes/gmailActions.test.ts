@@ -8,6 +8,8 @@ import { toolContext } from '../../test/toolContext.js';
 import { shownAction } from '../db/actions.js';
 import { createGmailClient } from '../google/gmail.js';
 import { createGoogleHttp } from '../google/http.js';
+import { GMAIL_SCOPE } from '../google/oauth.js';
+import { createGmailAccount } from '../tools/gmailCommon.js';
 import { createGmailWriteTools, GMAIL_SEND_TOOL_NAME } from '../tools/gmailWrite.js';
 import { reviewProposal, savedArgs } from '../tools/proposeAction.js';
 
@@ -32,11 +34,16 @@ describe('the cards of Gmail, decided by the owner', () => {
       extractor: { extractArticle: () => Promise.resolve(null) },
       apiUrl: fake.gmailApiUrl,
     });
-    const tools = createGmailWriteTools({ gmail, recheckDelayMs: 1 });
+    const tools = createGmailWriteTools({
+      gmail,
+      account: createGmailAccount(gmail),
+      recheckDelayMs: 1,
+    });
     const send = tools.find(({ name }) => name === GMAIL_SEND_TOOL_NAME);
     if (send === undefined) throw new Error('No gmail_send.');
     const test = await buildTestApp({ extraTools: tools });
     const { db } = test;
+    db.googleConnection.save({ refreshToken: 'jeton', scope: GMAIL_SCOPE });
     const { id: conversationId } = db.conversations.create();
     db.messages.append({
       conversationId,
@@ -53,7 +60,7 @@ describe('the cards of Gmail, decided by the owner', () => {
     const { args, proposal } = await reviewProposal(
       send,
       { to: [CLAIRE], subject, body: 'Coucou.' },
-      toolContext(),
+      toolContext({ db }),
     );
     const action = shownAction(
       db.actions.propose({

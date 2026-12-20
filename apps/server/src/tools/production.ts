@@ -1,4 +1,5 @@
 import { storedSourceUrls } from '../db/storedSources.js';
+import type { DocumentExtractor } from '../documents/extraction.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
 import type { GmailClient } from '../google/gmail.js';
 import { createCalculateTool } from './calculate.js';
@@ -12,6 +13,8 @@ import {
 } from './calendarWrite.js';
 import { createDateTimeTool } from './date.js';
 import { createDocumentsTool } from './documents.js';
+import type { GmailAccount } from './gmailCommon.js';
+import { createGmailReadTools } from './gmailRead.js';
 import { createGmailWriteTools } from './gmailWrite.js';
 import type { IssueTracker } from './github.js';
 import { createListsTool } from './lists.js';
@@ -30,17 +33,27 @@ import { createSearchConversationsTool } from './searchConversations.js';
 import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
 
 /**
+ * The owner's Gmail for its tools: the client, the reader of the documents for the attachments,
+ * and the address of the account for the links of the cards (one for every tool of Gmail).
+ */
+interface GmailServices {
+  client: GmailClient;
+  documents: DocumentExtractor;
+  account: GmailAccount;
+}
+
+/**
  * The services Murphy's tools run on. Without `web`, there is no web search nor page read at all;
  * without `issues` (the repository's, on GitHub), no `report_issue`; without `calendar` (the
  * owner's Google Calendar), neither `calendar_events` nor the three writes of the agenda; without
- * `rates` (the daily file of the ECB), `calculate` knows no currency; without `gmail` (the owner's
- * Gmail), none of its writes.
+ * `gmail` (the owner's Gmail, of the same connection), none of the tools of Gmail; without
+ * `rates` (the daily file of the ECB), `calculate` knows no currency.
  */
 export interface ToolServices {
   web?: WebSearchServices | undefined;
   issues?: IssueTracker | undefined;
   calendar?: WritableCalendarClient | undefined;
-  gmail?: GmailClient | undefined;
+  gmail?: GmailServices | undefined;
   rates?: CurrencyRatesService | undefined;
   /** Where a breakdown of a tool that relies on the base alone is told (`documents`). */
   log?: { warn(details: object, message: string): void } | undefined;
@@ -88,8 +101,18 @@ export function createProductionTools({
           withSessionUnlinking(createCalendarUpdateTool({ calendar }), 'update'),
           withSessionUnlinking(createCalendarDeleteTool({ calendar }), 'delete'),
         ]),
-    // The writes of Gmail: a draft, a mail sent, mails tidied, each one by a card.
-    ...(gmail === undefined ? [] : createGmailWriteTools({ gmail })),
+    // Offered only while the connection holds the right of Gmail (`streamAssistantReply`): the
+    // reads, then the writes (a draft, a mail sent, mails tidied, each one by a card).
+    ...(gmail === undefined
+      ? []
+      : [
+          ...createGmailReadTools({
+            gmail: gmail.client,
+            documents: gmail.documents,
+            account: gmail.account,
+          }),
+          ...createGmailWriteTools({ gmail: gmail.client, account: gmail.account }),
+        ]),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
     // read_page may also open again the sources stored with the conversation's replies.
     ...(web === undefined

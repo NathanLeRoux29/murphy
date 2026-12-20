@@ -11,6 +11,7 @@ import {
   CALCULATE_INSTRUCTIONS,
   CALENDAR_INSTRUCTIONS,
   chatInstructions,
+  GMAIL_INSTRUCTIONS,
   LISTS_INSTRUCTIONS,
   REMINDERS_INSTRUCTIONS,
   REPORT_ISSUE_INSTRUCTIONS,
@@ -20,7 +21,7 @@ import { GMAIL_WRITE_INSTRUCTIONS } from './gmailWriteInstructions.js';
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
 describe('GMAIL_WRITE_INSTRUCTIONS', () => {
-  function instructions(gmailWrite: boolean | undefined): string {
+  function instructions(gmail: boolean, gmailWrite: boolean | undefined): string {
     const db = createDb(':memory:', { migrationsFolder });
     onTestFinished(() => {
       db.close();
@@ -30,24 +31,28 @@ describe('GMAIL_WRITE_INSTRUCTIONS', () => {
       conversationSearch: false,
       calendar: true,
       reportIssue: true,
+      gmail,
       gmailWrite,
     });
   }
 
-  it('come after the agenda, before report_issue, when the writes of Gmail are offered', () => {
-    expect(instructions(true)).toBe(
+  it('come right after the rules of Gmail, before report_issue, when its writes are offered', () => {
+    expect(instructions(true, true)).toBe(
       [
         DEFAULT_PERSONALITY,
         CALCULATE_INSTRUCTIONS,
         LISTS_INSTRUCTIONS,
         REMINDERS_INSTRUCTIONS,
         CALENDAR_INSTRUCTIONS,
+        GMAIL_INSTRUCTIONS,
         GMAIL_WRITE_INSTRUCTIONS,
         REPORT_ISSUE_INSTRUCTIONS,
       ].join('\n\n'),
     );
-    expect(instructions(false)).not.toContain(GMAIL_WRITE_INSTRUCTIONS);
-    expect(instructions(undefined)).not.toContain(GMAIL_WRITE_INSTRUCTIONS);
+    expect(instructions(true, false)).not.toContain(GMAIL_WRITE_INSTRUCTIONS);
+    expect(instructions(true, undefined)).not.toContain(GMAIL_WRITE_INSTRUCTIONS);
+    // Without Gmail, its line saying it is not wired, and none of the writes.
+    expect(instructions(false, true)).not.toContain(GMAIL_WRITE_INSTRUCTIONS);
   });
 
   it('name the three tools, each write by a card', () => {

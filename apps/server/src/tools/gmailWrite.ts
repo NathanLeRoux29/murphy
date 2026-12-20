@@ -4,7 +4,7 @@ import {
   MAX_MAIL_CARD_MAILS,
   MAX_MAIL_CARD_RECIPIENTS,
   MAX_MAIL_LABEL_LENGTH,
-  MAX_MAIL_SUBJECT_LENGTH,
+  MAX_OUTGOING_SUBJECT_LENGTH,
   type ActionProposal,
   type MailCard,
   type MailOrganizeAction,
@@ -12,6 +12,7 @@ import {
 } from '@murphy/shared';
 import { z } from 'zod';
 
+import type { Db } from '../db/client.js';
 import { gmailDraftsLink, gmailThreadLink, type GmailClient } from '../google/gmail.js';
 import { GoogleError } from '../google/http.js';
 import {
@@ -26,6 +27,7 @@ import { shortened } from '../text.js';
 import { systemTimers, type Timers } from '../timers.js';
 import { absentIfBlank } from './blankArgument.js';
 import { serverTimeZone } from './date.js';
+import type { GmailAccount } from './gmailCommon.js';
 import { ProposalGone, ProposalRefusal, ProposalUnavailable } from './proposeAction.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
@@ -239,6 +241,8 @@ const RUN_OTHER_ACCOUNT =
 /** The services of the writes of Gmail. */
 export interface GmailWriteOptions {
   gmail: GmailClient;
+  /** The address of the account, shared with the reads: read once per connection. */
+  account: GmailAccount;
   /** The zone the dates of the cards are said in: the server's by default. */
   timeZone?: string;
   /** The timers of the wait before reading the mails sent again; the global ones by default. */
@@ -378,7 +382,7 @@ function plannedMail(args: OutgoingArgs): PlannedMail {
   }
   const subject = reply === undefined ? args.subject : replySubjectOf(reply.subject);
   if (subject === undefined) throw new ProposalRefusal(NO_SUBJECT, NO_SUBJECT_FOR_OWNER);
-  if (subject.length > MAX_MAIL_SUBJECT_LENGTH) {
+  if (subject.length > MAX_OUTGOING_SUBJECT_LENGTH) {
     throw new ProposalRefusal(UNWRITABLE, UNWRITABLE_FOR_OWNER);
   }
   return { to, cc, subject, body: args.body, reply };
@@ -389,10 +393,10 @@ function plannedMail(args: OutgoingArgs): PlannedMail {
  * character of two code units counting for two.
  */
 function replySubjectOf(answered: string): string {
-  const subject = shortened(replySubject(answered), MAX_MAIL_SUBJECT_LENGTH);
-  return subject.length <= MAX_MAIL_SUBJECT_LENGTH
+  const subject = shortened(replySubject(answered), MAX_OUTGOING_SUBJECT_LENGTH);
+  return subject.length <= MAX_OUTGOING_SUBJECT_LENGTH
     ? subject
-    : shortened(subject, Math.floor(MAX_MAIL_SUBJECT_LENGTH / 2));
+    : shortened(subject, Math.floor(MAX_OUTGOING_SUBJECT_LENGTH / 2));
 }
 
 /** The mail as `mailRaw` writes it, marked with the action. */
@@ -429,7 +433,7 @@ function outgoingProposal(kind: 'draft' | 'send', mail: PlannedMail): ActionProp
     mail.reply === undefined
       ? undefined
       : {
-          subject: shortened(mail.reply.threadSubject, MAX_MAIL_SUBJECT_LENGTH),
+          subject: shortened(mail.reply.threadSubject, MAX_OUTGOING_SUBJECT_LENGTH),
           count: mail.reply.threadCount,
         };
   const card: MailCard = {
@@ -559,7 +563,12 @@ const OUTGOING_RULES =
  */
 function createOutgoingTool(
   kind: 'draft' | 'send',
-  { gmail, timers = systemTimers, recheckDelayMs = RECHECK_DELAY_MS }: GmailWriteOptions,
+  {
+    gmail,
+    account: shared,
+    timers = systemTimers,
+    recheckDelayMs = RECHECK_DELAY_MS,
+  }: GmailWriteOptions,
 ): ToolDefinition<typeof outgoingParameters> {
   /** The mail of the action among the latest mails sent: then it went. */
   async function sentAlready(actionId: string, signal: AbortSignal) {
@@ -595,21 +604,23 @@ function createOutgoingTool(
   /**
    * Whether Google is still connected to the account the card was built for: a reconnection to
    * another account would write from it. Fails `changed` otherwise, nothing written: a review
-   * builds the card again for the account connected now.
+   * builds the card again for the account connected now. Another account takes a new connection,
+   * which reads its address again (`GmailAccount`).
    */
-  async function otherAccount(account: string, signal: AbortSignal): Promise<boolean> {
-    const { emailAddress } = await gmail.profile(signal);
-    return emailAddress.toLowerCase() !== account.toLowerCase();
+  async function otherAccount(db: Db, account: string, signal: AbortSignal): Promise<boolean> {
+    const connected = await shared.address(db, signal);
+    return connected.toLowerCase() !== account.toLowerCase();
   }
 
   async function runSend(
+    db: Db,
     mail: PlannedMail,
     account: string,
     actionId: string,
     signal: AbortSignal,
   ): Promise<ToolResult> {
     try {
-      if (await otherAccount(account, signal)) {
+      if (await otherAccount(db, account, signal)) {
         return { ok: false, error: RUN_OTHER_ACCOUNT, failure: 'changed' };
       }
       const earlier = await writtenAlready(mail, actionId, signal);
@@ -634,6 +645,7 @@ function createOutgoingTool(
   }
 
   async function runDraft(
+    db: Db,
     mail: PlannedMail,
     account: string,
     actionId: string,
@@ -644,7 +656,7 @@ function createOutgoingTool(
       value: { label: 'Brouillon enregistré dans Gmail', url: gmailDraftsLink(account) },
     };
     try {
-      if (await otherAccount(account, signal)) {
+      if (await otherAccount(db, account, signal)) {
         return { ok: false, error: RUN_OTHER_ACCOUNT, failure: 'changed' };
       }
       const earlier = await writtenAlready(mail, actionId, signal);
@@ -683,10 +695,10 @@ function createOutgoingTool(
     urlForAppOnly: true,
     serverArgs: {
       key: SERVER_ARGS_KEY,
-      collect: async ({ signal }, modelArgs) => {
+      collect: async ({ db, signal }, modelArgs) => {
         const replyTo = (modelArgs as { replyTo?: OutgoingArgs['replyTo'] }).replyTo;
         return reading(async () => {
-          const { emailAddress } = await gmail.profile(signal);
+          const emailAddress = await shared.address(db, signal);
           const reply =
             replyTo === undefined
               ? undefined
@@ -722,8 +734,8 @@ function createOutgoingTool(
       }
       return underExecutionDeadline(context, timers, (signal) =>
         kind === 'draft'
-          ? runDraft(mail, account, actionId, signal)
-          : runSend(mail, account, actionId, signal),
+          ? runDraft(context.db, mail, account, actionId, signal)
+          : runSend(context.db, mail, account, actionId, signal),
       );
     },
   };
@@ -852,7 +864,7 @@ function createOrganizeTool({
           MAX_PERSON_NAME_LENGTH * 2,
         ),
         ...(mail.date === null ? {} : { date: mail.date }),
-        subject: shortened(mail.subject, MAX_MAIL_SUBJECT_LENGTH),
+        subject: shortened(mail.subject, MAX_OUTGOING_SUBJECT_LENGTH),
       }));
       const lines = listed.map(({ from, date, subject }) =>
         [

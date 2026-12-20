@@ -16,7 +16,7 @@ export const MAX_MAIL_BODY_LENGTH = 8_000;
  * The longest subject a card shows, in characters: the longest line of a mail (RFC 5322). The
  * model writes shorter ones; a reply takes the subject of the mail it answers, « Re: » before.
  */
-export const MAX_MAIL_SUBJECT_LENGTH = 998;
+export const MAX_OUTGOING_SUBJECT_LENGTH = 998;
 
 /** The most people a card names in `to`, and in `cc`: a reply to all of a long thread included. */
 export const MAX_MAIL_CARD_RECIPIENTS = 50;
@@ -46,7 +46,7 @@ export const mailPersonSchema = z.object({
 
 /** The thread a reply goes into: its subject, and how many mails it holds before the reply. */
 const mailThreadSchema = z.object({
-  subject: z.string().max(MAX_MAIL_SUBJECT_LENGTH),
+  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH),
   count: z.int().min(1),
 });
 
@@ -54,7 +54,7 @@ const mailThreadSchema = z.object({
 const outgoingFields = {
   to: z.array(mailPersonSchema).min(1).max(MAX_MAIL_CARD_RECIPIENTS),
   cc: z.array(mailPersonSchema).max(MAX_MAIL_CARD_RECIPIENTS),
-  subject: z.string().max(MAX_MAIL_SUBJECT_LENGTH),
+  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH),
   body: z.string().trim().min(1).max(MAX_MAIL_BODY_LENGTH),
   thread: mailThreadSchema.optional(),
 };
@@ -69,7 +69,7 @@ export const mailOrganizeActionSchema = z.enum(['read', 'archive', 'label', 'tra
 const listedMailSchema = z.object({
   from: z.string().trim().min(1).max(MAX_MAIL_NAME_LENGTH),
   date: z.iso.datetime().optional(),
-  subject: z.string().max(MAX_MAIL_SUBJECT_LENGTH),
+  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH),
 });
 
 /**

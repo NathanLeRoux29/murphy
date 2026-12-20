@@ -5,6 +5,7 @@ import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
 import type { GmailClient } from '../google/gmail.js';
+import { createGmailAccount } from './gmailCommon.js';
 import type { CurrencyRatesService, RatesOutcome } from './currencyRates.js';
 import { createProductionTools } from './production.js';
 
@@ -98,12 +99,26 @@ describe('createProductionTools', () => {
     ).toMatchObject({ success: true, data: { trainingSessionId: session } });
   });
 
-  it('adds the writes of Gmail after the agenda when it is given the Gmail client', () => {
-    const gmail = {} as GmailClient;
-    const names = createProductionTools({ gmail })
+  it('adds the tools of Gmail when it is given Gmail, after those of the agenda', () => {
+    const client = {} as GmailClient;
+    const names = createProductionTools({
+      gmail: {
+        client,
+        documents: { extract: () => Promise.reject(new Error('unused')) },
+        account: createGmailAccount(client),
+      },
+    })
       .all()
       .map((tool) => tool.name);
-    expect(names.slice(-3)).toEqual(['gmail_draft', 'gmail_send', 'gmail_organize']);
+    expect(names.slice(-7)).toEqual([
+      'gmail_search',
+      'gmail_read',
+      'gmail_attachment',
+      'gmail_show',
+      'gmail_draft',
+      'gmail_send',
+      'gmail_organize',
+    ]);
     expect(
       createProductionTools({})
         .all()

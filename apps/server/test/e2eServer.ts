@@ -45,6 +45,7 @@ import {
   FAKE_GOOGLE_CHANGED_WORD,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_GMAIL_SCOPE,
   FAKE_GOOGLE_OUTAGE_WORD,
   startFakeGoogle,
   type FakeGoogle,
@@ -58,6 +59,7 @@ import {
   type StreamScenario,
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
+import { gmailReadScenario, joinDevisPdf } from './e2eGmail.js';
 import { fakeSearxng } from './fakeSearxng.js';
 import { startFakeVoiceService, type FakeVoiceService } from './fakeVoice.js';
 import {
@@ -167,6 +169,14 @@ export const E2E_FORGET_TRIGGER = 'oublie ca';
 /** Words that make the fake model try to remember a door code, which the memory refuses. */
 export const E2E_SECRET_TRIGGER = 'retiens mon code';
 const SECRET_FACT = 'Code de la porte : 4821';
+export {
+  E2E_GMAIL_DEVIS_REPLY,
+  E2E_GMAIL_DEVIS_TRIGGER,
+  E2E_GMAIL_FAILED_REPLY,
+  E2E_GMAIL_UNREAD_REPLY,
+  E2E_GMAIL_UNREAD_TRIGGER,
+} from './e2eGmail.js';
+
 /** Murphy's reply once the memory took the change. */
 export const E2E_MEMORY_REPLY = "C'est noté.";
 /** Murphy's reply when the memory refused the fact. */
@@ -1039,6 +1049,9 @@ function e2eReply(body: unknown): StreamScenario {
   if (issue !== undefined) return afterIssue(issue);
   const search = endingResultOf(body, WEB_SEARCH_TOOL_NAME);
   if (search !== undefined) return afterSearch(search);
+  // The reading of Gmail (#438): its search, its thread, its attachment, its card.
+  const mails = gmailReadScenario(body, { endingResultOf, userTextOf, asksFor });
+  if (mails !== undefined) return mails;
   const agenda = endingResultOf(body, CALENDAR_EVENTS_TOOL_NAME);
   if (agenda !== undefined) {
     const write = calendarWriteCall(userTextOf(body), agenda);
@@ -1312,7 +1325,9 @@ export interface E2eServer extends RunningServer {
  * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one holding
  * `E2E_CALENDAR_TRIGGER` makes it read the agenda with `calendar_events` on the fixed day of the
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
- * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that carries documents
+ * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one holding
+ * `E2E_GMAIL_DEVIS_TRIGGER` or `E2E_GMAIL_UNREAD_TRIGGER` reads the fake Gmail, then shows the
+ * mails on a card (`gmailReadScenario`); one that carries documents
  * gets « J’ai lu contrat.pdf », see `e2eDocumentReply`; one that
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`; one said
  * aloud gets `E2E_SPOKEN_REPLY`, or `E2E_SPOKEN_CARD_REPLY` once a card is proposed) and titles
@@ -1387,7 +1402,12 @@ export async function startE2eServer({
       migrationsFolder: MIGRATIONS_FOLDER,
       recoverInterrupted: false,
     });
-    stored.googleConnection.save({ refreshToken, scope: FAKE_GOOGLE_CALENDAR_SCOPE });
+    // The connection holds the right of Gmail too: the tools of Gmail are offered.
+    stored.googleConnection.save({
+      refreshToken,
+      scope: `${FAKE_GOOGLE_CALENDAR_SCOPE} ${FAKE_GOOGLE_GMAIL_SCOPE}`,
+    });
+    joinDevisPdf(google);
     // The catalog holds the squat of the program the fake model proposes: its sheet opens, with
     // its two drawings.
     stored.exercises.save([{ exercise: E2E_SQUAT_EXERCISE, english: null }]);
@@ -1424,7 +1444,7 @@ export async function startE2eServer({
         githubApiUrl: github.url,
         googleOAuthUrl: google.oauthUrl,
         googleApiUrl: google.apiUrl,
-        googleGmailApiUrl: google.gmailApiUrl,
+        gmailApiUrl: google.gmailApiUrl,
         rates: {
           rates: () =>
             Promise.resolve({

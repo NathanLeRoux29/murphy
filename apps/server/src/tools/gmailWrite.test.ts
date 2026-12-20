@@ -1,6 +1,6 @@
 import {
   actionProposalSchema,
-  MAX_MAIL_SUBJECT_LENGTH,
+  MAX_OUTGOING_SUBJECT_LENGTH,
   type Action,
   type ActionArgs,
   type MailCard,
@@ -14,7 +14,9 @@ import {
   FAKE_GMAIL_REFUSED_DOMAIN,
 } from '../../test/fakeGmail.js';
 import { startFakeGoogle, type FakeGoogle } from '../../test/fakeGoogle.js';
+import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
+import { createDb, type Db } from '../db/client.js';
 import type { GoogleAccess } from '../google/access.js';
 import {
   createGmailClient,
@@ -23,7 +25,9 @@ import {
   type GmailClient,
 } from '../google/gmail.js';
 import { createGoogleHttp, GoogleError } from '../google/http.js';
+import { GMAIL_SCOPE } from '../google/oauth.js';
 import type { Extractor } from '../web/extraction.js';
+import { createGmailAccount } from './gmailCommon.js';
 import {
   createGmailWriteTools,
   GMAIL_DRAFT_TOOL_NAME,
@@ -79,11 +83,15 @@ describe('the writes of Gmail', () => {
   let draft: ToolDefinition;
   let send: ToolDefinition;
   let organize: ToolDefinition;
+  /** The base the account is kept for: a connection holding the right of Gmail. */
+  let db: Db;
+  let clock: number;
 
   /** The tools on a client of the fake Gmail, possibly changed by `wrap`. */
   function toolsOn(client: GmailClient) {
     const [draftTool, sendTool, organizeTool] = createGmailWriteTools({
       gmail: client,
+      account: createGmailAccount(client),
       timeZone: 'Europe/Paris',
       recheckDelayMs: 1,
     });
@@ -95,6 +103,9 @@ describe('the writes of Gmail', () => {
 
   beforeEach(async () => {
     fake = await startFakeGoogle();
+    clock = 1_000;
+    db = createDb(':memory:', { migrationsFolder, now: () => clock });
+    db.googleConnection.save({ refreshToken: 'jeton', scope: GMAIL_SCOPE });
     const access: GoogleAccess = {
       accessToken: () => Promise.resolve(fake.issueAccessToken()),
       forget: () => undefined,
@@ -111,7 +122,10 @@ describe('the writes of Gmail', () => {
     });
     ({ draftTool: draft, sendTool: send, organizeTool: organize } = toolsOn(gmail));
   });
-  afterEach(() => fake.close());
+  afterEach(async () => {
+    db.close();
+    await fake.close();
+  });
 
   const gmailRequests = () =>
     fake.requests.filter((request) => request.url.pathname.startsWith('/gmail/'));
@@ -122,7 +136,7 @@ describe('the writes of Gmail', () => {
     modelArgs: object,
     overrides: Partial<ToolContext> = {},
   ): Promise<{ args: unknown; proposal: ReturnType<typeof actionProposalSchema.parse> }> {
-    return reviewProposal(tool, modelArgs as ActionArgs, toolContext(overrides));
+    return reviewProposal(tool, modelArgs as ActionArgs, toolContext({ db, ...overrides }));
   }
 
   /** The card of `mail` alone. */
@@ -136,7 +150,10 @@ describe('the writes of Gmail', () => {
     args: unknown,
     actionId: string = ACTION_ID,
   ): Promise<ToolResult> {
-    return tool.execute(tool.parameters.parse(savedArgs(tool, args)), toolContext({ actionId }));
+    return tool.execute(
+      tool.parameters.parse(savedArgs(tool, args)),
+      toolContext({ db, actionId }),
+    );
   }
 
   /** What the fake Gmail kept as sent by Murphy, for the action. */
@@ -282,7 +299,7 @@ describe('the writes of Gmail', () => {
       const subject = proposal.mail?.kind === 'send' ? proposal.mail.subject : '';
       expect(subject.startsWith('Re: Relance très')).toBe(true);
       expect(subject.endsWith('…')).toBe(true);
-      expect(subject.length).toBeLessThanOrEqual(MAX_MAIL_SUBJECT_LENGTH);
+      expect(subject.length).toBeLessThanOrEqual(MAX_OUTGOING_SUBJECT_LENGTH);
       expect(await confirm(send, args)).toMatchObject({ ok: true });
       expect(header(fake.gmail.written.at(-1) ?? '', 'Subject')).toBe(subject);
     });
@@ -486,7 +503,10 @@ describe('the writes of Gmail', () => {
       async (kind) => {
         const tool = kind === 'send' ? send : draft;
         const { args } = await propose(tool, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
+        // Another account takes a new connection.
         fake.gmail.account = 'autre-compte@exemple.test';
+        clock += 1_000;
+        db.googleConnection.save({ refreshToken: 'autre-jeton', scope: GMAIL_SCOPE });
         const result = await confirm(tool, args);
         expect(result).toEqual({
           ok: false,
@@ -497,6 +517,16 @@ describe('the writes of Gmail', () => {
         expect(fake.gmail.drafts).toHaveLength(0);
       },
     );
+
+    it('reads the account once for the cards and their runs of one connection', async () => {
+      const first = await propose(send, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
+      const second = await propose(draft, { to: [CLAIRE], subject: 'Re', body: 'Texte.' });
+      await confirm(send, first.args);
+      await confirm(draft, second.args, OTHER_ACTION_ID);
+      expect(gmailRequests().filter(({ url }) => url.pathname.endsWith('/profile'))).toHaveLength(
+        1,
+      );
+    });
 
     it('never runs without its action', async () => {
       const { args } = await propose(send, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
