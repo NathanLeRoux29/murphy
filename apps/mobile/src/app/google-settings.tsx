@@ -47,11 +47,16 @@ const GMAIL_LINES: readonly { name: string; detail: string }[] = Object.freeze([
 
 const AGENDA_DETAIL = 'lire, et écrire après ta confirmation';
 
-/** The switch's line as shown: the server's value, or the one just pressed for this read. */
-interface ShownAlerts {
-  /** The read it belongs to: a new read (focus, foreground, after a refusal) replaces it. */
+/** A read of the state, with the number of the switch's writes finished when it started. */
+interface StatusRead {
   status: GoogleStatusResponse;
+  writesBefore: number;
+}
+
+/** The switch as the last write left it, and that write's number. */
+interface Written {
   alerts: boolean;
+  writes: number;
 }
 
 /**
@@ -62,10 +67,17 @@ interface ShownAlerts {
  * at its next read: each time it comes on focus, and back to the foreground.
  */
 export default function GoogleSettingsScreen() {
-  const read = useCallback(() => googleApi.status(), []);
+  // The writes of the switch finished so far: a read that started before the last one may hold
+  // the value from before it, and does not replace it.
+  const writesDone = useRef(0);
+  const read = useCallback(async (): Promise<StatusRead> => {
+    const writesBefore = writesDone.current;
+    return { status: await googleApi.status(), writesBefore };
+  }, []);
   const { load, retry, reread } = useFocusLoad(read);
-  const [shown, setShown] = useState<ShownAlerts | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [written, setWritten] = useState<Written | null>(null);
+  // The value pressed, shown while it is stored; `null` when nothing is being stored.
+  const [pending, setPending] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [calendar, setCalendar] = useState<CalendarStatusResponse | null>(null);
   const [calendarError, setCalendarError] = useState<string | null>(null);
@@ -73,7 +85,16 @@ export default function GoogleSettingsScreen() {
   const readingCalendar = useRef(false);
 
   // Back to the foreground (the owner reconnected Google on the PC, say), the screen reads again.
-  useFocusEffect(useCallback(() => listenForeground(AppState, reread), [reread]));
+  // A new focus or foreground drops the message of a refused switch: the state may have changed.
+  useFocusEffect(
+    useCallback(() => {
+      setError(null);
+      return listenForeground(AppState, () => {
+        setError(null);
+        reread();
+      });
+    }, [reread]),
+  );
 
   if (load.stage === 'loading') {
     return (
@@ -100,29 +121,33 @@ export default function GoogleSettingsScreen() {
     );
   }
 
-  const status = load.value;
+  const { status, writesBefore } = load.value;
   const gmail = status.state === 'connected' && status.gmail;
-  const checked = shown?.status === status ? shown.alerts : status.mailAlerts;
+  const saving = pending !== null;
+  const checked =
+    pending ??
+    (written !== null && writesBefore < written.writes ? written.alerts : status.mailAlerts);
   // Turning on needs Gmail; turning off is always possible (the switch left on before an expiry).
   const switchOff = saving || (!gmail && !checked);
 
+  /**
+   * Shows the change at once and stores it; refused, the switch goes back and the screen says
+   * why. Either way, the state is read again: a 409 means Gmail is not connected any more.
+   */
   async function toggle() {
     const next = !checked;
+    let alerts = checked;
     setError(null);
-    setSaving(true);
-    setShown({ status, alerts: next });
+    setPending(next);
     try {
-      const stored = await googleApi.putGmailSettings({ alerts: next });
-      setShown({ status, alerts: stored.alerts });
+      alerts = (await googleApi.putGmailSettings({ alerts: next })).alerts;
     } catch (failure) {
-      const reason = failureOf(failure);
-      setShown({ status, alerts: checked });
-      setError(`Réglage non enregistré. ${failureMessage(reason)}`);
-      // A 409: Gmail is not connected any more. The screen reads its state again to show it.
-      if (reason.kind === 'server' && reason.status === 409) reread();
-    } finally {
-      setSaving(false);
+      setError(`Réglage non enregistré. ${failureMessage(failureOf(failure))}`);
     }
+    writesDone.current += 1;
+    setWritten({ alerts, writes: writesDone.current });
+    setPending(null);
+    reread();
   }
 
   async function openCalendar() {
@@ -192,7 +217,7 @@ export default function GoogleSettingsScreen() {
 
       <StateBox status={status} />
 
-      <View testID="google-alerts-card" style={[styles.card, !gmail && styles.cardOff]}>
+      <View testID="google-alerts-card" style={[styles.card, !gmail && !checked && styles.cardOff]}>
         <Pressable
           testID="google-alerts-switch"
           accessibilityRole="switch"
@@ -326,7 +351,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radii.card,
   },
-  /** The switch's card while Gmail is missing: greyed, like the maquette. */
+  /** The switch's card while it can do nothing (off, Gmail missing): greyed, like the maquette. */
   cardOff: { opacity: 0.4 },
   state: {
     minHeight: STATE_HEIGHT,

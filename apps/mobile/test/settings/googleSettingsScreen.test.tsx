@@ -301,12 +301,68 @@ describe('écran Réglages › Google (#442)', () => {
 
     expect(alertsSwitch()).toBeChecked();
     expect(alertsSwitch()).toBeEnabled();
+    // Touchable, il n'est pas grisé : le gris dit qu'il ne peut rien faire.
+    expect(flatStyle(screen.getByTestId('google-alerts-card')).opacity).toBeUndefined();
     await fireEvent.press(alertsSwitch());
     await settle();
 
     expect(puts).toEqual([{ alerts: false }]);
     expect(alertsSwitch()).not.toBeChecked();
     expect(alertsSwitch()).toBeDisabled();
+    expect(flatStyle(screen.getByTestId('google-alerts-card')).opacity).toBe(0.4);
+  });
+
+  it('une relecture partie avant l’enregistrement ne remet pas l’ancienne valeur', async () => {
+    const server = googleServer(CONNECTED);
+    await openScreen();
+    // La relecture du retour au premier plan reste en attente, avec l'état d'avant le toucher.
+    let releaseRead: () => void = () => undefined;
+    let releasePut: () => void = () => undefined;
+    const serve = fetchMock.getMockImplementation();
+    fetchMock.mockImplementation((input, init) => {
+      const path = new URL(input as string).pathname;
+      if (path === '/google/status' && server.reads() === 1) {
+        return new Promise((resolve) => {
+          releaseRead = () => {
+            resolve(json(CONNECTED));
+          };
+        }).then((response) => {
+          void serve?.(input, init);
+          return response as Response;
+        });
+      }
+      if (path === '/gmail/settings') {
+        return new Promise((resolve) => {
+          releasePut = () => {
+            resolve(serve?.(input, init) ?? Promise.reject(new TypeError('x')));
+          };
+        });
+      }
+      return serve?.(input, init) ?? Promise.reject(new TypeError('Network request failed'));
+    });
+    await act(async () => {
+      for (const change of changes) change('background');
+      for (const change of changes) change('active');
+      await Promise.resolve();
+    });
+
+    await fireEvent.press(alertsSwitch());
+    expect(alertsSwitch()).toBeChecked();
+    // La lecture périmée répond pendant l'enregistrement, puis l'enregistrement réussit.
+    await act(async () => {
+      releaseRead();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(alertsSwitch()).toBeChecked();
+    await act(async () => {
+      releasePut();
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(server.puts).toEqual([{ alerts: true }]);
+    expect(alertsSwitch()).toBeChecked();
   });
 
   it('refusé (409, Gmail plus connecté) : l’interrupteur revient, le message du serveur, l’état relu', async () => {
@@ -329,6 +385,17 @@ describe('écran Réglages › Google (#442)', () => {
     expect(server.reads()).toBe(readsBefore + 1);
     expect(await screen.findByText('Gmail non connecté')).toBeOnTheScreen();
     expect(screen.getByTestId('google-alerts-error')).toBeOnTheScreen();
+
+    // Gmail reconnecté sur le PC, puis retour au premier plan : le message, devenu faux, s'efface.
+    server.setStatus(CONNECTED);
+    await act(async () => {
+      for (const change of changes) change('background');
+      for (const change of changes) change('active');
+      await Promise.resolve();
+    });
+    await settle();
+    expect(screen.queryByText('Gmail non connecté')).toBeNull();
+    expect(screen.queryByTestId('google-alerts-error')).toBeNull();
   });
 
   it('serveur injoignable pendant l’enregistrement : l’interrupteur revient et l’écran dit pourquoi', async () => {
