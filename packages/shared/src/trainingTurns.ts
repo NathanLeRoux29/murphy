@@ -13,7 +13,10 @@ export const trainingTurnRequestSchema = z.discriminatedUnion('reason', [
   z.strictObject({ reason: z.literal('week-validated'), actionId: z.uuid() }),
 ]);
 
-/** The conversation « Entraînement · semaine N » of the turn, created or found again. */
+/**
+ * The conversation of the turn, created or found again: « Entraînement · semaine N » for the
+ * review, the session's own « Séance du jeudi 17 décembre » after it (#449); the week it is in.
+ */
 export const trainingTurnConversationResponseSchema = z.object({
   conversationId: z.uuid(),
   weekNumber: z.int().min(1).max(MAX_TRAINING_PROGRAM_WEEKS),

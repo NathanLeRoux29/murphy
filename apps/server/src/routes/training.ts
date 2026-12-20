@@ -41,7 +41,7 @@ import {
   WEEK_NOT_FOUND,
 } from '../db/trainingError.js';
 import { invalidRequest, notFound } from '../errors.js';
-import { INVALID_TURN, trainingTurnWeek } from '../llm/trainingTurn.js';
+import { INVALID_TURN, trainingTurnConversation } from '../llm/trainingTurn.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import { parseId } from './params.js';
 
@@ -128,13 +128,11 @@ export const trainingRoutes: FastifyPluginCallback<TrainingRoutesOptions> = (app
     }),
   );
 
-  // The conversation where the app launches a turn (#333): `POST /conversations/:id/training-turn`.
+  // The conversation where the app launches a turn (#333) — of the week, or of the session after
+  // it (#449): `POST /conversations/:id/training-turn`.
   app.post('/training/conversation', (request): TrainingTurnConversationResponse => {
     const turn = body(trainingTurnRequestSchema, request.body, INVALID_TURN);
-    return guarded(() => {
-      const week = trainingTurnWeek(db, turn, serverNow(db).today);
-      return { conversationId: training.weekConversation(week), weekNumber: week.weekNumber };
-    });
+    return guarded(() => trainingTurnConversation(db, turn, serverNow(db).today));
   });
 
   app.get('/training/weeks/:n', (request): TrainingWeekResponse => {

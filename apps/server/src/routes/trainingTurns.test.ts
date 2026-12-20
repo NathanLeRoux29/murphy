@@ -122,25 +122,6 @@ describe('the conversation of the week of a turn', () => {
     expect(server.db.conversations.list()).toHaveLength(1);
   });
 
-  it('is the one of the week of the session just noted', async () => {
-    const server = await trainingServer();
-    const { first, later } = seedProgram(server);
-
-    const thisWeek = await weekConversation(server, {
-      reason: 'session-done',
-      sessionId: first.id,
-    });
-    const nextWeek = await weekConversation(server, {
-      reason: 'session-done',
-      sessionId: later.id,
-    });
-    expect(thisWeek).toEqual(await weekConversation(server));
-    expect(nextWeek.weekNumber).toBe(2);
-    expect(server.db.conversations.get(nextWeek.conversationId)?.title).toBe(
-      'Entraînement · semaine 2',
-    );
-  });
-
   it('is created again when the owner deleted it', async () => {
     const server = await trainingServer();
     seedProgram(server);
@@ -190,6 +171,57 @@ describe('the conversation of the week of a turn', () => {
   });
 });
 
+describe('the conversation of a session (#449)', () => {
+  it('is created once per session, titled by its day, then found again', async () => {
+    const server = await trainingServer();
+    const { first, later } = seedProgram(server);
+    const request = { reason: 'session-done', sessionId: first.id } as const;
+
+    const created = await weekConversation(server, request);
+    expect(created.weekNumber).toBe(1);
+    expect(server.db.conversations.get(created.conversationId)?.title).toBe(
+      'Séance du jeudi 17 décembre',
+    );
+    // The feeling saved again: the same conversation, never a second one.
+    expect(await weekConversation(server, request)).toEqual(created);
+    expect(server.db.conversations.list()).toHaveLength(1);
+
+    const next = await weekConversation(server, { reason: 'session-done', sessionId: later.id });
+    expect(next.weekNumber).toBe(2);
+    expect(next.conversationId).not.toBe(created.conversationId);
+    expect(server.db.conversations.get(next.conversationId)?.title).toBe(
+      'Séance du mercredi 23 décembre',
+    );
+  });
+
+  it('is not the one of the week: the review stays there', async () => {
+    const server = await trainingServer();
+    const { first } = seedProgram(server);
+
+    const session = await weekConversation(server, { reason: 'session-done', sessionId: first.id });
+    const week = await weekConversation(server);
+
+    expect(week.conversationId).not.toBe(session.conversationId);
+    expect(server.db.conversations.get(week.conversationId)?.title).toBe(
+      'Entraînement · semaine 1',
+    );
+  });
+
+  it('is created again when the owner deleted it', async () => {
+    const server = await trainingServer();
+    const { first } = seedProgram(server);
+    const request = { reason: 'session-done', sessionId: first.id } as const;
+    const { conversationId } = await weekConversation(server, request);
+    server.db.conversations.remove(conversationId);
+
+    const again = await weekConversation(server, request);
+    expect(again.conversationId).not.toBe(conversationId);
+    expect(server.db.conversations.get(again.conversationId)?.title).toBe(
+      'Séance du jeudi 17 décembre',
+    );
+  });
+});
+
 describe('a turn the app launches', () => {
   it('streams the reply to an instruction of the server, never shown as a message', async () => {
     const server = await trainingServer();
@@ -230,6 +262,22 @@ describe('a turn the app launches', () => {
     expect(instruction?.content).toContain(first.id);
     expect(instruction?.content).toContain(first.day);
     expect(instruction?.content).not.toContain(first.title);
+  });
+
+  it('after a session, has Murphy read what its new conversation no longer holds', async () => {
+    const server = await trainingServer();
+    const { first } = seedProgram(server);
+    const request = { reason: 'session-done', sessionId: first.id } as const;
+    const { conversationId } = await weekConversation(server, request);
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Bravo.'] });
+
+    expectDone(await readSse(await launch(server, conversationId, request)));
+
+    // The week (the sessions before it, their feelings) and the pains followed, by the tools.
+    const text = String(modelMessages(server, 0)[0]?.content);
+    expect(text).toContain('training_read (part week, semaine 1)');
+    expect(text).toContain('part overview');
+    expect(text).toContain('discussion est neuve, propre à cette séance');
   });
 
   it('keeps the instruction in the history of the next replies, ahead of its reply', async () => {
@@ -351,19 +399,21 @@ describe('a turn the app launches', () => {
 
   it('refuses a conversation of no week, or a session of another week', async () => {
     const server = await trainingServer();
-    const { later } = seedProgram(server);
+    const { first } = seedProgram(server);
     const other = server.db.conversations.create();
     const { conversationId } = await weekConversation(server);
+    const session = await weekConversation(server, { reason: 'session-done', sessionId: first.id });
 
     await expectError(
       await launch(server, other.id),
       409,
       "Cette discussion n'est pas celle d'une semaine d'entraînement.",
     );
+    // The review of the week never runs in the conversation of a session.
     await expectError(
-      await launch(server, conversationId, { reason: 'session-done', sessionId: later.id }),
+      await launch(server, session.conversationId),
       409,
-      "Cette séance n'est pas de la semaine de cette discussion.",
+      "Cette discussion n'est pas celle d'une semaine d'entraînement.",
     );
     await expectError(
       await launch(server, conversationId, { reason: 'week-review', prompt: 'x' }),
@@ -372,6 +422,31 @@ describe('a turn the app launches', () => {
     );
     expect(server.fake.requests).toEqual([]);
     expect(server.db.messages.list(conversationId)).toEqual([]);
+  });
+
+  it('refuses the turn after a session outside the conversation of that session (#449)', async () => {
+    const server = await trainingServer();
+    const { first, later } = seedProgram(server);
+    const done = { reason: 'session-done', sessionId: first.id } as const;
+    const week = await weekConversation(server);
+    const own = await weekConversation(server, done);
+    const another = await weekConversation(server, { reason: 'session-done', sessionId: later.id });
+    const refusal = "Cette discussion n'est pas celle de cette séance.";
+
+    for (const conversationId of [
+      week.conversationId,
+      another.conversationId,
+      server.db.conversations.create().id,
+    ]) {
+      await expectError(await launch(server, conversationId, done), 409, refusal);
+    }
+    startAnotherProgram(server);
+    await expectError(
+      await launch(server, own.conversationId, done),
+      409,
+      "Cette discussion est celle d'un programme qui n'est plus en cours.",
+    );
+    expect(server.fake.requests).toEqual([]);
   });
 });
 

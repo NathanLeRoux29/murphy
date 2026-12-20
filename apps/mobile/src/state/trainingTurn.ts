@@ -11,11 +11,11 @@ export type TrainingTurnResult =
   { ok: true; conversationId: string } | { ok: false; message: string };
 
 export interface TrainingTurnOpenerDeps {
-  /** The conversation of the week of the turn, created or found again (`/training/conversation`). */
+  /** The conversation of the turn, created or found again (`/training/conversation`). */
   turnConversation(request: TrainingTurnRequest): Promise<TrainingTurnConversationResponse>;
   /** Opens the conversation and launches the turn there (`MessagesState.startTurn`). */
   startTurn(conversationId: string, request: TrainingTurnRequest): Promise<boolean>;
-  /** Reads the list of the conversations again: the week's may be new. */
+  /** Reads the list of the conversations again: the turn's may be new. */
   refreshConversations(): Promise<unknown>;
   /** Shows the conversation: over the screen on top, or in its place (`replace`). */
   navigate(conversationId: string, how: 'navigate' | 'replace'): void;
@@ -31,9 +31,9 @@ export interface TrainingTurnOpenOptions {
 
 /**
  * The entry point of the turns the app launches (#333), for the review of the week (#336) and the
- * turn after a session (#334): finds the conversation « Entraînement · semaine N », launches the
- * turn there, then opens it, the reply under way. One at a time: a press while one is opening
- * gets the same answer, and launches nothing more.
+ * turn after a session (#334): finds the conversation « Entraînement · semaine N », or the
+ * session's own after it (#449), launches the turn there, then opens it, the reply under way. One
+ * at a time: a press while one is opening gets the same answer, and launches nothing more.
  */
 export function createTrainingTurnOpener(
   deps: TrainingTurnOpenerDeps,

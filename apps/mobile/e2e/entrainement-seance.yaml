@@ -3,8 +3,8 @@
 # entrée du catalogue du serveur de bout en bout, E2E_SQUAT_EXERCISE_ID, avec le conseil pour la
 # douleur lu dans la séance), les trois séries cochées — le repos dans le bandeau du bas, jusque
 # dans la fiche (#406) —, puis « Terminer la séance » et
-# « C’était comment ? » : « Enregistrer » ouvre la discussion de la semaine où Murphy réagit, et la
-# semaine marque la séance « Fait ».
+# « C’était comment ? » : « Enregistrer » ouvre une discussion propre à la séance, « Séance du … »
+# (#449), où Murphy réagit, et la semaine marque la séance « Fait ».
 appId: dev.murphy.app
 name: Séance, fiche d’exercice et ressenti
 tags:
@@ -125,10 +125,14 @@ env:
     direction: DOWN
     timeout: 10000
 - tapOn: Enregistrer
-# La discussion de la semaine s'ouvre à la place, et Murphy y réagit.
+# La discussion de la séance s'ouvre à la place (#449), et Murphy y réagit : pas celle de la semaine.
 - extendedWaitUntil:
     visible: '.*Ceci est une réponse de test.*'
     timeout: 30000
+- extendedWaitUntil:
+    visible: Séance du \S+ \S+ \S+
+    timeout: 15000
+- assertNotVisible: 'Entraînement · semaine 1'
 - takeScreenshot: entrainement-reaction
 
 # La semaine marque la séance faite.

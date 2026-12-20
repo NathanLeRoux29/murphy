@@ -93,8 +93,8 @@ export interface TrainingClient {
     change: TrainingSessionRescheduleRequest,
   ): Promise<TrainingSessionDetail>;
   /**
-   * The conversation « Entraînement · semaine N » where a turn of Murphy is launched (#333),
-   * created or found again: the current week for the review, the week of the session after it.
+   * The conversation where a turn of Murphy is launched (#333), created or found again: « Entraînement
+   * · semaine N » of the current week for the review, the session's own after it (#449).
    */
   turnConversation(request: TrainingTurnRequest): Promise<TrainingTurnConversationResponse>;
 }
