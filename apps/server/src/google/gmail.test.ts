@@ -573,7 +573,7 @@ describe('the Gmail client', () => {
       );
       for (const request of fake.requests) {
         expect(request.method).not.toBe('DELETE');
-        expect(request.url.pathname).not.toMatch(/batchDelete|\/delete$/);
+        expect(request.url.pathname).not.toMatch(/(batchDelete|\/delete)$/);
       }
     });
   });
