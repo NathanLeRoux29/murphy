@@ -15,7 +15,7 @@ import { cleanText } from '../web/pageText.js';
 import type { Extractor } from '../web/extraction.js';
 import { authorizedRequests, type GoogleAccess } from './access.js';
 import { GoogleError, type GoogleHttp } from './http.js';
-import { decodeHeader, parseAddresses, type MailAddress } from './mailMessage.js';
+import { decodeHeader, isMessageId, parseAddresses, type MailAddress } from './mailMessage.js';
 
 /** Gmail's API for the connected account, unless a test gives its fake's (`startFakeGoogle`). */
 const GMAIL_API_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -312,7 +312,9 @@ function decodedSnippet(snippet: string): string {
         name[1] === 'x' || name[1] === 'X'
           ? Number.parseInt(name.slice(2), 16)
           : Number.parseInt(name.slice(1), 10);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+      // A lone surrogate is no character: the entity stays as Gmail wrote it.
+      const character = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+      return character ? String.fromCodePoint(code) : entity;
     }
     return ENTITIES[name.toLowerCase()] ?? entity;
   });
@@ -395,7 +397,8 @@ function textPartOf(payload: Part | undefined, type: string): Part | undefined {
 
 /** The message ids of a `References` header. */
 function messageIds(header: string | undefined): string[] {
-  return (header ?? '').match(/<[^<>\s]+>/g) ?? [];
+  // An id Murphy could not write back (too long, a control character) is left aside.
+  return ((header ?? '').match(/<[^<>\s]*>/g) ?? []).filter(isMessageId);
 }
 
 /** `text` cut at `max` code units, never between the two halves of a surrogate pair. */
@@ -559,7 +562,8 @@ export function createGmailClient({
         signal,
       );
       const bytes = Buffer.from(data, 'base64url');
-      if (bytes.length > MAX_DOCUMENT_BYTES) throw new GoogleError('unreadable', 200);
+      // Gmail answered well: the bound passed is Murphy's own, there is no status to give.
+      if (bytes.length > MAX_DOCUMENT_BYTES) throw new GoogleError('unreadable');
       return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length);
     },
 

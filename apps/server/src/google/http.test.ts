@@ -238,14 +238,27 @@ describe('the requests to Google', () => {
     },
   );
 
-  it('keeps a 429 that is not about sending, and any 400 of another request, as outages', async () => {
-    let answer: [number, string] = [429, 'User-rate limit exceeded'];
+  it('turns any 429 of a refusable request into the limit of the day, whatever its message', async () => {
+    const { url } = await serve((_req, res) => {
+      json(res, 429, { error: { code: 429, message: 'User-rate limit exceeded' } });
+    });
+    await expect(
+      createGoogleHttp().json(
+        { url, accessToken: ACCESS_TOKEN, refusable: true },
+        answerSchema,
+        signal,
+      ),
+    ).rejects.toMatchObject({ reason: 'refused', status: 429, refusal: 'sending_limit' });
+  });
+
+  it('keeps a 429 or a 400 of a request that is not refusable as an outage', async () => {
+    let answer: [number, string] = [429, 'Mail sending limit exceeded'];
     const { url } = await serve((_req, res) => {
       json(res, answer[0], { error: { code: answer[0], message: answer[1] } });
     });
     const http = createGoogleHttp();
     await expect(
-      http.json({ url, accessToken: ACCESS_TOKEN, refusable: true }, answerSchema, signal),
+      http.json({ url, accessToken: ACCESS_TOKEN }, answerSchema, signal),
     ).rejects.toMatchObject({ reason: 'unavailable', status: 429, refusal: null });
     answer = [400, 'Invalid To header'];
     await expect(

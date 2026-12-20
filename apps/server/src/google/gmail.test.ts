@@ -323,8 +323,10 @@ describe('the Gmail client', () => {
       const mail = fake.gmail.mails.find(({ id }) => id === 'm-devis-1');
       const big = mail?.attachments?.[0];
       if (big !== undefined) big.data = Buffer.alloc(20 * 1024 * 1024 + 1);
+      // Gmail answered well: the size refused is Murphy's own bound, not an HTTP status.
       await expect(client.attachment('m-devis-1', 'pj-devis-pdf', signal)).rejects.toMatchObject({
         reason: 'unreadable',
+        status: null,
       });
     });
 
@@ -622,6 +624,44 @@ describe('the Gmail client, on answers Gmail rarely gives', () => {
       subject: '',
       labelIds: [],
     });
+  });
+
+  it('leaves an entity of a lone surrogate as it is, never failing the read', async () => {
+    const client = await clientAnswering({
+      id: 'm',
+      threadId: 't',
+      snippet: 'A &#xD800; B &#56320; C &#x1F600;',
+    });
+    await expect(client.message('m', signal)).resolves.toMatchObject({
+      snippet: 'A &#xD800; B &#56320; C 😀',
+    });
+  });
+
+  it('leaves aside a message id that is too long, holds a control character or is not ASCII', async () => {
+    const long = `<${'a'.repeat(251)}@c>`;
+    const client = await clientAnswering({
+      id: 't',
+      messages: [
+        {
+          id: 'm',
+          threadId: 't',
+          payload: {
+            mimeType: 'text/plain',
+            headers: [
+              { name: 'Message-ID', value: long },
+              {
+                name: 'References',
+                value: `<bon@exemple.test> <a\u0001b@c> <é@c> ${long} <aussi-bon@exemple.test>`,
+              },
+            ],
+            body: { data: Buffer.from('Texte').toString('base64url') },
+          },
+        },
+      ],
+    });
+    const [mail] = (await client.thread('t', signal)).mails;
+    expect(mail?.messageIdHeader).toBeNull();
+    expect(mail?.references).toEqual(['<bon@exemple.test>', '<aussi-bon@exemple.test>']);
   });
 
   it('gives no date when neither internalDate nor the header reads', async () => {

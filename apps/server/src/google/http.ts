@@ -70,8 +70,8 @@ export interface GoogleRequest {
   /** How long the request may take, answer read included; `GOOGLE_TIMEOUT_MS` by default. */
   timeoutMs?: number;
   /**
-   * A request Google may refuse for good, the sending of a mail: a 400, or a 429 about sending,
-   * fails as `refused`, never to be tried again.
+   * A request Google may refuse for good, the sending of a mail: a 400, or any 429 (the limit
+   * of the day), fails as `refused`, never to be tried again.
    */
   refusable?: boolean;
 }
@@ -112,8 +112,8 @@ function parseJson(bytes: Uint8Array): unknown {
 
 /** Why Google refused a mail, out of the message of its answer: only the kind is kept. */
 function refusalOf(status: number, message: string): GoogleRefusal | undefined {
-  if (status === 429)
-    return /mail sending|sending limit/i.test(message) ? 'sending_limit' : undefined;
+  // Any 429 of a sending is the limit of the day: trying again at once would only fail again.
+  if (status === 429) return 'sending_limit';
   if (status !== 400) return undefined;
   return /invalid (to|cc|bcc|from) header|recipient|address/i.test(message) ? 'address' : 'other';
 }

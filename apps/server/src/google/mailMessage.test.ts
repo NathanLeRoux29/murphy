@@ -96,6 +96,11 @@ describe('buildMail', () => {
     );
   });
 
+  it('takes a reply id of 250 characters between its brackets', () => {
+    const id = `<${'a'.repeat(248)}@c>`;
+    expect(parsed(buildMail({ ...mail, inReplyTo: id })).headers.get('in-reply-to')).toBe(id);
+  });
+
   it('keeps the references of a long thread short of the line limit, folded', () => {
     const references = Array.from(
       { length: 60 },
@@ -119,6 +124,12 @@ describe('buildMail', () => {
     ['a reply id with a line feed', { inReplyTo: '<a@b>\r\nBcc: x@exemple.test' }],
     ['a reply id without brackets', { inReplyTo: 'a@b' }],
     ['a reference with a space', { inReplyTo: '<a@b>', references: ['<a b@c>'] }],
+    ['a reply id with a control character', { inReplyTo: '<a\u0001b@c>' }],
+    ['a reply id with a tab', { inReplyTo: '<a\tb@c>' }],
+    ['a reply id that is not ASCII', { inReplyTo: '<é@c>' }],
+    ['a reference with a delete character', { inReplyTo: '<a@b>', references: ['<a\u007fb@c>'] }],
+    ['a reply id over 250 characters', { inReplyTo: `<${'a'.repeat(249)}@c>` }],
+    ['an empty reply id', { inReplyTo: '<>' }],
     ['an action id with a line feed', { actionId: 'abc\r\nBcc: x@exemple.test' }],
     ['no recipient', { to: [] }],
   ])('refuses %s that could inject a header or is not an address', (_name, change) => {

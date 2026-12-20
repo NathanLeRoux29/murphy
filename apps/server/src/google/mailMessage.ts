@@ -48,8 +48,17 @@ const ADDRESS_PATTERN =
 /** The longest address taken (RFC 5321). */
 const MAX_ADDRESS_LENGTH = 254;
 
-/** A message id, `<…@…>`, as `In-Reply-To` and `References` hold them. */
-const MESSAGE_ID_PATTERN = /^<[^<>\s]+>$/;
+/**
+ * A message id, `<…>`, as `In-Reply-To` and `References` hold them: 1 to 250 visible ASCII
+ * characters between the brackets, no space, no control character. They come from a mail
+ * received: nothing else may reach a header written.
+ */
+const MESSAGE_ID_PATTERN = /^<[\x21-\x3b\x3d\x3f-\x7e]{1,250}>$/;
+
+/** Whether `id` is a message id Murphy may write back in a reply. */
+export function isMessageId(id: string): boolean {
+  return MESSAGE_ID_PATTERN.test(id);
+}
 
 /** The id of an action: a uuid, or any id of letters, digits and hyphens. */
 const ACTION_ID_PATTERN = /^[A-Za-z0-9-]{1,100}$/;
@@ -77,7 +86,7 @@ function checkedAddress(address: string): string {
 }
 
 function checkedMessageId(id: string): string {
-  if (!MESSAGE_ID_PATTERN.test(id)) throw new MailMessageError();
+  if (!isMessageId(id)) throw new MailMessageError();
   return id;
 }
 
