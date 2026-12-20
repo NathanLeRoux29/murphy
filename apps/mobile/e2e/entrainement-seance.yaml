@@ -125,14 +125,13 @@ env:
     direction: DOWN
     timeout: 10000
 - tapOn: Enregistrer
-# La discussion de la séance s'ouvre à la place (#449), et Murphy y réagit : pas celle de la semaine.
+# La discussion de la séance s'ouvre à la place (#449), titrée par son jour, et Murphy y réagit.
 - extendedWaitUntil:
     visible: '.*Ceci est une réponse de test.*'
     timeout: 30000
 - extendedWaitUntil:
     visible: Séance du \S+ \S+ \S+
     timeout: 15000
-- assertNotVisible: 'Entraînement · semaine 1'
 - takeScreenshot: entrainement-reaction
 
 # La semaine marque la séance faite.

@@ -108,7 +108,7 @@ function expectDone(events: StreamEvent[]): void {
   expect(types).not.toContain('error');
 }
 
-describe('the conversation of the week of a turn', () => {
+describe('the conversation of the week of the review', () => {
   it('is created once, titled « Entraînement · semaine N », then found again', async () => {
     const server = await trainingServer();
     seedProgram(server);
@@ -397,7 +397,7 @@ describe('a turn the app launches', () => {
     ).toEqual([['assistant', 'Bilan.']]);
   });
 
-  it('refuses a conversation of no week, or a session of another week', async () => {
+  it('refuses the review outside the conversation of a week, or an unknown body', async () => {
     const server = await trainingServer();
     const { first } = seedProgram(server);
     const other = server.db.conversations.create();

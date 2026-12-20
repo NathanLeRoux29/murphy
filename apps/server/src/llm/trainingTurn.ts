@@ -15,10 +15,10 @@ import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
 /*
  * The turns the app launches (#333): the review of the week and the turn after a session. The
  * app names the reason only; the server finds the conversation, of the week or of the session
- * (#449), and writes the instruction, in French, that
- * the model reads as the turn ahead of its reply (`promptNote`). The owner never sees it, and it
- * holds no text the owner or a page wrote (the title of a session, a note): only numbers, a day
- * and an id. Nor any health data: the model reads the feeling with its tools.
+ * (#449), and writes the instruction, in French, that the model reads as the turn ahead of its
+ * reply (`promptNote`). The owner never sees it, and it holds no text the owner or a page wrote
+ * (the title of a session, a note): only numbers, a day and an id. Nor any health data: the model
+ * reads the feeling with its tools.
  */
 
 const NO_ACTIVE_PROGRAM = "Aucun programme d'entraînement en cours.";
