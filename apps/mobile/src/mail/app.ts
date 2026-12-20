@@ -5,7 +5,13 @@ import * as ExpoNotifications from 'expo-notifications';
 import { googleApi, mailAlertsApi } from '../api';
 import type { NotificationsModule } from '../reminders/notifier';
 import { askNotificationsPermission, secureStorage } from '../reminders/app';
-import { createMailCheck, ensureMailChannel, MAIL_TASK, type MailCheckResult } from './alerts';
+import {
+  createMailCheck,
+  ensureMailChannel,
+  MAIL_PERMISSION_EXPLANATION,
+  MAIL_TASK,
+  type MailCheckResult,
+} from './alerts';
 import { newClaimId } from './claimId';
 
 /**
@@ -45,6 +51,10 @@ export async function checkAppMailAlerts(): Promise<MailCheckResult> {
   }
 }
 
+/** The order of the last alignment asked, and the queue of the alignments. */
+let latest = 0;
+let aligning: Promise<void> = Promise.resolve();
+
 /**
  * Aligns the background task on the switch « Notifications des mails importants »: at the
  * start-up and the return to the foreground (the switch read from the server), and after a change
@@ -54,7 +64,17 @@ export async function checkAppMailAlerts(): Promise<MailCheckResult> {
  * Without the permission the check claims nothing, and the alerts wait on the server. Switched off,
  * the task is removed. Never throws: out of reach, the phone keeps what it has.
  */
-export async function syncMailAlerts(settings?: GmailSettings): Promise<void> {
+export function syncMailAlerts(settings?: GmailSettings): Promise<void> {
+  latest += 1;
+  const ticket = latest;
+  // Les alignements passent l'un après l'autre, et un alignement dépassé avant d'avoir commencé
+  // est sauté : le dernier gagne (une coupure ne passe jamais avant un allumage lancé avant elle).
+  aligning = aligning.then(() => (ticket === latest ? align(settings) : undefined));
+  return aligning;
+}
+
+/** One alignment of the task on the switch. Never throws. */
+async function align(settings?: GmailSettings): Promise<void> {
   try {
     const alerts = settings?.alerts ?? (await googleApi.status()).mailAlerts;
     if (!alerts) {
@@ -65,7 +85,7 @@ export async function syncMailAlerts(settings?: GmailSettings): Promise<void> {
     await ensureMailChannel({ notifications });
     await BackgroundTask.registerTaskAsync(MAIL_TASK, { minimumInterval: TASK_INTERVAL_MINUTES });
     // Attendue : sans la permission, Android jetterait la notification sans rien dire.
-    await askNotificationsPermission();
+    await askNotificationsPermission(MAIL_PERMISSION_EXPLANATION);
     await checkAppMailAlerts();
   } catch {
     // Jamais au propriétaire : le prochain retour au premier plan refera l'essai.

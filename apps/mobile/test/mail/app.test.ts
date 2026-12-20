@@ -251,9 +251,39 @@ describe('l’alignement de la tâche sur l’interrupteur (#443)', () => {
     expect(claims()).toHaveLength(1);
     expect(mailNotifications()).toHaveLength(1);
     expect(explain).toHaveBeenCalledTimes(1);
+    // Le mot des mails, pas celui des rappels.
+    expect(explain.mock.calls[0]?.[1]).toBe(
+      'Murphy a besoin des notifications pour te prévenir de tes mails importants.',
+    );
     read.mockRestore();
     request.mockRestore();
     explain.mockRestore();
+  });
+
+  it('allumé puis coupé aussitôt : la coupure passe après, la tâche ne reste pas', async () => {
+    serve({ batch: null, accessExpired: false });
+
+    await Promise.all([syncMailAlerts({ alerts: true }), syncMailAlerts({ alerts: false })]);
+
+    expect(expoBackgroundTaskMemory.registered.has(MAIL_TASK)).toBe(false);
+  });
+
+  it('plusieurs changements en file : seul le dernier est appliqué', async () => {
+    serve({ batch: null, accessExpired: false });
+    await syncMailAlerts({ alerts: true });
+    expoBackgroundTaskMemory.calls.length = 0;
+    seen.length = 0;
+
+    await Promise.all([
+      syncMailAlerts({ alerts: true }),
+      syncMailAlerts({ alerts: false }),
+      syncMailAlerts({ alerts: true }),
+    ]);
+
+    // Les deux premiers sont dépassés avant d'avoir commencé : seul le dernier tourne.
+    expect(expoBackgroundTaskMemory.calls).toEqual([]);
+    expect(expoBackgroundTaskMemory.registered.has(MAIL_TASK)).toBe(true);
+    expect(claims()).toHaveLength(1);
   });
 
   it('coupé : retire la tâche, sans relever', async () => {

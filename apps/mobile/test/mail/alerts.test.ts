@@ -279,6 +279,28 @@ describe('relève des mails importants', () => {
     expect(claims).toEqual([CLAIM_IDS[0], CLAIM_IDS[0]]);
   });
 
+  it('entrée dans la nuit pendant la requête : rien n’est montré, le claimId reste, et 7 h montre le même lot', async () => {
+    const answer = { batch: { id: BATCH_ID, alerts: [BANK] }, accessExpired: false };
+    const { deps, clock, claims, notifications } = setup([answer, answer], at(21, 59));
+    const check = createMailCheck({
+      ...deps,
+      claim: async (request) => {
+        const result = await deps.claim(request);
+        // La réponse arrive après 22 h.
+        clock.now = at(22, 0);
+        return result;
+      },
+    });
+
+    await expect(check()).resolves.toBe('quiet');
+    expect(notifications.scheduleCalls).toEqual([]);
+
+    clock.now = at(7, 1);
+    await expect(createMailCheck(deps)()).resolves.toBe('shown');
+    expect(claims).toEqual([CLAIM_IDS[0], CLAIM_IDS[0]]);
+    expect(notifications.scheduleCalls).toHaveLength(1);
+  });
+
   it('le lot montré est retenu même si l’avis d’expiration échoue ensuite : il ne sonne pas deux fois', async () => {
     const answer = { batch: { id: BATCH_ID, alerts: [BANK] }, accessExpired: true };
     const { deps, claims } = setup([answer, answer]);

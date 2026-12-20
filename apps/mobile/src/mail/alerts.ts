@@ -102,6 +102,10 @@ export interface MailCheckDeps {
  */
 export type MailCheckResult = 'quiet' | 'none' | 'shown' | 'failed';
 
+/** The app's word before the system's question of the notification permission (#443). */
+export const MAIL_PERMISSION_EXPLANATION =
+  'Murphy a besoin des notifications pour te prévenir de tes mails importants.';
+
 /** The channel « Mails importants »: high importance, the phone's sound. Idempotent. */
 export function ensureMailChannel({
   notifications,
@@ -179,6 +183,9 @@ export function createMailCheck(deps: MailCheckDeps): () => Promise<MailCheckRes
     }
     try {
       const answer = await deps.claim({ claimId });
+      // La nuit a pu commencer pendant la requête : rien ne sonne, le claimId reste rangé, et la
+      // relève de 7 h retrouve le même lot.
+      if (isQuietHour(deps.now())) return 'quiet';
       const { shown, ids } = await show(answer, stored, claimId);
       await writeStored(deps.storage, { claimId: null, shown: ids });
       return shown ? 'shown' : 'none';

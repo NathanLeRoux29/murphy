@@ -94,11 +94,11 @@ const baseDeps: SyncDeps = {
   permissions,
   now: () => Date.now(),
   isForeground: () => AppState.currentState === 'active',
-  explain: () =>
+  explain: (message = permissionExplanation) =>
     new Promise((resolve) => {
       Alert.alert(
         'Notifications',
-        permissionExplanation,
+        message,
         [
           {
             text: 'Continuer',
@@ -146,10 +146,11 @@ export function askRemindersPermission(): Promise<void> {
 
 /**
  * Asks the notification permission when it is missing, as a reminder or the briefing does: the
- * notifications of the important mails, switched on (#443). Never throws.
+ * notifications of the important mails, switched on (#443), with their own word before the
+ * system's question. One ask for the whole app: once answered, nobody asks again. Never throws.
  */
-export function askNotificationsPermission(): Promise<void> {
-  return askReminderPermissions(syncDeps).catch(() => undefined);
+export function askNotificationsPermission(explanation: string): Promise<void> {
+  return askReminderPermissions(syncDeps, { explanation }).catch(() => undefined);
 }
 
 /** The one synchronisation at a time, shared by the app and the touches on the notifications. */
