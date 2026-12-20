@@ -36,7 +36,7 @@ export const E2E_GMAIL_DRAFT_BODY =
 /** Murphy's reply once a card of Gmail is proposed: nothing goes before the owner confirms. */
 export const E2E_GMAIL_WRITE_REPLY = 'Relis la carte : rien ne part sans ton accord.';
 /** Murphy's reply when the card could not be built. */
-export const E2E_GMAIL_WRITE_REFUSED_REPLY = "Je n'ai pas pu préparer ce mail.";
+const E2E_GMAIL_WRITE_REFUSED_REPLY = "Je n'ai pas pu préparer ce mail.";
 
 /** Murphy's reply once the quote and its PDF were read. */
 export const E2E_GMAIL_DEVIS_REPLY =
