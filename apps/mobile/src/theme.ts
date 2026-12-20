@@ -42,6 +42,15 @@ export const colors = Object.freeze({
   dangerBorderSoft: '#5A2323',
   /** Rail de la jauge de la mémoire, sous sa partie remplie. */
   gaugeTrack: '#1A1A1A',
+  /** Les anneaux autour de Murphy en mains libres (#415), du plus net au plus léger. */
+  ringStrong: '#A78BFA99',
+  ring: '#A78BFA55',
+  ringFaint: '#A78BFA22',
+  /** L'anneau calme, quand il réfléchit ou attend. */
+  ringCalm: '#FFFFFF14',
+  /** Le bouton « Terminer » des mains libres : fond rouge sombre, liseré. */
+  endBackground: '#3A1212',
+  endBorder: '#5A1D1D',
 } as const);
 
 /** Couleurs de la mascotte (spec §3.1), provisoire comme elle. */
@@ -61,6 +70,8 @@ export const mascotColors = Object.freeze({
   thought: colors.textSecondary,
   /** Le corps du crayon de « ecrit » : un trait clair, comme un accessoire (#261). */
   pencil: colors.text,
+  /** Le reflet blanc des grands yeux de « ecoute », en mains libres (#415). */
+  shine: colors.textStrong,
 } as const);
 
 /**
@@ -99,6 +110,15 @@ export const trainingColors = Object.freeze({
   goalGradientEnd: colors.surface,
   painOrange: '#F59E0B',
   painOrangeBackground: '#2A1C05',
+} as const);
+
+/**
+ * La voix (maquette du 2026-12-19, validée par le propriétaire) : le fond du haut-parleur d'une
+ * réponse pendant sa lecture, et du choix de la voix retenue dans Réglages › Voix, le même violet
+ * très sombre que la ligne du jour de l'entraînement.
+ */
+export const voiceColors = Object.freeze({
+  speakingBackground: trainingColors.todayRow,
 } as const);
 
 export const radii = Object.freeze({
@@ -217,6 +237,15 @@ export const photoOverlayColors = Object.freeze({
   /** Voile sombre (55 %) sous la roue d'une photo en cours de préparation ou d'envoi. */
   veil: '#0000008C',
   spinner: colors.textStrong,
+} as const);
+
+/**
+ * A document card in a bubble (documents mockup, approved by the owner), touched or downloading:
+ * a background a little lighter than the cards', and a purple border.
+ */
+export const documentCardColors = Object.freeze({
+  pressed: '#141414',
+  pressedBorder: trainingColors.goalLine,
 } as const);
 
 /** Options d'en-tête communes aux navigateurs (pile d'écrans, menu de côté). */

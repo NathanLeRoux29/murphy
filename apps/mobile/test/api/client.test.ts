@@ -622,6 +622,51 @@ describe('réponses du serveur', () => {
     },
   );
 
+  it('lit un message avec ses documents, dans l’ordre d’envoi', async () => {
+    const documents = [
+      {
+        id: '00000000-0000-4000-8000-0000000000d2',
+        name: 'contrat.pdf',
+        kind: 'pdf',
+        bytes: 1234,
+        pages: 12,
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000d1',
+        name: 'budget.xlsx',
+        kind: 'sheet',
+        bytes: 99,
+        sheets: 3,
+      },
+    ];
+    const withDocuments = { ...message, content: '', documents };
+    const { client } = setup(() => json({ messages: [withDocuments, message] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withDocuments, message]);
+  });
+
+  it.each([
+    ['une liste illisible', 'pas une liste'],
+    [
+      'un type inconnu',
+      [{ id: '00000000-0000-4000-8000-0000000000d1', name: 'a.doc', kind: 'doc', bytes: 1 }],
+    ],
+    [
+      'un document sans nom',
+      [{ id: '00000000-0000-4000-8000-0000000000d1', kind: 'pdf', bytes: 1 }],
+    ],
+  ])(
+    'lit le message sans ses documents quand ils sont illisibles (%s), sans rejeter la liste',
+    async (_case, documents) => {
+      const { client } = setup(() => json({ messages: [{ ...message, documents }, message] }));
+
+      const messages = await client.listMessages(ID);
+
+      expect(messages).toEqual([message, message]);
+      expect(messages[0]?.documents).toBeUndefined();
+    },
+  );
+
   it('donne invalid-response pour une 404 sans l’enveloppe', async () => {
     const { client } = setup(
       () => new Response('Not Found', { status: 404, headers: { 'content-type': 'text/plain' } }),
@@ -942,5 +987,79 @@ describe('envoi d’une photo', () => {
 
     await expectFailure(client.uploadPhoto(jpeg, controller.signal), { kind: 'offline' });
     expect(calls).toHaveLength(0);
+  });
+});
+
+describe('envoi d’un document', () => {
+  const DOCUMENT_ID = '6e2f9d3b-4c5f-4a7b-9c8d-0e1f2a3b4c5d';
+  const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
+  const stored = { id: DOCUMENT_ID, name: 'contrat été.pdf', kind: 'pdf', bytes: 5, pages: 1 };
+
+  it('envoie le fichier brut sur /documents, son nom encodé dans x-document-name', async () => {
+    const { client, calls, timers } = setup(() => json(stored, 201));
+
+    await expect(client.uploadDocument(bytes, 'contrat été.pdf')).resolves.toEqual(stored);
+    expect(calls[0]?.url).toBe(`${BASE}/documents`);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.body).toBe(bytes);
+    expect(headersOf(calls[0]).get('content-type')).toBe('application/octet-stream');
+    expect(headersOf(calls[0]).get('x-document-name')).toBe('contrat%20%C3%A9t%C3%A9.pdf');
+    expect(headersOf(calls[0]).get('authorization')).toBe(`Bearer ${TOKEN}`);
+    expect(calls[0]?.init.redirect).toBe('error');
+    expect(timers.pending()).toBe(0);
+  });
+
+  it.each([
+    [413, 'invalid_request', 'Ce document dépasse 20 Mo.'],
+    [
+      415,
+      'invalid_request',
+      'Ce type de fichier n’est pas pris en charge (PDF, Word, tableur ou texte).',
+    ],
+    [
+      400,
+      'invalid_request',
+      'Ce PDF est protégé par un mot de passe : Murphy ne peut pas le lire.',
+    ],
+    [503, 'internal', 'Murphy lit déjà plusieurs documents : réessaie dans un instant.'],
+  ] as const)('traduit une %i du serveur avec son message', async (status, code, text) => {
+    const { client } = setup(() => envelope(status, code, text));
+
+    await expectFailure(client.uploadDocument(bytes, 'a.pdf'), {
+      kind: 'server',
+      status,
+      code,
+      message: text,
+    });
+  });
+
+  it('donne invalid-response pour une réponse qui n’est pas un document', async () => {
+    const { client } = setup(() => json({ ...stored, kind: 'image' }, 201));
+
+    await expectFailure(client.uploadDocument(bytes, 'a.pdf'), { kind: 'invalid-response' });
+  });
+
+  it('laisse 2 minutes à l’envoi et à la lecture du document', async () => {
+    const { client, timers } = setup(hangUntilAborted);
+
+    const promise = client.uploadDocument(bytes, 'a.pdf');
+    await Promise.resolve();
+    timers.advance(119_999);
+    expect(await isSettled(promise)).toBe(false);
+
+    timers.advance(1);
+    await expectFailure(promise, { kind: 'offline' });
+  });
+
+  it('abandonne l’envoi quand son signal est levé', async () => {
+    const { client, calls } = setup(hangUntilAborted);
+    const controller = new AbortController();
+
+    const promise = client.uploadDocument(bytes, 'a.pdf', controller.signal);
+    await Promise.resolve();
+    controller.abort();
+
+    await expectFailure(promise, { kind: 'offline' });
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
   });
 });

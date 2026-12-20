@@ -100,12 +100,13 @@ Toutes les commandes se lancent depuis `apps/server`. Depuis la racine du dépô
 | `pnpm test`              | Lance les tests du serveur. Ils utilisent un faux modèle local : ils n'appellent jamais le vrai modèle et n'ont pas besoin de `.env`.                                                                                                                                                                                | `pnpm test` (tous les packages)                  |
 | `pnpm perf`              | Mesure le délai que le serveur ajoute avant le premier mot, face au faux modèle. Échoue si la médiane dépasse 50 ms. Mesure aussi l'index de la recherche dans les discussions sur 20 000 messages : échoue si la suppression d'une discussion de 100 messages dépasse 50 ms, ou une fin de réponse 2 ms en médiane. | `pnpm --filter @murphy/server perf`              |
 | `pnpm smoke`             | Teste le **vrai** modèle configuré dans `.env` (voir la section suivante). À lancer à la main seulement.                                                                                                                                                                                                             | `pnpm smoke`                                     |
+| `pnpm voice:smoke`       | Mesure les **vrais** services vocaux (le délai avant le premier son, la transcription) : voir [Services vocaux](#services-vocaux-profil-voix). À lancer à la main seulement.                                                                                                                                         | `pnpm --filter @murphy/server voice:smoke`       |
 | `pnpm e2e:serve`         | Lance le serveur des tests de bout en bout de l'appli, sur le faux modèle, avec une base temporaire et un code d'accès de test, sur `127.0.0.1:3000`. Ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement (voir [`apps/mobile/README.md`](../mobile/README.md#tests-de-bout-en-bout-maestro)).  | `pnpm --filter @murphy/server e2e:serve`         |
 | `pnpm build`             | Construit `dist/server.js`, un seul fichier prêt à lancer, et les commandes de l'agenda (`dist/google-connect.js`, `dist/google-disconnect.js`).                                                                                                                                                                     | `pnpm --filter @murphy/server build`             |
 | `pnpm start`             | Lance le serveur construit (`dist/server.js`). Lit `.env` s'il existe ; sinon, les variables doivent être dans l'environnement. Le dossier `drizzle/` doit rester à côté de `dist/`.                                                                                                                                 | `pnpm --filter @murphy/server start`             |
 | `pnpm google:connect`    | Connecte l'agenda Google (voir [Agenda Google](#agenda-google)). Lit `.env` s'il existe.                                                                                                                                                                                                                             | `pnpm --filter @murphy/server google:connect`    |
 | `pnpm google:disconnect` | Révoque l'accès à l'agenda Google et l'efface de la base. Lit `.env` s'il existe.                                                                                                                                                                                                                                    | `pnpm --filter @murphy/server google:disconnect` |
-| `pnpm exercises:import`  | Importe le catalogue d'exercices Everkinetic épinglé dans la base de `DB_PATH`, et ses dessins à côté (voir [Catalogue d'exercices](#catalogue-dexercices)). Télécharge depuis GitHub : jamais dans le CI.                                                                                                           | `pnpm --filter @murphy/server exercises:import`  |
+| `pnpm exercises:import`  | Importe le catalogue d'exercices épinglé (Everkinetic et les étirements de free-exercise-db) dans la base de `DB_PATH`, et ses dessins et photos à côté (voir [Catalogue d'exercices](#catalogue-dexercices)). Télécharge depuis GitHub : jamais dans le CI.                                                         | `pnpm --filter @murphy/server exercises:import`  |
 | `pnpm db:generate`       | Génère une migration SQL dans `drizzle/` après une modification de `src/db/schema.ts`. Sans modification, elle affiche `No schema changes, nothing to migrate`.                                                                                                                                                      | `pnpm --filter @murphy/server db:generate`       |
 
 Deux commandes utiles en plus : `pnpm test:coverage` (tests avec mesure de la couverture) et `pnpm typecheck` (vérification des types). À la racine, `pnpm check` lance toutes les vérifications du dépôt.
@@ -131,11 +132,27 @@ Au démarrage, le journal affiche une ligne `"msg":"server ready"` avec le port 
 
 `pnpm smoke` vérifie que le serveur peut parler au **vrai** modèle, avec la configuration de `.env`. Il ne démarre pas le serveur : il appelle directement le modèle. Il n'est jamais lancé dans le CI.
 
-Il fait trois essais, l'un après l'autre, chacun avec un délai maximal de 40 s :
+Il fait ces essais, l'un après l'autre, chaque requête avec un délai maximal de 40 s :
 
 1. **Streaming** : il demande « Réponds par le mot : pong » et mesure le délai avant le premier mot et la durée totale. C'est le seul essai qui compte pour le résultat.
 2. **Appels d'outils, sans streaming** (informatif) : il déclare un outil `get_time` et regarde si le modèle l'appelle. Cela prépare l'étape 2. Un « OUI » ne garantit pas que les appels d'outils marchent aussi en streaming.
 3. **Deux messages utilisateur consécutifs** (informatif) : c'est la forme d'une conversation après une réponse en erreur. Il regarde si le modèle l'accepte.
+4. **Titres** (informatif) : il demande plusieurs fois (5 par défaut) le titre d'une même question, avec exactement la requête de l'appli, et résume les durées et les réponses vides (voir ci-dessous).
+
+Options (à mettre après `pnpm smoke`, avec ou sans `--`) :
+
+| Option                  | Effet                                                                                                                                                                        |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--titles=<n>`          | Nombre de demandes de titre, de 0 à 50 (5 par défaut). `0` saute l'essai des titres.                                                                                         |
+| `--no-thinking=<champ>` | Ajoute une seconde série de titres, de même taille, dont chaque requête porte un champ qui demande au serveur du modèle de ne pas réfléchir. L'appli, elle, ne l'envoie pas. |
+
+Les champs de `--no-thinking` ne sont pas standard : chaque serveur reconnaît le sien, et peut refuser (erreur HTTP 400) ou ignorer les autres.
+
+- `chat_template_kwargs` envoie `"chat_template_kwargs": {"enable_thinking": false}` : vLLM et SGLang, pour les modèles dont le modèle de conversation lit `enable_thinking` (GLM, Qwen3).
+- `thinking` envoie `"thinking": {"type": "disabled"}` : l'API de Zhipu pour les modèles GLM.
+- `reasoning_effort` envoie `"reasoning_effort": "none"` : la forme d'OpenAI, que certains serveurs et passerelles traduisent.
+
+Par exemple : `pnpm smoke --titles=10 --no-thinking=chat_template_kwargs`. Un champ ignoré par le serveur se voit à des résultats semblables dans les deux séries.
 
 Exemple de compte rendu (ici contre le faux modèle des tests) :
 
@@ -144,6 +161,7 @@ Test contre le modèle « glm-5 »
 Streaming : OK, premier mot après 38 ms, réponse complète en 49 ms (4 caractères)
 Appels d'outils (informatif) : OUI : Le modèle a appelé l'outil get_time.
 Messages utilisateur consécutifs (informatif) : ACCEPTÉ
+Titres (informatif, 5 essais) : médiane 5 ms, max 9 ms ; vides (raisonnement seul) : 0/5 ; inutilisables : 0/5 ; échecs : 0/5 ; plus lents que le délai de l'appli (15 s) : 0/5 ; exemple : « ok »
 Remarque : ce test vérifie les appels d'outils sans streaming.
 ```
 
@@ -154,6 +172,7 @@ Test contre le modèle « glm-5 »
 Streaming : ÉCHEC (erreur HTTP 401)
 Appels d'outils (informatif) : NON DÉTERMINÉ : erreur HTTP 401.
 Messages utilisateur consécutifs (informatif) : REFUSÉ (erreur HTTP 401)
+Titres (informatif, 5 essais) : aucune réponse ; vides (raisonnement seul) : 0/5 ; inutilisables : 0/5 ; échecs : 5/5 (erreur HTTP 401) ; plus lents que le délai de l'appli (15 s) : 0/5
 Remarque : ce test vérifie les appels d'outils sans streaming.
 ```
 
@@ -162,6 +181,13 @@ Comment lire le compte rendu :
 - **Streaming** : `OK` avec les mesures, ou `ÉCHEC` avec la cause : `erreur HTTP <code>` (un 401 signale souvent une mauvaise clé, un 404 une mauvaise URL ou un mauvais nom de modèle), `réseau ou réponse invalide`, `délai dépassé` ou `réponse vide`.
 - **Appels d'outils** : `OUI`, `NON` avec la raison, ou `NON DÉTERMINÉ` quand la requête elle-même a échoué.
 - **Messages consécutifs** : `ACCEPTÉ`, `REFUSÉ` (le modèle a répondu par une erreur HTTP) ou `NON DÉTERMINÉ`.
+- **Titres** : une ligne par série. La médiane et le maximum portent sur les requêtes qui ont reçu une réponse, titre ou non (`aucune réponse` sinon). Puis, sur le nombre d'essais : les réponses **vides** (aucun texte visible : le modèle n'a fait que réfléchir), les réponses **inutilisables** (un texte dont on ne tire pas de titre), les **échecs** avec leurs causes, et les réponses arrivées **après le délai de l'appli** (15 s), qui aurait alors pris le début du message comme titre. Enfin, le premier titre obtenu. Par exemple (valeurs inventées) :
+
+  ```text
+  Titres (informatif, 5 essais) : médiane 6100 ms, max 17400 ms ; vides (raisonnement seul) : 2/5 ; inutilisables : 0/5 ; échecs : 0/5 ; plus lents que le délai de l'appli (15 s) : 1/5 ; exemple : « Tarte au citron meringuée »
+  Titres sans réflexion, par chat_template_kwargs (informatif, 5 essais) : médiane 700 ms, max 900 ms ; vides (raisonnement seul) : 0/5 ; inutilisables : 0/5 ; échecs : 0/5 ; plus lents que le délai de l'appli (15 s) : 0/5 ; exemple : « Tarte au citron meringuée »
+  ```
+
 - **Code de sortie** : 0 si le streaming fonctionne, 1 sinon (ou si la configuration est invalide).
 
 Le compte rendu n'affiche **ni la clé, ni l'URL, ni le nom d'hôte du modèle** : seul le nom du modèle apparaît. Il peut donc être collé dans une issue ou une PR.
@@ -186,19 +212,21 @@ Le serveur accepte **300 requêtes par minute et par adresse IP**, sur toutes le
 
 L'envoi d'une photo (`POST /photos`) a sa propre limite, plus basse : **30 photos par minute et par adresse IP**, car chaque photo est écrite sur le disque. Cette route a **son propre compteur, qui remplace le compteur global** pour elle : un envoi de photo ne compte pas dans les 300 requêtes des autres routes, et les autres routes ne comptent pas dans les 30 photos. Les essais avec un mauvais code comptent aussi dans ce compteur.
 
+La dictée et la voix ont aussi leur propre compteur, de la même façon : **30 enregistrements par minute** (`POST /voice/transcriptions`) et **60 textes lus par minute** (`/voice/speech`), par adresse IP.
+
 Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un proxy inverse, toutes les requêtes partageraient la même limite.
 
 ### Routes
 
 | Méthode  | Chemin                                    | Rôle                                                                                                                                                   | Succès                                                                    |
 | -------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `GET`    | `/health`                                 | État du serveur et nom du modèle : `{ "status": "ok", "model": "…" }`                                                                                  | `200`                                                                     |
+| `GET`    | `/health`                                 | État du serveur, nom du modèle et version : `{ "status": "ok", "model": "…", "version": "0.1.N" }`                                                     | `200`                                                                     |
 | `GET`    | `/conversations`                          | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                                          | `200`                                                                     |
 | `POST`   | `/conversations`                          | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                                            | `201`, la conversation                                                    |
 | `PATCH`  | `/conversations/:id`                      | Renomme : corps `{ "title": "…" }`                                                                                                                     | `200`, la conversation                                                    |
 | `DELETE` | `/conversations/:id`                      | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée                                                           | `204`, sans corps                                                         |
 | `GET`    | `/conversations/:id/messages`             | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                                                                           | `200`                                                                     |
-| `POST`   | `/conversations/:id/messages`             | Envoie un message : corps `{ "content": "…", "photos": ["…"] }` ([Photos](#photos)). Réponse en SSE.                                                   | `200`, flux `text/event-stream`                                           |
+| `POST`   | `/conversations/:id/messages`             | Envoie un message : corps `{ "content": "…", "photos": ["…"], "spoken"? }` ([Photos](#photos), [mode oral](#dicter-et-écouter)). Réponse en SSE.       | `200`, flux `text/event-stream`                                           |
 | `POST`   | `/conversations/:id/messages/retry`       | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.                                                    | `200`, flux `text/event-stream`                                           |
 | `GET`    | `/memory`                                 | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                                                                   | `200`                                                                     |
 | `POST`   | `/memory`                                 | Ajoute un fait à la main : corps `{ "text": "…" }`                                                                                                     | `201`, le fait                                                            |
@@ -248,6 +276,12 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/photos`                                 | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))                                                                | `201`, `{ "id", "width", "height" }`                                      |
 | `GET`    | `/photos/:id`                             | Rend le fichier d'une photo, en `image/jpeg`                                                                                                           | `200`, le fichier                                                         |
 | `GET`    | `/calendar/status`                        | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                                                                       | `200`, `{ "state", … }`                                                   |
+| `GET`    | `/voice`                                  | Ce que peuvent faire les services vocaux (voir [Services vocaux](#services-vocaux-profil-voix))                                                        | `200`, `{ "transcription", "speech" }`                                    |
+| `POST`   | `/voice/transcriptions`                   | Le texte d'un enregistrement, en français : corps brut M4A (AAC), Ogg ou WAV, `Content-Type: audio/…` (voir [Dicter et écouter](#dicter-et-écouter))   | `200`, `{ "text" }`                                                       |
+| `POST`   | `/voice/speech`                           | La voix lit un texte : corps `{ "text", "voice"? }`                                                                                                    | `200`, flux `audio/wav`                                                   |
+| `GET`    | `/voice/speech?text=…&voice=…`            | La même chose, le texte dans l'adresse, pour un lecteur de son qui ne sait que lire une adresse                                                        | `200`, flux `audio/wav`                                                   |
+| `GET`    | `/settings/voice`                         | La voix de Murphy : celle choisie, ou la voix par défaut                                                                                               | `200`, `{ "voice" }`                                                      |
+| `PUT`    | `/settings/voice`                         | Choisit la voix parmi celles proposées : corps `{ "voice" }`                                                                                           | `200`, `{ "voice" }`                                                      |
 | `GET`    | `/greetings?date=AAAA-MM-JJ`              | Les phrases d'accueil de la date, préparées par Murphy (voir [Phrases d'accueil](#phrases-daccueil))                                                   | `200`, `{ "greetings": [...] }`                                           |
 | `GET`    | `/exercises?q=&muscle=&equipment=&limit=` | Cherche dans le catalogue d'exercices, sans casse ni accents (voir [Catalogue d'exercices](#catalogue-dexercices))                                     | `200`, `{ "exercises": [...] }`                                           |
 | `GET`    | `/exercises/:id`                          | Une fiche d'exercice : noms, étapes, erreurs à éviter, muscles, matériel, dessins                                                                      | `200`, la fiche                                                           |
@@ -283,6 +317,8 @@ Un **message** a la forme `{ "id", "conversationId", "role", "content", "status"
 - Les caractères sont comptés en **points de code Unicode** : un emoji simple compte pour 1, même si JavaScript le compte pour 2.
 - Un corps de plus de 1 Mio est refusé (`413`).
 - **Photo** (`POST /photos`) : 2 Mio au plus (2 097 152 octets, `413` au-delà), 4096 px au plus de chaque côté.
+- **Enregistrement** (`POST /voice/transcriptions`) : 5 Mio au plus (`413` au-delà) et 2 minutes (`400` au-delà).
+- **Texte à lire** (`/voice/speech`) : de 1 à 600 caractères, sur une ligne après nettoyage.
 
 ### Erreurs
 
@@ -445,8 +481,10 @@ curl -s "$MURPHY_URL/health" -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ```json
-{ "status": "ok", "model": "glm-5" }
+{ "status": "ok", "model": "glm-5", "version": "0.1.193" }
 ```
+
+`version` est le numéro du serveur, `0.1.N` (voir « Numéro de version » dans le README à la racine) : posé à la construction de l'image Docker, ou `0.1.0-dev` hors de l'image.
 
 Sans le code, la réponse est un `401` :
 
@@ -660,8 +698,11 @@ Remplace `<propriétaire>` par le nom du compte GitHub, en minuscules. Si le paq
 Soit la construire en local, **depuis la racine du dépôt** :
 
 ```bash
-docker build -f apps/server/Dockerfile -t murphy-server .
+docker build --build-arg MURPHY_VERSION="$(bash scripts/version.sh)" \
+  -f apps/server/Dockerfile -t murphy-server .
 ```
+
+`MURPHY_VERSION` est la version que rend `/health`, `0.1.N`, calculée hors de l'image par `scripts/version.sh` (l'image n'a ni git ni l'historique). Sans elle, `/health` rend `0.1.0-dev`. Le workflow Docker et le script de mise à jour (`deploy/murphy-update`) la passent eux-mêmes.
 
 Les fichiers `.env`, les bases SQLite et les dossiers `data/` sont exclus du contexte de construction : ils n'entrent jamais dans l'image.
 
@@ -805,7 +846,7 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
    git clone https://github.com/<propriétaire>/murphy.git ~/murphy/src
    ```
 
-   Remplace `<propriétaire>` par le nom du compte GitHub. Ce clone ne sert qu'au déploiement : il suit `origin/dev`, et rien d'autre n'y est lancé que la construction de l'image et le lancement des conteneurs.
+   Remplace `<propriétaire>` par le nom du compte GitHub. Ce clone ne sert qu'au déploiement : il suit `origin/dev`, et rien d'autre n'y est lancé que la construction de l'image et le lancement des conteneurs. Garde un clone complet (sans `--depth`) : la version `0.1.N` que rend `/health` compte ses commits, et un historique superficiel donnerait `0.1.0-dev`.
 
 2. **`murphy.env`.** Comme dans [Lancer le conteneur](#lancer-le-conteneur) : `~/murphy/murphy.env`, lisible par toi seul, avec au moins `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` et `ACCESS_TOKEN`. **N'y mets pas `DB_PATH`** (l'image le fixe à `/data/murphy.sqlite`) ni `HOST` ni `PORT` ; `TZ` et `SEARXNG_URL` sont fixées par `deploy/compose.yaml`, inutile de les y écrire.
 
@@ -873,6 +914,111 @@ read -rs GOOGLE_CLIENT_ID && export GOOGLE_CLIENT_ID
 read -rs GOOGLE_CLIENT_SECRET && export GOOGLE_CLIENT_SECRET
 DB_PATH="$HOME/murphy/data/murphy.sqlite" pnpm google:connect
 ```
+
+#### Services vocaux (profil `voix`)
+
+La dictée, l'écoute des réponses et le mode mains libres passent par deux services à part, dans `deploy/compose.yaml`, sous le profil `voix`. **Sans ce profil, rien ne change** : `murphy-update` ne relance que `murphy`, et les commandes sans `--profile voix` ne voient ni `stt` ni `tts`.
+
+| Service | Rôle                                              | Image (épinglée)                               | Port local       | Modèle par défaut                                               |
+| ------- | ------------------------------------------------- | ---------------------------------------------- | ---------------- | --------------------------------------------------------------- |
+| `stt`   | Reconnaissance : Whisper servi par Speaches (MIT) | `ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cuda` | `127.0.0.1:8010` | `deepdml/faster-whisper-large-v3-turbo-ct2` (`VOICE_STT_MODEL`) |
+| `tts`   | Voix : Qwen3-TTS servi par vLLM-Omni (Apache 2.0) | `vllm/vllm-omni:v0.34.0`                       | `127.0.0.1:8011` | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` (`VOICE_TTS_MODEL`)      |
+
+Les deux parlent l'API d'OpenAI (`/v1/audio/transcriptions`, `/v1/audio/speech`). Leurs modèles se téléchargent au premier démarrage, dans `~/murphy/voix/stt` et `~/murphy/voix/tts` (environ 1,6 Go et 4,5 Go). La révision du modèle de voix est épinglée (`VOICE_TTS_REVISION`) ; Speaches ne sait pas épingler celle de Whisper.
+
+**Prérequis : Docker Compose 2.24 au moins (`docker compose version`) et une carte graphique NVIDIA visible par Docker.** Il faut le pilote NVIDIA et le [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) (paquet `nvidia-container-toolkit`), puis :
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker   # murphy et searxng s'arrêtent puis repartent seuls
+docker run --rm --gpus all ubuntu nvidia-smi   # doit afficher la carte
+```
+
+**Activer la voix**, depuis le clone du déploiement :
+
+1. Les dossiers des modèles, à toi (Speaches tourne sous l'utilisateur 1000) :
+
+   ```bash
+   mkdir -p ~/murphy/voix/stt ~/murphy/voix/tts
+   ```
+
+2. Les services. Le premier démarrage télécharge les modèles et compile la voix : compter 5 à 10 minutes, puis environ 1 minute aux démarrages suivants.
+
+   ```bash
+   docker compose -f ~/murphy/src/deploy/compose.yaml --profile voix up -d stt tts
+   docker compose -f ~/murphy/src/deploy/compose.yaml --profile voix ps stt tts   # « healthy » quand ils sont prêts
+   ```
+
+3. Leurs adresses dans `~/murphy/murphy.env` (le serveur les joint par le réseau de compose) :
+
+   ```bash
+   VOICE_STT_URL=http://stt:8000/v1
+   VOICE_TTS_URL=http://tts:8091/v1
+   ```
+
+   Facultatif : `VOICE_STT_MODEL`, `VOICE_TTS_MODEL`, `VOICE_TTS_VOICES` (les voix proposées, `Serena,Aiden` par défaut) et `VOICE_TTS_VOICE` (la voix par défaut, `Serena`). Un modèle changé ici doit l'être aussi pour le service : `VOICE_STT_MODEL=… docker compose … up -d stt`.
+
+4. Relancer le serveur sur l'image en place, pour qu'il lise ces variables :
+
+   ```bash
+   MURPHY_IMAGE="$(cat ~/murphy/.update-state)" \
+     docker compose -f ~/murphy/src/deploy/compose.yaml up -d --no-build --force-recreate murphy
+   ```
+
+5. Vérifier : `GET /voice` rend `"ready": true` pour les deux services, et `voice:smoke` mesure les vrais services depuis le PC (par les ports locaux) :
+
+   ```bash
+   cd ~/murphy/src/apps/server
+   pnpm install --frozen-lockfile   # la première fois : le clone sert au déploiement
+   VOICE_STT_URL=http://127.0.0.1:8010/v1 VOICE_TTS_URL=http://127.0.0.1:8011/v1 \
+     pnpm voice:smoke --runs 3
+   ```
+
+   La voix dit une phrase de 78 caractères (délai avant le premier son, durée totale), puis Whisper transcrit ce qu'elle a dit. Sans voix, Whisper transcrit une seconde de silence. Le premier essai attend souvent le chargement des modèles : ce sont les suivants qui comptent. Le script n'affiche jamais d'adresse, et se relance après chaque déménagement du serveur.
+
+   Avec `--via`, la mesure passe par les routes de Murphy, comme l'appli : la voix relayée par `/voice/speech`, puis sa transcription par `/voice/transcriptions`. Le code d'accès se lit dans `ACCESS_TOKEN`, jamais affiché :
+
+   ```bash
+   ACCESS_TOKEN=… pnpm voice:smoke --via http://127.0.0.1:3000 --runs 3
+   ```
+
+**Sans les services**, ou si l'un ne répond pas, `GET /voice` rend `"ready": false` pour lui (délai de 2 s, réponse gardée 15 s), et l'appli masque les boutons qui en dépendent. Sans `VOICE_STT_URL` ni `VOICE_TTS_URL`, la voix est « non configurée ».
+
+**Mémoire graphique.** Les réglages de `tts` sont faits pour une carte de 8 Go (RTX 4060) partagée avec Whisper et le bureau : le modèle de langue de Qwen3-TTS en fp8, une phrase à la fois, 1024 jetons (environ 600 caractères). Mesures sur ce PC (2026-12-19), modèles chargés :
+
+| Mesure                                        | Valeur                                                       |
+| --------------------------------------------- | ------------------------------------------------------------ |
+| Voix : délai avant le premier son (78 car.)   | 40 à 90 ms (1,5 s au premier appel)                          |
+| Voix relayée par Murphy : premier son         | 41 à 45 ms (`voice:smoke --via`)                             |
+| Voix : durée totale pour 4 à 5 s de son       | 1,0 à 1,5 s                                                  |
+| Voix : 580 caractères (31 s de son)           | 8,8 s, premier son en 54 ms                                  |
+| Whisper turbo : 4 à 5 s de son                | 0,35 s (4 s au premier appel)                                |
+| Whisper turbo : 2 min de son                  | 2,2 s                                                        |
+| Dictée par Murphy : 2 min de M4A (1,9 Mo)     | 1,7 s                                                        |
+| Mémoire graphique, les deux chargés           | voix 4,4 Go + Whisper 1,2 Go (6,1 Go en tout avec le bureau) |
+| Pic : 2 min de dictée pendant une longue voix | 7,5 Go sur 8                                                 |
+
+Sur une carte plus grande, les réglages restent valables ; sur une plus petite, la voix ne tient pas avec Whisper turbo.
+
+#### Dicter et écouter
+
+- **Dicter** (`POST /voice/transcriptions`) : l'appli envoie l'enregistrement tel quel, en M4A (AAC) comme l'enregistre `expo-audio` sur Android ; Ogg (Opus, Vorbis) et WAV passent aussi, WebM non (`415`). Le serveur lit la durée dans l'en-tête du fichier (2 minutes au plus), puis l'envoie à Whisper avec `language=fr`. Le son reste en mémoire, jamais écrit sur disque, ni par Murphy ni par Speaches (son `/tmp` est en mémoire). Un enregistrement où rien n'est dit rend `{ "text": "" }`.
+- **Écouter** (`/voice/speech`) : la voix rend un WAV (PCM 16 bits, mono, 24 kHz) dont la taille est inconnue (`0xFFFFFFFF` dans l'en-tête), relayé au fil de sa fabrication : le premier son part avant la fin du calcul. vLLM-Omni ne sait diffuser que du WAV ou du PCM, pas de MP3 ni d'AAC. Le client qui part coupe la voix. La voix est celle des Réglages ; `voice` en essaie une autre (le bouton ▶ de Réglages › Voix).
+- **Découper le texte à lire** : `speechChunks` (dans `@murphy/shared`) retire le Markdown d'une réponse (code, tableaux, images, adresses, citations `[1]` ; un lien garde son texte), puis la coupe en phrases groupées par environ 200 caractères, sans couper « 10 h 30 », « 12 500 », « M. », « etc. » ni « 3.5 ». L'appli lit les morceaux un par un, en demandant le suivant pendant que le précédent joue.
+- **Mode oral** : un message envoyé avec `"spoken": true` (dicté ou dit en mains libres) reçoit, pour ce tour seulement, une consigne de plus, en dernier : réponse courte (une à trois phrases), sans liste, tableau, Markdown, emoji ni lien, heures, dates, nombres et unités dits comme à l'oral (« dix heures trente », « douze degrés »). Le texte affiché est ce même texte court. Une réponse qui propose une carte finit par une phrase qui la résume et demande « Je confirme ? ». `spoken` n'est pas enregistré : le message suivant écrit, ou une régénération, reçoit une réponse normale.
+- **Erreurs** : sans service configuré ou s'il ne répond pas, `503` avec un message en français ; un enregistrement vide, illisible ou trop long, un texte vide ou trop long, une voix inconnue : `400`.
+
+**Sans carte graphique** (Docker Compose 2.24 au moins, pour les balises `!reset` et `!override` de la surcharge : `docker compose version`), la surcharge [`compose.voix-cpu.yaml`](../../deploy/compose.voix-cpu.yaml) ne garde que la reconnaissance, sur le processeur, avec Whisper `small` (environ 3 s de calcul pour 12 s de parole, quelques fautes) ; la voix est absente, l'appli garde la dictée :
+
+```bash
+mkdir -p ~/murphy/voix/stt
+docker compose -f ~/murphy/src/deploy/compose.yaml -f ~/murphy/src/deploy/compose.voix-cpu.yaml \
+  --profile voix up -d stt
+```
+
+Puis, dans `murphy.env`, `VOICE_STT_URL=http://stt:8000/v1` et `VOICE_STT_MODEL=Systran/faster-whisper-small`, sans `VOICE_TTS_URL`, et la relance de l'étape 4.
+
+**Arrêter la voix** : `docker compose -f ~/murphy/src/deploy/compose.yaml --profile voix stop stt tts`, puis retirer les deux adresses de `murphy.env` et relancer le serveur (étape 4). Les modèles restent dans `~/murphy/voix`. Journaux : `docker logs -f murphy-stt` et `docker logs -f murphy-tts`.
 
 #### Revenir en arrière à la main
 
@@ -1349,11 +1495,16 @@ Les refus que le modèle reçoit des deux outils sont des textes fixes, en angla
 
 ## Catalogue d'exercices
 
-Le catalogue de la page Entraînement vient d'[Everkinetic](https://github.com/everkinetic/data), sous licence CC BY-SA 4.0 : 288 exercices, chacun avec ses muscles, son matériel, ses étapes et, pour la plupart, deux dessins (le départ et la fin). Les textes sont traduits en français dans [`data/exercises.fr.json`](data/exercises.fr.json), une adaptation sous la même licence (voir [`data/README.md`](data/README.md), qui explique aussi comment chaque dessin a été rangé en départ ou en fin). La table `exercises` est remplie par une commande, jamais au démarrage du serveur.
+Le catalogue de la page Entraînement vient de deux sources :
+
+- [Everkinetic](https://github.com/everkinetic/data), sous licence CC BY-SA 4.0 : 288 exercices, chacun avec ses muscles, son matériel, ses étapes et, pour la plupart, deux dessins (le départ et la fin). Les textes sont traduits en français dans [`data/exercises.fr.json`](data/exercises.fr.json), une adaptation sous la même licence ;
+- [free-exercise-db](https://github.com/yuhonas/free-exercise-db), dans le domaine public (Unlicense) : ses 123 étirements seulement (catégorie `stretching`, `source: "free-exercise-db"`), chacun avec ses muscles, son matériel, son niveau, ses étapes et deux photos (le départ et la fin). Les textes sont traduits en français dans [`data/free-exercise-db.fr.json`](data/free-exercise-db.fr.json). Leur nom court (`slug`) commence par `fedb-`, pour ne jamais rencontrer celui d'un exercice d'Everkinetic (les deux ont un `ankle-circles`).
+
+[`data/README.md`](data/README.md) explique les deux traductions, et comment chaque dessin a été rangé en départ ou en fin. La table `exercises` est remplie par une commande, jamais au démarrage du serveur.
 
 ### L'import : `pnpm exercises:import`
 
-La commande télécharge Everkinetic au commit épinglé dans [`data/everkinetic.lock.json`](data/everkinetic.lock.json), vérifie la somme SHA-256 de chaque fichier, sa taille (2 Mo au plus pour la liste, 256 Ko pour un dessin) et, pour un dessin, que c'est un SVG simple : du texte ASCII, une éventuelle déclaration XML en UTF-8 et aucune autre instruction `<?…?>`, seulement des formes, des groupes, des dégradés, un style, et `use` vers le dessin lui-même ; ni lien vers l'extérieur, ni échappement (`&#`, `\`) qui pourrait en cacher un. Au moindre écart, rien n'est écrit. Sinon, elle écrit les dessins dans `exercises.new/`, à côté de la base (`DB_PATH`), qui remplace `exercises/` d'un seul coup (un dossier `exercises/` qui serait un lien symbolique est refusé), puis remplit la table : un exercice garde le même identifiant d'un import à l'autre (il est dérivé de son nom court, le `slug`), et un nouvel import remplace les fiches sans en retirer. Un exercice sans traduction garde son anglais, avec `translated: false`. Les dessins ne sont jamais dans le dépôt.
+La commande télécharge depuis GitHub Everkinetic au commit épinglé dans [`data/everkinetic.lock.json`](data/everkinetic.lock.json), puis free-exercise-db au commit épinglé dans [`data/free-exercise-db.lock.json`](data/free-exercise-db.lock.json), et vérifie la somme SHA-256 de chaque fichier et sa taille (2 Mo au plus pour une liste, 256 Ko pour un dessin, 512 Ko pour une photo). Un dessin doit être un SVG simple : du texte ASCII, une éventuelle déclaration XML en UTF-8 et aucune autre instruction `<?…?>`, seulement des formes, des groupes, des dégradés, un style, et `use` vers le dessin lui-même ; ni lien vers l'extérieur, ni échappement (`&#`, `\`) qui pourrait en cacher un. Une photo doit être un JPEG bien formé de 2 048 pixels de côté au plus ; elle est recopiée sans ses métadonnées (EXIF, XMP, commentaires…), par le même contrôle que les photos de la discussion. Au moindre écart, ou si les deux sources donnent le même nom court, rien n'est écrit. Sinon, elle écrit les dessins et les photos dans `exercises.new/`, à côté de la base (`DB_PATH`), qui remplace `exercises/` d'un seul coup (un dossier `exercises/` qui serait un lien symbolique est refusé), puis remplit la table : un exercice garde le même identifiant d'un import à l'autre (il est dérivé de son nom court, le `slug`), et un nouvel import remplace les fiches sans en retirer. Un exercice sans traduction garde son anglais, avec `translated: false`. Les dessins et les photos ne sont jamais dans le dépôt.
 
 La commande n'existe que depuis les sources (elle lit `data/`, absent de l'image Docker) : elle se lance sur le PC, même quand le serveur tourne dans Docker. Le serveur peut rester allumé pendant l'import.
 
@@ -1367,13 +1518,13 @@ pnpm install --frozen-lockfile   # la première fois : le clone sert au déploie
 DB_PATH="$HOME/murphy/data/murphy.sqlite" pnpm exercises:import
 ```
 
-La commande affiche `Catalogue importé : 288 exercices (288 en français), 536 dessins dans le dossier des données.` Les fichiers appartiennent à l'utilisateur qui la lance : dans Docker, il doit être celui du conteneur (`1000`, voir [Droits sur le volume](#droits-sur-le-volume)). La lancer **après** la mise à jour qui apporte le catalogue : elle applique les migrations à la base, comme le serveur.
+La commande affiche `Catalogue importé : 411 exercices (411 en français), 536 dessins et 246 photos dans le dossier des données.` Les fichiers appartiennent à l'utilisateur qui la lance : dans Docker, il doit être celui du conteneur (`1000`, voir [Droits sur le volume](#droits-sur-le-volume)). La lancer **après** la mise à jour qui apporte le catalogue : elle applique les migrations à la base, comme le serveur.
 
 ### Les routes
 
-- **`GET /exercises`** cherche avec `q` (le nom, en français ou en anglais : chaque mot doit s'y trouver), `muscle` et `equipment` (en français ou en anglais), un critère au moins, sans casse ni accents ; `limit` va de 1 à 50 (20 par défaut). Les noms qui commencent par `q` viennent d'abord, puis les exercices dont le muscle principal correspond, puis l'ordre alphabétique. Chaque résultat dit s'il a des dessins (`hasImages`), sans leurs chemins.
+- **`GET /exercises`** cherche avec `q` (le nom, en français ou en anglais : chaque mot doit s'y trouver ; les étirements de free-exercise-db se trouvent aussi par « étirement » ou « stretch », quel que soit leur nom), `muscle` et `equipment` (en français ou en anglais), un critère au moins, sans casse ni accents ; `limit` va de 1 à 50 (20 par défaut). Les noms qui commencent par `q` viennent d'abord, puis les exercices dont le muscle principal correspond, puis l'ordre alphabétique. Chaque résultat dit s'il a des dessins (`hasImages`), sans leurs chemins.
 - **`GET /exercises/:id`** rend la fiche entière (le schéma `trainingExerciseSchema` du paquet partagé), `404` pour un exercice inconnu.
-- **`GET /exercises/:id/images/0`** (le départ) et **`/1`** (la fin) rendent un dessin en `image/svg+xml; charset=utf-8`, avec `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` et `X-Content-Type-Options: nosniff`. Le fichier est trouvé par l'exercice, jamais par un chemin venu de l'appli, et jamais à travers un lien symbolique ; `404` pour un exercice sans dessin ou un dessin absent du disque (catalogue pas encore importé). Chaque dessin porte un `ETag` (la somme de son contenu) et `Cache-Control: private, no-cache` : l'appli redemande le dessin avec `If-None-Match` et reçoit `304` s'il n'a pas changé, le nouveau dessin après un réimport.
+- **`GET /exercises/:id/images/0`** (le départ) et **`/1`** (la fin) rendent un dessin en `image/svg+xml; charset=utf-8`, avec `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, ou la photo d'un étirement en `image/jpeg`, avec `Content-Security-Policy: default-src 'none'; sandbox` ; toujours avec `X-Content-Type-Options: nosniff`. Le fichier est trouvé par l'exercice, jamais par un chemin venu de l'appli, et jamais à travers un lien symbolique ; `404` pour un exercice sans image, une image absente du disque (catalogue pas encore importé) ou plus grande que l'import ne le permet. Chaque dessin porte un `ETag` (la somme de son contenu) et `Cache-Control: private, no-cache` : l'appli redemande le dessin avec `If-None-Match` et reçoit `304` s'il n'a pas changé, le nouveau dessin après un réimport.
 
 ## Entraînement
 

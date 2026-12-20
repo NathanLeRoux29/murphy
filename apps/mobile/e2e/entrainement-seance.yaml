@@ -1,7 +1,8 @@
 # Une séance de salle, de bout en bout (#338) : le programme du faux modèle créé depuis la
 # discussion, la séance « Salle · bas du corps » ouverte depuis la semaine, la fiche du squat (une
 # entrée du catalogue du serveur de bout en bout, E2E_SQUAT_EXERCISE_ID, avec le conseil pour la
-# douleur lu dans la séance), les trois séries cochées, puis « Terminer la séance » et
+# douleur lu dans la séance), les trois séries cochées — le repos dans le bandeau du bas, jusque
+# dans la fiche (#406) —, puis « Terminer la séance » et
 # « C’était comment ? » : « Enregistrer » ouvre la discussion de la semaine où Murphy réagit, et la
 # semaine marque la séance « Fait ».
 appId: dev.murphy.app
@@ -33,8 +34,18 @@ env:
     visible:
       id: exercise-content
     timeout: 15000
-- assertVisible: Le mouvement
-- assertVisible: 'Remonte en poussant dans les talons\.'
+# Ses deux dessins (#394 : Murphy ne prévoit que des exercices qui en ont), puis le mouvement, sous eux.
+- extendedWaitUntil:
+    visible: 'Dessins de l’exercice : départ et fin'
+    timeout: 15000
+- scrollUntilVisible:
+    element: Le mouvement
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Remonte en poussant dans les talons\.'
+    direction: DOWN
+    timeout: 10000
 - scrollUntilVisible:
     element:
       id: exercise-pain-tip
@@ -59,6 +70,21 @@ env:
 - extendedWaitUntil:
     visible:
       id: session-rest
+    timeout: 10000
+# Il reste dans le bandeau fixe du bas, jusque dans la fiche de l'exercice (#406).
+- tapOn: Squat avec haltères, ouvrir la fiche
+- extendedWaitUntil:
+    visible:
+      id: exercise-content
+    timeout: 15000
+- assertVisible:
+    id: session-rest
+- assertVisible: Passer le repos
+- takeScreenshot: entrainement-repos-fiche
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: session-content
     timeout: 10000
 - tapOn: Squat avec haltères, série 2 faite
 - extendedWaitUntil:

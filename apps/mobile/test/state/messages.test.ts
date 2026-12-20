@@ -8,11 +8,14 @@ import {
 import { waitFor } from '@testing-library/react-native';
 
 import { createApiClient, type Settings } from '../../src/api/client';
+import type { ActionClient } from '../../src/api/actions';
 import type { StreamDeps } from '../../src/api/stream';
+import { createActionCardHandlers } from '../../src/state/actionCard';
 import {
   ACTION_POLL_MS,
   createMessageStore,
   DELTA_FLUSH_MS,
+  documentsAnswered,
   isLive,
   MAX_ACTION_POLLS,
   photosAnswered,
@@ -198,6 +201,38 @@ describe('ouverture d’une conversation', () => {
     expect(messages[reply.id]).not.toHaveProperty('photos');
   });
 
+  it('garde les documents d’un message du propriétaire, dans l’ordre d’envoi ; sans document, aucune liste', async () => {
+    const documents = [
+      {
+        id: '00000000-0000-4000-8000-0000000000d2',
+        name: 'budget-2026.xlsx',
+        kind: 'sheet' as const,
+        bytes: 38000,
+        sheets: 3,
+      },
+      {
+        id: '00000000-0000-4000-8000-0000000000d1',
+        name: 'contrat.pdf',
+        kind: 'pdf' as const,
+        bytes: 1200000,
+        pages: 12,
+      },
+    ];
+    const withDocuments = { ...message('user', 'Lis'), documents };
+    const reply = message('assistant', 'Deux documents.');
+    const harness = setup((request) =>
+      request.method === 'GET' && request.path === MESSAGES_PATH
+        ? json({ messages: [withDocuments, reply] })
+        : undefined,
+    );
+
+    await openConversation(harness);
+
+    const { messages } = harness.store.getState();
+    expect(messages[withDocuments.id]?.documents).toEqual(documents);
+    expect(messages[reply.id]).not.toHaveProperty('documents');
+  });
+
   it('charge une conversation encore vide', async () => {
     const harness = setup();
 
@@ -352,6 +387,31 @@ describe('envoi d’un message', () => {
     harness.timers.advance(DELTA_FLUSH_MS);
 
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien sûr !', 'streaming']);
+  });
+
+  it('un message dit à voix haute (mains libres) demande une réponse orale (#415)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+
+    expect(harness.store.getState().send('Et demain ?', [], [], { spoken: true })).toBe(true);
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ body: { content: 'Et demain ?', spoken: true } });
+  });
+
+  it('le premier message d’une conversation peut aussi être dit à voix haute (#415)', async () => {
+    const harness = setup();
+
+    harness.store.getState().sendFirst(OTHER_CONVERSATION_ID, 'Bonjour', [], [], { spoken: true });
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ body: { content: 'Bonjour', spoken: true } });
   });
 
   it('un delta toutes les 20 ms : le texte grandit environ toutes les 50 ms, pas à chaque delta', async () => {
@@ -4002,6 +4062,70 @@ describe('carte d’action', () => {
     expect(afterRead).not.toHaveBeenCalled();
   });
 
+  it('une relecture de fin de réponse en panne garde ce qui l’attend pour la suivante qui réussit (#371)', async () => {
+    let actions: unknown = [pending];
+    let answer: () => Response | Promise<Response> = () => json({ messages: withActions(actions) });
+    const harness = setupWith(() => answer());
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const seen: (string | undefined)[] = [];
+    const afterRead = jest.fn(() => {
+      seen.push(harness.store.getState().shownAction(created.id)?.state);
+    });
+
+    await expect(harness.store.getState().refreshActions(afterRead)).resolves.toBe('later');
+
+    // The reply ends while the server cannot be reached: the follow-up is kept, not consumed.
+    answer = OFFLINE_ERROR;
+    await push(stream, done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(afterRead).not.toHaveBeenCalled();
+
+    // The next read that succeeds does what was kept, on the actions it just read.
+    actions = [created];
+    answer = () => json({ messages: withActions(actions) });
+    await harness.store.getState().refreshActions();
+    expect(afterRead).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual(['done']);
+  });
+
+  it('une confirmation ratée pendant une réponse reste marquée tant que la discussion est ouverte (#371)', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const client: ActionClient = {
+      editAction: () => Promise.reject(new TypeError('Network request failed')),
+      decideAction: () => Promise.reject(new TypeError('Network request failed')),
+    };
+    const handlers = createActionCardHandlers(client, () => harness.store.getState());
+
+    await expect(handlers.confirm(created.id)).resolves.toMatchObject({ readLater: true });
+
+    expect(harness.store.getState().confirmedDuringReply.take(created.id)).toBe(true);
+  });
+
+  it('quitter la discussion jette la marque d’une confirmation ratée pendant la réponse (#371)', async () => {
+    const harness = setupWith(() => json({ messages: withActions([pending]) }));
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    await push(stream, start, delta('En cours'));
+    const client: ActionClient = {
+      editAction: () => Promise.reject(new TypeError('Network request failed')),
+      decideAction: () => Promise.reject(new TypeError('Network request failed')),
+    };
+    const handlers = createActionCardHandlers(client, () => harness.store.getState());
+    await handlers.confirm(created.id);
+
+    // Left before the reply's end: the mark goes with the follow-ups it waited for.
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    expect(harness.store.getState().confirmedDuringReply.take(created.id)).toBe(false);
+  });
+
   it('pendant une réponse, ne relit rien : la carte proposée par le flux reste', async () => {
     // The server holds the reply without its action yet: a read would take the card away.
     const harness = setupWith(() => json({ messages: [asked, { ...proposal, id: ASSISTANT_ID }] }));
@@ -4121,6 +4245,57 @@ describe('photos du message auquel répond Murphy', () => {
   });
 });
 
+describe('documents du message auquel répond Murphy', () => {
+  const document = (n: number) => ({
+    id: `00000000-0000-4000-8000-0000000000c${String(n)}`,
+    name: `doc-${String(n)}.pdf`,
+    kind: 'pdf' as const,
+    bytes: 1000,
+    pages: 2,
+  });
+
+  function item(
+    key: string,
+    role: 'user' | 'assistant',
+    more: Partial<ChatMessage> = {},
+  ): ChatMessage {
+    return { key, id: key, role, content: '', status: 'complete', ...more };
+  }
+
+  function state(...items: ChatMessage[]) {
+    return {
+      keys: items.map(({ key }) => key),
+      messages: Object.fromEntries(items.map((entry) => [entry.key, entry])),
+    };
+  }
+
+  it('compte les documents du message du propriétaire juste avant la réponse', () => {
+    const conversation = state(
+      item('u1', 'user', { documents: [document(1)] }),
+      item('a1', 'assistant'),
+      item('u2', 'user', { documents: [document(2), document(3)] }),
+      item('a2', 'assistant', { status: 'streaming' }),
+    );
+
+    expect(documentsAnswered(conversation, 'a1')).toBe(1);
+    expect(documentsAnswered(conversation, 'a2')).toBe(2);
+  });
+
+  it('donne 0 sans document, pour une réponse en tête, un message du propriétaire ou une clé inconnue', () => {
+    const conversation = state(
+      item('a0', 'assistant'),
+      item('u1', 'user'),
+      item('a1', 'assistant'),
+      item('u2', 'user', { documents: [document(1)] }),
+    );
+
+    expect(documentsAnswered(conversation, 'a0')).toBe(0);
+    expect(documentsAnswered(conversation, 'a1')).toBe(0);
+    expect(documentsAnswered(conversation, 'u2')).toBe(0);
+    expect(documentsAnswered(conversation, 'inconnue')).toBe(0);
+  });
+});
+
 describe('tour lancé par l’appli (#333)', () => {
   const TURN_PATH = `/conversations/${CONVERSATION_ID}/training-turn`;
   const turnStart = { type: 'start', assistantMessageId: ASSISTANT_ID } as const;
@@ -4163,6 +4338,36 @@ describe('tour lancé par l’appli (#333)', () => {
       ['assistant', 'Voici…', 'complete'],
       ['assistant', 'Belle semaine.', 'complete'],
     ]);
+  });
+
+  it('lance le briefing du matin sur sa route, sans corps (#386)', async () => {
+    const briefingPath = `/conversations/${CONVERSATION_ID}/briefing-turn`;
+    const streams: FakeStream[] = [];
+    const harness = setup((request) => {
+      if (request.method !== 'POST' || request.path !== briefingPath) return undefined;
+      const stream = fakeStream(request.signal);
+      streams.push(stream);
+      return stream.response;
+    });
+
+    await expect(
+      harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'briefing' }),
+    ).resolves.toBe(true);
+
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ path: briefingPath, body: undefined });
+    expect(countRequests(harness, 'POST', TURN_PATH)).toBe(0);
+    await waitFor(() => {
+      expect(streams).toHaveLength(1);
+    });
+    const stream = streams[0];
+    if (stream === undefined) throw new Error('Flux absent');
+    stream.push(turnStart, delta('**Agenda** : rien.'), done);
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', '**Agenda** : rien.', 'complete']);
   });
 
   it('un double appui ne lance qu’un tour', async () => {

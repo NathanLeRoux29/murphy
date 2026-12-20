@@ -22,6 +22,8 @@ export type MurphyAccessory =
 const KINDS: ReadonlyMap<string, ToolKind> = new Map([
   ['web_search', 'search'],
   ['read_page', 'page'],
+  // Reading or searching a document: the mascot holds what it reads a page with.
+  ['documents', 'page'],
   ['weather', 'weather'],
   ['datetime', 'time'],
 ]);

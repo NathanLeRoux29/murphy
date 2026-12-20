@@ -10,15 +10,20 @@
     "signaler": "Signaler : carte d’une issue proposée, « Modifier », création, échec et annulation",
     "outils": "Bulles d’outils : ligne d’état pendant un outil, « N étapes » et « Ce que Murphy a fait », échec",
     "photos": "Photos : une photo choisie dans la galerie, envoyée seule, la vignette, la réponse et le plein écran",
+    "documents": "Documents : un document choisi dans le sélecteur de fichiers, envoyé seul, sa carte dans la bulle et la réponse, puis un type de fichier refusé sur le téléphone",
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Agenda Google » des Réglages",
     "listes": "Listes et rappels : page d’une liste (créer, ajouter, cocher, vider les cochés), cartes des listes dans la discussion (carte d’action, « Voir la liste », suppression confirmée, compteur du menu), cartes des rappels et des minuteurs (« Annuler », « Arrêter », heure demandée), page Rappels (créer, modifier)",
-    "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice"
+    "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
+    "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
+    "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai), mode mains libres ouvert depuis l’accueil puis une discussion (« Je t’écoute… », Pause, Reprendre, Terminer et retour à l’écran d’avant)"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
     "apps/mobile/README.md": [],
     "apps/mobile/test/": [],
+    "apps/mobile/perf/": [],
     "apps/mobile/e2e/photo-de-test.png": ["photos"],
+    "apps/mobile/e2e/documents-de-test/": ["documents"],
     "apps/mobile/src/app/_layout.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/_layout.tsx": ["*"],
     "apps/mobile/src/app/settings.tsx": ["*"],
@@ -43,6 +48,9 @@
     "apps/mobile/src/format/memory.ts": ["*"],
     "apps/mobile/src/app/memory.tsx": ["memoire"],
     "apps/mobile/src/app/personality.tsx": ["reglages"],
+    "apps/mobile/src/app/briefing-settings.tsx": ["reglages", "briefing"],
+    "apps/mobile/src/app/voice-settings.tsx": ["reglages", "voix"],
+    "apps/mobile/src/app/hands-free.tsx": ["voix"],
     "apps/mobile/src/app/credits.tsx": ["reglages"],
     "apps/mobile/src/app/exercises/": ["reglages", "entrainement"],
     "apps/mobile/src/components/ExerciseDrawings.tsx": ["reglages", "entrainement"],
@@ -57,6 +65,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "hors-ligne"
     ],
@@ -68,6 +77,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/ActionCard.tsx": [
@@ -78,7 +88,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/ActionCards.tsx": [
       "discussion",
@@ -88,7 +100,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/common.ts": ["*"],
     "apps/mobile/src/components/CountedField.tsx": [
@@ -99,9 +113,11 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/IssueEditPanel.tsx": [
       "discussion",
@@ -111,7 +127,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/useSender.ts": [
       "discussion",
@@ -121,9 +139,11 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/format/actionCard.ts": [
       "discussion",
@@ -133,8 +153,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
@@ -144,10 +166,13 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "hors-ligne",
       "listes",
-      "entrainement"
+      "reglages",
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -157,6 +182,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/ListCards.tsx": [
@@ -167,6 +193,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -178,6 +205,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -189,6 +217,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes",
       "reglages",
@@ -202,6 +231,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -213,6 +243,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/Composer.tsx": [
@@ -223,9 +254,45 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
+    "apps/mobile/src/components/DictationBar.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/voice/": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne",
+      "voix",
+      "reglages"
+    ],
+    "apps/mobile/src/voice/answers.ts": ["voix"],
+    "apps/mobile/src/voice/handsFree.ts": ["voix"],
+    "apps/mobile/src/voice/silence.ts": ["voix"],
+    "apps/mobile/src/voice/useHandsFree.ts": ["voix"],
+    "apps/mobile/src/voice/useSpeechMouth.ts": ["voix"],
+    "apps/mobile/src/voice/useVoiceRecorder.ts": ["*"],
+    "apps/mobile/src/voice/recording.ts": ["*"],
     "apps/mobile/src/components/AddPhotoSheet.tsx": [
       "discussion",
       "sources",
@@ -234,8 +301,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/PendingPhotos.tsx": [
       "discussion",
@@ -245,8 +314,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/usePhotoDraft.ts": [
       "discussion",
@@ -256,8 +327,36 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/components/useDocumentDraft.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/components/documentIcons.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/markdown.tsx": [
       "discussion",
@@ -267,6 +366,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/MemoryLineButton.tsx": [
@@ -277,6 +377,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/MemoryLinePanel.tsx": [
@@ -287,6 +388,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/MemoryLines.tsx": [
@@ -297,6 +399,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/MemoryPanel.tsx": [
@@ -307,6 +410,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/MessageBubble.tsx": [
@@ -317,6 +421,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "hors-ligne"
     ],
@@ -328,7 +433,48 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
+    ],
+    "apps/mobile/src/components/DocumentCards.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/documents/": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne",
+      "voix"
+    ],
+    "apps/mobile/src/documents/accepted.ts": ["*"],
+    "apps/mobile/src/share/": ["*"],
+    "apps/mobile/src/format/documents.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/PhotoGrid.tsx": [
       "discussion",
@@ -338,8 +484,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/PhotoViewer.tsx": [
       "discussion",
@@ -349,8 +497,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "hors-ligne"
+      "hors-ligne",
+      "voix"
     ],
     "apps/mobile/src/components/ToolSteps.tsx": [
       "discussion",
@@ -360,6 +510,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/components/useFade.ts": [
@@ -370,6 +521,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/format/addresses.ts": [
@@ -380,7 +532,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/format/conversationSources.ts": [
       "discussion",
@@ -390,6 +544,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/format/links.ts": [
@@ -400,7 +555,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/format/memoryLine.ts": [
       "discussion",
@@ -410,6 +567,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/format/sites.ts": [
@@ -420,6 +578,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda"
     ],
     "apps/mobile/src/format/textLength.ts": [
@@ -431,9 +590,11 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/CalendarCardBody.tsx": [
       "discussion",
@@ -443,7 +604,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/components/CalendarRow.tsx": ["*"],
     "apps/mobile/src/components/CalendarPanel.tsx": ["*"],
@@ -455,7 +618,9 @@
       "signaler",
       "outils",
       "photos",
-      "agenda"
+      "documents",
+      "agenda",
+      "voix"
     ],
     "apps/mobile/src/format/calendarCard.ts": [
       "discussion",
@@ -465,8 +630,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/TrainingCardBody.tsx": [
       "discussion",
@@ -476,8 +643,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/format/trainingCard.ts": [
       "discussion",
@@ -487,8 +656,10 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
-      "entrainement"
+      "entrainement",
+      "voix"
     ],
     "apps/mobile/src/components/Icon.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/lists.tsx": [
@@ -499,6 +670,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -510,6 +682,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -521,6 +694,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -532,6 +706,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -543,6 +718,7 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "listes"
     ],
@@ -554,9 +730,11 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "hors-ligne",
-      "listes"
+      "listes",
+      "briefing"
     ],
     "apps/mobile/src/format/lists.ts": [
       "discussion",
@@ -566,9 +744,11 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "hors-ligne",
-      "listes"
+      "listes",
+      "briefing"
     ],
     "apps/mobile/src/format/training.ts": ["*"],
     "apps/mobile/src/app/(drawer)/training.tsx": ["listes", "entrainement"],
@@ -585,7 +765,9 @@
     "apps/mobile/src/components/TrainingSessionMenu.tsx": ["listes", "entrainement"],
     "apps/mobile/src/app/feeling/": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingFeeling.tsx": ["listes", "entrainement"],
-    "apps/mobile/src/format/trainingSession.ts": ["listes", "entrainement"],
+    "apps/mobile/src/format/trainingSession.ts": ["listes", "reglages", "entrainement"],
+    "apps/mobile/src/components/sessionTimer.ts": ["listes", "reglages", "entrainement"],
+    "apps/mobile/src/components/SessionTimerBar.tsx": ["listes", "reglages", "entrainement"],
     "apps/mobile/src/format/trainingRun.ts": ["listes", "entrainement"],
     "apps/mobile/src/components/useFocusLoad.ts": ["listes", "entrainement"],
     "apps/mobile/src/format/reminders.ts": [
@@ -596,9 +778,11 @@
       "signaler",
       "outils",
       "photos",
+      "documents",
       "agenda",
       "hors-ligne",
-      "listes"
+      "listes",
+      "briefing"
     ],
     "apps/mobile/src/app/reminders.tsx": ["listes"],
     "apps/mobile/src/components/ReminderPanel.tsx": ["listes"]
@@ -611,11 +795,13 @@
     "apps/server/test/fakeLlm.ts",
     "apps/server/test/fakePageReader.ts",
     "apps/server/test/fakeSearxng.ts",
+    "apps/server/test/fakeVoice.ts",
     "apps/server/test/httpServer.ts",
     "apps/server/test/rrule.ts",
     "apps/server/test/testWriteTool.ts"
   ],
   "durations": {
+    "accueil-dodo.yaml": 48,
     "agenda-change.yaml": 70,
     "agenda-creer.yaml": 100,
     "agenda-google-injoignable.yaml": 65,
@@ -623,14 +809,18 @@
     "agenda-plusieurs.yaml": 90,
     "agenda-repeter.yaml": 110,
     "agenda-supprimer.yaml": 65,
+    "briefing.yaml": 90,
     "conversation.yaml": 95,
-    "accueil-dodo.yaml": 48,
-    "hors-ligne.yaml": 30,
+    "dicter.yaml": 45,
+    "documents.yaml": 80,
+    "ecouter.yaml": 60,
     "entrainement-cartes.yaml": 90,
     "entrainement-deplacer.yaml": 100,
     "entrainement-seance.yaml": 150,
+    "hors-ligne.yaml": 30,
     "listes-cartes.yaml": 100,
     "listes-page.yaml": 80,
+    "mains-libres.yaml": 75,
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,
     "message.yaml": 50,

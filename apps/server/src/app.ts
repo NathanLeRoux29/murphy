@@ -9,7 +9,9 @@ import { createGreetings } from './greetings/service.js';
 import { buildLoggerOptions } from './logger.js';
 import type { CalendarClient } from './google/calendar.js';
 import type { LlmClient } from './llm/client.js';
+import { TITLE_TIMEOUT_MS } from './llm/title.js';
 import { actionRoutes } from './routes/actions.js';
+import { briefingRoutes } from './routes/briefing.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { exerciseRoutes } from './routes/exercises.js';
@@ -21,14 +23,24 @@ import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { trainingRoutes } from './routes/training.js';
+import { voiceRoutes } from './routes/voice.js';
 import { photoRoutes } from './routes/photos.js';
 import { createPhotoFiles } from './photos/files.js';
 import { createPhotos } from './photos/service.js';
+import { documentRoutes } from './routes/documents.js';
+import { createDocumentExtractor, type DocumentExtractor } from './documents/extraction.js';
+import {
+  createDocumentFiles,
+  createDocumentPageFiles,
+  createDocuments,
+} from './documents/service.js';
 import { ActionRuns } from './actions/runs.js';
 import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
+import { serverVersion } from './version.js';
 import type { ToolRegistry } from './tools/registry.js';
+import { createVoiceAvailability } from './voice/availability.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -39,7 +51,10 @@ export interface AppOptions {
   rateLimitMax: number;
   pingIntervalMs: number;
   titleTimeoutMs: number;
-  /** On close, how long to wait for the replies, the titles and the actions to end once aborted. */
+  /**
+   * On close, how long to wait for the replies, the titles, the actions and the greetings to end
+   * once aborted, all within this one deadline.
+   */
   shutdownTimeoutMs: number;
   /**
    * On close, how long the actions being carried out may end on their own before they are
@@ -61,6 +76,11 @@ export interface AppDeps {
    */
   photosDir: string;
   /**
+   * The folder of the documents' files (`murphy.documents/` next to `murphy.sqlite` in
+   * production): created at startup, readable by the server alone.
+   */
+  documentsDir: string;
+  /**
    * The data folder of the server, the folder of the base (`/data` in the image): the drawings of
    * the catalog lie in its `exercises/`, written by `exercises:import`.
    */
@@ -78,6 +98,8 @@ export interface AppDeps {
   calendar?: CalendarClient;
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
+  /** The version `GET /health` gives; `serverVersion(process.env)` by default. */
+  version?: string;
   /** The timers of the replies and of the shutdown deadline; the global ones by default. */
   timers?: Timers;
   /**
@@ -85,7 +107,14 @@ export interface AppDeps {
    * tests of the replies count their own timers only.
    */
   photoTimers?: Timers;
-  /** Called on close when the shutdown deadline is reached before every reply has ended. */
+  /** The timer of the documents' purge; the global ones by default, apart for the same reason. */
+  documentTimers?: Timers;
+  /** Reads the documents sent; in processes of their own by default. */
+  documentExtractor?: DocumentExtractor;
+  /**
+   * Called on close when the shutdown deadline is reached before every reply, action and greetings'
+   * generation has ended.
+   */
   onShutdownDeadline?: () => void;
 }
 
@@ -108,7 +137,7 @@ function settlesWithin(work: Promise<unknown>, ms: number, timers: Timers): Prom
 const DEFAULT_OPTIONS: AppOptions = {
   rateLimitMax: 300,
   pingIntervalMs: 15_000,
-  titleTimeoutMs: 15_000,
+  titleTimeoutMs: TITLE_TIMEOUT_MS,
   shutdownTimeoutMs: 5_000,
   actionGraceMs: 10_000,
 };
@@ -142,12 +171,22 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     accessToken: deps.config.accessToken,
   });
   acceptEmptyJsonBody(app);
-  await app.register(healthRoutes, { model: deps.config.llm.model });
+  await app.register(healthRoutes, {
+    model: deps.config.llm.model,
+    version: deps.version ?? serverVersion(process.env),
+  });
   const timers = deps.timers ?? systemTimers;
   const photos = createPhotos({
     db: deps.db,
     files: createPhotoFiles(deps.photosDir, { log: app.log }),
     timers: deps.photoTimers ?? systemTimers,
+    log: app.log,
+  });
+  const documents = createDocuments({
+    db: deps.db,
+    files: createDocumentFiles(deps.documentsDir, { log: app.log }),
+    pageFiles: createDocumentPageFiles(deps.documentsDir, { log: app.log }),
+    timers: deps.documentTimers ?? systemTimers,
     log: app.log,
   });
   const activeReplies = new ActiveReplies();
@@ -161,23 +200,37 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
-    // The greetings' generation in flight is aborted at once; waited for below, like the replies.
-    const greetingsClosed = greetings.close();
+    // The greetings' generation in flight is aborted at once; waited for below, with the replies.
+    let greetingsPending = true;
+    const greetingsClosed = greetings.close().then(() => {
+      greetingsPending = false;
+    });
     photos.close();
+    documents.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
     await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
-    const ended = Promise.all([replies, actionRuns.abortAll()]);
+    // One deadline for all: the greetings are not waited for after the replies.
+    const ended = Promise.all([replies, actionRuns.abortAll(), greetingsClosed]);
     if (!(await settlesWithin(ended, options.shutdownTimeoutMs, timers))) {
       // A reply still generating its title counts in both.
       const pending = activeReplies.inFlight;
-      app.log.warn({ pending }, 'shutdown deadline reached');
+      app.log.warn({ pending, greetingsPending }, 'shutdown deadline reached');
       deps.onShutdownDeadline?.();
     }
-    await settlesWithin(greetingsClosed, options.shutdownTimeoutMs, timers);
   });
-  await app.register(conversationRoutes, { db: deps.db, activeReplies, titles, photos });
+  await app.register(conversationRoutes, {
+    db: deps.db,
+    activeReplies,
+    titles,
+    photos,
+    documents,
+  });
   await app.register(photoRoutes, { photos });
+  await app.register(documentRoutes, {
+    documents,
+    extractor: deps.documentExtractor ?? createDocumentExtractor(app.log),
+  });
   await app.register(messageRoutes, {
     db: deps.db,
     llm: deps.llm,
@@ -185,6 +238,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     titles,
     actionWatchers,
     photos,
+    // The pages of a scanned PDF drawn at its sending (`pdf-scanned`), each with its place.
+    scannedPages: async (documentId) =>
+      (await documents.pageImages(documentId)).map(({ position, data }) => ({
+        position,
+        image: data,
+      })),
     replySettings: {
       idleTimeoutMs: deps.config.llm.idleTimeoutMs,
       pingIntervalMs: options.pingIntervalMs,
@@ -203,7 +262,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(exerciseRoutes, { db: deps.db, dataDir: deps.dataDir });
   await app.register(trainingRoutes, { db: deps.db });
   await app.register(greetingRoutes, { greetings });
+  await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
+  // The voice services of `config.voice`, asked with a short delay; none when they are unset.
+  await app.register(voiceRoutes, {
+    availability: createVoiceAvailability(deps.config.voice),
+    db: deps.db,
+    voice: deps.config.voice,
+  });
   await app.register(actionRoutes, {
     db: deps.db,
     tools: deps.tools.all(),
@@ -211,8 +277,10 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     watchers: actionWatchers,
     timers,
   });
-  // Last, once the close hook that stops its purge is in place, and before any request: the files
-  // without a row, the photos attached to nothing for an hour, and so on, are erased.
+  // Last, once the close hook that stops their purge is in place, and before any request: the
+  // files without a row, the photos and documents attached to nothing for an hour, and so on, are
+  // erased.
   await photos.start();
+  await documents.start();
   return app;
 }

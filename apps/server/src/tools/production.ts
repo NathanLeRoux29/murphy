@@ -10,6 +10,7 @@ import {
   createCalendarUpdateTool,
 } from './calendarWrite.js';
 import { createDateTimeTool } from './date.js';
+import { createDocumentsTool } from './documents.js';
 import type { IssueTracker } from './github.js';
 import { createListsTool } from './lists.js';
 import { createListsDeleteTool } from './listsDelete.js';
@@ -37,13 +38,15 @@ export interface ToolServices {
   issues?: IssueTracker | undefined;
   calendar?: WritableCalendarClient | undefined;
   rates?: CurrencyRatesService | undefined;
+  /** Where a breakdown of a tool that relies on the base alone is told (`documents`). */
+  log?: { warn(details: object, message: string): void } | undefined;
 }
 
 /**
  * Murphy's tools. The services are given by the caller: SearXNG and the page reader in production,
  * fakes in the tests, which never reach the network. No weather tool: the weather comes from web
  * search (`WEB_SEARCH_INSTRUCTIONS`). The calculation, the search in the earlier conversations,
- * the memory, the lists and the training are always there: they run on nothing but themselves and
+ * the documents of the conversation, the memory, the lists and the training are always there: they run on nothing but themselves and
  * the database.
  */
 export function createProductionTools({
@@ -51,11 +54,14 @@ export function createProductionTools({
   issues,
   calendar,
   rates,
+  log,
 }: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
     createCalculateTool({ ...(rates === undefined ? {} : { rates }) }),
     createSearchConversationsTool(),
+    // Offered only in a conversation that holds documents (`streamAssistantReply`).
+    createDocumentsTool({ log }),
     createMemoryTool(),
     createListsTool(),
     createListsDeleteTool(),

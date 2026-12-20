@@ -2,6 +2,8 @@ import {
   APP_VERSION_HEADER,
   clientInfoSchema,
   createMessageRequestSchema,
+  DOCUMENT_EXPIRED_MESSAGE,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MESSAGE_LENGTH,
   MAX_PHOTOS_PER_MESSAGE,
   PHOTO_EXPIRED_MESSAGE,
@@ -9,12 +11,13 @@ import {
   trainingTurnRequestSchema,
   type ClientInfo,
   type Message,
-  type TrainingTurnRequest,
 } from '@murphy/shared';
 import type { FastifyPluginCallback, FastifyReply, FastifyRequest } from 'fastify';
 import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
+import type { ScannedPage } from '../llm/documents.js';
+import { briefingTurnPrompt } from '../llm/briefingTurn.js';
 import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import { errorCode } from '../photos/files.js';
@@ -28,6 +31,7 @@ import {
 } from '../stream/reply.js';
 import { openSseStream, type SseStream } from '../stream/sse.js';
 import { parseId, requireConversation } from './params.js';
+import { promptTurnState } from './promptTurns.js';
 
 interface MessageRoutesOptions {
   db: Db;
@@ -38,6 +42,12 @@ interface MessageRoutesOptions {
   replySettings: ReplySettings;
   /** Where the replies read the photos the model sees. */
   photos: Pick<Photos, 'read'>;
+  /**
+   * Where the replies read the images of the first pages of a scanned PDF (JPEG, in order, each
+   * with its page), sent to the model as photos with the message that sent it. None by default:
+   * the model is then told the scan cannot be read yet.
+   */
+  scannedPages?: (documentId: string) => Promise<readonly ScannedPage[]>;
 }
 
 /** The rows a reply works on, prepared under the conversation's lock. */
@@ -54,32 +64,49 @@ const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.'
 const INVALID_PHOTO_MESSAGE =
   `Le message doit contenir un texte de ${String(MAX_MESSAGE_LENGTH)} caractères au plus, ` +
   `de 1 à ${String(MAX_PHOTOS_PER_MESSAGE)} photos différentes, ou les deux.`;
+const INVALID_ATTACHMENTS_MESSAGE =
+  `Le message doit contenir un texte de ${String(MAX_MESSAGE_LENGTH)} caractères au plus, ` +
+  `de 1 à ${String(MAX_ATTACHMENTS_PER_MESSAGE)} pièces jointes différentes (photos et ` +
+  'documents), ou les deux.';
 
-/**
- * Whether the body of a message names photos, in a list that is not empty: its refusal then speaks
- * of them. Any other body gets the refusal of a text, as before photos.
- */
-function namesPhotos(body: unknown): boolean {
+/** Whether the body of a message names a list of `key` that is not empty. */
+function names(body: unknown, key: 'photos' | 'documents'): boolean {
   if (typeof body !== 'object' || body === null) return false;
-  const { photos } = body as { photos?: unknown };
-  return Array.isArray(photos) && photos.length > 0;
+  const list = (body as Record<string, unknown>)[key];
+  return Array.isArray(list) && list.length > 0;
 }
 
 /**
- * Saves the user message, its photos in the order given, and its reply row: all or nothing. A
- * photo unknown or already taken is a French 400.
+ * The refusal of a message the schema refuses: that of the attachments when it names documents,
+ * that of the photos when it names photos only, and that of a text otherwise, as before photos.
+ */
+function invalidMessage(body: unknown): string {
+  if (names(body, 'documents')) return INVALID_ATTACHMENTS_MESSAGE;
+  return names(body, 'photos') ? INVALID_PHOTO_MESSAGE : INVALID_MESSAGE;
+}
+
+/**
+ * Saves the user message, its photos then its documents in the order given, and its reply row:
+ * all or nothing. A photo or a document unknown or already taken is a French 400. A document's
+ * place counts among all the attachments of the message, after the photos.
  */
 function appendExchange(
   db: Db,
   conversationId: string,
   content: string,
   photoIds: readonly string[],
+  documentIds: readonly string[],
 ): ReplyRows {
   return db.transaction(() => {
     const user = db.messages.append({ conversationId, role: 'user', content, status: 'complete' });
     for (const [position, photoId] of photoIds.entries()) {
       if (!db.photos.attach(photoId, user.id, position))
         throw invalidRequest(PHOTO_EXPIRED_MESSAGE);
+    }
+    for (const [index, documentId] of documentIds.entries()) {
+      if (!db.documents.attach(documentId, user.id, photoIds.length + index)) {
+        throw invalidRequest(DOCUMENT_EXPIRED_MESSAGE);
+      }
     }
     return { userMessageId: user.id, assistantMessageId: appendReplyRow(db, conversationId).id };
   });
@@ -151,19 +178,18 @@ function retryRows(db: Db, conversationId: string): ReplyRows {
 }
 
 /**
- * The rows of a turn the app launched (#333): a new reply row that holds the instruction of the
- * server, and no message of the owner. The same instruction is never answered twice in the
- * conversation: its reply is regenerated in place when it is the last message and did not
- * complete, and the turn is refused otherwise (a French 409), whatever came after it.
+ * The rows of a turn the app launched (#333): a new reply row that holds `prompt`, the
+ * instruction of the server, and no message of the owner. The same instruction is never answered
+ * twice in the conversation: its reply is regenerated in place when it is the last message and did
+ * not complete, and the turn is refused otherwise (a French 409), whatever came after it
+ * (`promptTurnState`).
  */
-function turnRows(db: Db, conversationId: string, request: TrainingTurnRequest): ReplyRows {
-  const prompt = trainingTurnPrompt(db, conversationId, request);
-  const last = db.messages.last(conversationId);
-  const prompts = db.messages.prompts(conversationId);
-  if (last?.role === 'assistant' && last.status !== 'complete' && prompts.get(last.id) === prompt) {
-    return { assistantMessageId: last.id, previous: previousOf({ ...last, status: last.status }) };
+function turnRows(db: Db, conversationId: string, prompt: string): ReplyRows {
+  const state = promptTurnState(db, conversationId, prompt);
+  if (state.kind === 'regenerate') {
+    return { assistantMessageId: state.reply.id, previous: previousOf(state.reply) };
   }
-  if ([...prompts.values()].includes(prompt)) throw conflict(ALREADY_ANSWERED);
+  if (state.kind === 'answered') throw conflict(ALREADY_ANSWERED);
   const reply = db.messages.append({
     conversationId,
     role: 'assistant',
@@ -176,7 +202,7 @@ function turnRows(db: Db, conversationId: string, request: TrainingTurnRequest):
 
 export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app,
-  { db, llm, activeReplies, titles, actionWatchers, replySettings, photos },
+  { db, llm, activeReplies, titles, actionWatchers, replySettings, photos, scannedPages },
   done,
 ) => {
   /**
@@ -190,6 +216,8 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     reply: FastifyReply,
     conversationId: string,
     prepareRows: () => ReplyRows,
+    /** The message was said aloud: the rules of a reply to be heard, for this turn alone. */
+    spoken = false,
   ): Promise<void> {
     requireConversation(db, conversationId);
     const controller = activeReplies.start(conversationId);
@@ -227,6 +255,7 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
         stream,
         log: request.log,
         conversationId,
+        spoken,
         client: clientInfo(request),
         readPhoto: async (photoId) => {
           try {
@@ -237,6 +266,23 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
             return undefined;
           }
         },
+        // Without the images of the scans, the reply's own default: none.
+        ...(scannedPages === undefined
+          ? {}
+          : {
+              readScannedPages: async (documentId: string) => {
+                try {
+                  return await scannedPages(documentId);
+                } catch (error) {
+                  // The model gets the note that the scan cannot be read; the log, its code alone.
+                  request.log.warn(
+                    { documentId, code: errorCode(error) },
+                    'scanned pages not read',
+                  );
+                  return [];
+                }
+              },
+            }),
       }),
     );
   }
@@ -244,12 +290,14 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
   app.post('/conversations/:id/messages', async (request, reply) => {
     const conversationId = parseId(request.params);
     const body = createMessageRequestSchema.safeParse(request.body);
-    if (!body.success) {
-      throw invalidRequest(namesPhotos(request.body) ? INVALID_PHOTO_MESSAGE : INVALID_MESSAGE);
-    }
-    const { content, photos = [] } = body.data;
-    await replyInConversation(request, reply, conversationId, () =>
-      appendExchange(db, conversationId, content, photos),
+    if (!body.success) throw invalidRequest(invalidMessage(request.body));
+    const { content, photos = [], documents = [], spoken = false } = body.data;
+    await replyInConversation(
+      request,
+      reply,
+      conversationId,
+      () => appendExchange(db, conversationId, content, photos, documents),
+      spoken,
     );
   });
 
@@ -259,7 +307,16 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const turn = trainingTurnRequestSchema.safeParse(request.body);
     if (!turn.success) throw invalidRequest(INVALID_TURN);
     await replyInConversation(request, reply, conversationId, () =>
-      turnRows(db, conversationId, turn.data),
+      turnRows(db, conversationId, trainingTurnPrompt(db, conversationId, turn.data)),
+    );
+  });
+
+  // The morning briefing the app launches (#384), in the conversation of a day. The body is not
+  // read: the day is the conversation's own.
+  app.post('/conversations/:id/briefing-turn', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    await replyInConversation(request, reply, conversationId, () =>
+      turnRows(db, conversationId, briefingTurnPrompt(db, conversationId)),
     );
   });
 

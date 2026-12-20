@@ -15,6 +15,7 @@ import {
   InvalidResponseDataError,
   isStepCount,
   streamText,
+  type JSONValue,
   type TextStreamPart,
   type ToolSet,
 } from 'ai';
@@ -29,6 +30,7 @@ import {
   type ToolDefinition,
   type ToolLabels,
   type ToolResult,
+  type WordingContext,
 } from '../tools/registry.js';
 import type { ReplySources } from '../tools/sources.js';
 
@@ -130,8 +132,17 @@ export interface LlmClient {
     signal: AbortSignal;
     tools?: ChatTools;
   }): AsyncIterable<LlmChunk>;
-  /** Complete, non-streamed response, for the title. */
-  complete(input: { instructions: string; prompt: string; signal: AbortSignal }): Promise<string>;
+  /**
+   * Complete, non-streamed response, for the title. `extraBody` adds its fields to the request
+   * body as they are, for an option of the model's server that the SDK does not know (`pnpm
+   * smoke` tries those that turn the reasoning off).
+   */
+  complete(input: {
+    instructions: string;
+    prompt: string;
+    signal: AbortSignal;
+    extraBody?: Record<string, JSONValue>;
+  }): Promise<string>;
 }
 
 function ignore(): void {
@@ -162,9 +173,12 @@ export function toLlmError(error: unknown, signal: AbortSignal): LlmError {
 const fetchWithoutRedirect: typeof fetch = (input, init) =>
   fetch(input, { ...init, redirect: 'error' });
 
+/** The provider's name: its key in `providerOptions` passes extra fields into the request body. */
+const PROVIDER_NAME = 'llm';
+
 export function createChatModel(config: Config['llm']) {
   const provider = createOpenAICompatible({
-    name: 'llm',
+    name: PROVIDER_NAME,
     baseURL: config.baseUrl,
     apiKey: config.apiKey,
     fetch: fetchWithoutRedirect,
@@ -190,7 +204,8 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
       // the request: this controller does, whatever way the iteration ends.
       const upstream = new AbortController();
       const abortSignal = AbortSignal.any([signal, upstream.signal]);
-      const bubbles = toolBubbles(tools?.definitions ?? [], random);
+      // No bubble without tools: no call can be accepted then.
+      const bubbles = tools === undefined ? undefined : toolBubbles(tools, random);
       // Built before the call: a malformed tool list is a bug of the server, not an LLM error.
       const loop = tools === undefined ? {} : toolLoop(tools, abortSignal);
       let hasText = false;
@@ -207,11 +222,11 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
         // The text-only stream ends normally on every failure: only the full stream reports them.
         for await (const part of result.stream) {
           if (part.type === 'tool-call') {
-            const chunk = bubbles.start(part);
+            const chunk = bubbles?.start(part);
             if (chunk !== undefined) yield chunk;
           } else if (part.type === 'tool-result' || part.type === 'tool-error') {
             // Either one ends the call: `end` closes its bubble, if it had one.
-            const chunk = bubbles.end(part);
+            const chunk = bubbles?.end(part);
             if (chunk !== undefined) yield chunk;
           } else if (part.type === 'text-delta') {
             // This provider drops empty deltas, but the SDK core forwards one that
@@ -243,7 +258,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
       if (!hasText) throw new LlmError('empty');
     },
 
-    async complete({ instructions, prompt, signal }) {
+    async complete({ instructions, prompt, signal, extraBody }) {
       try {
         const result = await generateText({
           ...QUIET,
@@ -251,6 +266,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
           instructions,
           prompt,
           abortSignal: signal,
+          ...(extraBody === undefined ? {} : { providerOptions: { [PROVIDER_NAME]: extraBody } }),
         });
         return result.text;
       } catch (error) {
@@ -289,8 +305,8 @@ interface ToolRun {
  * too, nor a call of a tool without bubble (`bubble: false`). The calls are counted here as
  * `toSdkTools` counts them, in the same order: those without bubble too.
  */
-function toolBubbles(definitions: readonly ToolDefinition[], random: () => number) {
-  const byName = new Map(definitions.map((definition) => [definition.name, definition]));
+function toolBubbles(tools: ChatTools, random: () => number) {
+  const byName = new Map(tools.definitions.map((definition) => [definition.name, definition]));
   // The model's call id → the run.
   const runs = new Map<string, ToolRun>();
   const admit = toolCallCounter();
@@ -301,7 +317,8 @@ function toolBubbles(definitions: readonly ToolDefinition[], random: () => numbe
       const parsed = validate(definition, part.input);
       if (parsed === undefined || !admit() || definition.bubble === false) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
-      const labels = pickLabels(definition, parsed.args, random);
+      const { db, conversationId } = tools;
+      const labels = pickLabels(definition, parsed.args, random, { db, conversationId });
       const run: ToolRun = {
         toolCallId: randomUUID(),
         tool: definition.name,
@@ -390,7 +407,12 @@ function isOutage(result: ToolResult | undefined): boolean {
 }
 
 /** One of the tool's wordings, drawn at random, built for these arguments: only that one is. */
-function pickLabels(definition: ToolDefinition, args: unknown, random: () => number): ToolLabels {
+function pickLabels(
+  definition: ToolDefinition,
+  args: unknown,
+  random: () => number,
+  context: WordingContext,
+): ToolLabels {
   const { labels } = definition;
   // A draw out of [0, 1) still lands on a wording.
   const index = Math.min(Math.max(Math.floor(random() * labels.length), 0), labels.length - 1);
@@ -398,7 +420,7 @@ function pickLabels(definition: ToolDefinition, args: unknown, random: () => num
   const wording = labels[index];
   if (wording === undefined) throw new ToolLabelError(definition.name);
   try {
-    return wording(args);
+    return wording(args, context);
   } catch {
     throw new ToolLabelError(definition.name);
   }

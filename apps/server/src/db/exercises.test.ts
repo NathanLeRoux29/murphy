@@ -1,8 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { trainingExerciseSchema, type TrainingExercise } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type Db } from './client';
-import type { ExerciseEntry } from './exercises';
+import { createExerciseStore, type ExerciseEntry } from './exercises';
+import * as schema from './schema';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -156,6 +163,48 @@ describe('exercise store', () => {
     expect(db.exercises.count()).toBe(0);
   });
 
+  it('saves a stretch of free-exercise-db with its two photos', () => {
+    const stretch = entry('fedb-cat-stretch', {
+      name: 'Étirement du chat',
+      source: 'free-exercise-db',
+      level: 'beginner',
+      images: {
+        start: 'exercises/fedb-cat-stretch-start.jpg',
+        end: 'exercises/fedb-cat-stretch-end.jpg',
+      },
+      license: 'Unlicense',
+    });
+    db.exercises.save([stretch]);
+    expect(db.exercises.get(stretch.exercise.id)).toEqual(stretch.exercise);
+    expect(db.exercises.imagePath(stretch.exercise.id, 1)).toBe(
+      'exercises/fedb-cat-stretch-end.jpg',
+    );
+  });
+
+  it('finds every stretch of free-exercise-db by « étirement » or « stretch », whatever its name', () => {
+    const frogHops = entry(
+      'fedb-frog-hops',
+      {
+        name: 'Sauts de grenouille',
+        source: 'free-exercise-db',
+        images: {
+          start: 'exercises/fedb-frog-hops-start.jpg',
+          end: 'exercises/fedb-frog-hops-end.jpg',
+        },
+        license: 'Unlicense',
+      },
+      { name: 'Frog Hops', primaryMuscles: [], secondaryMuscles: [], equipment: [] },
+    );
+    db.exercises.save([frogHops, squat]);
+    for (const q of ['étirement', 'Etirements', 'stretch']) {
+      expect(
+        db.exercises.search({ q, limit: 20 }).map((found) => found.slug),
+        q,
+      ).toEqual(['fedb-frog-hops']);
+    }
+    expect(db.exercises.search({ q: 'grenouille', limit: 20 })).toHaveLength(1);
+  });
+
   it('refuses an entry of Everkinetic without its license', () => {
     expect(() => {
       db.exercises.save([entry('no-license', { license: null })]);
@@ -242,6 +291,26 @@ describe('exercise store', () => {
       expect(db.exercises.search({ q: 'squat', limit: 20 })[0]?.hasImages).toBe(true);
     });
 
+    it('lists the entries with drawings before those without, at the same rank (#394)', () => {
+      const diamond = entry('diamond-push-ups', {
+        name: 'Pompes diamant',
+        primaryMuscles: ['triceps'],
+        equipment: ['poids du corps'],
+      });
+      db.exercises.save([diamond]);
+      // Both names start with « pompes »: by name alone, « Pompes » (no drawing) would come first.
+      expect(db.exercises.search({ q: 'pompes', limit: 20 }).map((s) => s.slug)).toEqual([
+        'diamond-push-ups',
+        'push-ups',
+      ]);
+      // A better rank still comes first: the drawings only part entries of the same rank.
+      expect(db.exercises.search({ muscle: 'pectoraux', limit: 20 }).map((s) => s.slug)).toEqual([
+        'bench-press',
+        'push-ups',
+        'close-grip-barbell-bench-press',
+      ]);
+    });
+
     it('ignores the wildcards of LIKE', () => {
       // Read as wildcards, each pattern would match: « quadriceps » for the muscle, « barre »
       // for the equipment, whose criterion is one phrase (a name is searched word by word).
@@ -269,5 +338,45 @@ describe('exercise store', () => {
       expect(db.exercises.imagePath(pushUps.exercise.id, 0)).toBeUndefined();
       expect(db.exercises.imagePath('00000000-0000-4000-8000-0000000000ff', 0)).toBeUndefined();
     });
+  });
+});
+
+describe('the migration that lets free-exercise-db in', () => {
+  let folder: string;
+
+  beforeEach(() => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-migrations-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  it('keeps the entries of a base migrated before it, and the slug unique', () => {
+    // The migrations up to the one before: a copy of the folder, its journal cut there.
+    fs.cpSync(migrationsFolder, folder, { recursive: true });
+    const journalFile = path.join(folder, 'meta', '_journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8')) as {
+      entries: { tag: string }[];
+    };
+    const at = journal.entries.findIndex((item) => item.tag === '0022_exercises_free_exercise_db');
+    expect(at).toBeGreaterThan(0);
+    journal.entries = journal.entries.slice(0, at);
+    fs.writeFileSync(journalFile, JSON.stringify(journal));
+    const sqlite = new Database(':memory:');
+    try {
+      const db = drizzle(sqlite, { schema });
+      migrate(db, { migrationsFolder: folder });
+      const before = createExerciseStore(db);
+      before.save([benchPress]);
+      migrate(db, { migrationsFolder });
+      const after = createExerciseStore(db);
+      expect(after.get(benchPress.exercise.id)).toEqual(benchPress.exercise);
+      expect(() => {
+        after.save([{ ...squat, exercise: { ...squat.exercise, slug: 'bench-press' } }]);
+      }).toThrow();
+    } finally {
+      sqlite.close();
+    }
   });
 });

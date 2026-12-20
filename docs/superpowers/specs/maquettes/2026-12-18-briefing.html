@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Briefing du matin : maquette</title>
+<!-- Maquette de l'étape « Briefing du matin », à valider par le propriétaire.
+     Décidé : rubriques météo, agenda, séance, rappels et listes ; heure réglable, 7 h 30 par défaut ; une discussion par jour ;
+     briefing rédigé quand on touche la notification ; ville tirée de la mémoire ; rubriques vides omises ; un seul briefing par jour.
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG, mascotte d'après apps/mobile/src/components/Murphy.tsx.
+     Couleurs et tailles d'après apps/mobile/src/theme.ts et les maquettes de l'étape 6 et de l'entraînement. Contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4;--danger:#F87171;--ok:#86EFAC}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.short{min-height:0}
+.grow{flex:1}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.ib{display:inline-flex;color:var(--ink)}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* en-tête des écrans */
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:20px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .t.small{font-size:16px}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* Réglages (apps/mobile/src/app/settings.tsx) */
+.lbl{font-size:13px;color:var(--muted);font-weight:600;margin-top:4px}
+.field{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 0 0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-size:16px;color:var(--ink)}
+.field .lk{min-height:44px;display:flex;align-items:center;padding:0 12px;color:var(--accent);font-weight:600}
+.btn2{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid var(--line2);border-radius:8px;color:var(--strong);font-weight:600;margin-top:4px}
+.btn1{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;background:#fff;color:#000;font-weight:700;margin-top:4px}
+.set{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 12px;color:var(--accent);font-weight:600;font-size:16px;border-radius:8px}
+.set .v{display:flex;align-items:center;gap:8px;color:var(--muted);font-weight:500;font-size:13px}
+.set .v.ok{color:var(--ok)}
+.set .v.ok::before{content:"";width:8px;height:8px;border-radius:4px;background:var(--ok)}
+.set.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+.ver{margin-top:16px;text-align:center;color:var(--muted);font-size:13px}
+/* écran Briefing du matin */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.opt-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 14px;border-bottom:1px solid var(--line)}
+.opt-row:last-child{border-bottom:0}
+.opt-row .n{color:var(--strong);font-weight:600;font-size:16px}
+.opt-row .s{margin-left:auto;color:var(--muted);font-size:15px}
+.opt-row .chev{color:var(--muted);display:inline-flex}
+.opt-row .chev .i{width:16px;height:16px}
+.sw{margin-left:auto;width:52px;height:32px;border-radius:16px;background:var(--accent);position:relative;flex:none;border:0;padding:0;cursor:pointer}
+.sw::after{content:"";position:absolute;top:4px;left:24px;width:24px;height:24px;border-radius:12px;background:var(--face);transition:left .15s}
+.sw[aria-checked=false]{background:var(--line2)}
+.sw[aria-checked=false]::after{left:4px;background:var(--muted)}
+.off .opt-row.hour{opacity:.4}
+.expl{margin:2px 4px 0;color:var(--muted);font-size:15px}
+/* sélecteur d'heure d'Android, en surimpression */
+.scrim{position:absolute;inset:0;background:#000b}
+.tp{position:absolute;left:14px;right:14px;top:50%;transform:translateY(-50%);background:#211F26;border-radius:28px;padding:22px 20px 14px;display:flex;flex-direction:column;gap:14px}
+.tp .k{color:#CAC4D0;font-size:12px;font-weight:600}
+.tp .hm{display:flex;align-items:center;justify-content:center;gap:6px}
+.tp .hm span{min-width:88px;height:72px;border-radius:10px;display:grid;place-items:center;font-size:48px;line-height:1;color:#E6E0E9;background:#36343B;font-variant-numeric:tabular-nums}
+.tp .hm span.on{background:#4F378B;color:#EADDFF}
+.tp .hm b{font-size:44px;font-weight:400;color:#E6E0E9}
+.dial{display:block;width:240px;height:240px;margin:0 auto}
+.dial text{fill:#E6E0E9;font:15px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
+.dial text.in{fill:#CAC4D0;font-size:12px}
+.dial text.sel{fill:#381E72;font-weight:600}
+.tp .acts{display:flex;align-items:center;gap:8px;color:var(--accent);font-weight:600;font-size:14px}
+.tp .acts .kb{color:#CAC4D0;width:44px;height:44px;display:grid;place-items:center}
+.tp .acts .kb .i{width:22px;height:22px}
+.tp .acts span{min-height:40px;display:flex;align-items:center;padding:0 12px}
+/* notification (rendu approximatif, comme dans la maquette de l'étape 6) */
+.lock{background:linear-gradient(160deg,#1b1530,#000 60%);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;width:340px;max-width:100%;padding:18px 12px;display:flex;flex-direction:column;gap:12px;min-height:600px}
+.clock{text-align:center;font-size:54px;font-weight:300;color:var(--strong);line-height:1;margin-top:28px}
+.date{text-align:center;color:var(--muted);font-size:14px;margin-bottom:18px}
+.notif{background:#1c1c1e;border-radius:18px;padding:12px 14px}
+.notif .app{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.notif .ti{color:var(--strong);font-weight:700;margin-top:4px;font-size:15px}
+.notif .bd{color:var(--ink);font-size:14px}
+.notif.dim{opacity:.55}
+.unlock{margin-top:auto;text-align:center;color:var(--muted);font-size:12px}
+/* menu des outils (apps/mobile/src/components/ToolsDrawer.tsx) */
+.tools{position:absolute;top:0;right:0;bottom:0;width:280px;background:var(--surface);border-radius:14px 0 0 14px;padding:16px 0;display:flex;flex-direction:column}
+.th{display:flex;align-items:center;padding:0 8px 0 16px;font-weight:700;font-size:16px;color:var(--strong)}
+.th .ic{margin-left:auto;width:44px;height:44px;display:grid;place-items:center;color:var(--muted)}
+.th .ic .i{width:16px;height:16px}
+.entries{margin-top:8px}
+.entry{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;color:var(--ink);font-size:16px;font-weight:600}
+.entry .ei{display:inline-flex;color:var(--accent)}
+.entry .ei .i{width:18px;height:18px}
+.entry .ct{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}
+.entry.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+/* discussion */
+.reply{padding:8px 4px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--strong);margin-bottom:4px}
+.reply .head .st{color:var(--muted);font-weight:600;margin-left:-4px}
+.md p{margin:0;padding:4px 0;font-size:16px;line-height:1.45}
+.md b{color:var(--strong)}
+.tip{display:flex;gap:8px;align-items:flex-start;margin-top:6px;padding:10px 12px;border-radius:12px;background:var(--accent-dim);font-size:15px;line-height:1.4}
+.tip .i{flex:none;width:18px;height:18px;color:var(--accent);margin-top:1px}
+.caret{display:inline-block;width:9px;height:17px;border-radius:2px;background:var(--accent);vertical-align:-3px;margin-left:2px}
+.composer{margin-top:auto;display:flex;align-items:flex-end;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.composer .cb{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;color:var(--ink);flex:none}
+.composer .cb .i{width:22px;height:22px}
+.composer .in{flex:1;min-height:44px;display:flex;align-items:center;color:var(--muted);font-size:16px;padding:0 4px}
+.composer .send{background:#fff;color:#000}
+.composer .send.off{opacity:.4}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+<symbol id="lists" viewBox="0 0 24 24"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+<symbol id="dumbbell" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></symbol>
+<symbol id="sunrise" viewBox="0 0 24 24"><path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/></symbol>
+<symbol id="bulb" viewBox="0 0 24 24"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></symbol>
+<symbol id="keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></symbol>
+<symbol id="murphy" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="#2E1065"/><circle cx="62" cy="38" r="7" fill="#2E1065"/><path d="M41 50 Q50 60 59 50" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></symbol>
+<symbol id="murphy-thinks" viewBox="0 -8 100 108"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="41" cy="33" r="7" fill="#2E1065"/><circle cx="65" cy="33" r="7" fill="#2E1065"/><path d="M45 52 L55 52" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/><circle cx="80" cy="0" r="2.6" fill="#A1A1A1"/><circle cx="88" cy="-4" r="2.6" fill="#A1A1A1"/><circle cx="96" cy="-6" r="2.6" fill="#A1A1A1"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Briefing du matin</h1>
+<p class="lead">Maquette de l'étape <b>Briefing du matin</b>. Chaque matin, une notification ; tu la touches, Murphy ouvre la discussion du jour et te prépare ta journée : <b>météo</b>, <b>agenda</b>, <b>séance</b>, <b>rappels</b> et <b>listes</b>. Certains écrans réagissent : l'interrupteur se coupe et se rallume. Contenus inventés.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Les quatre rubriques</b> : la météo, l'agenda du jour, la séance d'entraînement, les rappels et listes.</li>
+<li><b>L'heure</b> se règle dans les Réglages ; <b>7 h 30</b> par défaut.</li>
+<li><b>Une discussion par jour</b>, nommée « Briefing du vendredi 18 décembre » : on peut y répondre comme à une autre.</li>
+<li><b>Rédigé au toucher</b> : la notification part à l'heure dite ; le briefing n'est écrit que quand tu la touches, avec les données du moment.</li>
+<li><b>La ville</b> vient de la mémoire de Murphy ; sans ville, pas de météo, et Murphy te la demande.</li>
+<li><b>Les rubriques vides sont omises</b> : pas de « Agenda : rien ».</li>
+<li><b>Un seul briefing par jour</b> : toucher de nouveau la notification, ou l'entrée du menu, rouvre celui du jour.</li>
+</ul>
+</div>
+
+<ul class="toc">
+<li><a href="#reglages">1. Réglages</a></li>
+<li><a href="#ouvrir">2. Ouvrir le briefing</a></li>
+<li><a href="#discussion">3. La discussion du jour</a></li>
+<li><a href="#valider">4. Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. RÉGLAGES ======================= -->
+<h2 id="reglages">1. Réglages</h2>
+<p class="lead">Une ligne de plus dans les Réglages, sous « Agenda Google », avec l'heure à droite (ou « Désactivé »). Elle ouvre un petit écran : l'interrupteur et l'heure, qui ouvre le sélecteur d'heure d'Android.</p>
+<div class="row">
+<div class="opt"><h3>La ligne des Réglages <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages</span></div>
+<div class="lbl">Adresse du serveur</div>
+<div class="field">http://192.168.1.10:3000</div>
+<div class="lbl">Code d'accès</div>
+<div class="field">•••• enregistré<span class="lk">Modifier</span></div>
+<div class="btn2">Tester la connexion</div>
+<div class="btn1">Enregistrer</div>
+<div>
+<div class="set">Personnalité</div>
+<div class="set">Mémoire<span class="v">42 / 100</span></div>
+<div class="set">Agenda Google<span class="v ok">Connecté</span></div>
+<div class="set new">Briefing du matin<span class="v">7 h 30</span></div>
+<div class="set">Crédits</div>
+</div>
+<div class="ver">Version 0.1.381</div>
+</div>
+<p class="note">Les lignes existantes sont celles de l'appli d'aujourd'hui. Le cadre violet ne sert qu'à montrer la nouvelle ligne. Briefing coupé : « Désactivé » à la place de l'heure.</p>
+</div>
+
+<div class="opt"><h3>L'écran Briefing du matin</h3>
+<div class="phone" id="briefing-settings">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Briefing du matin</span></div>
+<div class="card">
+<div class="opt-row"><span class="n">Briefing chaque matin</span><button class="sw" type="button" role="switch" aria-checked="true" aria-label="Briefing chaque matin"></button></div>
+<div class="opt-row hour"><span class="n">Heure</span><span class="s">7 h 30</span><span class="chev"><svg class="i"><use href="#chev"/></svg></span></div>
+</div>
+<p class="expl">Chaque matin, Murphy te prépare ta journée : météo, agenda, séance, rappels et listes. Touche la notification pour l'ouvrir.</p>
+</div>
+<p class="note">Interrupteur coupé : la ligne « Heure » reste visible mais grisée, et aucune notification ne part. Touche l'interrupteur pour voir.</p>
+</div>
+
+<div class="opt"><h3>Le sélecteur d'heure d'Android</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Briefing du matin</span></div>
+<div class="card">
+<div class="opt-row"><span class="n">Briefing chaque matin</span><span class="sw" aria-hidden="true"></span></div>
+<div class="opt-row"><span class="n">Heure</span><span class="s">7 h 30</span><span class="chev"><svg class="i"><use href="#chev"/></svg></span></div>
+</div>
+<p class="expl">Chaque matin, Murphy te prépare ta journée : météo, agenda, séance, rappels et listes. Touche la notification pour l'ouvrir.</p>
+<div class="scrim"></div>
+<div class="tp" role="img" aria-label="Sélecteur d'heure d'Android réglé sur 07:30">
+<div class="k">Sélectionner l'heure</div>
+<div class="hm"><span class="on">07</span><b>:</b><span>30</span></div>
+<svg class="dial" viewBox="0 0 240 240" aria-hidden="true">
+<circle cx="120" cy="120" r="118" fill="#36343B"/>
+<line x1="120" y1="120" x2="72" y2="203" stroke="#D0BCFF" stroke-width="2"/>
+<circle cx="120" cy="120" r="4" fill="#D0BCFF"/>
+<circle cx="72" cy="203" r="20" fill="#D0BCFF"/>
+<text x="120" y="24">12</text><text x="168" y="37">1</text><text x="203" y="72">2</text><text x="216" y="120">3</text><text x="203" y="168">4</text><text x="168" y="203">5</text><text x="120" y="216">6</text><text x="72" y="203" class="sel">7</text><text x="37" y="168">8</text><text x="24" y="120">9</text><text x="37" y="72">10</text><text x="72" y="37">11</text>
+<text x="120" y="58" class="in">00</text><text x="151" y="66" class="in">13</text><text x="174" y="89" class="in">14</text><text x="182" y="120" class="in">15</text><text x="174" y="151" class="in">16</text><text x="151" y="174" class="in">17</text><text x="120" y="182" class="in">18</text><text x="89" y="174" class="in">19</text><text x="66" y="151" class="in">20</text><text x="58" y="120" class="in">21</text><text x="66" y="89" class="in">22</text><text x="89" y="66" class="in">23</text>
+</svg>
+<div class="acts"><span class="kb"><svg class="i"><use href="#keyboard"/></svg></span><span class="grow"></span><span>Annuler</span><span>OK</span></div>
+</div>
+</div>
+<p class="note">Rendu approximatif : c'est Android qui dessine ce sélecteur (le même que pour l'heure d'un rappel), au format 24 h.</p>
+</div>
+</div>
+
+<!-- ======================= 2. NOTIFICATION ET MENU ======================= -->
+<h2 id="ouvrir">2. Ouvrir le briefing</h2>
+<p class="lead">À l'heure dite, une notification normale (elle respecte le mode silencieux). Elle ne contient pas le briefing : il est rédigé quand tu la touches, pour être à jour. Pour le rouvrir sans la notification (ou le demander si tu l'as manquée), une entrée en tête du menu des outils, au-dessus des entrées actuelles.</p>
+<div class="row">
+<div class="opt"><h3>La notification, écran verrouillé</h3>
+<div class="lock">
+<div class="clock">07:30</div><div class="date">vendredi 18 décembre</div>
+<div class="notif"><div class="app"><svg width="14" height="14" aria-hidden="true"><use href="#murphy"/></svg>Murphy · maintenant</div><div class="ti">Briefing du matin</div><div class="bd">Touche pour que Murphy prépare ta journée.</div></div>
+<div class="notif dim"><div class="app">Messages · il y a 2 h</div><div class="ti">1 nouveau message</div></div>
+<div class="unlock">Balaie vers le haut pour déverrouiller</div>
+</div>
+<p class="note">Rendu approximatif : c'est Android qui dessine les notifications ; l'icône est celle de l'appli (la mascotte). Toucher la notification ouvre la discussion du jour.</p>
+</div>
+
+<div class="opt"><h3>Le menu des outils : « Briefing du jour » en tête <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t small">Idées de repas</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="scrim"></div>
+<div class="tools">
+<div class="th"><span>Outils</span><span class="ic"><svg class="i"><use href="#x"/></svg></span></div>
+<div class="entries">
+<div class="entry new"><span class="ei"><svg class="i"><use href="#sunrise"/></svg></span>Briefing du jour</div>
+<div class="entry"><span class="ei"><svg class="i"><use href="#lists"/></svg></span>Listes<span class="ct">4 à faire</span></div>
+<div class="entry"><span class="ei"><svg class="i"><use href="#bell"/></svg></span>Rappels<span class="ct">1 aujourd’hui</span></div>
+<div class="entry"><span class="ei"><svg class="i"><use href="#dumbbell"/></svg></span>Entraînement<span class="ct">séance du jour</span></div>
+</div>
+</div>
+</div>
+<p class="note">Les autres entrées et leurs compteurs sont ceux de l'appli. Pas de compteur pour le briefing. Si celui du jour existe déjà, l'entrée le rouvre ; sinon elle le fait rédiger.</p>
+</div>
+</div>
+
+<!-- ======================= 4. DISCUSSION ======================= -->
+<h2 id="discussion">3. La discussion du jour</h2>
+<p class="lead">La discussion s'ouvre, Murphy réfléchit un instant (il lit la météo, l'agenda, la séance, les rappels et les listes), puis écrit un briefing court, en Markdown. Tu peux répondre en dessous.</p>
+<div class="row">
+<div class="opt"><h3>Murphy réfléchit</h3>
+<div class="phone short">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t small">Briefing du vendredi 18 décembre</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy-thinks"/></svg>Murphy <span class="st">réfléchit…</span></div></div>
+<div class="composer" style="margin-top:12px"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#square"/></svg></span></div>
+</div>
+<p class="note">Le même « réfléchit… » que dans les autres discussions. Le bouton carré arrête la réponse.</p>
+</div>
+
+<div class="opt"><h3>Le briefing</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t small">Briefing du vendredi 18 décembre</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p><b>Météo à Nantes</b> : 8 °C, pluie à partir de midi.</p>
+<p><b>Agenda</b> : 10 h dentiste · 14 h réunion d'équipe.</p>
+<p><b>Séance</b> : haut du corps à la salle (45 min).</p>
+<p><b>Rappels</b> : 19 h sortir les poubelles.</p>
+<p><b>Listes</b> : courses, 4 éléments.</p>
+</div>
+<div class="tip"><svg class="i"><use href="#bulb"/></svg><span>Pluie à midi : ta course passe mieux ce soir.</span></div>
+</div>
+<div class="composer"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div>
+</div>
+<p class="note">Une ligne par rubrique, dans cet ordre ; le conseil du jour à la fin, avec l'ampoule (pas d'emoji).</p>
+</div>
+
+<div class="opt"><h3>Variante : ville inconnue</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t small">Briefing du vendredi 18 décembre</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p><b>Agenda</b> : 10 h dentiste · 14 h réunion d'équipe.</p>
+<p><b>Séance</b> : haut du corps à la salle (45 min).</p>
+<p><b>Rappels</b> : 19 h sortir les poubelles.</p>
+<p><b>Listes</b> : courses, 4 éléments.</p>
+<p>Dis-moi ta ville et je te donnerai la météo chaque matin.</p>
+</div>
+</div>
+<div class="composer"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div>
+</div>
+<p class="note">Pas de rubrique Météo, et pas de conseil lié à la pluie. Si tu réponds « Nantes », Murphy la retient dans sa mémoire comme d'habitude.</p>
+</div>
+</div>
+
+<!-- ======================= 5. À VALIDER ======================= -->
+<div class="note2" id="valider" style="margin-top:64px">
+<h2>Points à valider</h2>
+<ul>
+<li><b>La ligne des Réglages</b> : « Briefing du matin » sous « Agenda Google », l'heure à droite en gris (« Désactivé » si coupé).</li>
+<li><b>L'écran de réglage</b> : l'interrupteur « Briefing chaque matin », la ligne « Heure » qui ouvre le sélecteur d'Android, le texte d'explication.</li>
+<li><b>Le texte de la notification</b> : « Briefing du matin » / « Touche pour que Murphy prépare ta journée. »</li>
+<li><b>L'entrée du menu</b> : « Briefing du jour » avec l'icône du lever de soleil, en tête, sans compteur.</li>
+<li><b>La forme du briefing</b> : une ligne par rubrique avec son nom en gras, le conseil à la fin dans un encadré violet avec l'ampoule. Pour l'ampoule, l'appli doit reconnaître la ligne de conseil (Murphy n'écrit que du texte) : sinon, le conseil reste une simple ligne de texte, sans icône.</li>
+</ul>
+</div>
+<p class="note">Aucune requête externe : police du système, icônes Lucide (ISC) dessinées en SVG. Le 18 décembre 2026 est un vendredi : la discussion s'appelle donc « Briefing du vendredi 18 décembre ».</p>
+</main>
+<script>
+document.querySelectorAll('#briefing-settings .sw').forEach(function (b) {
+  b.addEventListener('click', function () {
+    var on = b.getAttribute('aria-checked') !== 'true';
+    b.setAttribute('aria-checked', String(on));
+    b.closest('.phone').classList.toggle('off', !on);
+  });
+});
+</script>
+</body>
+</html>

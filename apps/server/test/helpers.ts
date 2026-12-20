@@ -32,6 +32,8 @@ export interface TestAppOverrides {
   dbPath?: string;
   /** The folder of the photos; a new temporary folder by default, removed after the test. */
   photosDir?: string;
+  /** The folder of the documents; a new temporary folder by default, removed after the test. */
+  documentsDir?: string;
   /** The data folder (the drawings of the catalog); a new temporary folder by default. */
   dataDir?: string;
   /** Environment variables merged into the test config before `loadConfig`. */
@@ -39,6 +41,8 @@ export interface TestAppOverrides {
   timers?: Timers;
   /** The timer of the photos' purge. */
   photoTimers?: Timers;
+  /** The timer of the documents' purge. */
+  documentTimers?: Timers;
   /** The services of web search, fakes only: given, the model is offered `web_search`. */
   web?: WebSearchServices;
   /** Tools offered besides those of production: the test write tool, say. */
@@ -48,12 +52,17 @@ export interface TestAppOverrides {
    * `env`, the calendar goes there, on `timers` when given.
    */
   google?: { oauthUrl: string; apiUrl: string };
+  /** Called on close when the shutdown deadline is reached. */
+  onShutdownDeadline?: () => void;
+  /** The version `/health` gives; that of the environment by default. */
+  version?: string;
 }
 
 export interface TestApp {
   app: FastifyInstance;
   db: Db;
   photosDir: string;
+  documentsDir: string;
   dataDir: string;
   authHeaders: { authorization: string };
 }
@@ -80,13 +89,16 @@ function testConfig(overrides: TestAppOverrides): Config {
   });
 }
 
-/** A folder of photos of its own, not created yet (the app creates it), removed after the test. */
-function temporaryPhotosDir(): string {
+/**
+ * A folder of attachments (`photos`, `documents`) of its own, not created yet (the app creates
+ * it), removed after the test.
+ */
+function temporaryAttachmentsDir(kind: string): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-test-'));
   onTestFinished(() => {
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return path.join(root, 'photos');
+  return path.join(root, kind);
 }
 
 /** A data folder of its own, created empty, removed after the test. */
@@ -108,7 +120,8 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   onTestFinished(() => {
     db.close();
   });
-  const photosDir = overrides.photosDir ?? temporaryPhotosDir();
+  const photosDir = overrides.photosDir ?? temporaryAttachmentsDir('photos');
+  const documentsDir = overrides.documentsDir ?? temporaryAttachmentsDir('documents');
   const dataDir = overrides.dataDir ?? temporaryDataDir();
   // The calendar reports in the app's log, which comes with the app: nothing is read before.
   const built: { app?: FastifyInstance } = {};
@@ -126,6 +139,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     config,
     db,
     photosDir,
+    documentsDir,
     dataDir,
     llm: overrides.llm ?? stubLlm(),
     tools: createToolRegistry([
@@ -135,13 +149,25 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     ...(calendar === undefined ? {} : { calendar }),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
+    ...(overrides.version === undefined ? {} : { version: overrides.version }),
     ...(overrides.timers === undefined ? {} : { timers: overrides.timers }),
     ...(overrides.photoTimers === undefined ? {} : { photoTimers: overrides.photoTimers }),
+    ...(overrides.documentTimers === undefined ? {} : { documentTimers: overrides.documentTimers }),
+    ...(overrides.onShutdownDeadline === undefined
+      ? {}
+      : { onShutdownDeadline: overrides.onShutdownDeadline }),
   });
   built.app = app;
   // Cleanups run in reverse order: the app closes before the database.
   onTestFinished(() => app.close());
-  return { app, db, photosDir, dataDir, authHeaders: { authorization: `Bearer ${TEST_TOKEN}` } };
+  return {
+    app,
+    db,
+    photosDir,
+    documentsDir,
+    dataDir,
+    authHeaders: { authorization: `Bearer ${TEST_TOKEN}` },
+  };
 }
 
 export interface TestServer extends TestApp {

@@ -437,6 +437,37 @@ describe('a write tool called by the model', () => {
     });
   });
 
+  describe('an action saved with a scalar of the earlier type, the model sending the new one (#371)', () => {
+    /** The tool as an earlier deployment had it: a scalar its arguments held as a text. */
+    const before: ToolDefinition = {
+      ...createTestWriteTool(),
+      parameters: z.object({ title: z.string(), body: z.string(), count: z.string() }),
+    };
+    /** The same tool deployed since: the scalar a number now, which the saved text fails. */
+    const now: ToolDefinition = {
+      ...before,
+      parameters: z.object({ title: z.string(), body: z.string(), count: z.number() }),
+    };
+
+    it('refuses the same action proposed again, its saved scalars read by the current schema', async () => {
+      await call({ ...NOTE, count: '7' }, before);
+
+      const second = await call({ ...NOTE, count: 7 }, now);
+
+      expect(refusal((second as { error: unknown }).error).why).toBe(ALREADY_PROPOSED_IN_REPLY);
+      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(1);
+    });
+
+    it('proposes another action, whose arguments really differ', async () => {
+      await call({ ...NOTE, count: '7' }, before);
+
+      const second = await call({ ...NOTE, count: 8 }, now);
+
+      expect(second).toEqual({ ok: true, value: ACTION_PROPOSED });
+      expect(db.actions.byMessage(conversationId).get(messageId)).toHaveLength(2);
+    });
+  });
+
   it('proposes nothing when the service the card reads is unavailable, and tells the model why', async () => {
     const definition: ToolDefinition = {
       ...createTestWriteTool(),

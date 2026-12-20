@@ -64,6 +64,12 @@ describe('jest.config.js', () => {
     );
   });
 
+  it('remplace le micro et le lecteur d’expo-audio par leur doublure', () => {
+    expect(loadJestConfig().moduleNameMapper?.['^expo-audio$']).toBe(
+      '<rootDir>/test/expoAudioStandIn.ts',
+    );
+  });
+
   it('remplace le panneau animé du menu de côté par sa doublure, et lui seul', () => {
     // Les doublures des modules natifs se posent par moduleNameMapper : pas besoin de les
     // charger d'avance.

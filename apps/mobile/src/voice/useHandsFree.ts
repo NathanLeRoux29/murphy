@@ -1,0 +1,231 @@
+import type { Action, ActionState } from '@murphy/shared';
+import { useEffect, useState } from 'react';
+import { Animated, AppState } from 'react-native';
+
+import { voiceApi } from '../api';
+import { deletesSomething } from '../format/actionCard';
+import { actionCardHandlers, type ActionCardHandlers } from '../state/actionCard';
+import { useConversationStore } from '../state/conversations';
+import { useMessageStore } from '../state/messages';
+import { deleteRecording, readRecording } from './files';
+import {
+  createHandsFree,
+  type AskingCard,
+  type DecideOutcome,
+  type HandsFreeStore,
+  type ReplyOutcome,
+  type SpeakOutcome,
+} from './handsFree';
+import { useSpeechStore } from './speech';
+import { LEVEL_POLL_MS, useVoiceRecorder, type VoiceRecorder } from './useVoiceRecorder';
+
+/** A reply that ended without text nor a message of the store: it is said all the same. */
+const REPLY_FAILED = 'Murphy n’a pas pu répondre. Réessaie.';
+
+/** The cards of a reply still waiting for the owner, said aloud: a deletion asks for a plain « oui ». */
+function askingCards(actions: readonly Action[] | undefined): AskingCard[] {
+  return (actions ?? [])
+    .filter((action) => action.state === 'pending')
+    .map((action) => ({ id: action.id, strict: deletesSomething(action) }));
+}
+
+/** Resolves once no reply streams in the message store. */
+function whenIdle(): Promise<void> {
+  if (!useMessageStore.getState().replying) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsubscribe = useMessageStore.subscribe((state) => {
+      if (state.replying) return;
+      unsubscribe();
+      resolve();
+    });
+  });
+}
+
+/** How the reply under `key` ended, once no reply streams. */
+function outcomeOf(key: string | undefined): ReplyOutcome {
+  const state = useMessageStore.getState();
+  const reply = key === undefined ? undefined : state.messages[key];
+  if (reply?.role === 'assistant' && reply.status === 'complete') {
+    return { kind: 'reply', text: reply.content, pending: askingCards(reply.actions) };
+  }
+  return { kind: 'failed', notice: state.error ?? REPLY_FAILED };
+}
+
+/** How many readings the hands-free mode asked for: each one has its own key. */
+let readings = 0;
+
+/** Reads `text` aloud with the voice of the app, and resolves at its end. */
+function speak(text: string): Promise<SpeakOutcome> {
+  readings += 1;
+  const key = `hands-free-${String(readings)}`;
+  useSpeechStore.getState().read(key, text);
+  const outcome = (state: { reading: string | null; notice: string | null }): SpeakOutcome =>
+    state.notice !== null ? 'failed' : state.reading === null ? 'done' : 'stopped';
+  if (useSpeechStore.getState().reading !== key) {
+    return Promise.resolve(outcome(useSpeechStore.getState()));
+  }
+  return new Promise((resolve) => {
+    const unsubscribe = useSpeechStore.subscribe((state) => {
+      if (state.reading === key) return;
+      unsubscribe();
+      resolve(outcome(state));
+    });
+  });
+}
+
+/**
+ * Confirms or cancels cards one after the other, as their buttons do, then looks where they stand
+ * (`stateOf`): a handler answers « ok » for a card decided otherwise meanwhile (a touch whose
+ * decision is under way, another device: a 409 read again), which Murphy must not say done.
+ */
+export function createDecide(
+  handlers: Pick<ActionCardHandlers, 'confirm' | 'cancel'>,
+  stateOf: (id: string) => ActionState | undefined,
+) {
+  return async (ids: readonly string[], decision: 'confirm' | 'cancel'): Promise<DecideOutcome> => {
+    let failure: string | null = null;
+    for (const id of ids) {
+      const outcome = await (decision === 'confirm' ? handlers.confirm(id) : handlers.cancel(id));
+      if (!outcome.ok) failure ??= outcome.message;
+    }
+    if (failure !== null) return { kind: 'failed', notice: failure };
+    const said = decision === 'confirm' ? 'done' : 'cancelled';
+    return ids.every((id) => stateOf(id) === said) ? { kind: 'decided' } : { kind: 'elsewhere' };
+  };
+}
+
+const decide = createDecide(
+  actionCardHandlers,
+  (id) => useMessageStore.getState().shownAction(id)?.state,
+);
+
+/** Whether a card still waits for a decision: not decided, and none under way from its buttons. */
+function stillPending(id: string): boolean {
+  const state = useMessageStore.getState();
+  return state.shownAction(id)?.state === 'pending' && state.sendingActions[id] === undefined;
+}
+
+export interface HandsFree {
+  store: HandsFreeStore;
+  /** The conversation spoken in: the one opened over, or the one created at the first message. */
+  conversationId: string | null;
+  /** The level of the microphone, from 0 to 1: the rings follow it on the native thread. */
+  rings: Animated.Value;
+}
+
+/**
+ * The loop of the hands-free mode on the app: the microphone (given once the screen has one),
+ * the recognition, the message store, the voice and the cards. `onConversation` hears of the
+ * conversation created at the first message, when it started without one.
+ */
+function createAppHandsFree(
+  initial: string | null,
+  onConversation: (id: string) => void,
+  rings: Animated.Value,
+) {
+  let microphone: VoiceRecorder | null = null;
+  let conversation = initial;
+  const store = createHandsFree({
+    recorder: {
+      start: () =>
+        // Never asked here: the system's window would send the app to the background, which
+        // pauses the mode. The hands-free button asks before the screen opens.
+        microphone === null
+          ? Promise.reject(new Error('Aucun micro.'))
+          : microphone.start({ ask: false }),
+      stop: () => microphone?.stop() ?? Promise.resolve(null),
+      uri: () => microphone?.uri() ?? null,
+      read: () => microphone?.read() ?? { durationMs: 0, level: 0 },
+    },
+    async transcribe(uri, signal) {
+      const bytes = await readRecording(uri);
+      // No byte recorded: nothing was heard, no need to ask the server.
+      return bytes.length === 0 ? '' : voiceApi.transcribe(bytes, signal);
+    },
+    discard: deleteRecording,
+    async send(text) {
+      // A reply already under way in the conversation opened over: its end first.
+      await whenIdle();
+      if (conversation === null) {
+        const created = await useConversationStore.getState().create();
+        if (!created.ok) return { kind: 'failed', notice: created.message };
+        conversation = created.value.id;
+        onConversation(conversation);
+        useMessageStore.getState().sendFirst(conversation, text, [], [], { spoken: true });
+      } else if (!useMessageStore.getState().send(text, [], [], { spoken: true })) {
+        return { kind: 'failed', notice: useMessageStore.getState().error ?? REPLY_FAILED };
+      }
+      // The reply's bubble, added with the message.
+      const key = useMessageStore.getState().keys.at(-1);
+      await whenIdle();
+      return outcomeOf(key);
+    },
+    stopReply: () => {
+      useMessageStore.getState().stop();
+    },
+    speak,
+    stopSpeaking: () => {
+      useSpeechStore.getState().stop();
+    },
+    decide,
+    stillPending,
+    onLevel: (level) => {
+      Animated.timing(rings, {
+        toValue: level,
+        duration: LEVEL_POLL_MS,
+        useNativeDriver: true,
+      }).start();
+    },
+  });
+  return {
+    store,
+    setMicrophone(next: VoiceRecorder) {
+      microphone = next;
+    },
+  };
+}
+
+/**
+ * The hands-free mode of a screen (#415), on the app: `spoken` messages in the conversation
+ * `initial`, or in a new one created at the first message. It listens from the start while
+ * `active`, and pauses out of sight; the app in the background pauses it until « Reprendre »; the
+ * screen gone ends it for good.
+ */
+export function useHandsFree(initial: string | null, active: boolean): HandsFree {
+  const [conversationId, setConversationId] = useState(initial);
+  const [rings] = useState(() => new Animated.Value(0));
+  const [session] = useState(() => createAppHandsFree(initial, setConversationId, rings));
+  const recorder = useVoiceRecorder({
+    // The system stopped the microphone (an error, the media server gone): the mode pauses.
+    onInterrupted: () => {
+      session.store.getState().pause();
+    },
+  });
+
+  // Before the loop starts below: effects run in their order.
+  useEffect(() => {
+    session.setMicrophone(recorder);
+  }, [session, recorder]);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    session.store.getState().start();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'background') session.store.getState().pause();
+    });
+    return () => {
+      subscription.remove();
+      session.store.getState().pause();
+    };
+  }, [session, active]);
+
+  // Gone: everything stops for good.
+  useEffect(
+    () => () => {
+      session.store.getState().close();
+    },
+    [session],
+  );
+
+  return { store: session.store, conversationId, rings };
+}

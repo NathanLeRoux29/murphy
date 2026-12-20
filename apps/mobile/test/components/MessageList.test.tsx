@@ -6,6 +6,8 @@ import { AccessibilityInfo } from 'react-native';
 import { MessageList } from '../../src/components/MessageList';
 import { useSettingsStore } from '../../src/settings/store';
 import { useMessageStore, type ActivityStep, type ChatMessage } from '../../src/state/messages';
+import { useVoiceStore } from '../../src/state/voice';
+import { useSpeechStore } from '../../src/voice/speech';
 import { MIN_TOUCH } from '../../src/theme';
 import { source } from '../fakeServer';
 import { TEST_SETTINGS } from '../secureStore';
@@ -28,6 +30,12 @@ jest.mock('../../src/components/markdown', () => {
 /** The props of each FlashList render; the real FlashList still renders the cells. */
 const flashListProps: FlashListProps<string>[] = [];
 /** What the list asks of the FlashList it holds through its ref. */
+const mockOpenDocument = jest.fn();
+jest.mock('../../src/documents/open', () => ({
+  ...jest.requireActual<typeof import('../../src/documents/open')>('../../src/documents/open'),
+  openDocument: (...args: unknown[]) => mockOpenDocument(...args) as unknown,
+}));
+
 const mockScrollToEnd = jest.fn();
 const mockScrollToIndex = jest.fn(() => Promise.resolve());
 /** Where FlashList laid out each cell: none by default, as before any layout. */
@@ -996,5 +1004,118 @@ describe('photos des messages', () => {
         headers: { Authorization: 'Bearer nouveau-code-de-test' },
       },
     });
+  });
+});
+
+describe('haut-parleur des réponses (#414)', () => {
+  const READY = {
+    transcription: { ready: true, model: 'whisper' },
+    speech: { ready: true, model: 'tts', voices: ['Serena', 'Aiden'], voice: 'Serena' },
+  };
+  const read = jest.fn();
+  const stop = jest.fn();
+
+  beforeEach(() => {
+    read.mockClear();
+    stop.mockClear();
+    useVoiceStore.setState({ status: READY });
+    useSpeechStore.setState({ reading: null, read, stop });
+  });
+
+  afterEach(() => {
+    useVoiceStore.setState({ status: null });
+  });
+
+  it('sur chaque réponse finie : la lit en entier au toucher', async () => {
+    showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Il fait **beau**.'));
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Écouter la réponse' }));
+
+    expect(read).toHaveBeenCalledWith('a1', 'Il fait **beau**.');
+  });
+
+  it('pendant sa lecture : le carré l’arrête', async () => {
+    useSpeechStore.setState({ reading: 'a1' });
+    showMessages(chat('a1', 'assistant', 'Réponse'), chat('a2', 'assistant', 'Une autre'));
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Arrêter la lecture' }));
+
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(read).not.toHaveBeenCalled();
+    // L'autre réponse garde son haut-parleur : une seule lecture à la fois.
+    expect(screen.getByRole('button', { name: 'Écouter la réponse' })).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['qui s’écrit encore', chat('a1', 'assistant', 'Il fait', 'streaming')],
+    ['interrompue', chat('a1', 'assistant', 'Il fait', 'interrupted')],
+    ['en erreur', chat('a1', 'assistant', '', 'error')],
+  ])('pas de haut-parleur sur une réponse %s', async (_case, reply) => {
+    showMessages(chat('u1', 'user', 'Question'), reply);
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Question')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Écouter la réponse' })).toBeNull();
+  });
+
+  it('pas de haut-parleur sur les messages de l’utilisateur, ni quand la voix n’est pas prête', async () => {
+    useVoiceStore.setState({ status: { ...READY, speech: { ...READY.speech, ready: false } } });
+    showMessages(chat('u1', 'user', 'Question'), chat('a1', 'assistant', 'Réponse'));
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Réponse')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Écouter la réponse' })).toBeNull();
+  });
+});
+
+describe('documents des messages', () => {
+  const document = (n: number) => ({
+    id: `00000000-0000-4000-8000-0000000000d${String(n)}`,
+    name: `contrat-${String(n)}.pdf`,
+    kind: 'pdf' as const,
+    bytes: 1200,
+    pages: 12,
+  });
+
+  const initialSettings = useSettingsStore.getState().settings;
+
+  beforeEach(() => {
+    mockOpenDocument.mockReset();
+    mockOpenDocument.mockResolvedValue('opened');
+    useSettingsStore.setState({ settings: TEST_SETTINGS });
+  });
+
+  afterEach(() => {
+    useSettingsStore.setState({ settings: initialSettings });
+  });
+
+  it('montre une carte par document dans la bulle du propriétaire', async () => {
+    showMessages({ ...chat('u1', 'user', 'Résume'), documents: [document(1), document(2)] });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('contrat-1.pdf')).toBeOnTheScreen();
+    expect(screen.getByText('contrat-2.pdf')).toBeOnTheScreen();
+    expect(screen.getAllByText('PDF · 12 pages')).toHaveLength(2);
+  });
+
+  it('toucher une carte ouvre le document avec les réglages de l’appli', async () => {
+    showMessages({ ...chat('u1', 'user', ''), documents: [document(1)] });
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    await fireEvent.press(await screen.findByTestId('document-card-0'));
+
+    expect(mockOpenDocument).toHaveBeenCalledWith(TEST_SETTINGS, document(1));
+  });
+
+  it('la réponse qui attend dit « Murphy lit tes documents… »', async () => {
+    showMessages(
+      { ...chat('u1', 'user', ''), documents: [document(1), document(2)] },
+      chat('a1', 'assistant', '', 'streaming'),
+    );
+    await render(<MessageList onCopy={jest.fn()} />);
+
+    expect(await screen.findByText('Murphy lit tes documents…')).toBeOnTheScreen();
   });
 });

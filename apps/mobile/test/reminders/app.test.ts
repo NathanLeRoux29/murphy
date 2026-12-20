@@ -14,11 +14,13 @@ import {
   remindersSyncDeps,
   respondDeps,
   scheduleTrainingNextMorning,
+  setBriefingOpener,
   startReminders,
   setWeekReviewOpener,
   stopTimer,
   SYNC_WAIT_MS,
   syncAppReminders,
+  syncBriefing,
   syncTrainingReview,
 } from '../../src/reminders/app';
 import { askReminderPermissions } from '../../src/reminders/sync';
@@ -95,6 +97,8 @@ jest.mock('../../src/api', () => {
   );
   const { createTrainingClient } =
     jest.requireActual<typeof import('../../src/api/training')>('../../src/api/training');
+  const { createBriefingClient } =
+    jest.requireActual<typeof import('../../src/api/briefing')>('../../src/api/briefing');
   const clientDeps = {
     // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
     // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
@@ -109,6 +113,7 @@ jest.mock('../../src/api', () => {
   return {
     remindersApi: createRemindersClient(clientDeps),
     trainingApi: createTrainingClient(clientDeps),
+    briefingApi: createBriefingClient(clientDeps),
   };
 });
 
@@ -148,6 +153,17 @@ let responseListener: ((response: unknown) => void) | undefined;
 
 describe('le démarrage des rappels', () => {
   it('crée les canaux et les catégories, et écoute les touches', async () => {
+    // Une sonnerie de fin de série restée d'un lancement tué en pleine série (#407), et un rappel.
+    await ExpoNotifications.scheduleNotificationAsync({
+      identifier: 'training-work',
+      content: { title: 'Gainage : série 1 finie', body: '', data: { murphy: 'training-work' } },
+      trigger: null,
+    });
+    await ExpoNotifications.scheduleNotificationAsync({
+      identifier: 'other',
+      content: { title: 'Autre', body: '', data: { murphy: 'reminder' } },
+      trigger: null,
+    });
     startReminders();
     await flush();
     expect([...expoNotificationsMemory.channels.keys()]).toContain('rappels');
@@ -156,6 +172,12 @@ describe('le démarrage des rappels', () => {
       { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
     ]);
     expect(expoNotificationsMemory.handler).not.toBeNull();
+    // Aucun minuteur ne vit au démarrage : la sonnerie orpheline part, le reste demeure.
+    expect(
+      [...expoNotificationsMemory.scheduled.values()].map(
+        (request) => (request.content as { data: { murphy: string } }).data.murphy,
+      ),
+    ).toEqual(['reminder']);
     expect(expoNotificationsMemory.responses.some((one) => 'listener' in (one as object))).toBe(
       true,
     );
@@ -1024,6 +1046,133 @@ describe('le bilan de la semaine (#336)', () => {
     jest
       .spyOn(ExpoNotifications, 'getLastNotificationResponse')
       .mockReturnValue(reviewResponse as never);
+    handleInitialResponse();
+    await flush();
+    expect(opener).toHaveBeenCalledTimes(1);
+    expect(expoNotificationsMemory.clearedLastResponse).toBe(true);
+  });
+});
+
+describe('le briefing du matin (#385)', () => {
+  /** Le serveur simulé des réglages du briefing : la réponse donnée à `GET /briefing/settings`. */
+  function serveBriefing(settings: unknown): void {
+    serve(({ url }) => {
+      if (new URL(url).pathname === '/briefing/settings') return Promise.resolve(json(settings));
+      throw new Error(`route inattendue : ${url}`);
+    });
+  }
+
+  /** Les notifications du briefing programmées sur la doublure. */
+  function scheduledBriefings(): { content: unknown; trigger: unknown }[] {
+    return [...expoNotificationsMemory.scheduled.values()].filter(
+      (request) => (request.content as { data?: { murphy?: string } }).data?.murphy === 'briefing',
+    );
+  }
+
+  it('programme le briefing chaque jour à l’heure des réglages, une seule fois', async () => {
+    serveBriefing({ enabled: true, time: '06:45' });
+    await syncBriefing();
+    await syncBriefing();
+    expect(scheduledBriefings()).toEqual([
+      {
+        identifier: 'morning-briefing',
+        content: expect.objectContaining({
+          title: 'Briefing du matin',
+          body: 'Touche pour que Murphy prépare ta journée.',
+          data: { murphy: 'briefing', time: '06:45' },
+        }) as unknown,
+        trigger: { type: 'daily', hour: 6, minute: 45, channelId: 'rappels' },
+      },
+    ]);
+  });
+
+  it('coupé dans les réglages, le briefing est annulé', async () => {
+    serveBriefing({ enabled: true, time: '07:30' });
+    await syncBriefing();
+    expect(scheduledBriefings()).toHaveLength(1);
+    serveBriefing({ enabled: false, time: '07:30' });
+    await syncBriefing();
+    expect(scheduledBriefings()).toEqual([]);
+  });
+
+  it('les réglages donnés après un changement sont appliqués sans relire le serveur', async () => {
+    await syncBriefing({ enabled: true, time: '08:15' });
+    expect(seen).toEqual([]);
+    expect(scheduledBriefings()).toEqual([
+      expect.objectContaining({
+        trigger: expect.objectContaining({ hour: 8, minute: 15 }) as unknown,
+      }),
+    ]);
+  });
+
+  it('hors ligne ou réglages illisibles, rien ne change et rien ne lève', async () => {
+    serveBriefing({ enabled: true, time: '07:30' });
+    await syncBriefing();
+    offline();
+    await expect(syncBriefing()).resolves.toBeUndefined();
+    serveBriefing({ enabled: 'oui', time: '7h30' });
+    await expect(syncBriefing()).resolves.toBeUndefined();
+    expect(scheduledBriefings()).toEqual([
+      expect.objectContaining({
+        trigger: expect.objectContaining({ hour: 7, minute: 30 }) as unknown,
+      }),
+    ]);
+  });
+
+  it('ne touche ni au bilan de la semaine ni aux rappels programmés', async () => {
+    await ExpoNotifications.scheduleNotificationAsync({
+      identifier: 'week-review',
+      content: { data: { murphy: 'training-review', weekday: 0, time: '19:00' } },
+      trigger: null,
+    });
+    await syncBriefing({ enabled: false, time: '07:30' });
+    expect(expoNotificationsMemory.scheduled.size).toBe(1);
+  });
+});
+
+describe('le toucher du briefing du matin (#386)', () => {
+  const briefingResponse = {
+    actionIdentifier: ExpoNotifications.DEFAULT_ACTION_IDENTIFIER,
+    notification: {
+      request: {
+        identifier: 'morning-briefing',
+        content: { data: { murphy: 'briefing', time: '07:30' } },
+      },
+    },
+  };
+
+  afterEach(() => {
+    setBriefingOpener(undefined);
+    jest.restoreAllMocks();
+  });
+
+  it('le toucher ouvre le briefing du jour', async () => {
+    const opener = jest.fn(() => Promise.resolve());
+    setBriefingOpener(opener);
+    await expect(respondToResponse(briefingResponse, respondDeps())).resolves.toBe('opened');
+    expect(opener).toHaveBeenCalledTimes(1);
+  });
+
+  it('avant que la racine ne branche l’ouverture, le toucher ne fait rien', async () => {
+    await expect(respondToResponse(briefingResponse, respondDeps())).resolves.toBe('opened');
+  });
+
+  it('une ouverture qui lève est dite, sans planter', async () => {
+    setBriefingOpener(() => Promise.reject(new Error('boum')));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await expect(respondToResponse(briefingResponse, respondDeps())).resolves.toBe('opened');
+    expect(alert).toHaveBeenCalledWith(
+      'Briefing du matin',
+      'Murphy n’a pas pu préparer le briefing.',
+    );
+  });
+
+  it('appli tuée : la touche qui l’a ouverte ouvre le briefing', async () => {
+    const opener = jest.fn(() => Promise.resolve());
+    setBriefingOpener(opener);
+    jest
+      .spyOn(ExpoNotifications, 'getLastNotificationResponse')
+      .mockReturnValue(briefingResponse as never);
     handleInitialResponse();
     await flush();
     expect(opener).toHaveBeenCalledTimes(1);

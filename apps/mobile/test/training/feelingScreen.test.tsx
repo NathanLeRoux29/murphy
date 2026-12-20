@@ -1,12 +1,18 @@
 import type { TrainingSessionDetail } from '@murphy/shared';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
-import { AccessibilityInfo } from 'react-native';
+import {
+  AccessibilityInfo,
+  DeviceEventEmitter,
+  ScrollView,
+  type ScrollViewInstance,
+} from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
+import { spacing } from '../../src/theme';
 import { expoNotificationsMemory, resetExpoNotifications } from '../expoNotificationsStandIn';
 import { CONVERSATION_ID, envelope, json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -26,6 +32,18 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+
+const INSETS = { top: 24, bottom: 16, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
+
+// The ScrollView of React Native's Jest preset is a class whose methods are mocks, shared by
+// every instance.
+const scrollTo = jest.mocked(
+  (ScrollView as unknown as { prototype: Pick<ScrollViewInstance, 'scrollTo'> }).prototype.scrollTo,
+);
 
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
@@ -106,9 +124,41 @@ beforeEach(() => {
     .mockResolvedValue({ ok: true, value: [] });
 });
 
-afterEach(() => {
+afterEach(async () => {
   jest.restoreAllMocks();
+  // The keyboard of a test never stays open for the next one.
+  await emitKeyboard('Hide', 800, 0);
 });
+
+/** The keyboard events, sent on both platforms (iOS listens to `will`, Android to `did`). */
+async function emitKeyboard(name: 'Show' | 'Hide', screenY: number, height: number) {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY, width: 400, height },
+    startCoordinates: { screenX: 0, screenY: screenY + height, width: 400, height },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit(`keyboardWill${name}`, event);
+    DeviceEventEmitter.emit(`keyboardDid${name}`, event);
+    await Promise.resolve();
+  });
+}
+
+/** Lays an element out at a height of its parent, as the phone would. */
+async function layOut(testID: string, y: number, height: number): Promise<void> {
+  await fireEvent(screen.getByTestId(testID), 'layout', {
+    nativeEvent: { layout: { x: 0, y, width: 400, height } },
+    persist: () => undefined,
+  });
+}
+
+/** Lays the screen out over an 800 px display, then opens a keyboard over its bottom part. */
+async function showKeyboard(keyboardHeight: number): Promise<void> {
+  await layOut('feeling-screen', 0, 800);
+  await emitKeyboard('Show', 800 - keyboardHeight, keyboardHeight);
+}
 
 async function openFeeling(state: FeelingServer = { session: wednesdayGym }): Promise<Request[]> {
   const requests = serve(fetchMock, BASE, (request) => answer(state, request));
@@ -387,5 +437,60 @@ describe('écran « C’était comment ? »', () => {
     await press('Réessayer');
     await settle();
     expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
+  });
+  it('le clavier ouvert, l’écran s’arrête au-dessus de lui (KeyboardAvoidingView en « padding ») (#408)', async () => {
+    await openFeeling();
+
+    await showKeyboard(300);
+
+    // En « padding », la marge basse de l'écran vaut la part de l'écran couverte par le clavier.
+    expect(screen.getByTestId('feeling-screen')).toHaveStyle({ paddingBottom: 300 });
+  });
+
+  it('retire la marge de la barre de gestes tant que le clavier est ouvert (#408)', async () => {
+    await openFeeling();
+    expect(screen.getByTestId('feeling-content')).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ paddingBottom: INSETS.bottom + spacing[4] }]),
+    );
+
+    await showKeyboard(300);
+
+    // Le clavier couvre déjà la barre de gestes.
+    expect(screen.getByTestId('feeling-content')).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ paddingBottom: spacing[4] }]),
+    );
+  });
+
+  it('le champ du ressenti touché, l’écran défile jusqu’à lui au-dessus du clavier (#408)', async () => {
+    await openFeeling();
+    await layOut('feeling-note-row', 900, 48);
+    scrollTo.mockClear();
+
+    await fireEvent(screen.getByLabelText('Autre chose à dire ? (facultatif)'), 'focus');
+    await showKeyboard(300);
+
+    // Le champ en haut de la zone qui défile, un peu d'air au-dessus de lui.
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 900 - spacing[4], animated: true });
+
+    // La zone rétrécie au-dessus du clavier, le champ y est ramené encore.
+    scrollTo.mockClear();
+    await layOut('feeling-content', 0, 400);
+    expect(scrollTo).toHaveBeenLastCalledWith({ y: 900 - spacing[4], animated: true });
+  });
+
+  it('le champ quitté, plus rien ne défile tout seul (#408)', async () => {
+    await openFeeling();
+    await layOut('feeling-note-row', 900, 48);
+    const note = screen.getByLabelText('Autre chose à dire ? (facultatif)');
+    await fireEvent(note, 'focus');
+    await fireEvent(note, 'blur');
+    scrollTo.mockClear();
+
+    await showKeyboard(300);
+    await layOut('feeling-content', 0, 400);
+
+    expect(scrollTo).not.toHaveBeenCalled();
   });
 });

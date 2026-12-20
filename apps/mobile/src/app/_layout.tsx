@@ -11,17 +11,22 @@ import { offlineBannerLayout } from '../components/OfflineBanner';
 import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
+import { useShareReceiver } from '../share/useShareReceiver';
 import {
   handleInitialResponse,
+  setBriefingOpener,
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
+  syncBriefing,
   syncTrainingReview,
 } from '../reminders/app';
+import { openBriefing } from '../state/briefing';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
 import { openTrainingTurn } from '../state/trainingTurn';
+import { useVoiceStore } from '../state/voice';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
 
 // Appelés hors du composant, comme le recommande Expo : sinon l'écran de démarrage peut déjà être caché.
@@ -34,6 +39,9 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
 // Le toucher du bilan de la semaine (#336) ouvre la discussion de la semaine et y lance le bilan :
 // branché ici, avant la réponse initiale d'une appli ouverte par la notification.
 setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
+// Le toucher du briefing du matin (#386) ouvre la discussion du jour, et y lance le briefing s'il
+// n'est pas encore rédigé.
+setBriefingOpener(openBriefing);
 
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;
@@ -43,9 +51,14 @@ function useRefresh(settings: Settings | null | undefined): void {
   useEffect(() => {
     if (settings != null) {
       void useConversationStore.getState().refreshList();
-      // Les notifications programmées suivent ce que le serveur garde (#281), le bilan aussi (#336).
+      // Les notifications programmées suivent ce que le serveur garde (#281), le bilan aussi (#336),
+      // et le briefing du matin (#385).
       void syncAppReminders();
       void syncTrainingReview();
+      void syncBriefing();
+      // Le micro et le haut-parleur suivent les services vocaux du serveur (#413) : relus sans le
+      // cache, le serveur a pu changer avec les réglages.
+      void useVoiceStore.getState().refresh({ force: true });
     }
   }, [settings]);
   useEffect(() => {
@@ -61,6 +74,8 @@ function useRefresh(settings: Settings | null | undefined): void {
           void refresh();
           void syncAppReminders();
           void syncTrainingReview();
+          void syncBriefing();
+          void useVoiceStore.getState().refresh();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {
@@ -126,6 +141,9 @@ export default function RootLayout() {
   useRefresh(settings);
   // The stack is rendered once ready, and with the settings: the redirect to Réglages comes first.
   useFailureRedirects(ready && !settingsMissing);
+  // « Partager vers Murphy » (#400): the files shared lead to « Nouvelle discussion » once the
+  // screens are there, settings included.
+  useShareReceiver(ready && !settingsMissing);
   // The touch that opened the app (the body of a notification) is answered once the screens are
   // ready to receive the navigation.
   useEffect(() => {
@@ -201,6 +219,27 @@ export default function RootLayout() {
             name="feeling/[id]"
             // « C’était comment ? » dessine son en-tête, comme la séance.
             options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="briefing-settings"
+            options={{
+              title: 'Briefing du matin',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="voice-settings"
+            options={{
+              title: 'Voix',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="hands-free"
+            // Plein écran par-dessus la discussion (#415) : il dessine tout, sans bandeau natif.
+            options={{ headerShown: false, animation: 'fade' }}
           />
           <Stack.Screen
             name="credits"

@@ -11,6 +11,14 @@ const REPORT_ISSUE = 'report_issue';
 /** The tool that proposes to delete a whole list of the owner (`lists_delete` on the server). */
 export const LISTS_DELETE = 'lists_delete';
 
+/**
+ * Whether the action deletes something of the owner: a whole list, or an event of the agenda. Said
+ * aloud, it asks for a plain « oui » (#415).
+ */
+export function deletesSomething(action: Action): boolean {
+  return action.tool === LISTS_DELETE || calendarCard(action)?.operation === 'delete';
+}
+
 /** The longest title of an issue, in code points once trimmed, as the server's tool allows. */
 export const MAX_ISSUE_TITLE_LENGTH = 100;
 

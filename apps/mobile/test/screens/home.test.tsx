@@ -11,15 +11,18 @@ import {
 import { AccessibilityInfo } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
-import type { Greeting } from '@murphy/shared';
+import { UNCONFIGURED_VOICE_STATUS, type Greeting } from '@murphy/shared';
 
 import { localDateOf, momentOf, pickGreeting } from '../../src/format/greetings';
 import { loadCachedGreetings, saveCachedGreetings } from '../../src/greetings/cache';
 import { refreshGreetings } from '../../src/greetings/refresh';
+import { uploadPickedDocument } from '../../src/documents/upload';
 import { useSettingsStore } from '../../src/settings/store';
+import { useSharedFilesStore } from '../../src/share/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { useMessageStore } from '../../src/state/messages';
+import { useVoiceStore } from '../../src/state/voice';
 import { colors, MIN_TOUCH } from '../../src/theme';
 import {
   CONVERSATION_ID,
@@ -35,6 +38,7 @@ import {
   type FakeStream,
   type Request,
 } from '../fakeServer';
+import { lastRecorder, resetExpoAudio } from '../expoAudioStandIn';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
@@ -43,6 +47,10 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un document partagé part au serveur dès qu'il arrive : l'envoi reste en cours ici.
+jest.mock('../../src/documents/upload', () => ({
+  uploadPickedDocument: jest.fn(() => new Promise(() => undefined)),
+}));
 // La mise à jour des phrases personnalisées est coupée par défaut : les tests qui la jouent
 // vraiment la remettent (describe « mise à jour en tâche de fond »), les autres ne comptent pas
 // ses requêtes.
@@ -97,6 +105,9 @@ function startServer(
     const answer = override?.(request);
     if (answer !== undefined) return answer;
     if (request.method === 'GET' && request.path === '/conversations') return list(request);
+    // Un serveur sans service vocal (#413) : la barre de saisie garde sa flèche.
+    if (request.method === 'GET' && request.path === '/voice')
+      return json(UNCONFIGURED_VOICE_STATUS);
     if (request.method === 'POST' && request.path === '/conversations')
       return json(conversation(NEW_ID, null), 201);
     if (request.method === 'GET' && request.path.endsWith('/messages'))
@@ -208,6 +219,58 @@ describe('écran Nouvelle discussion', () => {
     await openMenu();
 
     expect(screen.getByTestId('drawer-content')).toBeOnTheScreen();
+  });
+});
+
+describe('dictée sur Nouvelle discussion (#413)', () => {
+  afterEach(() => {
+    useVoiceStore.setState({ status: null });
+  });
+
+  it('Réglages ouverts en pleine dictée : le micro s’arrête, rien n’est envoyé', async () => {
+    resetExpoAudio();
+    const server = startServer(undefined, (request) =>
+      request.method === 'GET' && request.path === '/voice'
+        ? json({
+            transcription: { ready: true, model: 'whisper-small' },
+            speech: { ready: false, model: null, voices: [], voice: null },
+          })
+        : undefined,
+    );
+    await openApp();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Dicter un message' }));
+    expect(await screen.findByRole('button', { name: 'Terminer la dictée' })).toBeOnTheScreen();
+    expect(lastRecorder().isRecording).toBe(true);
+
+    await act(() => {
+      router.push('/settings');
+    });
+
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(false);
+    });
+    expect(count(server.requests, 'POST', '/voice/transcriptions')).toBe(0);
+  });
+  it('ouvrir le menu de côté en pleine dictée arrête le micro, sans rien envoyer', async () => {
+    resetExpoAudio();
+    const server = startServer(undefined, (request) =>
+      request.method === 'GET' && request.path === '/voice'
+        ? json({
+            transcription: { ready: true, model: 'whisper-small' },
+            speech: { ready: false, model: null, voices: [], voice: null },
+          })
+        : undefined,
+    );
+    await openApp();
+    await fireEvent.press(await screen.findByRole('button', { name: 'Dicter un message' }));
+    expect(await screen.findByRole('button', { name: 'Terminer la dictée' })).toBeOnTheScreen();
+
+    await openMenu();
+
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(false);
+    });
+    expect(count(server.requests, 'POST', '/voice/transcriptions')).toBe(0);
   });
 });
 
@@ -469,6 +532,9 @@ describe('ouverture de l’appli', () => {
       // Le bilan de la semaine (#336) suit le programme et le profil d'entraînement.
       'GET /training/program',
       'GET /training/profile',
+      'GET /briefing/settings',
+      // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
+      'GET /voice',
       'GET /reminders',
       'GET /timers',
     ]);
@@ -610,6 +676,61 @@ describe('ouverture de l’appli', () => {
   });
 });
 
+describe('partage vers Murphy', () => {
+  const SHARED = {
+    uri: 'content://fichiers/42',
+    name: 'Bilan.pdf',
+    mimeType: 'application/pdf',
+    size: 2048,
+  };
+
+  beforeEach(() => {
+    useSharedFilesStore.setState({ pending: null });
+  });
+
+  it('l’appli ouverte par un partage reste sur Nouvelle discussion, le document en attente', async () => {
+    const list = held();
+    startServer(list.respond);
+    useSharedFilesStore.getState().receive([SHARED]);
+
+    await renderRouter('./src/app');
+    await act(async () => {
+      list.answer(json({ conversations: [conversation(CONVERSATION_ID)] }));
+      await Promise.resolve();
+    });
+
+    expect(screen).toHavePathname('/');
+    expect(await screen.findByText('Bilan.pdf')).toBeOnTheScreen();
+    expect(uploadPickedDocument).toHaveBeenCalledWith(SHARED, expect.any(AbortSignal));
+    expect(useSharedFilesStore.getState().pending).toBeNull();
+  });
+
+  it('un partage reçu dans une conversation ouvre Nouvelle discussion, brouillon gardé', async () => {
+    startServer(() => json({ conversations: [conversation(CONVERSATION_ID)] }));
+    await renderRouter('./src/app');
+    await waitFor(() => {
+      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
+    });
+    await act(() => {
+      router.navigate('/');
+    });
+    await fireEvent.changeText(input(), 'Brouillon');
+    await act(() => {
+      router.navigate({ pathname: '/c/[id]', params: { id: CONVERSATION_ID } });
+    });
+
+    await act(() => {
+      useSharedFilesStore.getState().receive([SHARED]);
+    });
+
+    await waitFor(() => {
+      expect(screen).toHavePathname('/');
+    });
+    expect(await screen.findByText('Bilan.pdf')).toBeOnTheScreen();
+    expect(input()).toHaveDisplayValue('Brouillon');
+  });
+});
+
 describe('premier envoi', () => {
   it('crée la conversation, puis y envoie le message, et ouvre la discussion sans perdre le début du flux', async () => {
     const server = startServer(undefined, (request) => {
@@ -634,13 +755,17 @@ describe('premier envoi', () => {
       // Le bilan de la semaine (#336) suit le programme et le profil d'entraînement.
       'GET /training/program',
       'GET /training/profile',
+      // Le briefing du matin (#385) suit ses réglages.
+      'GET /briefing/settings',
+      // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
+      'GET /voice',
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[6]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[8]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -756,6 +881,9 @@ describe('échec de la création', () => {
       'GET /conversations',
       'GET /training/program',
       'GET /training/profile',
+      'GET /briefing/settings',
+      // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
+      'GET /voice',
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
@@ -777,7 +905,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(5)).toEqual([
+    expect(summary(server.requests).slice(7)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

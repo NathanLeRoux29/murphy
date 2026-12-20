@@ -7,6 +7,7 @@ import { createDb, MigrationsError } from './db/client.js';
 import { createGoogleCalendar } from './google/calendar.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
+import { documentsDirFor } from './documents/service.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
 import {
@@ -110,6 +111,7 @@ export async function startServer(
       config,
       db,
       photosDir: photosDirFor(config.dbPath),
+      documentsDir: documentsDirFor(config.dbPath),
       dataDir: path.dirname(config.dbPath),
       llm: options.llm ?? createLlmClient(config.llm),
       tools: createToolRegistry([
@@ -118,6 +120,7 @@ export async function startServer(
           issues: repositoryIssues(config, options.githubApiUrl),
           calendar,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
+          log,
         }).all(),
         ...(options.extraTools ?? []),
       ]),

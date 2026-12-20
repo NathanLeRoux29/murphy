@@ -3,7 +3,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { startFakeLlm, type FakeLlm } from '../../test/fakeLlm.js';
 import { manualTimers } from '../../test/timers.js';
 import { createLlmClient, type LlmClient } from './client.js';
-import { cleanTitle, fallbackTitle, generateTitle, photoTitle } from './title.js';
+import { cleanTitle, documentTitle, fallbackTitle, generateTitle, photoTitle } from './title.js';
 
 const QUESTION = 'Comment faire une tarte au citron meringuée ?';
 const TIMEOUT_MS = 1_000;
@@ -18,6 +18,20 @@ describe('photoTitle', () => {
     expect(photoTitle(1)).toBe('Photo');
     expect(photoTitle(2)).toBe('Photos');
     expect(photoTitle(3)).toBe('Photos');
+  });
+});
+
+describe('documentTitle', () => {
+  const document = (name: string) => ({ id: QUESTION, name, kind: 'pdf' as const, bytes: 1 });
+
+  it('names a conversation started by documents alone after the first one', () => {
+    expect(documentTitle(document('contrat-location-2026.pdf'))).toBe('contrat-location-2026.pdf');
+  });
+
+  it('cuts a long name like a title the model does not give', () => {
+    const name = `${'a'.repeat(60)}.pdf`;
+    expect(documentTitle(document(name))).toBe(fallbackTitle(name));
+    expect(length(documentTitle(document(name)))).toBe(41);
   });
 });
 

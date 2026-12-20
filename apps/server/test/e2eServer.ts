@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,8 +10,11 @@ import {
 } from '@murphy/shared';
 import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
+import { DRAWINGS_FOLDER } from '../src/exercises/images.js';
 import { GREETING_MARKER } from '../src/greetings/instructions.js';
+import { SPOKEN_INSTRUCTIONS } from '../src/llm/chatInstructions.js';
 import { MIGRATIONS_FOLDER } from '../src/migrations.js';
+import { ACTION_PROPOSED } from '../src/tools/proposeAction.js';
 import { startServer, type RunningServer } from '../src/start.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../src/tools/calendarEvents.js';
 import {
@@ -47,6 +50,7 @@ import {
   type FakeGoogle,
 } from './fakeGoogle.js';
 import {
+  lastUserDocuments,
   lastUserImages,
   startFakeLlm,
   type FakeLlm,
@@ -55,6 +59,7 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { fakeSearxng } from './fakeSearxng.js';
+import { startFakeVoiceService, type FakeVoiceService } from './fakeVoice.js';
 import {
   createTestWriteTool,
   TEST_CHANGED_WORD,
@@ -66,6 +71,10 @@ import {
   TEST_WRITE_TOOL_NAME,
 } from './testWriteTool.js';
 
+/** The models the fake voice services list, as the real ones would. */
+const E2E_STT_MODEL = 'faux-whisper';
+const E2E_TTS_MODEL = 'faux-qwen3-tts';
+
 /** The access code the end-to-end flows type in Réglages: a test value, never a real code. */
 export const E2E_ACCESS_TOKEN = 'code-de-test-bout-en-bout';
 
@@ -74,6 +83,21 @@ const REPLY_CHUNKS = ['Bonjour, ', 'ici Murphy. ', 'Ceci est une réponse de tes
 export const E2E_REPLY = REPLY_CHUNKS.join('');
 /** Slow enough for the reply to be seen streaming on the phone. */
 const CHUNK_DELAY_MS = 150;
+
+/**
+ * The morning briefing of the day the fake model writes (#384), a few headings and a tip: no city
+ * in its memory card, so no weather, and the question of the city at the end.
+ */
+const BRIEFING_CHUNKS = [
+  '**Agenda** : réunion d’équipe à 10 h.\n\n',
+  '**Séance** : footing de 40 minutes.\n\n',
+  '**Listes** : 2 éléments à faire dans Courses.\n\n',
+  'Pars un peu plus tôt pour ta réunion.\n\n',
+  'Dis-moi ta ville et je te donnerai la météo chaque matin.',
+];
+export const E2E_BRIEFING_REPLY = BRIEFING_CHUNKS.join('');
+/** What the instruction of the briefing holds, read in a note of the server only. */
+const BRIEFING_INSTRUCTION_MARK = 'rédige le briefing du';
 const TITLE_WORDS = 3;
 
 /**
@@ -312,10 +336,12 @@ const E2E_TRAINING_REFUSED_REPLY = 'Je n’ai pas pu te proposer de programme.';
 
 /**
  * The one entry of the catalog of the e2e server: the squat of the program the fake model
- * proposes points to it, so that the session's screen opens its sheet. An entry Murphy added: no
- * drawing, no license, nothing downloaded.
+ * proposes points to it, so that the session's screen opens its sheet. Murphy plans only entries
+ * with their drawings (#394): it has two, drawn here (`E2E_SQUAT_DRAWINGS`), nothing downloaded.
  */
 export const E2E_SQUAT_EXERCISE_ID = '6b0e3c1a-2f4d-4e8b-9a7c-5d1e2f3a4b5c';
+const E2E_SQUAT_START = `${DRAWINGS_FOLDER}/squat-avec-halteres-start.svg`;
+const E2E_SQUAT_END = `${DRAWINGS_FOLDER}/squat-avec-halteres-end.svg`;
 const E2E_SQUAT_EXERCISE: TrainingExercise = {
   id: E2E_SQUAT_EXERCISE_ID,
   slug: 'squat-avec-halteres',
@@ -325,16 +351,32 @@ const E2E_SQUAT_EXERCISE: TrainingExercise = {
   secondaryMuscles: ['fessiers'],
   equipment: ['haltères'],
   level: 'beginner',
-  source: 'murphy',
+  source: 'everkinetic',
   steps: [
     'Debout, pieds écartés de la largeur des hanches, un haltère dans chaque main.',
     'Descends en poussant les hanches vers l’arrière, le dos droit.',
     'Remonte en poussant dans les talons.',
   ],
   mistakes: ['Laisser les genoux rentrer vers l’intérieur.'],
-  images: null,
-  license: null,
+  images: { start: E2E_SQUAT_START, end: E2E_SQUAT_END },
+  license: 'CC BY-SA 4.0',
 };
+
+/** A drawing as the catalog serves it: the white sheet, the figure in grey, `height` tall. */
+function e2eDrawing(height: number): string {
+  return (
+    '<svg width="194pt" height="300pt" viewBox="0 0 194 300" xmlns="http://www.w3.org/2000/svg">' +
+    '<g fill="#FFF"><path d="M0 0h194v300H0V0"/></g>' +
+    `<g fill="#333"><path d="M82 ${String(280 - height)}h30v${String(height)}H82z"/></g>` +
+    '</svg>'
+  );
+}
+
+/** The two drawings of the squat, by their path in the data folder: standing, then down. */
+const E2E_SQUAT_DRAWINGS: readonly (readonly [string, string])[] = [
+  [E2E_SQUAT_START, e2eDrawing(240)],
+  [E2E_SQUAT_END, e2eDrawing(150)],
+];
 
 /** The arguments of the program the fake model proposes, from `today` (`YYYY-MM-DD`). */
 function trainingProgramArguments(today: string): string {
@@ -416,6 +458,19 @@ function trainingProgramArguments(today: string): string {
  * for a slow emulator.
  */
 export const E2E_CALENDAR_DELAY_MS = 3000;
+
+/**
+ * Murphy's reply to a message said aloud (`spoken: true`, #412), short and plain: what the flows
+ * of the hands-free mode wait for, instead of `E2E_REPLY`. A written message after it gets
+ * `E2E_REPLY` again.
+ */
+export const E2E_SPOKEN_REPLY = 'Bonjour, ici Murphy, je te réponds à voix haute.';
+
+/**
+ * Murphy's reply said aloud after it proposed a card (any card): one sentence that sums it up,
+ * then « Je confirme ? », as the rules of a reply to be heard ask.
+ */
+export const E2E_SPOKEN_CARD_REPLY = 'Je te propose une carte de test. Je confirme ?';
 
 /**
  * Words that make the fake model propose `E2E_NOTE` through the test write tool, wherever they
@@ -817,6 +872,14 @@ function lastUserText(body: unknown): string {
     .join('\n');
 }
 
+/**
+ * What the fake model answers to a message that carries documents, whatever its text and its
+ * photos: the names of the documents it got.
+ */
+export function e2eDocumentReply(names: readonly string[]): string {
+  return `J’ai lu ${names.join(', ')}`;
+}
+
 /** What the fake model answers to a message that carries `count` photos, whatever its text. */
 export function e2ePhotoReply(count: number): string {
   return `Je vois ${String(count)} ${count > 1 ? 'photos' : 'photo'}`;
@@ -892,6 +955,47 @@ function asksFor(body: unknown, trigger: string): boolean {
   );
 }
 
+/** Whether the request answers the instruction of the morning briefing, a note of the server. */
+function isBriefingTurn(body: unknown): boolean {
+  const text = lastUserText(body);
+  return (
+    roleOf(messagesOf(body).at(-1)) === 'user' &&
+    text.startsWith('[Server note') &&
+    text.includes(BRIEFING_INSTRUCTION_MARK)
+  );
+}
+
+/** Whether the reply answers a message said aloud: its instructions end with those of #412. */
+function isSpokenTurn(body: unknown): boolean {
+  const system = messagesOf(body).find((message) => roleOf(message) === 'system') as
+    { content?: unknown } | undefined;
+  return typeof system?.content === 'string' && system.content.includes(SPOKEN_INSTRUCTIONS);
+}
+
+/** Whether a tool of the step that just ended proposed a card to the owner. */
+function endingStepProposed(body: unknown): boolean {
+  const messages = messagesOf(body);
+  let at = messages.length - 1;
+  let proposed = false;
+  for (; at >= 0 && roleOf(messages[at]) === 'tool'; at -= 1) {
+    const { content } = messages[at] as { content?: unknown };
+    if (typeof content === 'string' && content.includes(ACTION_PROPOSED)) proposed = true;
+  }
+  return proposed;
+}
+
+/**
+ * The reply to a message said aloud: `E2E_SPOKEN_CARD_REPLY` once a card is proposed,
+ * `E2E_SPOKEN_REPLY` instead of the usual reply; the calls of tools and the other scenarios
+ * unchanged. A written message gets `scenario` as it is.
+ */
+function spokenReply(body: unknown, scenario: StreamScenario): StreamScenario {
+  if (!isSpokenTurn(body) || scenario.kind !== 'stream') return scenario;
+  if (endingStepProposed(body)) return { kind: 'stream', chunks: [E2E_SPOKEN_CARD_REPLY] };
+  if (scenario.chunks.join('') === E2E_REPLY) return { kind: 'stream', chunks: [E2E_SPOKEN_REPLY] };
+  return scenario;
+}
+
 /** A call of `web_search`, its arguments as the model writes them. */
 function webSearchCall(args: string): StreamScenario {
   return { kind: 'toolCalls', calls: [{ name: WEB_SEARCH_TOOL_NAME, arguments: args }] };
@@ -914,8 +1018,10 @@ function afterSearch(result: unknown): StreamScenario {
  * presents it; after a search in the conversations, a text citing the first
  * excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
- * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries photos,
+ * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries
+ * documents, `e2eDocumentReply`, whatever its text and photos; to a message that carries photos,
  * `e2ePhotoReply`, whatever its text; to a message asking to take its time, a call to `datetime`;
+ * to the instruction of the morning briefing, its briefing (`BRIEFING_CHUNKS`);
  * to one asking for a search, a call to `web_search` or to `search_conversations`; to one asking
  * to remember, update or forget, a call to `memory`; to one asking for a reminder every morning or
  * a timer, a call to `reminders` or `timers`, and to a reminder without an hour, the question of
@@ -1002,9 +1108,16 @@ function e2eReply(body: unknown): StreamScenario {
       ? { kind: 'stream', chunks: CONVERSATION_SEARCH_REPLY_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS }
       : { kind: 'stream', chunks: [E2E_CONVERSATION_NOT_FOUND_REPLY] };
   }
+  const documents = lastUserDocuments(body);
+  if (roleOf(messagesOf(body).at(-1)) === 'user' && documents.length > 0) {
+    return { kind: 'stream', chunks: [e2eDocumentReply(documents)] };
+  }
   const photos = lastUserImages(body);
   if (roleOf(messagesOf(body).at(-1)) === 'user' && photos > 0) {
     return { kind: 'stream', chunks: [e2ePhotoReply(photos)] };
+  }
+  if (isBriefingTurn(body)) {
+    return { kind: 'stream', chunks: BRIEFING_CHUNKS, chunkDelayMs: CHUNK_DELAY_MS };
   }
   if (asksFor(body, E2E_STEPS_TRIGGER)) {
     return { kind: 'toolCalls', calls: [{ name: DATETIME_TOOL_NAME, arguments: '{}' }] };
@@ -1199,12 +1312,15 @@ export interface E2eServer extends RunningServer {
  * trigger of `report_issue` makes it propose a bug or an idea, see `issueRequest`; one holding
  * `E2E_CALENDAR_TRIGGER` makes it read the agenda with `calendar_events` on the fixed day of the
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
- * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that
- * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`) and titles
+ * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one that carries documents
+ * gets « J’ai lu contrat.pdf », see `e2eDocumentReply`; one that
+ * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`; one said
+ * aloud gets `E2E_SPOKEN_REPLY`, or `E2E_SPOKEN_CARD_REPLY` once a card is proposed) and titles
  * each conversation, and to a fake SearXNG (each search takes `searchDelayMs`), a fake page
- * reader, a fake GitHub (`startFakeGithub`) and a fake Google (`startFakeGoogle`), whose
- * connection is stored in the base, connected or lost (`googleDisconnected`) and whose listings
- * of events take `calendarDelayMs`, so that the flows see the reading at work. Each scenario of
+ * reader, fake voice services (`startFakeVoiceService`), a fake GitHub (`startFakeGithub`) and a
+ * fake Google (`startFakeGoogle`), whose connection is stored in the base, connected or lost
+ * (`googleDisconnected`) and whose listings of events take `calendarDelayMs`, so that the flows
+ * see the reading at work. Each scenario of
  * the agenda restarts from its own fixtures when its trigger comes (`resetAgendaScenarios`): the
  * flows do not depend on the order they run in, nor on what their own previous pass left on the
  * same server. Its environment is built here, never read from `process.env`: no real model
@@ -1228,7 +1344,7 @@ export async function startE2eServer({
       // any order, finds the fixtures it expects.
       stream: (body) => {
         if (google !== undefined) resetAgendaScenarios(google, body);
-        return e2eReply(body);
+        return spokenReply(body, e2eReply(body));
       },
       json: (body) =>
         isGreetingRequest(body)
@@ -1238,9 +1354,10 @@ export async function startE2eServer({
   });
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   let github: FakeGithub | undefined;
+  let voice: FakeVoiceService | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
-      await Promise.all([fake.close(), github?.close(), google?.close()]);
+      await Promise.all([fake.close(), github?.close(), google?.close(), voice?.close()]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -1249,6 +1366,9 @@ export async function startE2eServer({
   try {
     github = await startFakeGithub();
     google = await startFakeGoogle({ eventsDelayMs: calendarDelayMs });
+    // One fake for both voice services: the recognition hears `FAKE_TRANSCRIPT` in any sound, the
+    // voice reads any text as a short silence, in a WAV streamed as the real one.
+    voice = await startFakeVoiceService({ models: [E2E_STT_MODEL, E2E_TTS_MODEL] });
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1268,8 +1388,13 @@ export async function startE2eServer({
       recoverInterrupted: false,
     });
     stored.googleConnection.save({ refreshToken, scope: FAKE_GOOGLE_CALENDAR_SCOPE });
-    // The catalog holds the squat of the program the fake model proposes: its sheet opens.
+    // The catalog holds the squat of the program the fake model proposes: its sheet opens, with
+    // its two drawings.
     stored.exercises.save([{ exercise: E2E_SQUAT_EXERCISE, english: null }]);
+    mkdirSync(join(dataDir, DRAWINGS_FOLDER));
+    for (const [file, svg] of E2E_SQUAT_DRAWINGS) {
+      writeFileSync(join(dataDir, file), svg);
+    }
     stored.close();
     running = await startServer(
       {
@@ -1285,6 +1410,11 @@ export async function startE2eServer({
         GITHUB_REPO: FAKE_GITHUB_REPO,
         GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
+        VOICE_STT_URL: voice.baseUrl,
+        VOICE_STT_MODEL: E2E_STT_MODEL,
+        VOICE_TTS_URL: voice.baseUrl,
+        VOICE_TTS_MODEL: E2E_TTS_MODEL,
+        VOICE_TTS_VOICES: 'Serena,Aiden',
       },
       // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
       // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool

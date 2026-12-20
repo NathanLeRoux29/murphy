@@ -1,4 +1,4 @@
-import { MAX_TITLE_LENGTH } from '@murphy/shared';
+import { MAX_TITLE_LENGTH, type DocumentFile } from '@murphy/shared';
 import { shortened } from '../text.js';
 import { systemTimers, type Timers } from '../timers.js';
 import type { LlmClient } from './client.js';
@@ -8,6 +8,8 @@ const MAX_WORDS = 6;
 /** The title request carries at most this many characters of the message. */
 const MAX_PROMPT_LENGTH = 2000;
 const UNTITLED = 'Nouvelle conversation';
+/** How long the app waits for a title, by default, before it falls back on `fallbackTitle`. */
+export const TITLE_TIMEOUT_MS = 15_000;
 
 const TITLE_INSTRUCTIONS =
   'Donne un titre de 6 mots maximum, sans guillemets ni ponctuation finale, dans la langue du message. Réponds par le titre seul.';
@@ -61,6 +63,14 @@ export function photoTitle(count: number): string {
   return count > 1 ? 'Photos' : 'Photo';
 }
 
+/**
+ * The title of a conversation started by documents without text: the name of the first one, as the
+ * owner named the file, cut like a title the model does not give (`fallbackTitle`).
+ */
+export function documentTitle({ name }: DocumentFile): string {
+  return fallbackTitle(name);
+}
+
 /** Quotes, emphasis and a final period around the title, until none is left. */
 function stripWrappers(value: string): string {
   let current = collapseSpaces(value.replace(/["«»“”„‟]/g, ''));
@@ -95,6 +105,14 @@ export function cleanTitle(raw: string): string | undefined {
   return title;
 }
 
+/** The request of a title for this message: the same in the app and in `pnpm smoke`. */
+export function titleRequest(firstUserMessage: string): { instructions: string; prompt: string } {
+  return {
+    instructions: TITLE_INSTRUCTIONS,
+    prompt: characters(firstUserMessage).slice(0, MAX_PROMPT_LENGTH).join(''),
+  };
+}
+
 export interface TitleOptions {
   /** Aborts the request; the fallback is then returned. */
   signal: AbortSignal;
@@ -118,8 +136,7 @@ export async function generateTitle(
   }, timeoutMs);
   try {
     const raw = await llm.complete({
-      instructions: TITLE_INSTRUCTIONS,
-      prompt: characters(firstUserMessage).slice(0, MAX_PROMPT_LENGTH).join(''),
+      ...titleRequest(firstUserMessage),
       signal: AbortSignal.any([signal, timeout.signal]),
     });
     return cleanTitle(raw) ?? fallbackTitle(firstUserMessage);

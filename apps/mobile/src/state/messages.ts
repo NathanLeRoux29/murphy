@@ -5,6 +5,7 @@ import {
   type Action,
   type ActionState,
   type ActivityEntry,
+  type DocumentFile,
   type MemoryEvent,
   type MemoryOrigin,
   type MessageRole,
@@ -12,7 +13,6 @@ import {
   type Photo,
   type ReplySource,
   type StreamErrorCode,
-  type TrainingTurnRequest,
 } from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
@@ -21,8 +21,9 @@ import type { ApiClient, ServerMessage, Timers } from '../api/client';
 import { failureMessage, failureOf, type ApiFailure } from '../api/errors';
 import {
   retryLastReply,
-  startTrainingTurn,
+  startAppTurn,
   sendMessage,
+  type AppTurn,
   type StreamControl,
   type StreamDeps,
   type StreamHandlers,
@@ -106,6 +107,11 @@ export interface ChatMessage {
    * a message without any, and for a message read from the server.
    */
   localPhotos?: readonly LocalPhoto[];
+  /**
+   * The documents of a message of the owner, in the order sent, after its photos: a card each in
+   * the bubble. Absent for a message without any.
+   */
+  documents?: readonly DocumentFile[];
 }
 
 interface MessagesState {
@@ -143,18 +149,32 @@ interface MessagesState {
   reload(): Promise<void>;
   /**
    * Sends a message (trimmed, validated by the shared schema, `messageContent`) to the open
-   * conversation, with its photos: each one is sent first (`uploadPhoto`), then the message with
-   * their ids. The store owns the files of the photos from then on, and deletes them once they are
-   * no longer needed. Returns `false`, sending nothing, when the text is empty without a photo or
-   * too long, there are too many photos, the conversation is not loaded yet, or a reply is coming.
+   * conversation, with its photos and its documents: each photo is sent first (`uploadPhoto`),
+   * then the message with their ids and those of the documents, already on the server (sent as
+   * soon as chosen). The store owns the files of the photos from then on, and deletes them once
+   * they are no longer needed. Returns `false`, sending nothing, when the text is empty without an
+   * attachment or too long, there are more than 3 attachments, the conversation is not loaded yet,
+   * or a reply is coming.
+   * `spoken`: the message was said aloud in the hands-free mode, Murphy answers short (#415).
    */
-  send(content: string, photos?: readonly LocalPhoto[]): boolean;
+  send(
+    content: string,
+    photos?: readonly LocalPhoto[],
+    documents?: readonly DocumentFile[],
+    options?: SendOptions,
+  ): boolean;
   /**
    * Opens a conversation just created here, known to be empty (nothing is read), and sends its
    * first message, like `send`. The reply in progress elsewhere is stopped, as by `open`. Returns
    * `false`, opening and sending nothing, when `send` would refuse the text and the photos.
    */
-  sendFirst(conversationId: string, content: string, photos?: readonly LocalPhoto[]): boolean;
+  sendFirst(
+    conversationId: string,
+    content: string,
+    photos?: readonly LocalPhoto[],
+    documents?: readonly DocumentFile[],
+    options?: SendOptions,
+  ): boolean;
   /**
    * Sends an `unsent` message again, as a new message at the end, all its photos sent again (the
    * server purges those a message never took). Returns `false`, sending nothing, when `key` is not
@@ -168,13 +188,15 @@ interface MessagesState {
    */
   retry(): boolean;
   /**
-   * Opens a conversation of a week of the training (as `open`), then launches a turn of Murphy
-   * there (#333): no bubble of the owner, the reply streams at the end. Resolves `false`, launching
-   * nothing, when the conversation could not be read, another one opened meanwhile, or a reply is
-   * coming (a second press). The server refusing it (409: a turn under way, or this one already
-   * answered) shows no error: the conversation is read again, as it stands.
+   * Opens a conversation (as `open`), then launches there a turn of Murphy the app asks for: a
+   * turn of the training in the conversation of a week (#333), or the morning briefing in the
+   * conversation of a day (#386). No bubble of the owner, the reply streams at the end. Resolves
+   * `false`, launching nothing, when the conversation could not be read, another one opened
+   * meanwhile, or a reply is coming (a second press). The server refusing it (409: a turn under
+   * way, or this one already answered) shows no error: the conversation is read again, as it
+   * stands.
    */
-  startTurn(conversationId: string, request: TrainingTurnRequest): Promise<boolean>;
+  startTurn(conversationId: string, turn: AppTurn): Promise<boolean>;
   /** Stops the reply in progress: the partial text stays. */
   stop(): void;
   /**
@@ -214,12 +236,23 @@ interface MessagesState {
   /** An action as shown, where it stands included; `undefined` for one not shown. */
   shownAction(actionId: string): Action | undefined;
   /**
+   * The actions confirmed during a reply whose confirmation failed: whether it went through is
+   * read at the reply's end (#371). `mark` keeps the id of one; `take` answers whether it was
+   * kept, and forgets it. Gone with the conversation left: the read waited for will never come,
+   * its follow-ups were thrown with it (#371).
+   */
+  confirmedDuringReply: {
+    mark(actionId: string): void;
+    take(actionId: string): boolean;
+  };
+  /**
    * Reads the actions of the open conversation again, and only them: after a refusal (409), the
    * card shows where the action stands. During a reply, the read waits for its end (`later`): its
-   * stream brings the decisions, and the server may not hold its action yet. A failed read
-   * changes nothing: the card already says why the decision failed. `afterRead` is called once
-   * that read at the reply's end is done (#371); never when the read is done at once, nor for a
-   * conversation left before.
+   * stream brings the decisions, and the server may not hold its action yet. A read that fails
+   * (`failed`) changes nothing: the card already says why the decision failed, and what waited
+   * for the read at the reply's end stays kept for the next read that succeeds (#371).
+   * `afterRead` is called once that read at the reply's end is done (#371); never when the read
+   * is done at once, nor for a conversation left before.
    */
   refreshActions(afterRead?: () => void): Promise<ActionRefresh>;
   /**
@@ -234,8 +267,11 @@ interface MessagesState {
   resumeActionWatch(reason: ActionWatchPause): void;
 }
 
-/** Whether `refreshActions` read the actions (`read`, even failing), or waits for the reply's end. */
-type ActionRefresh = 'read' | 'later';
+/**
+ * Whether `refreshActions` read the actions (`read`), waits for the reply's end (`later`), or
+ * could not read them (`failed`).
+ */
+type ActionRefresh = 'read' | 'later' | 'failed';
 
 /** Why running actions are not read again: the app in the background, or another screen shown. */
 type ActionWatchPause = 'background' | 'screen';
@@ -431,7 +467,12 @@ function fromServer(message: ServerMessage): ChatMessage {
     message.actions ?? [],
   );
   const photos = message.photos ?? [];
-  return photos.length > 0 ? { ...item, photos } : item;
+  const documents = message.documents ?? [];
+  return {
+    ...item,
+    ...(photos.length > 0 && { photos }),
+    ...(documents.length > 0 && { documents }),
+  };
 }
 
 /** A message sent here whose request failed `offline`: the server may hold it or not. */
@@ -439,21 +480,33 @@ interface PendingCheck {
   text: string;
   /** The ids of its photos, sent before it, in order. */
   photoIds: readonly string[];
+  /** The ids of its documents, in order. */
+  documentIds: readonly string[];
   /** The ids of the messages shown when it was sent. */
   knownIds: ReadonlySet<string>;
 }
 
+/** Whether two lists of ids hold the same ids, in the same order. */
+function sameIds(ids: readonly string[], expected: readonly string[]): boolean {
+  return ids.length === expected.length && ids.every((id, index) => id === expected[index]);
+}
+
 /**
- * Whether the server saved it: its last message of the user is a new one, with this text and
- * these photos.
+ * Whether the server saved it: its last message of the user is a new one, with this text, these
+ * photos and these documents.
  */
 function isSaved(messages: ServerMessage[], check: PendingCheck): boolean {
   const lastUser = messages.findLast((message) => message.role === 'user');
   if (lastUser?.content !== check.text || check.knownIds.has(lastUser.id)) return false;
-  const photoIds = (lastUser.photos ?? []).map((photo) => photo.id);
   return (
-    photoIds.length === check.photoIds.length &&
-    photoIds.every((id, index) => id === check.photoIds[index])
+    sameIds(
+      (lastUser.photos ?? []).map((photo) => photo.id),
+      check.photoIds,
+    ) &&
+    sameIds(
+      (lastUser.documents ?? []).map((document) => document.id),
+      check.documentIds,
+    )
   );
 }
 
@@ -490,30 +543,47 @@ export function isLive(status: ChatMessageStatus | undefined): boolean {
   return status === 'streaming' || status === 'retrying';
 }
 
+interface Conversation {
+  keys: readonly string[];
+  messages: Readonly<Record<string, ChatMessage>>;
+}
+
 /**
- * How many photos the message of the owner that a reply answers carries: the message just before
- * it. 0 for a key that is not a reply, or a reply to a message without any.
+ * The message of the owner a reply answers: the message just before it. `undefined` for a key
+ * that is not a reply, or a reply that follows no message of the owner.
  */
-export function photosAnswered(
-  {
-    keys,
-    messages,
-  }: {
-    keys: readonly string[];
-    messages: Readonly<Record<string, ChatMessage>>;
-  },
-  replyKey: string,
-): number {
-  if (messages[replyKey]?.role !== 'assistant') return 0;
+function answeredBy({ keys, messages }: Conversation, replyKey: string): ChatMessage | undefined {
+  if (messages[replyKey]?.role !== 'assistant') return undefined;
   const index = keys.lastIndexOf(replyKey);
   const answered = index > 0 ? messages[keys[index - 1] ?? ''] : undefined;
-  return answered?.role === 'user' ? (answered.photos?.length ?? 0) : 0;
+  return answered?.role === 'user' ? answered : undefined;
+}
+
+/**
+ * How many photos the message of the owner that a reply answers carries. 0 for a key that is not
+ * a reply, or a reply to a message without any.
+ */
+export function photosAnswered(conversation: Conversation, replyKey: string): number {
+  return answeredBy(conversation, replyKey)?.photos?.length ?? 0;
+}
+
+/**
+ * How many documents the message of the owner that a reply answers carries. 0 for a key that is
+ * not a reply, or a reply to a message without any.
+ */
+export function documentsAnswered(conversation: Conversation, replyKey: string): number {
+  return answeredBy(conversation, replyKey)?.documents?.length ?? 0;
 }
 
 /** The answer of a read still current: the messages, or a failure and the conversation read. */
 type ReadResult =
   | { ok: true; messages: ServerMessage[]; seq: number }
   | { ok: false; failure: ApiFailure; conversationId: string };
+
+/** How a message is sent: `spoken`, said aloud in the hands-free mode (#415). */
+interface SendOptions {
+  spoken?: boolean;
+}
 
 /** A message of the user sent here, from its photos to its reply. */
 interface OutgoingMessage {
@@ -524,8 +594,12 @@ interface OutgoingMessage {
   replyKey: string;
   text: string;
   localPhotos: readonly LocalPhoto[];
+  /** Its documents, already on the server: the message carries their ids. */
+  documents: readonly DocumentFile[];
   /** The ids of the messages shown when it was sent (`PendingCheck`). */
   knownIds: ReadonlySet<string>;
+  /** Said aloud: Murphy answers short, to be heard (#415). */
+  spoken: boolean;
 }
 
 /** The bubble a reply stream writes to. */
@@ -541,8 +615,8 @@ interface ReplyTarget {
    */
   previousStatus: ChatMessageStatus | null;
   /**
-   * A message with photos: stopped before `start`, the server may lack it, so the read that
-   * follows checks it (`isSaved`), and it stays unsent with its photos if the server lacks it.
+   * A message with attachments: stopped before `start`, the server may lack it, so the read that
+   * follows checks it (`isSaved`), and it stays unsent with them if the server lacks it.
    */
   stoppedCheck?: PendingCheck;
   /** The request failed before the stream opened. */
@@ -586,6 +660,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   let readAfterReply = false;
   /** What waits for that read, called once it is done; gone with the conversation left. */
   let afterReplyRead: (() => void)[] = [];
+  /**
+   * The actions confirmed during a reply whose confirmation failed: whether it went through is
+   * read at the reply's end (#371). Gone with the conversation left: the read waited for will
+   * never come, its follow-ups were thrown with it (#371).
+   */
+  const confirmedDuringReply = new Set<string>();
 
   return create<MessagesState>()((set, get) => {
     function stopPolling(): void {
@@ -717,20 +797,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       active = null;
       set({ replying: false });
       // The stream no longer brings the decisions: an action still running is read again, the
-      // count afresh, and a read asked during the reply is done now.
+      // count afresh, and a read asked during the reply is done now — its follow-ups once the
+      // read succeeds (#371).
       polls = 0;
-      if (readAfterReply) {
-        readAfterReply = false;
-        const waiting = afterReplyRead;
-        afterReplyRead = [];
-        const readGeneration = generation;
-        void get()
-          .refreshActions()
-          .then(() => {
-            if (readGeneration !== generation) return;
-            for (const afterRead of waiting) afterRead();
-          });
-      }
+      if (readAfterReply) void get().refreshActions();
       watchRunning();
     }
 
@@ -1159,6 +1229,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       polls = 0;
       readAfterReply = false;
       afterReplyRead = [];
+      confirmedDuringReply.clear();
       actionSeen.clear();
       const previous = active;
       active = null;
@@ -1177,11 +1248,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       previous?.stop();
     }
 
-    /** Sends `text` and its photos (`localPhotos`), as a new message of the user at the end. */
+    /**
+     * Sends `text`, its photos (`localPhotos`) and its documents, as a new message of the user at
+     * the end.
+     */
     function sendText(
       conversationId: string,
       text: string,
       localPhotos: readonly LocalPhoto[] = [],
+      documents: readonly DocumentFile[] = [],
+      spoken = false,
     ): void {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
@@ -1201,10 +1277,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             content: text,
             status: withPhotos ? 'sending' : 'complete',
             ...(withPhotos && { localPhotos }),
+            ...(documents.length > 0 && { documents }),
           },
         },
       });
-      const message = { conversationId, userKey, replyKey, text, localPhotos, knownIds };
+      const message = {
+        conversationId,
+        userKey,
+        replyKey,
+        text,
+        localPhotos,
+        documents,
+        knownIds,
+        spoken,
+      };
       if (withPhotos) uploadPhotos(message, false);
       else startReply(message, [], false);
     }
@@ -1287,10 +1373,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       present: (photo: LocalPhoto, index: number) => boolean,
       missing: number,
     ): void {
-      const { userKey, text, localPhotos } = message;
+      const { userKey, text, localPhotos, documents } = message;
       const left = localPhotos.filter(present);
       const item = get().messages[userKey];
-      if (left.length === 0 && text === '') {
+      // Nothing left to send: no text, no photo, no document.
+      const empty = left.length === 0 && text === '' && documents.length === 0;
+      if (empty) {
         remove(userKey);
       } else if (item !== undefined) {
         const unsent: ChatMessage = { ...item, status: 'unsent', localPhotos: left };
@@ -1302,7 +1390,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       replyOver();
       set({
-        error: left.length === 0 && text === '' ? MESSAGE_PHOTOS_GONE : photosGone(missing),
+        error: empty ? MESSAGE_PHOTOS_GONE : photosGone(missing),
         errorCode: null,
         errorKind: null,
       });
@@ -1317,8 +1405,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       photoIds: readonly string[],
       retried: boolean,
     ): void {
-      const { conversationId, userKey, replyKey, text, knownIds } = message;
-      const check: PendingCheck = { text, photoIds, knownIds };
+      const { conversationId, userKey, replyKey, text, knownIds, spoken } = message;
+      const documentIds = message.documents.map((document) => document.id);
+      const check: PendingCheck = { text, photoIds, documentIds, knownIds };
       set({
         keys: [...get().keys, replyKey],
         messages: {
@@ -1338,7 +1427,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           userKey,
           replyKey,
           previousStatus: null,
-          ...(photoIds.length > 0 && { stoppedCheck: check }),
+          ...(photoIds.length + documentIds.length > 0 && { stoppedCheck: check }),
           onFailure(failure) {
             remove(replyKey);
             if (!retried && isPhotoExpired(failure)) {
@@ -1355,7 +1444,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             }
           },
         },
-        (handlers) => sendMessage(deps.stream, conversationId, text, handlers, photoIds),
+        (handlers) =>
+          sendMessage(deps.stream, conversationId, text, handlers, photoIds, documentIds, {
+            spoken,
+          }),
       );
     }
 
@@ -1389,20 +1481,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return read();
       },
 
-      sendFirst(conversationId, content, photos = []) {
-        const text = messageContent(content, photos.length);
+      sendFirst(conversationId, content, photos = [], documents = [], options = {}) {
+        const text = messageContent(content, photos.length + documents.length);
         if (text === null) return false;
         // Created here a moment ago: it has no messages to read.
         leave(conversationId, true);
-        sendText(conversationId, text, photos);
+        sendText(conversationId, text, photos, documents, options.spoken === true);
         return true;
       },
 
-      send(content, photos = []) {
+      send(content, photos = [], documents = [], options = {}) {
         const { conversationId } = get();
-        const text = messageContent(content, photos.length);
+        const text = messageContent(content, photos.length + documents.length);
         if (conversationId === null || !canSend() || text === null) return false;
-        sendText(conversationId, text, photos);
+        sendText(conversationId, text, photos, documents, options.spoken === true);
         return true;
       },
 
@@ -1411,7 +1503,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const message = messages[key];
         if (conversationId === null || !canSend() || message?.status !== 'unsent') return false;
         remove(key);
-        sendText(conversationId, message.content, message.localPhotos);
+        sendText(conversationId, message.content, message.localPhotos, message.documents);
         return true;
       },
 
@@ -1457,7 +1549,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return true;
       },
 
-      async startTurn(conversationId, request) {
+      async startTurn(conversationId, turn) {
         await get().open(conversationId);
         if (get().conversationId !== conversationId || !canSend()) return false;
         localCount += 1;
@@ -1484,13 +1576,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             onFailure(failure) {
               remove(replyKey);
               fail(failure, conversationId);
-              // 409 : un tour déjà fait ou en cours, ou une semaine qui n'est plus celle du
-              // programme (#336). La discussion est relue pour montrer où en est le serveur ; son
-              // message reste à l'écran.
+              // 409 : un tour déjà fait ou en cours, une semaine qui n'est plus celle du
+              // programme (#336), ou une discussion qui n'est pas celle d'un briefing (#386). La
+              // discussion est relue pour montrer où en est le serveur ; son message reste à
+              // l'écran.
               if (failure.kind === 'server' && failure.status === 409) void read(true);
             },
           },
-          (handlers) => startTrainingTurn(deps.stream, conversationId, request, handlers),
+          (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
         );
         return true;
       },
@@ -1559,6 +1652,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return shownActions(get().messages).get(actionId);
       },
 
+      confirmedDuringReply: {
+        mark(actionId) {
+          confirmedDuringReply.add(actionId);
+        },
+        take(actionId) {
+          return confirmedDuringReply.delete(actionId);
+        },
+      },
+
       async refreshActions(afterRead) {
         const { conversationId: id, replying } = get();
         if (id === null) return 'read';
@@ -1574,13 +1676,20 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         try {
           read = await deps.api.listMessages(id);
         } catch {
-          // Read again at the next interval, if an action still runs.
+          // Read again at the next interval, if an action still runs. What waited for the read
+          // at the reply's end stays kept for the next read that succeeds (#371).
           if (readGeneration === generation) watchRunning();
-          return 'read';
+          return 'failed';
         }
         if (readGeneration !== generation) return 'read';
         showActions(read, seq);
         watchRunning();
+        // The read waited for at the reply's end is done: what followed it follows now, the
+        // actions shown where the read left them (#371).
+        const waiting = afterReplyRead;
+        afterReplyRead = [];
+        readAfterReply = false;
+        for (const after of waiting) after();
         return 'read';
       },
 

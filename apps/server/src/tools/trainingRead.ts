@@ -318,10 +318,12 @@ export function createExerciseSearchTool(): ToolDefinition<typeof searchParamete
   return {
     name: EXERCISE_SEARCH_TOOL_NAME,
     description:
-      'Search the catalog of exercises (Everkinetic, drawn and translated into French) by words ' +
-      'of the name, by muscle or by equipment, in French or English. It gives each entry its id, ' +
-      'to put as exerciseId in a planned exercise, and its name in French when translated. An ' +
-      'exercise the catalog lacks is planned free, with exerciseId null.',
+      'Search the catalog of exercises (translated into French) by words of the name, by muscle ' +
+      'or by equipment, in French or English. It gives each entry its id, to put as exerciseId ' +
+      'in a planned exercise, its name in French when translated, and hasImages: whether it has ' +
+      'its drawings. Plan only entries with hasImages true, listed first; for one without, ' +
+      'search a variant with drawings. An exercise the catalog lacks is planned free, with ' +
+      'exerciseId null.',
     parameters: searchParameters,
     kind: 'read',
     labels: [searchWording],

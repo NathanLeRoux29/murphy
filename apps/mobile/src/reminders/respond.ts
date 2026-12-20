@@ -31,6 +31,12 @@ export interface RespondDeps {
    * review's notification. Never throws: a failure is told to the owner.
    */
   openWeekReview?(): Promise<void>;
+  /**
+   * Opens the conversation of the day and launches the briefing there, unless it is written
+   * (#386): the body of the morning briefing's notification. Never throws: a failure is told to
+   * the owner.
+   */
+  openBriefing?(): Promise<void>;
   /** Sends the action now, or queues it (`act` below). The title is the notification's own. */
   act(action: QueuedAction, meta?: { title?: string }): Promise<void>;
   /** Closes the notification that was touched. */
@@ -83,6 +89,13 @@ function isWeekReview(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false;
   const { murphy } = data as Record<string, unknown>;
   return murphy === 'training-review';
+}
+
+/** Whether the data are the ones of the morning briefing (#385), the app's own. */
+function isBriefing(data: unknown): boolean {
+  if (typeof data !== 'object' || data === null) return false;
+  const { murphy } = data as Record<string, unknown>;
+  return murphy === 'briefing';
 }
 
 /** The buttons of the next morning's notification, and the answer each one gives. */
@@ -151,6 +164,10 @@ export async function respondToData(
   }
   if (isWeekReview(data) && deps.openWeekReview !== undefined) {
     await deps.openWeekReview();
+    return 'opened';
+  }
+  if (isBriefing(data) && deps.openBriefing !== undefined) {
+    await deps.openBriefing();
     return 'opened';
   }
   return 'ignored';

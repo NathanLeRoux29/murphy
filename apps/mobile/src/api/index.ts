@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { useSettingsStore } from '../settings/store';
 import { createActionClient } from './actions';
+import { createBriefingClient } from './briefing';
 import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
 import { clientInfoOf } from './clientInfo';
@@ -15,6 +16,7 @@ import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
 import { createTrainingClient } from './training';
 import { systemSleep, systemTimers } from './timers';
+import { createVoiceClient } from './voice';
 
 /**
  * The saved settings, read at each request so that a change in Réglages applies at once.
@@ -78,6 +80,18 @@ export const greetingsApi = createGreetingsClient({
   fetch,
   timeoutMs: GREETINGS_TIMEOUT_MS,
 });
+
+/**
+ * The app's client of the morning briefing's routes (`/briefing`, #383): the screen « Briefing du
+ * matin » and the programming of its notification (#385).
+ */
+export const briefingApi = createBriefingClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the voice routes (`/voice`, #413): the state of the voice services, the
+ * dictation of the input bar, and the voice chosen in Réglages › Voix.
+ */
+export const voiceApi = createVoiceClient({ getSettings: currentSettings, fetch });
 
 /**
  * The client of the server check (`/health`): the « Réessayer » buttons use it. The check must

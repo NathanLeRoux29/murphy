@@ -9,6 +9,7 @@ import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
 import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
+import AudioLines from 'lucide-react-native/icons/audio-lines';
 import Ban from 'lucide-react-native/icons/ban';
 import Bell from 'lucide-react-native/icons/bell';
 import Bookmark from 'lucide-react-native/icons/bookmark';
@@ -23,6 +24,8 @@ import Clock from 'lucide-react-native/icons/clock';
 import Dot from 'lucide-react-native/icons/dot';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
+import FileSpreadsheet from 'lucide-react-native/icons/file-spreadsheet';
+import FileText from 'lucide-react-native/icons/file-text';
 import Footprints from 'lucide-react-native/icons/footprints';
 import House from 'lucide-react-native/icons/house';
 import ImageIcon from 'lucide-react-native/icons/image';
@@ -31,19 +34,25 @@ import ListChecks from 'lucide-react-native/icons/list-checks';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
+import Mic from 'lucide-react-native/icons/mic';
+import MicOff from 'lucide-react-native/icons/mic-off';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
+import Play from 'lucide-react-native/icons/play';
 import Plus from 'lucide-react-native/icons/plus';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
+import ScanText from 'lucide-react-native/icons/scan-text';
 import Settings from 'lucide-react-native/icons/settings';
 import SkipForward from 'lucide-react-native/icons/skip-forward';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import Sunrise from 'lucide-react-native/icons/sunrise';
 import Target from 'lucide-react-native/icons/target';
 import Timer from 'lucide-react-native/icons/timer';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
+import Volume2 from 'lucide-react-native/icons/volume-2';
 import X from 'lucide-react-native/icons/x';
 
 export {
@@ -52,6 +61,7 @@ export {
   ArrowRight,
   ArrowUp,
   ArrowUpRight,
+  AudioLines,
   Ban,
   Bell,
   Bookmark,
@@ -66,6 +76,8 @@ export {
   Dot,
   Dumbbell,
   EllipsisVertical,
+  FileSpreadsheet,
+  FileText,
   Footprints,
   House,
   ImageIcon,
@@ -74,18 +86,24 @@ export {
   MapPin,
   Menu,
   MessageSquare,
+  Mic,
+  MicOff,
   Moon,
   Mountain,
+  Play,
   Plus,
   Redo2,
   Repeat,
+  ScanText,
   Settings,
   SkipForward,
   Sparkle,
   Square,
   SquarePen,
+  Sunrise,
   Target,
   Timer,
   TriangleAlert,
+  Volume2,
   X,
 };

@@ -1,10 +1,13 @@
+import type { DocumentFile } from '@murphy/shared';
 import { useRecyclingState } from '@shopify/flash-list';
 import { memo, useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { PhotoSource } from '../api/photos';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
+import type { OpenOutcome } from '../documents/open';
 import { announcePolitely } from './announcePolitely';
+import { DocumentCards } from './DocumentCards';
 import { PhotoGrid } from './PhotoGrid';
 import { PhotoViewer } from './PhotoViewer';
 
@@ -19,7 +22,11 @@ export interface MessageBubbleProps {
   onResend?: (() => void) | undefined;
   /** The photos of the message, in the order sent: a grid above the text. */
   photos?: readonly PhotoSource[] | undefined;
-  /** Its photos are being sent: a wheel on each one. */
+  /** The documents of the message, in the order sent: a card each, under the photos. */
+  documents?: readonly DocumentFile[] | undefined;
+  /** Downloads a document touched and opens it with an app of the phone. */
+  onOpenDocument?: ((document: DocumentFile) => Promise<OpenOutcome>) | undefined;
+  /** Its photos are being sent: a wheel on each one, and on each document. */
   sending?: boolean | undefined;
   /**
    * The message shown, in a list whose cells are recycled: the photo full screen stays open while
@@ -30,6 +37,7 @@ export interface MessageBubbleProps {
 }
 
 const NO_PHOTOS: readonly PhotoSource[] = [];
+const NO_DOCUMENTS: readonly DocumentFile[] = [];
 
 /** The addresses of the photos, in order: the same for the same photos read again. */
 function photosKey(photos: readonly PhotoSource[]): string {
@@ -39,13 +47,17 @@ function photosKey(photos: readonly PhotoSource[]): string {
 /**
  * A message of the user: a bubble on the right, its text as typed (no Markdown). Its photos make
  * a grid in the bubble, above the text (mockup of step 7, option A); touching one opens it full
- * screen. A long press on the text copies it; on a photo, it does nothing.
+ * screen. Its documents come next, a card each (mockup of the documents, section 3); touching one
+ * opens it with an app of the phone. A long press on the text copies it; on a photo or a card, it
+ * does nothing.
  */
 export const MessageBubble = memo(function MessageBubble({
   content,
   onCopy,
   onResend,
   photos = NO_PHOTOS,
+  documents = NO_DOCUMENTS,
+  onOpenDocument,
   sending = false,
   messageKey,
 }: MessageBubbleProps) {
@@ -77,7 +89,7 @@ export const MessageBubble = memo(function MessageBubble({
   };
   return (
     <>
-      {photos.length === 0 ? (
+      {photos.length === 0 && documents.length === 0 ? (
         <Pressable
           testID="user-message"
           style={styles.bubble}
@@ -89,9 +101,19 @@ export const MessageBubble = memo(function MessageBubble({
           </Text>
         </Pressable>
       ) : (
-        // Not one element for screen readers: they reach each photo, then the text.
-        <View testID="user-message" style={[styles.bubble, styles.withPhotos]}>
-          <PhotoGrid photos={photos} onOpen={open} attempt={attempt} busy={sending} />
+        // Not one element for screen readers: they reach each photo, each document, then the text.
+        <View
+          testID="user-message"
+          style={[
+            styles.bubble,
+            styles.withAttachments,
+            documents.length > 0 && styles.withDocuments,
+          ]}
+        >
+          {photos.length > 0 && (
+            <PhotoGrid photos={photos} onOpen={open} attempt={attempt} busy={sending} />
+          )}
+          <DocumentCards documents={documents} onOpen={onOpenDocument} busy={sending} />
           {content !== '' && (
             <Pressable
               accessibilityHint="Appui long pour copier le message"
@@ -139,7 +161,9 @@ const styles = StyleSheet.create({
     backgroundColor: colors.userBubble,
   },
   /** As wide as a bubble may be, the photos 4 px from its edge (mockup of step 7). */
-  withPhotos: { width: '85%', paddingHorizontal: spacing[1], paddingVertical: spacing[1] },
+  withAttachments: { width: '85%', paddingHorizontal: spacing[1], paddingVertical: spacing[1] },
+  /** 4 px between the photos, the cards and the text (mockup of the documents). */
+  withDocuments: { gap: spacing[1] },
   caption: { paddingHorizontal: spacing[2], paddingTop: spacing[1], paddingBottom: spacing[1] },
   text: {
     color: colors.text,

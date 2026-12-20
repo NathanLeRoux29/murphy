@@ -20,6 +20,7 @@ import { respondDeps } from '../src/reminders/app';
 import { useSettingsStore } from '../src/settings/store';
 import { useConversationStore } from '../src/state/conversations';
 import { useMessageStore } from '../src/state/messages';
+import { useVoiceStore } from '../src/state/voice';
 import { colors, fontFamily } from '../src/theme';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
 import { resetSecureStore, seedSettings } from './secureStore';
@@ -192,6 +193,23 @@ describe('layout racine', () => {
     alert.mockRestore();
   });
 
+  it('branche le toucher du briefing du matin sur son ouverture (#386)', async () => {
+    mockedUseFonts.mockReturnValue([true, null]);
+    await renderRouter('./src/app');
+    jest.mocked(appFetch).mockClear();
+
+    // Hors ligne, l'ouverture demande la discussion du jour, puis dit l'échec.
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await act(() => respondDeps().openBriefing?.());
+    expect(alert).toHaveBeenCalledWith('Briefing du matin', expect.any(String));
+    const paths = jest
+      .mocked(appFetch)
+      .mock.calls.map(([input]) => new URL(input as string).pathname)
+      .filter((path) => path === '/briefing/conversation');
+    expect(paths).toHaveLength(1);
+    alert.mockRestore();
+  });
+
   it('rend quand même l’appli, avec la police du système, si la police ne se charge pas', async () => {
     mockedUseFonts.mockReturnValue([false, new Error('police introuvable')]);
 
@@ -340,6 +358,49 @@ describe('layout racine', () => {
         expect(screen.getByTestId('home-screen')).toBeOnTheScreen();
       } finally {
         resumeActionWatch.mockRestore();
+      }
+    });
+
+    it('aligne la notification du briefing au démarrage et au retour au premier plan (#385)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      jest.mocked(appFetch).mockClear();
+      const briefingReads = () =>
+        jest
+          .mocked(appFetch)
+          .mock.calls.filter(
+            ([input]) => new URL(input as string).pathname === '/briefing/settings',
+          );
+
+      await renderRouter('./src/app');
+      expect(briefingReads()).toHaveLength(1);
+
+      await act(() => {
+        for (const change of changes) change('background');
+      });
+      await act(() => {
+        for (const change of changes) change('active');
+      });
+      expect(briefingReads()).toHaveLength(2);
+    });
+
+    it('lit l’état de la voix au démarrage, sans attendre, et au retour au premier plan (#413)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      const refresh = jest.spyOn(useVoiceStore.getState(), 'refresh');
+      try {
+        await renderRouter('./src/app');
+        // Au démarrage (ou après un changement de serveur), la lecture ne se fie pas au cache.
+        expect(refresh).toHaveBeenCalledWith({ force: true });
+        refresh.mockClear();
+
+        await act(() => {
+          for (const change of changes) change('background');
+        });
+        await act(() => {
+          for (const change of changes) change('active');
+        });
+        expect(refresh).toHaveBeenCalledWith();
+      } finally {
+        refresh.mockRestore();
       }
     });
 

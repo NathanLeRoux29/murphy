@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { MAX_VOICES } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
-import { CONFIG_VARIABLES, ConfigError, loadConfig } from './config.js';
+import { CONFIG_VARIABLES, ConfigError, loadConfig, loadVoiceConfig } from './config.js';
 
 const validEnv = {
   LLM_BASE_URL: 'https://exemple.test/v1',
@@ -21,6 +22,12 @@ const optional = [
   'GITHUB_REPO',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
+  'VOICE_STT_URL',
+  'VOICE_STT_MODEL',
+  'VOICE_TTS_URL',
+  'VOICE_TTS_MODEL',
+  'VOICE_TTS_VOICES',
+  'VOICE_TTS_VOICE',
 ] as const;
 
 function errorOf(env: NodeJS.ProcessEnv): ConfigError {
@@ -70,6 +77,7 @@ describe('loadConfig', () => {
       searxngUrl: null,
       github: null,
       google: null,
+      voice: { transcription: null, speech: null },
     });
   });
 
@@ -139,6 +147,12 @@ describe('loadConfig', () => {
       GITHUB_REPO: 'valeur-depot-secret',
       GOOGLE_CLIENT_ID: 'valeur identifiant secret',
       GOOGLE_CLIENT_SECRET: 'valeur secret secret',
+      VOICE_STT_URL: 'valeur-stt-secret',
+      VOICE_STT_MODEL: 'valeur modele secret',
+      VOICE_TTS_URL: 'valeur-tts-secret',
+      VOICE_TTS_MODEL: 'valeur modele secret',
+      VOICE_TTS_VOICES: 'valeur,voix secret',
+      VOICE_TTS_VOICE: 'valeur voix secret',
     });
     expect(message).not.toMatch(/secret/);
     for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
@@ -311,6 +325,162 @@ describe('loadConfig', () => {
         expect(message).toBe(`Configuration invalide : ${name} (ne doit pas contenir d'espace)`);
       },
     );
+  });
+
+  describe('voice services (VOICE_STT_* and VOICE_TTS_*)', () => {
+    it('are off when unset: the voice is not configured', () => {
+      expect(loadConfig(validEnv).voice).toEqual({ transcription: null, speech: null });
+    });
+
+    it('give each service its address, with the default model, voices and voice', () => {
+      const config = loadConfig({
+        ...validEnv,
+        VOICE_STT_URL: 'http://stt:8000/v1/',
+        VOICE_TTS_URL: ' http://tts:8091/v1 ',
+      });
+      expect(config.voice).toEqual({
+        transcription: {
+          url: 'http://stt:8000/v1',
+          model: 'deepdml/faster-whisper-large-v3-turbo-ct2',
+        },
+        speech: {
+          url: 'http://tts:8091/v1',
+          model: 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice',
+          voices: ['Serena', 'Aiden'],
+          voice: 'Serena',
+        },
+      });
+      expect(Object.isFrozen(config.voice)).toBe(true);
+      expect(Object.isFrozen(config.voice.transcription)).toBe(true);
+      expect(Object.isFrozen(config.voice.speech)).toBe(true);
+      expect(Object.isFrozen(config.voice.speech?.voices)).toBe(true);
+    });
+
+    it('takes the models, the voices and the voice by default from the environment', () => {
+      const config = loadConfig({
+        ...validEnv,
+        VOICE_STT_URL: 'http://127.0.0.1:8010/v1',
+        VOICE_STT_MODEL: ' Systran/faster-whisper-small ',
+        VOICE_TTS_URL: 'http://127.0.0.1:8011/v1',
+        VOICE_TTS_MODEL: 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice',
+        VOICE_TTS_VOICES: ' Aiden , Serena,Vivian ',
+        VOICE_TTS_VOICE: 'Aiden',
+      });
+      expect(config.voice).toEqual({
+        transcription: { url: 'http://127.0.0.1:8010/v1', model: 'Systran/faster-whisper-small' },
+        speech: {
+          url: 'http://127.0.0.1:8011/v1',
+          model: 'Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice',
+          voices: ['Aiden', 'Serena', 'Vivian'],
+          voice: 'Aiden',
+        },
+      });
+    });
+
+    it('keeps one service without the other', () => {
+      const config = loadConfig({ ...validEnv, VOICE_STT_URL: 'http://stt:8000/v1' });
+      expect(config.voice.speech).toBeNull();
+      expect(config.voice.transcription?.url).toBe('http://stt:8000/v1');
+    });
+
+    it.each([
+      ['VOICE_STT_MODEL', 'Systran/faster-whisper-small', 'VOICE_STT_URL'],
+      ['VOICE_TTS_MODEL', 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice', 'VOICE_TTS_URL'],
+      ['VOICE_TTS_VOICES', 'Serena', 'VOICE_TTS_URL'],
+      ['VOICE_TTS_VOICE', 'Serena', 'VOICE_TTS_URL'],
+    ])('refuses %s without its address', (given, value, missing) => {
+      expect(messageOf({ ...validEnv, [given]: value })).toBe(
+        `Configuration invalide : ${missing} (manquante : va avec ${given})`,
+      );
+    });
+
+    it('refuses a voice by default that is not among the voices', () => {
+      expect(
+        messageOf({
+          ...validEnv,
+          VOICE_TTS_URL: 'http://tts:8091/v1',
+          VOICE_TTS_VOICES: 'Serena,Aiden',
+          VOICE_TTS_VOICE: 'Vivian',
+        }),
+      ).toBe('Configuration invalide : VOICE_TTS_VOICE (doit faire partie de VOICE_TTS_VOICES)');
+      expect(
+        messageOf({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICES: 'Aiden' }),
+      ).toBe('Configuration invalide : VOICE_TTS_VOICE (doit faire partie de VOICE_TTS_VOICES)');
+    });
+
+    it.each(['Serena,,Aiden', 'Serena,Ai den', 'Serena,Serena', 'Séréna', 'a'.repeat(41)])(
+      'refuses the voices %j',
+      (voices) => {
+        expect(
+          messageOf({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICES: voices }),
+        ).toBe(
+          'Configuration invalide : VOICE_TTS_VOICES (doit être une liste de voix séparées par des virgules, sans doublon)',
+        );
+      },
+    );
+
+    it('caps the voices at MAX_VOICES, the most GET /voice may give', () => {
+      const names = (count: number): string =>
+        Array.from({ length: count }, (_, index) => `Voix${String(index)}`).join(',');
+      const env = { ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICE: 'Voix0' };
+      expect(
+        loadConfig({ ...env, VOICE_TTS_VOICES: names(MAX_VOICES) }).voice.speech?.voices,
+      ).toHaveLength(MAX_VOICES);
+      expect(messageOf({ ...env, VOICE_TTS_VOICES: names(MAX_VOICES + 1) })).toBe(
+        `Configuration invalide : VOICE_TTS_VOICES (doit compter au plus ${String(MAX_VOICES)} voix)`,
+      );
+    });
+
+    it.each(['Séréna', 'Serena,Aiden', 'a'.repeat(41)])(
+      'refuses the voice by default %j',
+      (voice) => {
+        expect(
+          messageOf({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1', VOICE_TTS_VOICE: voice }),
+        ).toBe(
+          'Configuration invalide : VOICE_TTS_VOICE (doit être un seul nom de voix : lettres, chiffres, _ ou -, 40 caractères au plus)',
+        );
+      },
+    );
+
+    it.each(['VOICE_STT_MODEL', 'VOICE_TTS_MODEL'])('refuses a %s with a space', (name) => {
+      const url = name === 'VOICE_STT_MODEL' ? 'VOICE_STT_URL' : 'VOICE_TTS_URL';
+      expect(messageOf({ ...validEnv, [url]: 'http://service:8000/v1', [name]: 'un modele' })).toBe(
+        `Configuration invalide : ${name} (ne doit pas contenir d'espace)`,
+      );
+    });
+
+    it('are read alone by loadVoiceConfig, without the model nor the access code', () => {
+      const env = {
+        VOICE_STT_URL: 'http://127.0.0.1:8010/v1',
+        VOICE_TTS_VOICES: 'Aiden',
+        PORT: 'x',
+      };
+      expect(() => loadVoiceConfig(env)).toThrow(
+        new ConfigError(
+          'Configuration invalide : VOICE_TTS_URL (manquante : va avec VOICE_TTS_VOICES)',
+        ),
+      );
+      const voice = loadVoiceConfig({
+        VOICE_STT_URL: 'http://127.0.0.1:8010/v1',
+        VOICE_TTS_URL: '',
+      });
+      expect(voice).toEqual({
+        transcription: {
+          url: 'http://127.0.0.1:8010/v1',
+          model: 'deepdml/faster-whisper-large-v3-turbo-ct2',
+        },
+        speech: null,
+      });
+      expect(loadVoiceConfig({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1' })).toEqual(
+        loadConfig({ ...validEnv, VOICE_TTS_URL: 'http://tts:8091/v1' }).voice,
+      );
+    });
+
+    it.each(['VOICE_STT_URL', 'VOICE_TTS_URL'])('rejects a %s that is not a URL', (name) => {
+      expect(messageOf({ ...validEnv, [name]: 'stt:8000' })).toBe(
+        `Configuration invalide : ${name} (doit être une URL http ou https)`,
+      );
+    });
   });
 
   describe('secrets', () => {

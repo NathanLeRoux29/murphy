@@ -7,8 +7,9 @@
 #   1. fetch ; si origin/dev est déjà le dernier commit déployé avec succès
 #      (.update-state), ou un commit déjà tenté sans jamais aboutir
 #      (.update-failed), rien à faire, sans même écrire au journal ;
-#   2. construction de l'image, étiquetée avec l'empreinte du commit
-#      (en cas d'échec, le serveur en place continue) ;
+#   2. construction de l'image, étiquetée avec l'empreinte du commit, avec
+#      la version 0.1.N que rend /health (scripts/version.sh) ; en cas
+#      d'échec, le serveur en place continue ;
 #   3. sauvegarde de data/, conteneur arrêté quelques secondes, dans
 #      ${MURPHY_HOME}/backups/<date>-<commit quitté>/ (<date>-initial à la
 #      première installation ; les 5 dernières sont gardées, une copie
@@ -303,9 +304,18 @@ main() {
     return 1
   fi
 
+  # La version 0.1.N du commit, que /health rendra (scripts/version.sh du
+  # clone). Un commit d'avant le script, ou un script en échec, ne bloque pas
+  # la mise à jour : l'image est construite sans, et le serveur dit « dev ».
+  local version
+  local -a version_arg=()
+  if version="$(bash "$src/scripts/version.sh" 2>/dev/null)" && [ -n "$version" ]; then
+    version_arg=(--build-arg "MURPHY_VERSION=$version")
+  fi
+
   # Construction : en cas d'échec, le serveur en place continue, et le commit
   # est noté pour ne pas reconstruire toutes les 5 minutes.
-  if ! docker build -f "$src/apps/server/Dockerfile" -t "$image_base:$new_commit" "$src"; then
+  if ! docker build "${version_arg[@]}" -f "$src/apps/server/Dockerfile" -t "$image_base:$new_commit" "$src"; then
     log "échec de la construction de l'image $image_base:$new_commit : le serveur en place continue"
     conclude_failure
     return 1

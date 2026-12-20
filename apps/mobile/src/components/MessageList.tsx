@@ -4,7 +4,12 @@ import {
   type FlashListRef,
   type ListRenderItem,
 } from '@shopify/flash-list';
-import { isWebSource, type Action, type ConversationSource } from '@murphy/shared';
+import {
+  isWebSource,
+  type Action,
+  type ConversationSource,
+  type DocumentFile,
+} from '@murphy/shared';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Animated,
@@ -17,11 +22,13 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 
 import { photoSource } from '../api/photos';
+import { openDocument } from '../documents/open';
 import { useSettingsStore } from '../settings/store';
 import { actionCardHandlers } from '../state/actionCard';
 import { useCitedConversationStore } from '../state/citedConversations';
 import { memoryLineActions } from '../state/memoryLine';
 import {
+  documentsAnswered,
   isLive,
   photosAnswered,
   retryableReply,
@@ -29,7 +36,9 @@ import {
   useMessageStore,
   type ActionDecision,
 } from '../state/messages';
+import { speechReady, useVoiceStore } from '../state/voice';
 import { colors, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
+import { useSpeechStore } from '../voice/speech';
 import { ArrowDown } from './icons';
 import { AssistantMessage } from './AssistantMessage';
 import { Icon } from './Icon';
@@ -146,10 +155,33 @@ const MessageRow = memo(function MessageRow({
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
+  // The speaker of a finished reply (#414), when the server's voice is ready: reads the reply as
+  // it stands, or stops it. One reading at a time in the app.
+  const speechOn = useVoiceStore(speechReady);
+  const reading = useSpeechStore((state) => state.reading === messageKey);
+  const finished =
+    message?.role === 'assistant' && message.status === 'complete' && message.content.trim() !== '';
+  const toggleReading = useCallback(() => {
+    const speech = useSpeechStore.getState();
+    if (speech.reading === messageKey) {
+      speech.stop();
+      return;
+    }
+    const content = useMessageStore.getState().messages[messageKey]?.content;
+    if (content !== undefined) speech.read(messageKey, content);
+  }, [messageKey]);
+  const speech = useMemo(
+    () => (speechOn && finished ? { reading, onToggle: toggleReading } : undefined),
+    [speechOn, finished, reading, toggleReading],
+  );
   // The photos of the message the reply answers: a number, so the cell renders again only when
   // it changes. Read while the reply is coming only: the line « regarde ta photo » shows then.
   const photoCount = useMessageStore((state) =>
     isLive(state.messages[messageKey]?.status) ? photosAnswered(state, messageKey) : 0,
+  );
+  // The documents too: the line « lit ton document » takes the place of the photos'.
+  const documentCount = useMessageStore((state) =>
+    isLive(state.messages[messageKey]?.status) ? documentsAnswered(state, messageKey) : 0,
   );
   // Loaded with the settings of now. Built again only when they or the photos change, not when
   // the same photos are read again from the server: nothing is loaded again. An empty list is no
@@ -167,6 +199,12 @@ const MessageRow = memo(function MessageRow({
   // nothing to load, and the same photos while they are sent, refused or received.
   const localPhotos = message?.localPhotos;
   const photos = localPhotos ?? serverPhotos;
+  // A document touched is downloaded with the settings of now, then opened by an app of the phone.
+  const openWithSettings = useMemo(
+    () =>
+      settings == null ? undefined : (document: DocumentFile) => openDocument(settings, document),
+    [settings],
+  );
   // Reset when the cell is recycled for another message: its list of sources starts closed, and
   // no source of another message stays highlighted.
   const [sourcesExpanded, setSourcesExpanded] = useRecyclingState(false, [messageKey]);
@@ -223,6 +261,8 @@ const MessageRow = memo(function MessageRow({
         onCopy={onCopy}
         onResend={message.status === 'unsent' ? resend : undefined}
         photos={photos}
+        documents={message.documents}
+        onOpenDocument={openWithSettings}
         sending={message.status === 'sending'}
         messageKey={message.key}
       />
@@ -251,6 +291,8 @@ const MessageRow = memo(function MessageRow({
         actionHandlers={actionCardHandlers}
         sendingActions={sendingActions}
         photoCount={photoCount}
+        speech={speech}
+        documentCount={documentCount}
       />
     );
   return (

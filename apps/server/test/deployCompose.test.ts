@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const repoRoot = join(import.meta.dirname, '..', '..', '..');
 const composeFile = join(repoRoot, 'deploy', 'compose.yaml');
+const cpuOverride = join(repoRoot, 'deploy', 'compose.voix-cpu.yaml');
 
 // Les lignes de commentaire ne comptent pas dans les assertions de structure.
 function withoutComments(text: string): string {
@@ -42,6 +43,15 @@ describe('deploy/compose.yaml', () => {
     expect(text).toMatch(/'3000:3000'/);
   });
 
+  it('borne la mémoire de murphy : un document piégé ne peut pas épuiser la machine', () => {
+    // Le serveur, deux lectures de documents (768 Mo chacune au plus) et deux lectures de pages
+    // web (512 Mo) tiennent dessous, avec de la marge pour une lecture qui décode les images d'un
+    // PDF scanné ; au-delà, le noyau tue le plus gros processus.
+    expect(text).toMatch(/^ {4}mem_limit: 5g$/m);
+    // Sans quoi le conteneur pourrait déborder sur le swap au-delà de sa limite.
+    expect(text).toMatch(/^ {4}memswap_limit: 5g$/m);
+  });
+
   it('branche murphy sur la configuration hors du dépôt et le dossier des données', () => {
     expect(text).toMatch(/env_file:[\s\S]*?\$\{MURPHY_HOME:-\$HOME\/murphy\}\/murphy\.env/);
     expect(text).toMatch(/source: \$\{MURPHY_HOME:-\$HOME\/murphy\}\/data[\s\S]*?target: \/data/);
@@ -65,6 +75,64 @@ describe('deploy/compose.yaml', () => {
     expect(text).toMatch(
       /source: \.\.\/apps\/server\/searxng\/settings\.yml[\s\S]*?target: \/etc\/searxng\/settings\.yml[\s\S]*?read_only: true/,
     );
+  });
+
+  describe('services vocaux (profil voix)', () => {
+    /** The block of `name` in the compose file: from its key to the next service. */
+    function service(name: string): string {
+      const start = text.indexOf(`\n  ${name}:\n`);
+      expect(start).toBeGreaterThan(-1);
+      const next = text.slice(start + 1).search(/\n {2}[a-z-]+:\n/);
+      return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
+    }
+
+    it('ne lance stt et tts qu’avec le profil voix, sans toucher à murphy', () => {
+      expect(service('stt')).toMatch(/profiles: \[voix\]/);
+      expect(service('tts')).toMatch(/profiles: \[voix\]/);
+      // murphy ne dépend pas d'eux et ne reçoit aucune adresse vocale de compose :
+      // elles vont dans murphy.env, une fois le profil activé.
+      expect(service('murphy')).not.toMatch(/stt|tts|VOICE_/);
+      expect(service('searxng')).not.toMatch(/profiles:/);
+    });
+
+    it('épingle les images par digest et n’ouvre les ports qu’à la machine', () => {
+      expect(service('stt')).toMatch(
+        /image: ghcr\.io\/speaches-ai\/speaches:[\w.-]+-cuda@sha256:[0-9a-f]{64}/,
+      );
+      expect(service('tts')).toMatch(/image: vllm\/vllm-omni:v[\d.]+@sha256:[0-9a-f]{64}/);
+      expect(service('stt')).toMatch(/'127\.0\.0\.1:8010:8000'/);
+      expect(service('tts')).toMatch(/'127\.0\.0\.1:8011:8091'/);
+      expect(service('tts')).toMatch(/--revision\n\s+- \$\{VOICE_TTS_REVISION:-[0-9a-f]{40}\}/);
+    });
+
+    it('garde les modèles sous MURPHY_HOME/voix et réserve la carte graphique', () => {
+      expect(service('stt')).toMatch(
+        /source: \$\{MURPHY_HOME:-\$HOME\/murphy\}\/voix\/stt[\s\S]*?create_host_path: false/,
+      );
+      expect(service('tts')).toMatch(
+        /source: \$\{MURPHY_HOME:-\$HOME\/murphy\}\/voix\/tts[\s\S]*?create_host_path: false/,
+      );
+      for (const name of ['stt', 'tts']) {
+        expect(service(name)).toMatch(/driver: nvidia[\s\S]*?capabilities: \[gpu\]/);
+      }
+      expect(service('stt')).toContain(
+        '${VOICE_STT_MODEL:-deepdml/faster-whisper-large-v3-turbo-ct2}',
+      );
+      expect(service('tts')).toContain('${VOICE_TTS_MODEL:-Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice}');
+    });
+
+    it('garde les enregistrements reçus par la reconnaissance en mémoire, jamais sur disque', () => {
+      // Speaches recopie un envoi de plus de 1 Mo dans /tmp : en mémoire, il ne touche pas le disque.
+      expect(service('stt')).toMatch(/tmpfs:\n\s+- \/tmp\b/);
+    });
+
+    it('a une surcharge processeur seul : Speaches sur le processeur, sans la voix', () => {
+      const cpu = withoutComments(readFileSync(cpuOverride, 'utf8'));
+      expect(cpu).toMatch(/image: ghcr\.io\/speaches-ai\/speaches:[\w.-]+-cpu@sha256:[0-9a-f]{64}/);
+      expect(cpu).toContain('${VOICE_STT_MODEL:-Systran/faster-whisper-small}');
+      expect(cpu).toMatch(/deploy: !reset \{\}/);
+      expect(cpu).toMatch(/profiles: !override \[voix-gpu\]/);
+    });
   });
 
   describe('validé par docker compose config (quand il est disponible)', () => {
@@ -112,6 +180,39 @@ describe('deploy/compose.yaml', () => {
       expect(resolved).toMatch(/host_ip: 127\.0\.0\.1/);
       expect(resolved).toMatch(/cap_drop:\s*\n\s*-\s+ALL/);
       expect(resolved).toContain('no-new-privileges:true');
+    });
+
+    function services(args: string[]): string[] {
+      return execFileSync('docker', ['compose', ...args, 'config', '--services'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env: { ...process.env, MURPHY_HOME: murphyHome },
+      })
+        .split('\n')
+        .filter((line) => line !== '')
+        .sort();
+    }
+
+    it('ne lance les services vocaux qu’avec le profil voix', () => {
+      if (!available) return;
+      expect(services(['-f', composeFile])).toEqual(['murphy', 'searxng']);
+      expect(services(['-f', composeFile, '--profile', 'voix'])).toEqual([
+        'murphy',
+        'searxng',
+        'stt',
+        'tts',
+      ]);
+      // Sans carte graphique : la reconnaissance seule, sans réservation de GPU.
+      const cpu = ['-f', composeFile, '-f', cpuOverride, '--profile', 'voix'];
+      expect(services(cpu)).toEqual(['murphy', 'searxng', 'stt']);
+      const resolved = execFileSync('docker', ['compose', ...cpu, 'config', 'stt'], {
+        cwd: repoRoot,
+        encoding: 'utf8',
+        env: { ...process.env, MURPHY_HOME: murphyHome },
+      });
+      expect(resolved).toMatch(/speaches:[\w.-]+-cpu@sha256/);
+      expect(resolved).not.toContain('nvidia');
+      expect(resolved).toContain(join(murphyHome, 'voix', 'stt'));
     });
 
     it('exige les fichiers murphy.env et searxng.env dans MURPHY_HOME', () => {

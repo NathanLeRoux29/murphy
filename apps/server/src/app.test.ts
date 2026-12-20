@@ -2,6 +2,8 @@ import { apiErrorSchema } from '@murphy/shared';
 import { connect, type AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 import { buildTestApp } from '../test/helpers.js';
+import { manualTimers } from '../test/timers.js';
+import { utcDate } from './greetings/dates.js';
 import { LlmError, type LlmClient } from './llm/client.js';
 
 describe('buildApp wiring', () => {
@@ -172,5 +174,148 @@ describe('buildApp wiring', () => {
     { name: 'actionGraceMs', value: 0 },
   ])('rejects $name = $value', async ({ name, value }) => {
     await expect(buildTestApp({ options: { [name]: value } })).rejects.toThrow(name);
+  });
+});
+
+describe('closing while the greetings are being prepared', () => {
+  /** 2026-12-07T09:30:00.000Z: the clock of the database, and so of the greetings. */
+  const NOW = Date.UTC(2026, 11, 7, 9, 30);
+
+  interface LogEntry {
+    level: number;
+    msg?: string;
+    [field: string]: unknown;
+  }
+
+  /**
+   * An app on manual timers whose model ignores every abort: its replies and its greetings only end
+   * once `release` is called. `close` closes the app, `closed()` says whether it has.
+   */
+  async function hangingApp() {
+    const lines: string[] = [];
+    const entries = () => lines.map((line) => JSON.parse(line) as LogEntry);
+    const timers = manualTimers();
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let replyStarted = false;
+    let greetingsAsked = false;
+    const llm: LlmClient = {
+      async *streamChat() {
+        replyStarted = true;
+        yield { type: 'text', text: 'Il est ' };
+        await released;
+      },
+      complete: async () => {
+        greetingsAsked = true;
+        await released;
+        return '';
+      },
+    };
+    const onShutdownDeadline = vi.fn();
+    const test = await buildTestApp({
+      llm,
+      timers,
+      logLevel: 'info',
+      loggerStream: { write: (line: string) => void lines.push(line) },
+      dbOptions: { now: () => NOW },
+      onShutdownDeadline,
+    });
+    return {
+      test,
+      timers,
+      onShutdownDeadline,
+      warnings: () => entries().filter((entry) => entry.level === 40),
+      entries,
+      release,
+      async askGreetings() {
+        const response = await test.app.inject({
+          method: 'GET',
+          url: `/greetings?date=${utcDate(NOW)}`,
+          headers: test.authHeaders,
+        });
+        expect(response.statusCode).toBe(200);
+        await vi.waitFor(() => {
+          expect(greetingsAsked).toBe(true);
+        });
+      },
+      async startReply() {
+        await test.app.listen({ port: 0, host: '127.0.0.1' });
+        const { port } = test.app.server.address() as AddressInfo;
+        const { id } = test.db.conversations.create();
+        test.db.conversations.rename(id, 'Titre');
+        void fetch(`http://127.0.0.1:${String(port)}/conversations/${id}/messages`, {
+          method: 'POST',
+          headers: { ...test.authHeaders, 'content-type': 'application/json' },
+          body: JSON.stringify({ content: 'Quelle heure est-il ?' }),
+        })
+          .then((answer) => answer.body?.cancel())
+          .catch(() => undefined);
+        await vi.waitFor(() => {
+          expect(replyStarted).toBe(true);
+        });
+      },
+    };
+  }
+
+  /** Lets every pending promise callback run. */
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('stops waiting for greetings that ignore their abort at the deadline, and reports it', async () => {
+    const app = await hangingApp();
+    await app.askGreetings();
+
+    let closed = false;
+    const closing = app.test.app.close().then(() => {
+      closed = true;
+    });
+    await settle();
+    app.timers.advance(4_999);
+    await settle();
+    expect(closed).toBe(false);
+    expect(app.warnings()).toEqual([]);
+
+    app.timers.advance(1);
+    await closing;
+    expect(app.warnings()).toMatchObject([
+      { pending: 0, greetingsPending: true, msg: 'shutdown deadline reached' },
+    ]);
+    expect(app.onShutdownDeadline).toHaveBeenCalledTimes(1);
+
+    // Released before the database closes, so that the generation ends cleanly.
+    app.release();
+    await vi.waitFor(() => {
+      expect(app.entries().some((entry) => entry.msg === 'greetings not prepared')).toBe(true);
+    });
+  });
+
+  it('waits for the replies and the greetings within one and the same deadline', async () => {
+    const app = await hangingApp();
+    await app.askGreetings();
+    await app.startReply();
+
+    let closed = false;
+    const closing = app.test.app.close().then(() => {
+      closed = true;
+    });
+    await settle();
+    app.timers.advance(4_999);
+    await settle();
+    expect(closed).toBe(false);
+
+    app.timers.advance(1);
+    await settle();
+    expect(closed).toBe(true);
+    await closing;
+    expect(app.warnings()).toMatchObject([
+      { pending: 1, greetingsPending: true, msg: 'shutdown deadline reached' },
+    ]);
+    expect(app.onShutdownDeadline).toHaveBeenCalledTimes(1);
+
+    app.release();
+    await vi.waitFor(() => {
+      expect(app.entries().some((entry) => entry.msg === 'greetings not prepared')).toBe(true);
+    });
   });
 });

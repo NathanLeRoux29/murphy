@@ -15,7 +15,7 @@ import type { ApiFailure } from '../../src/api/errors';
 import {
   retryLastReply,
   sendMessage,
-  startTrainingTurn,
+  startAppTurn,
   type StreamDeps,
   type StreamEndReason,
   type StreamHandlers,
@@ -338,6 +338,48 @@ describe('sendMessage : séquence nominale', () => {
     sendMessage(harness.deps, ID, '', rec.handlers, photos);
     await rec.ended;
     expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({ content: '', photos });
+  });
+
+  it('envoie les identifiants des documents après ceux des photos, dans l’ordre donné', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    const photos = ['5d1f8c2a-3b4e-4f6a-8b7c-9d0e1f2a3b4c'];
+    const documents = [
+      '0f1e2d3c-4b5a-4987-8765-43210fedcba9',
+      '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d',
+    ];
+    sendMessage(harness.deps, ID, 'Lis', rec.handlers, photos, documents);
+    await rec.ended;
+    expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({
+      content: 'Lis',
+      photos,
+      documents,
+    });
+  });
+
+  it('envoie `spoken: true` pour un message dit à voix haute, rien sinon', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    sendMessage(harness.deps, ID, 'Quelle heure ?', rec.handlers, [], [], { spoken: true });
+    await rec.ended;
+    expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({
+      content: 'Quelle heure ?',
+      spoken: true,
+    });
+
+    const written = recorder();
+    sendMessage(harness.deps, ID, 'Salut', written.handlers, [], [], { spoken: false });
+    await written.ended;
+    expect(JSON.parse(harness.calls[1]?.init.body as string)).toEqual({ content: 'Salut' });
+  });
+
+  it('envoie des documents sans photo', async () => {
+    const harness = setup((call) => sseText(NOMINAL, call));
+    const rec = recorder();
+    const documents = ['0f1e2d3c-4b5a-4987-8765-43210fedcba9'];
+    sendMessage(harness.deps, ID, '', rec.handlers, [], documents);
+    await rec.ended;
+    expect(JSON.parse(harness.calls[0]?.init.body as string)).toEqual({ content: '', documents });
   });
 
   it('refuse de suivre les redirections', async () => {
@@ -1634,17 +1676,30 @@ describe('gestionnaires qui lèvent une erreur', () => {
   });
 });
 
-describe('startTrainingTurn', () => {
+describe('startAppTurn', () => {
   it('envoie le motif du tour, sans texte, et transmet le flux sans message du propriétaire', async () => {
     const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
     const harness = setup((call) => sseText(sse(turnStart, delta('Bravo.'), done), call));
     const rec = recorder();
-    startTrainingTurn(harness.deps, ID, { reason: 'week-review' }, rec.handlers);
+    startAppTurn(harness.deps, ID, { reason: 'week-review' }, rec.handlers);
     await rec.ended;
     const [call] = harness.calls;
     expect(call?.url).toBe(`${BASE}/conversations/${ID}/training-turn`);
     expect(call?.init.method).toBe('POST');
     expect(call?.init.body).toBe(JSON.stringify({ reason: 'week-review' }));
+    expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
+  });
+
+  it('lance le briefing du matin sur sa route, sans corps : le jour est celui de la discussion (#386)', async () => {
+    const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
+    const harness = setup((call) => sseText(sse(turnStart, delta('**Agenda**'), done), call));
+    const rec = recorder();
+    startAppTurn(harness.deps, ID, { reason: 'briefing' }, rec.handlers);
+    await rec.ended;
+    const [call] = harness.calls;
+    expect(call?.url).toBe(`${BASE}/conversations/${ID}/briefing-turn`);
+    expect(call?.init.method).toBe('POST');
+    expect(call?.init.body).toBeUndefined();
     expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
   });
 });

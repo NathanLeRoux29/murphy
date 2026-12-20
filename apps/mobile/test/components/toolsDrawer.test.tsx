@@ -99,6 +99,7 @@ interface Setup {
   onOpenTraining: () => void;
   readReminders: () => Promise<string | null>;
   onOpenReminders: () => void;
+  onOpenBriefing: () => void;
 }
 
 async function setup(
@@ -113,6 +114,7 @@ async function setup(
     onOpenTraining: jest.fn(),
     readReminders: jest.fn(readReminders ?? (() => Promise.resolve('2 aujourd’hui'))),
     onOpenReminders: jest.fn(),
+    onOpenBriefing: jest.fn(),
   };
   await render(<ToolsMenu {...props} />);
   return props;
@@ -141,6 +143,10 @@ function remindersEntry() {
 
 function trainingEntry() {
   return screen.getByRole('button', { name: /^Entraînement/ });
+}
+
+function briefingEntry() {
+  return screen.getByRole('button', { name: 'Briefing du jour' });
 }
 
 /**
@@ -556,6 +562,35 @@ describe('le menu des outils', () => {
       expect(screen.getByText('1 aujourd’hui')).toBeOnTheScreen();
     });
     expect(readReminders).toHaveBeenCalledTimes(2);
+  });
+
+  it('montre « Briefing du jour » en tête des entrées, sans compteur (#386)', async () => {
+    await setup();
+    await openDrawer();
+
+    const briefing = briefingEntry();
+    expect(screen.getByText('Briefing du jour')).toBeOnTheScreen();
+    // En tête, au-dessus de « Listes », comme dans la maquette.
+    const labels = screen
+      .getAllByRole('button')
+      .map((button) => button.props['accessibilityLabel'] as unknown);
+    const entries = labels.filter(
+      (label) => label !== 'Ouvrir les outils' && label !== 'Fermer les outils',
+    );
+    expect(entries.indexOf('Briefing du jour')).toBe(0);
+    expect(entries.indexOf('Listes, 5 à faire')).toBe(1);
+    expect(flatStyle(briefing)).toMatchObject({ minHeight: MIN_TOUCH });
+    expect(screen.getByTestId('tools-briefing-icon', { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it('l’entrée « Briefing du jour » ferme le tiroir et ouvre le briefing du jour (#386)', async () => {
+    const { onOpenBriefing } = await setup();
+    await openDrawer();
+
+    await fireEvent.press(briefingEntry());
+
+    expect(onOpenBriefing).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
   });
 
   it('l’entrée « Rappels » ferme le tiroir et ouvre la page Rappels', async () => {

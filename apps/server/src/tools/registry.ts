@@ -97,8 +97,20 @@ export interface ToolLabels {
   failed: string;
 }
 
-/** Builds one wording of the bubble for the arguments of a call. */
-export type ToolWording = (args: unknown) => ToolLabels;
+/**
+ * What a wording may read besides the arguments: the database and the conversation of the reply,
+ * to name what the arguments point at (the name of a document, say). Reading only.
+ */
+export interface WordingContext {
+  db: Db;
+  conversationId: string;
+}
+
+/**
+ * Builds one wording of the bubble for the arguments of a call. The reply always gives the
+ * context; a wording that needs none leaves it out.
+ */
+export type ToolWording = (args: unknown, context?: WordingContext) => ToolLabels;
 
 /**
  * One tool of the agent. `description` is for the model (English, never shown to the user); the

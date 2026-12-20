@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { messageActionsSchema } from './actions';
 import { displayTextSchema, toolNameSchema } from './display';
 import { messageMemorySchema } from './memory';
+import { documentSchema, MAX_ATTACHMENTS_PER_MESSAGE } from './documents';
 import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
@@ -76,27 +77,50 @@ export const messageSchema = z.object({
   actions: messageActionsSchema,
   /** The photos of a message of the owner, in the order sent. Absent for a message without any. */
   photos: z.array(photoSchema).max(MAX_PHOTOS_PER_MESSAGE).optional(),
+  /**
+   * The documents of a message of the owner, in the order sent, after its photos. Absent for a
+   * message without any.
+   */
+  documents: z.array(documentSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
 });
 
 // Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.
 export const MAX_MESSAGE_LENGTH = 20_000;
 export const MAX_TITLE_LENGTH = 120;
 
+/** Ids of attachments sent beforehand, each once, in the order given. */
+const attachmentIdsSchema = (max: number) =>
+  z
+    .array(z.uuid())
+    .max(max)
+    .refine((ids) => new Set(ids).size === ids.length)
+    .optional();
+
 /**
- * A message of the owner: a text, photos sent beforehand (`POST /photos`) by their ids, in the
- * order given, or both. The text may be absent, empty or blank only with a photo at least: it then
- * reads as `''`.
+ * A message of the owner: a text, photos (`POST /photos`) and documents (`POST /documents`) sent
+ * beforehand by their ids, in the order given, `MAX_ATTACHMENTS_PER_MESSAGE` attachments at most
+ * in all, or both. The text may be absent, empty or blank only with an attachment at least: it
+ * then reads as `''`.
  */
 export const createMessageRequestSchema = z
   .object({
     content: z.string().trim().max(MAX_MESSAGE_LENGTH).default(''),
-    photos: z
-      .array(z.uuid())
-      .max(MAX_PHOTOS_PER_MESSAGE)
-      .refine((ids) => new Set(ids).size === ids.length)
-      .optional(),
+    photos: attachmentIdsSchema(MAX_PHOTOS_PER_MESSAGE),
+    documents: attachmentIdsSchema(MAX_ATTACHMENTS_PER_MESSAGE),
+    /**
+     * The message was said aloud (dictation, hands-free): the reply of this turn alone is short,
+     * without Markdown, to be heard (#412).
+     */
+    spoken: z.boolean().optional(),
   })
-  .refine(({ content, photos }) => content !== '' || (photos ?? []).length > 0);
+  .refine(
+    ({ photos = [], documents = [] }) =>
+      photos.length + documents.length <= MAX_ATTACHMENTS_PER_MESSAGE,
+  )
+  .refine(
+    ({ content, photos = [], documents = [] }) =>
+      content !== '' || photos.length + documents.length > 0,
+  );
 export const renameConversationRequestSchema = z.object({
   title: z.string().trim().min(1).max(MAX_TITLE_LENGTH),
 });
@@ -104,6 +128,8 @@ export const renameConversationRequestSchema = z.object({
 export const healthResponseSchema = z.object({
   status: z.literal('ok'),
   model: z.string().min(1),
+  /** The version of the server, `0.1.N` (`0.1.0-dev` outside its image); absent from older servers. */
+  version: z.string().min(1).optional(),
 });
 export const conversationListResponseSchema = z.object({
   conversations: z.array(conversationSchema),

@@ -118,13 +118,22 @@ export function sendMessage(
   handlers: StreamHandlers,
   /** The photos the message carries, sent beforehand (`uploadPhoto`), by id, in order. */
   photoIds: readonly string[] = [],
+  /** The documents the message carries, sent beforehand (`POST /documents`), by id, in order. */
+  documentIds: readonly string[] = [],
+  /** `spoken`: the message was said aloud, Murphy answers short, to be heard (#412). */
+  options: { spoken?: boolean } = {},
 ): StreamControl {
   return openStream(
     deps,
     {
       method: 'POST',
       path: `${conversationPath(conversationId)}/messages`,
-      body: photoIds.length > 0 ? { content, photos: photoIds } : { content },
+      body: {
+        content,
+        ...(photoIds.length > 0 && { photos: photoIds }),
+        ...(documentIds.length > 0 && { documents: documentIds }),
+        ...(options.spoken === true && { spoken: true }),
+      },
       headers: clientHeaders(deps.clientInfo ?? {}),
     },
     handlers,
@@ -148,24 +157,33 @@ export function retryLastReply(
 }
 
 /**
- * Launches a turn of Murphy in the conversation of a week of the training (#333): the app names
- * the reason only, the server writes the instruction, and the reply streams as any other, without
- * a message of the owner.
+ * A turn of Murphy the app launches, without a message of the owner: a turn of the training in
+ * the conversation of a week (#333), or the morning briefing in the conversation of a day (#386).
  */
-export function startTrainingTurn(
+export type AppTurn = TrainingTurnRequest | { reason: 'briefing' };
+
+/**
+ * Launches a turn of Murphy the app asks for: the app names the reason only, the server writes
+ * the instruction, and the reply streams as any other, without a message of the owner. The
+ * briefing sends no body: its day is the conversation's own.
+ */
+export function startAppTurn(
   deps: StreamDeps,
   conversationId: string,
-  request: TrainingTurnRequest,
+  turn: AppTurn,
   handlers: StreamHandlers,
 ): StreamControl {
+  const headers = clientHeaders(deps.clientInfo ?? {});
   return openStream(
     deps,
-    {
-      method: 'POST',
-      path: `${conversationPath(conversationId)}/training-turn`,
-      body: request,
-      headers: clientHeaders(deps.clientInfo ?? {}),
-    },
+    turn.reason === 'briefing'
+      ? { method: 'POST', path: `${conversationPath(conversationId)}/briefing-turn`, headers }
+      : {
+          method: 'POST',
+          path: `${conversationPath(conversationId)}/training-turn`,
+          body: turn,
+          headers,
+        },
     handlers,
   );
 }

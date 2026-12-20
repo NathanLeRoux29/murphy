@@ -148,6 +148,34 @@
       "when": 1797459777322,
       "tag": "0020_actions_several_per_reply",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797586314332,
+      "tag": "0021_briefing_conversations",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "6",
+      "when": 1797676159356,
+      "tag": "0022_exercises_free_exercise_db",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797691365020,
+      "tag": "0023_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1797692182401,
+      "tag": "0024_document_page_images",
+      "breakpoints": true
     }
   ]
 }

@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voix : maquette</title>
+<!-- Maquette de l'étape « Voix » (étape 9), à valider par le propriétaire.
+     Décidé : dictée, écoute, mains libres (appli ouverte, silence ~1,5 s, réponses courtes, toucher pour couper,
+     confirmation à la voix) ; Whisper sur le serveur ; voix Qwen3-TTS « Serena » (Aiden au choix).
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG, mascotte d'après apps/mobile/src/components/Murphy.tsx.
+     Couleurs et tailles d'après apps/mobile/src/theme.ts, Composer.tsx, AssistantMessage.tsx et ActionCards.tsx. Contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--cheek:#F9A8D4;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--ok:#86EFAC}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.short{min-height:0}
+.grow{flex:1}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.dim{opacity:.45}
+/* en-tête des écrans */
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* écran « Nouvelle discussion » (apps/mobile/src/app/(drawer)/index.tsx) */
+.welcome{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:0 24px;text-align:center}
+.welcome .g{color:var(--strong);font-weight:800;font-size:22px;line-height:1.2}
+.welcome .q{color:var(--muted);font-weight:500}
+/* barre de saisie (Composer.tsx, PendingPhotos.tsx) */
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:4px}
+.composer{display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.composer .line{display:flex;align-items:flex-end;gap:8px}
+.composer .cb{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;color:var(--ink);flex:none}
+.composer .cb .i{width:22px;height:22px}
+.composer .cb.off{opacity:.4}
+.composer .in{flex:1;min-height:44px;display:flex;align-items:center;color:var(--muted);font-size:16px;padding:0 4px}
+.composer .in.typed{color:var(--ink)}
+.composer .send{background:#fff;color:#000}
+.composer .send.off{opacity:.4}
+.tray{display:flex;align-items:flex-end}
+.it{position:relative;width:78px;height:78px;display:flex;align-items:flex-end;flex:none}
+.it .th{width:64px;height:64px;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:var(--bubble)}
+.it .th svg{display:block;width:100%;height:100%}
+.it .x{position:absolute;top:0;right:0;width:44px;height:44px;display:grid;place-items:center}
+.it .x span{width:22px;height:22px;border-radius:50%;background:#000000D9;border:1px solid #FFFFFF80;color:#fff;display:grid;place-items:center}
+.it .x .i{width:10px;height:10px;stroke-width:2.4}
+.it.doc{width:174px}
+.it.doc .th{width:160px;display:flex;align-items:center;gap:6px;padding:0 20px 0 6px}
+.it .th .fi .i{width:20px;height:20px}
+.it.doc .fi{width:32px;height:32px}
+.it.doc .tx{min-width:0}
+.it.doc .nm{font-size:12px;line-height:15px;font-weight:600;color:var(--strong);word-break:break-all;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.it.doc .mt{font-size:12px;line-height:15px;color:var(--muted)}
+.cnt{margin-left:auto;align-self:center;font-size:13px;font-weight:600;color:var(--muted);padding-right:4px}
+.hint{font-size:13px;color:var(--muted);padding:0 4px}
+.notice{border-radius:8px;padding:8px 12px;font-size:13px;background:var(--bad-bg);border:1px solid var(--bad-bg);color:var(--bad-soft)}
+/* icône d'un document */
+.fi{width:40px;height:40px;border-radius:8px;background:var(--accent-dim);color:var(--accent);display:grid;place-items:center;flex:none}
+.fi .i{width:22px;height:22px}
+/* discussion */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:16px;line-height:24px;color:var(--ink)}
+.me.att{width:85%;padding:4px;display:flex;flex-direction:column;gap:4px}
+.me .cap{padding:4px 8px}
+.pic{aspect-ratio:4/3;border-radius:8px;overflow:hidden;background:var(--bubble)}
+.pic svg{display:block;width:100%;height:100%}
+.dcard{display:flex;align-items:center;gap:10px;padding:10px;min-height:60px;border-radius:8px;background:var(--surface);border:1px solid var(--line2)}
+.dcard .tx{min-width:0;flex:1}
+.dcard .nm{font-size:15px;font-weight:600;color:var(--strong);line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dcard .mt{font-size:13px;color:var(--muted);line-height:1.3}
+.dcard.touched{background:#141414;box-shadow:inset 0 0 0 1px #3b2f5c}
+.reply{padding:8px 4px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--strong);margin-bottom:4px}
+.reply .head .st{color:var(--muted);font-weight:500}
+.reply .head>svg{flex:none}
+.md{font-size:16px;line-height:1.45}
+.md p{margin:0;padding:4px 0}
+.md ul{margin:2px 0 4px;padding-left:20px}
+.md li{margin:2px 0}
+.md b{color:var(--strong)}
+.md.short{font-size:15px}
+.stepsbtn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;color:var(--muted);font-size:13px;font-weight:600}
+.stepsbtn .i{width:16px;height:16px;transform:rotate(180deg)}
+.steplist{margin:0 12px 8px;padding:10px 0 0;border-top:1px solid var(--line);list-style:none;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);line-height:20px}
+.steplist .h{font-weight:600}
+.steplist li{display:flex;gap:8px}
+.steplist li .i{width:14px;height:14px;margin-top:3px;flex:none;stroke-width:1.6}
+.more{color:var(--muted);font-size:15px}
+/* panneau du bas (BottomSheet.tsx, AddPhotoSheet.tsx) */
+.veil{position:absolute;inset:0;background:#000000B3;display:flex;flex-direction:column;justify-content:flex-end;z-index:2}
+.sheet{background:var(--surface);border-top:1px solid var(--line2);border-radius:14px 14px 0 0;padding:16px 16px 20px;display:flex;flex-direction:column;gap:8px}
+.sheet .sh{font-size:16px;font-weight:700;color:var(--strong)}
+.sheet .meta{margin:0;font-size:13px;color:var(--muted)}
+.act{min-height:48px;display:flex;align-items:center;gap:12px;padding:0 12px;border-radius:8px;color:var(--ink);font-weight:600;font-size:16px}
+.act .i{width:22px;height:22px;color:var(--accent);flex:none}
+.act.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+/* feuilles d'Android (rendu approximatif, Material 3 sombre comme le sélecteur d'heure du briefing) */
+.asheet{background:#211F26;border-radius:28px 28px 0 0;padding:10px 16px 20px;display:flex;flex-direction:column;gap:12px;color:#E6E0E9}
+.asheet .handle{width:32px;height:4px;border-radius:2px;background:#938F99;align-self:center;opacity:.6}
+.asheet .at{font-size:16px;font-weight:500;text-align:center}
+.arow{display:flex;align-items:center;gap:14px;min-height:52px;padding:0 8px;border-radius:12px;font-size:15px}
+.arow.on{background:#4A4458}
+.aico{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;flex:none;color:#fff}
+.aico .i{width:22px;height:22px}
+.abtns{display:flex;justify-content:flex-end;gap:8px;color:#D0BCFF;font-weight:600;font-size:14px}
+.abtns span{min-height:40px;display:flex;align-items:center;padding:0 12px}
+.preview{display:flex;align-items:center;gap:12px;padding:10px;border-radius:16px;background:#2B2930}
+.preview .fi{background:#36343B;color:#E6E0E9}
+.preview .nm{font-size:14px;font-weight:500}
+.preview .mt{font-size:12px;color:#CAC4D0}
+.agrid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px 6px;text-align:center;font-size:12px;color:#E6E0E9}
+.agrid .cell{display:flex;flex-direction:column;align-items:center;gap:6px;padding:6px 0;border-radius:12px}
+.agrid .cell.on{background:#4A4458}
+.agrid .aico{width:52px;height:52px;border-radius:50%}
+.agrid .aico svg.m{width:34px;height:34px}
+.alabel{font-size:12px;color:#CAC4D0}
+.files{display:flex;flex-direction:column;gap:6px}
+.frow{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 4px;font-size:14px;color:#E6E0E9}
+.frow .mt{font-size:12px;color:#CAC4D0}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.tlab{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 6px}
+/* voix */
+.faces{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px;margin-top:16px;max-width:1000px}
+.fc{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;padding:14px 8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.fc b{color:var(--strong);font-size:15px}
+.fc span{font-size:13px;color:var(--muted)}
+.composer .mic{color:var(--ink)}
+.rec{display:flex;align-items:center;gap:8px;min-height:44px;flex:1;padding:0 4px}
+.rec .dot{width:10px;height:10px;border-radius:50%;background:var(--danger);flex:none}
+.rec .time{font-variant-numeric:tabular-nums;font-size:15px;color:var(--ink);font-weight:600}
+.lv{display:flex;align-items:center;gap:3px;height:28px;flex:1}
+.lv i{display:block;width:3px;border-radius:2px;background:var(--accent)}
+.composer .ok{background:#fff;color:#000}
+.spin{width:22px;height:22px;border-radius:50%;border:2.5px solid #ffffff33;border-top-color:var(--ink);display:inline-block}
+.reply .head .spk{margin-left:auto;width:44px;height:36px;display:grid;place-items:center;color:var(--muted);border-radius:8px}
+.reply .head .spk .i{width:18px;height:18px}
+.reply .head .spk.on{color:var(--accent);background:#120e1f}
+.md .said{background:#2A2140;border-radius:4px;box-shadow:0 0 0 2px #2A2140}
+.hf{position:absolute;inset:0;background:radial-gradient(120% 70% at 50% 38%,#1b1430 0%,#000 62%);display:flex;flex-direction:column;padding:18px 16px;gap:10px;z-index:3}
+.hf .top .t{color:var(--muted);font-weight:600}
+.orb{position:relative;width:200px;height:200px;margin:34px auto 6px;display:grid;place-items:center}
+.orb .ring{position:absolute;inset:0;border-radius:50%;border:2px solid #A78BFA55}
+.orb .ring.r2{inset:18px;border-color:#A78BFA99}
+.orb .ring.r3{inset:-14px;border-color:#A78BFA22}
+.orb.calm .ring{border-color:#ffffff14}
+.state{text-align:center;font-size:20px;font-weight:800;color:var(--strong)}
+.sub{text-align:center;font-size:14px;color:var(--muted);margin-top:-4px}
+.cap2{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.cap2 .you{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;font-size:15px;max-width:88%}
+.cap2 .him{font-size:15px;line-height:1.45;color:var(--ink);padding:0 4px}
+.cap2 .him .lbl{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:2px}
+.hbtns{display:flex;justify-content:center;gap:16px;margin-top:10px}
+.hb{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:#1A1A1A;border:1px solid var(--line2);color:var(--ink)}
+.hb .i{width:26px;height:26px}
+.hb.end{background:#3a1212;border-color:#5a1d1d;color:var(--bad-soft)}
+.hlab{display:flex;justify-content:center;gap:16px;font-size:12px;color:var(--muted);margin-top:-4px}
+.hlab span{width:64px;text-align:center}
+.card{border:1px solid var(--line2);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:6px}
+.card .ch{font-size:12px;font-weight:700;color:var(--muted)}
+.card .ct{font-size:16px;font-weight:700;color:var(--strong)}
+.card .cl{font-size:14px;color:var(--ink)}
+.card .cb2{display:flex;gap:8px;margin-top:6px}
+.card .bt{min-height:44px;padding:0 16px;border-radius:8px;display:flex;align-items:center;font-weight:700;font-size:15px}
+.card .bt.p{background:#fff;color:#000}
+.card .bt.s{border:1px solid var(--line2)}
+.card .bt.q{color:var(--muted)}
+.ask{display:flex;align-items:center;gap:8px;justify-content:center;font-size:14px;color:var(--accent);font-weight:700}
+.set{display:flex;flex-direction:column;gap:8px}
+.set .lab{font-size:13px;font-weight:700;color:var(--muted);margin-top:8px}
+.opt2{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--surface)}
+.opt2.on{border-color:var(--accent);background:#120e1f}
+.opt2 .rd{width:20px;height:20px;border-radius:50%;border:2px solid var(--muted);flex:none;display:grid;place-items:center}
+.opt2.on .rd{border-color:var(--accent)}
+.opt2.on .rd::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
+.opt2 .nm2{flex:1;font-weight:600;color:var(--strong)}
+.opt2 .nm2 small{display:block;font-weight:400;color:var(--muted);font-size:13px}
+.opt2 .pl{width:44px;height:44px;display:grid;place-items:center;color:var(--accent)}
+.stat{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink)}
+.stat .d{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.stat .d.off{background:var(--danger)}
+.small{font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="file-text" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></symbol>
+<symbol id="file-spreadsheet" viewBox="0 0 24 24"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/></symbol>
+<symbol id="scan-text" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8h8"/><path d="M7 12h10"/><path d="M7 16h6"/></symbol>
+<symbol id="mail" viewBox="0 0 24 24"><path d="m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7"/><rect x="2" y="4" width="20" height="16" rx="2"/></symbol>
+<symbol id="message-circle" viewBox="0 0 24 24"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></symbol>
+<symbol id="bluetooth" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<!-- mascotte : content, réfléchit, travaille avec le livre (Murphy.tsx) -->
+<symbol id="murphy" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="#2E1065"/><circle cx="62" cy="38" r="7" fill="#2E1065"/><path d="M41 50 Q50 60 59 50" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></symbol>
+<symbol id="murphy-thinks" viewBox="0 -8 100 108"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="41" cy="33" r="7" fill="#2E1065"/><circle cx="65" cy="33" r="7" fill="#2E1065"/><path d="M45 52 L55 52" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/><circle cx="80" cy="0" r="2.6" fill="#A1A1A1"/><circle cx="88" cy="-4" r="2.6" fill="#A1A1A1"/><circle cx="96" cy="-6" r="2.6" fill="#A1A1A1"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+<symbol id="mic-off" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M16.95 16.95A7 7 0 0 1 5 12v-2"/><path d="M18.89 13.23A7 7 0 0 0 19 12v-2"/><path d="m2 2 20 20"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/></symbol>
+<symbol id="volume-2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+<symbol id="audio-lines" viewBox="0 0 24 24"><path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></symbol>
+</svg>
+<main class="band">
+<h1>Parler à Murphy</h1>
+<p class="lead">Maquette de l'étape <b>Voix</b> (étape 9). Tu dictes au lieu d'écrire, tu écoutes ses réponses, et en <b>mains libres</b> vous discutez sans toucher l'écran. Tout reste écrit dans la discussion. Les écrans reprennent la barre de saisie, les bulles et la mascotte d'aujourd'hui. Contenus inventés.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Dictée</b> : le micro remplit le champ ; tu relis, puis tu envoies.</li>
+<li><b>Écoute</b> : un haut-parleur sur chaque réponse de Murphy la lit à voix haute.</li>
+<li><b>Mains libres</b> : appli ouverte, écran allumé. Murphy envoie quand tu te tais (environ 1,5 s), répond <b>court</b> à l'oral (le texte reste affiché), se tait si tu <b>touches l'écran</b>, et une carte se confirme <b>à la voix</b> (« oui » / « non »).</li>
+<li><b>Reconnaissance</b> : Whisper, sur ton serveur. <b>Voix</b> : Qwen3-TTS, voix <b>Serena</b> (Aiden au choix dans les Réglages).</li>
+<li><b>Murphy vivant</b> : en mains libres, sa bouche bouge quand il parle et son visage change (écoute, réfléchit, parle, ravi, perplexe, désolé).</li>
+<li><b>Rien d'enregistré</b> : le son sert à la reconnaissance puis disparaît ; seul le texte reste.</li>
+</ul>
+</div>
+
+<ul class="toc">
+<li><a href="#dicter">1. Dicter</a></li>
+<li><a href="#ecouter">2. Écouter une réponse</a></li>
+<li><a href="#mains">3. Mains libres</a></li>
+<li><a href="#confirmer">4. Confirmer à la voix</a></li>
+<li><a href="#reglages">5. Réglages</a></li>
+<li><a href="#absent">6. Sans service vocal</a></li>
+<li><a href="#erreurs">7. Erreurs</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. DICTER ======================= -->
+<h2 id="dicter">1. Dicter</h2>
+<p class="lead">Champ vide : le bouton d'envoi devient un <b>micro</b>. Dès que tu écris ou joins une pièce, il redevient la flèche d'envoi.</p>
+<div class="row">
+<div class="opt"><h3>Champ vide <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="ic right"><svg class="i"><use href="#audio-lines"/></svg></span><span class="ic"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="welcome"><svg width="88" height="88" aria-hidden="true"><use href="#murphy"/></svg><div class="g">Bonjour ! Bien dormi ?</div><div class="q">De quoi veux-tu parler ?</div></div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb mic"><svg class="i"><use href="#mic"/></svg></span></div></div></div>
+</div>
+<p class="note">Le micro remplace la flèche grisée d'aujourd'hui (« Dicter un message » au lecteur d'écran). En haut, à côté du menu des outils, l'icône <b>mains libres</b> (section 3). La première fois, Android demande l'accès au micro.</p>
+</div>
+
+<div class="opt"><h3>Tu parles</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="ic right"><svg class="i"><use href="#audio-lines"/></svg></span><span class="ic"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="welcome"><svg width="88" height="88" aria-hidden="true"><use href="#murphy"/></svg><div class="g">Bonjour ! Bien dormi ?</div><div class="q">De quoi veux-tu parler ?</div></div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#x"/></svg></span><span class="rec"><span class="dot"></span><span class="time">0:07</span><span class="lv"><i style="height:6px"></i><i style="height:14px"></i><i style="height:22px"></i><i style="height:10px"></i><i style="height:26px"></i><i style="height:18px"></i><i style="height:8px"></i><i style="height:20px"></i><i style="height:12px"></i><i style="height:24px"></i><i style="height:6px"></i><i style="height:16px"></i><i style="height:4px"></i><i style="height:4px"></i></span></span><span class="cb ok"><svg class="i"><use href="#check"/></svg></span></div></div></div>
+</div>
+<p class="note">Le champ devient un enregistrement : point rouge, durée, niveau du micro. <b>✓</b> termine, <b>✕</b> abandonne. En dictée, un silence ne coupe pas (tu peux réfléchir) ; 2 minutes au plus.</p>
+</div>
+
+<div class="opt"><h3>Le texte arrive dans le champ</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="ic right"><svg class="i"><use href="#audio-lines"/></svg></span><span class="ic"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="welcome"><svg width="88" height="88" aria-hidden="true"><use href="#murphy"/></svg><div class="g">Bonjour ! Bien dormi ?</div><div class="q">De quoi veux-tu parler ?</div></div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in typed">Ajoute du pain et des œufs à la liste de courses, et rappelle-moi d'appeler le garage à 17 h.</span><span class="cb send"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Pendant la reconnaissance (une à deux secondes), une petite roue à la place du ✓. Le texte s'ajoute à ce qui était déjà écrit ; tu le corriges au clavier si besoin, puis tu envoies comme d'habitude.</p>
+</div>
+</div>
+
+<!-- ======================= 2. ÉCOUTER ======================= -->
+<h2 id="ecouter">2. Écouter une réponse</h2>
+<p class="lead">Un <b>haut-parleur</b> à droite de « Murphy », sur chaque réponse finie. Murphy lit le texte sans les tableaux ni le code, phrase par phrase : le son commence vite, même pour une longue réponse.</p>
+<div class="row">
+<div class="opt"><h3>Une réponse <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Courses et garage</span><span class="ic right"><svg class="i"><use href="#audio-lines"/></svg></span><span class="ic"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Ajoute du pain et des œufs à la liste de courses, et rappelle-moi d'appeler le garage à 17 h.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy<span class="spk"><svg class="i"><use href="#volume-2"/></svg></span></div>
+<div class="md"><p>C'est fait : <b>pain</b> et <b>œufs</b> sont sur ta liste <b>Courses</b>, et je te rappelle d'appeler le garage <b>à 17 h</b>.</p></div></div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb mic"><svg class="i"><use href="#mic"/></svg></span></div></div></div>
+</div>
+<p class="note">« Écouter la réponse » au lecteur d'écran. Pas de haut-parleur pendant que Murphy écrit encore.</p>
+</div>
+
+<div class="opt"><h3>Pendant la lecture</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Courses et garage</span><span class="ic right"><svg class="i"><use href="#audio-lines"/></svg></span><span class="ic"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Ajoute du pain et des œufs à la liste de courses, et rappelle-moi d'appeler le garage à 17 h.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy<span class="spk on"><svg class="i"><use href="#square"/></svg></span></div>
+<div class="md"><p>C'est fait : <b>pain</b> et <b>œufs</b> sont sur ta liste <b>Courses</b>, et je te rappelle d'appeler le garage <b>à 17 h</b>.</p></div></div>
+</div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb mic"><svg class="i"><use href="#mic"/></svg></span></div></div></div>
+</div>
+<p class="note">Le haut-parleur devient un carré violet : le toucher arrête la lecture. Lancer une autre réponse arrête la première. Quitter la discussion arrête aussi. Le son passe par les écouteurs s'ils sont branchés.</p>
+</div>
+</div>
+
+<!-- ======================= 3. MAINS LIBRES ======================= -->
+<h2 id="mains">3. Mains libres</h2>
+<p class="lead">L'icône <b>mains libres</b> en haut ouvre un écran plein, par-dessus la discussion en cours (ou une nouvelle). Murphy écoute, réfléchit, répond, puis se remet à écouter, tant que tu ne le fermes pas. L'écran reste allumé.</p>
+<div class="row">
+<div class="opt"><h3>Murphy écoute <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="hf">
+<div class="top"><span class="t">Mains libres · Courses et garage</span></div>
+<div class="orb"><span class="ring r3"></span><span class="ring"></span><span class="ring r2"></span><svg width="120" height="120" viewBox="0 0 100 100" role="img" aria-label="Murphy écoute"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><ellipse cx="37" cy="37" rx="8" ry="8" fill="#2E1065"><animate attributeName="ry" values="8;8;1;8;8" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="63" cy="37" rx="8" ry="8" fill="#2E1065"><animate attributeName="ry" values="8;8;1;8;8" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><circle cx="39.5" cy="34.5" r="2.2" fill="#fff"/><circle cx="65.5" cy="34.5" r="2.2" fill="#fff"/><path d="M43 51 Q50 57 57 51" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg></div>
+<div class="state">Je t'écoute…</div>
+<div class="sub">Parle, j'envoie quand tu te tais.</div>
+<div class="cap2"><div class="you">Et demain, j'ai quoi comme séance ?</div></div>
+<div class="hbtns"><span class="hb"><svg class="i"><use href="#mic-off"/></svg></span><span class="hb end"><svg class="i"><use href="#x"/></svg></span></div>
+<div class="hlab"><span>Pause</span><span>Terminer</span></div>
+</div>
+</div>
+<p class="note">Les anneaux suivent le niveau de ta voix. Ce que Murphy a compris s'affiche en dessous dès qu'il l'a reconnu. Après environ 1,5 s de silence, il envoie. <b>Pause</b> coupe le micro sans quitter ; <b>Terminer</b> revient à la discussion, où tout est écrit.</p>
+</div>
+
+<div class="opt"><h3>Il réfléchit</h3>
+<div class="phone">
+<div class="hf">
+<div class="top"><span class="t">Mains libres · Courses et garage</span></div>
+<div class="orb calm"><span class="ring"></span><svg width="120" height="128" aria-hidden="true" viewBox="0 -8 100 108"><use href="#murphy-thinks"/></svg></div>
+<div class="state">Je réfléchis…</div>
+<div class="sub">regarde ton programme</div>
+<div class="cap2"><div class="you">Et demain, j'ai quoi comme séance ?</div></div>
+<div class="hbtns"><span class="hb"><svg class="i"><use href="#mic-off"/></svg></span><span class="hb end"><svg class="i"><use href="#x"/></svg></span></div>
+<div class="hlab"><span>Pause</span><span>Terminer</span></div>
+</div>
+</div>
+<p class="note">La petite ligne grise reprend la ligne d'état de la discussion (« cherche sur internet », « regarde ton agenda »…). Toucher l'écran ici arrête la réponse, comme le carré de la barre de saisie.</p>
+</div>
+
+<div class="opt"><h3>Il parle</h3>
+<div class="phone">
+<div class="hf">
+<div class="top"><span class="t">Mains libres · Courses et garage</span></div>
+<div class="orb"><span class="ring r2"></span><span class="ring"></span><svg width="120" height="120" viewBox="0 0 100 100" role="img" aria-label="Murphy parle"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><ellipse cx="38" cy="37" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="62" cy="37" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="50" cy="54" rx="9" ry="3" fill="#2E1065"><animate attributeName="ry" values="2;7;3;9;5;2;6;8;3;2" dur="1.6s" repeatCount="indefinite"/><animate attributeName="rx" values="9;8;10;7;9;10;6;8;9;9" dur="1.6s" repeatCount="indefinite"/></ellipse><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg></div>
+<div class="state">Murphy parle</div>
+<div class="sub">Touche l'écran pour le couper.</div>
+<div class="cap2"><div class="him"><span class="lbl">Murphy</span>Demain, jambes à la salle à 18 h 30, une heure environ. Pense à bien t'échauffer les genoux.</div></div>
+<div class="hbtns"><span class="hb"><svg class="i"><use href="#mic-off"/></svg></span><span class="hb end"><svg class="i"><use href="#x"/></svg></span></div>
+<div class="hlab"><span>Pause</span><span>Terminer</span></div>
+</div>
+</div>
+<p class="note"><b>Sa bouche bouge avec le son</b> : elle s'ouvre plus ou moins selon le volume de ce qu'il dit, et se ferme entre les phrases ; ses yeux clignent de temps en temps. À l'oral, Murphy répond <b>court</b>, sans liste ni tableau, et dit les heures en toutes lettres. Ce même texte court s'affiche dans la discussion. Un toucher n'importe où le coupe et il se remet à écouter.</p>
+</div>
+</div>
+
+
+<h3 style="margin-top:36px">Ses expressions <span class="tag">Nouveau</span></h3>
+<p class="lead">En mains libres, le visage de Murphy suit ce qui se passe ; il cligne des yeux de temps en temps (sauf « ravi », yeux plissés).</p>
+<div class="faces">
+<div class="fc"><svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="Murphy écoute"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><ellipse cx="37" cy="37" rx="8" ry="8" fill="#2E1065"><animate attributeName="ry" values="8;8;1;8;8" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="63" cy="37" rx="8" ry="8" fill="#2E1065"><animate attributeName="ry" values="8;8;1;8;8" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><circle cx="39.5" cy="34.5" r="2.2" fill="#fff"/><circle cx="65.5" cy="34.5" r="2.2" fill="#fff"/><path d="M43 51 Q50 57 57 51" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg><b>Il écoute</b><span>grands yeux attentifs, petit sourire</span></div>
+<div class="fc"><svg width="96" height="102" viewBox="0 -8 100 108" role="img" aria-label="Murphy réfléchit"><use href="#murphy-thinks"/></svg><b>Il réfléchit</b><span>regard qui se promène (comme aujourd'hui)</span></div>
+<div class="fc"><svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="Murphy parle"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><ellipse cx="38" cy="37" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="62" cy="37" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="50" cy="54" rx="9" ry="3" fill="#2E1065"><animate attributeName="ry" values="2;7;3;9;5;2;6;8;3;2" dur="1.6s" repeatCount="indefinite"/><animate attributeName="rx" values="9;8;10;7;9;10;6;8;9;9" dur="1.6s" repeatCount="indefinite"/></ellipse><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg><b>Il parle</b><span>bouche qui suit le son</span></div>
+<div class="fc"><svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="Murphy ravi"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><path d="M30 40 Q38 31 46 40 M54 40 Q62 31 70 40" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><path d="M38 50 Q50 66 62 50 Z" fill="#2E1065" stroke="#2E1065" stroke-width="4" stroke-linejoin="round"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg><b>Ravi</b><span>c'est fait, carte confirmée</span></div>
+<div class="fc"><svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="Murphy perplexe"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><ellipse cx="38" cy="39" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><circle cx="63" cy="38" r="5" fill="#2E1065"/><path d="M55 27 L70 23" stroke="#2E1065" stroke-width="5" stroke-linecap="round"/><path d="M40 55 Q45 50 50 55 Q55 60 60 55" stroke="#2E1065" stroke-width="6" stroke-linecap="round" fill="none"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg><b>Perplexe</b><span>« Je n'ai pas compris : oui ou non ? »</span></div>
+<div class="fc"><svg width="96" height="96" viewBox="0 0 100 100" role="img" aria-label="Murphy désolé"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="40" r="6" fill="#2E1065"/><circle cx="62" cy="40" r="6" fill="#2E1065"/><path d="M30 31 L44 26 M70 31 L56 26" stroke="#2E1065" stroke-width="5" stroke-linecap="round"/><path d="M41 57 Q50 48 59 57" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/></svg><b>Désolé</b><span>une erreur, rien entendu</span></div>
+</div>
+<p class="note" style="max-width:76ch">Mêmes couleurs et même trait que la mascotte d'aujourd'hui (Murphy.tsx), qui a déjà « content », « réfléchit », « oups », « dodo » et « travaille ». Pour la bouche, l'appli mesure le volume du son pendant qu'il joue ; s'il n'est pas disponible, la bouche bouge à un rythme régulier tant qu'il y a du son.</p>
+<!-- ======================= 4. CONFIRMER ======================= -->
+<h2 id="confirmer">4. Confirmer à la voix</h2>
+<p class="lead">Quand Murphy prépare une carte (rendez-vous, rappel, séance, issue…), il la lit et attend <b>« oui »</b> ou <b>« non »</b>. La carte reste touchable.</p>
+<div class="row">
+<div class="opt"><h3>La carte <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="hf">
+<div class="top"><span class="t">Mains libres · Dentiste</span></div>
+<div class="orb" style="width:120px;height:120px;margin-top:14px"><span class="ring r2"></span><span class="ring"></span><svg width="80" height="80" viewBox="0 0 100 100" role="img" aria-label="Murphy parle"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><ellipse cx="38" cy="37" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="62" cy="37" rx="7" ry="7" fill="#2E1065"><animate attributeName="ry" values="7;7;1;7;7" keyTimes="0;0.9;0.94;0.98;1" dur="4s" begin="0s" repeatCount="indefinite"/></ellipse><ellipse cx="50" cy="54" rx="9" ry="3" fill="#2E1065"><animate attributeName="ry" values="2;7;3;9;5;2;6;8;3;2" dur="1.6s" repeatCount="indefinite"/><animate attributeName="rx" values="9;8;10;7;9;10;6;8;9;9" dur="1.6s" repeatCount="indefinite"/></ellipse><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg></div>
+<div class="him" style="font-size:15px;line-height:1.45;padding:0 4px"><span class="lbl" style="display:block;font-size:12px;font-weight:700;color:var(--muted)">Murphy</span>J'ajoute « Dentiste » jeudi 24 décembre à 10 h 30, dans ton agenda principal. Je confirme ?</div>
+<div class="card"><div class="ch">Agenda · Nouveau rendez-vous</div><div class="ct">Dentiste</div><div class="cl">Jeu. 24 déc., 10 h 30 – 11 h 00</div><div class="cl small">Agenda principal</div><div class="cb2"><span class="bt p">Ajouter</span><span class="bt q">Annuler</span></div></div>
+<div class="ask"><svg class="i"><use href="#mic"/></svg>Réponds « oui » ou « non »</div>
+<div class="hbtns" style="margin-top:auto"><span class="hb"><svg class="i"><use href="#mic-off"/></svg></span><span class="hb end"><svg class="i"><use href="#x"/></svg></span></div>
+</div>
+</div>
+<p class="note">Acceptés pour oui : « oui », « oui vas-y », « vas-y », « confirme », « d'accord », « c'est bon ». Pour non : « non », « annule », « laisse tomber ». Autre chose : « Je n'ai pas compris : oui ou non ? », une seule fois ; ensuite « Je laisse la carte à l'écran. » et il se remet à écouter. Une carte de suppression demande toujours un « oui » franc.</p>
+</div>
+
+<div class="opt"><h3>Après le « oui »</h3>
+<div class="phone">
+<div class="hf">
+<div class="top"><span class="t">Mains libres · Dentiste</span></div>
+<div class="orb" style="width:120px;height:120px;margin-top:14px"><span class="ring r2"></span><span class="ring"></span><svg width="80" height="80" viewBox="0 0 100 100" role="img" aria-label="Murphy est ravi"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><path d="M30 40 Q38 31 46 40 M54 40 Q62 31 70 40" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/><path d="M38 50 Q50 66 62 50 Z" fill="#2E1065" stroke="#2E1065" stroke-width="4" stroke-linejoin="round"/><circle cx="25" cy="50" r="6" fill="#F9A8D4"/><circle cx="75" cy="50" r="6" fill="#F9A8D4"/></svg></div>
+<div class="card"><div class="ch">Agenda · Nouveau rendez-vous</div><div class="ct">Dentiste</div><div class="cl">Jeu. 24 déc., 10 h 30 – 11 h 00</div><div class="stat"><span class="d"></span>Ajouté à ton agenda</div></div>
+<div class="cap2"><div class="him"><span class="lbl">Murphy</span>C'est noté.</div></div>
+<div class="hbtns"><span class="hb"><svg class="i"><use href="#mic-off"/></svg></span><span class="hb end"><svg class="i"><use href="#x"/></svg></span></div>
+<div class="hlab"><span>Pause</span><span>Terminer</span></div>
+</div>
+</div>
+<p class="note">Murphy prend son air <b>ravi</b>. Le « oui » fait exactement ce que fait le bouton : la carte passe à « Ajouté », Murphy dit « C'est noté. » et se remet à écouter. Le « oui » s'affiche dans la discussion comme une réponse à la carte.</p>
+</div>
+</div>
+
+<!-- ======================= 5. RÉGLAGES ======================= -->
+<h2 id="reglages">5. Réglages › Voix</h2>
+<p class="lead">Une ligne « Voix » dans les Réglages, comme « Briefing du matin », ouvre cet écran.</p>
+<div class="row">
+<div class="opt"><h3>Écran Voix <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Voix</span></div>
+<div class="set">
+<div class="lab">Voix de Murphy</div>
+<div class="opt2 on"><span class="rd"></span><span class="nm2">Serena<small>voix de femme</small></span><span class="pl"><svg class="i"><use href="#play"/></svg></span></div>
+<div class="opt2"><span class="rd"></span><span class="nm2">Aiden<small>voix d'homme</small></span><span class="pl"><svg class="i"><use href="#play"/></svg></span></div>
+<div class="lab">Sur ce serveur</div>
+<div class="stat"><span class="d"></span>Reconnaissance : prête · Whisper large-v3-turbo</div>
+<div class="stat"><span class="d"></span>Voix : prête · Qwen3-TTS 1.7B</div>
+<p class="small" style="margin:8px 0 0">Ce que tu dis sert seulement à écrire ton message : le son n'est pas gardé.</p>
+</div>
+</div>
+<p class="note">▶ fait dire une phrase d'essai dans cette voix. Le choix vaut pour toute l'appli (haut-parleur et mains libres). Les noms des modèles n'apparaissent qu'ici, comme celui du modèle de Murphy.</p>
+</div>
+</div>
+
+<!-- ======================= 6. SANS SERVICE VOCAL ======================= -->
+<h2 id="absent">6. Sans service vocal</h2>
+<p class="lead">Si le serveur n'a pas de service vocal (arrêté, ou une machine qui ne le fait pas tourner), <b>rien ne casse</b> : les boutons de voix disparaissent et le reste marche comme avant.</p>
+<div class="row">
+<div class="opt"><h3>Discussion</h3>
+<div class="phone short">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Courses et garage</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div><div class="md"><p>C'est fait : <b>pain</b> et <b>œufs</b> sont sur ta liste.</p></div></div>
+<div class="foot"><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send off"><svg class="i"><use href="#up"/></svg></span></div></div></div>
+</div>
+<p class="note">Ni micro, ni mains libres, ni haut-parleur : l'écran d'aujourd'hui. Si seule la voix manque (la reconnaissance marche), la dictée reste et le reste disparaît.</p>
+</div>
+<div class="opt"><h3>Réglages › Voix</h3>
+<div class="phone short">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Voix</span></div>
+<div class="set">
+<div class="lab">Sur ce serveur</div>
+<div class="stat"><span class="d"></span>Reconnaissance : prête · Whisper small</div>
+<div class="stat"><span class="d off"></span>Voix : indisponible</div>
+<p class="small" style="margin:8px 0 0">Le serveur ne fait pas tourner de voix : tu peux dicter, mais Murphy ne lit pas ses réponses.</p>
+</div>
+</div>
+<p class="note">Exemple d'une machine sans carte graphique : la reconnaissance tourne avec un modèle plus léger, la voix est absente.</p>
+</div>
+</div>
+
+<!-- ======================= 7. ERREURS ======================= -->
+<h2 id="erreurs">7. Les erreurs</h2>
+<p class="lead">Sous le champ, comme les erreurs de photos ; en mains libres, à la place de « Je t'écoute… », puis Murphy se remet à écouter.</p>
+<div class="row">
+<div class="opt"><h3>Sous le champ</h3>
+<div class="phone short">
+<div class="foot"><div class="notice">Micro refusé : autorise-le dans les réglages d'Android.</div><div class="composer"><div class="line"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb mic"><svg class="i"><use href="#mic"/></svg></span></div></div></div>
+</div>
+<p class="note">Les autres : « Je n'ai rien entendu. », « La reconnaissance vocale ne répond pas. Réessaie ou écris ton message. », « Murphy ne peut pas lire cette réponse à voix haute pour l'instant. »</p>
+</div>
+</div>
+
+<div class="note2" id="valider">
+<h2>Points à valider</h2>
+<p class="note" style="max-width:76ch;margin:0 0 10px">Validés le 2026-12-19 tels que proposés ; « sans carte graphique » : la voix est masquée.</p>
+<ul>
+<li><b>Le micro à la place de la flèche</b> quand le champ est vide (section 1), et <b>l'icône mains libres en haut</b>, à côté du menu des outils.</li>
+<li><b>En dictée, pas de coupure au silence</b> (seulement ✓) ; en mains libres, coupure après environ 1,5 s.</li>
+<li><b>Mains libres par-dessus la discussion en cours</b> ; depuis « Nouvelle discussion », il en crée une.</li>
+<li><b>Les mots acceptés</b> pour « oui » et « non » (section 4).</li>
+<li><b>Plus tard, peut-être</b> : Murphy choisit lui-même une expression selon ce qu'il dit (amusé, surpris, triste…).</li>
+<li><b>Sans carte graphique</b> : on garde la dictée avec un Whisper plus léger et on masque la voix, plutôt que d'utiliser une voix médiocre. Autre possibilité : la voix d'Android du téléphone en secours.</li>
+</ul>
+</div>
+</main>
+</body>
+</html>

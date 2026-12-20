@@ -1,0 +1,144 @@
+# Le briefing du matin (#386, #387). Dans les Réglages, la ligne « Briefing du matin » dit l'heure
+# par défaut ; son écran coupe le briefing (« Désactivé »), puis le remet. Le sélecteur d'heure
+# d'Android n'est pas touché : trop fragile pour un parcours. Puis « Briefing du jour », en tête du
+# menu des outils, ouvre la discussion du jour, où le faux modèle rédige le briefing
+# (E2E_BRIEFING_REPLY) sous le titre « Briefing du … ». Rouvert depuis une autre discussion, il
+# montre la même discussion, sans nouveau tour : un seul briefing.
+appId: dev.murphy.app
+name: Briefing du matin
+tags:
+  - briefing
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+# Le briefing activé demande les notifications : si l'appli l'explique d'abord, plus tard.
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+
+# Les Réglages : l'heure par défaut, puis le briefing coupé.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: briefing-row
+    timeout: 5000
+    optional: true
+- extendedWaitUntil:
+    visible: 7 h 30
+    timeout: 15000
+- tapOn:
+    id: briefing-row
+- extendedWaitUntil:
+    visible:
+      id: briefing-switch
+      checked: true
+    timeout: 15000
+- assertVisible: Heure, 7 h 30
+- takeScreenshot: briefing-reglage
+- tapOn:
+    id: briefing-switch
+- extendedWaitUntil:
+    visible:
+      id: briefing-switch
+      checked: false
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible: Désactivé
+    timeout: 15000
+- takeScreenshot: briefing-reglage-coupe
+
+# Remis : la ligne retrouve son heure.
+- tapOn:
+    id: briefing-row
+- extendedWaitUntil:
+    visible:
+      id: briefing-switch
+      checked: false
+    timeout: 15000
+- tapOn:
+    id: briefing-switch
+- extendedWaitUntil:
+    visible:
+      id: briefing-switch
+      checked: true
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- back
+- extendedWaitUntil:
+    visible: 7 h 30
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+
+# « Briefing du jour », en tête du menu des outils : la discussion du jour et son briefing.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 15000
+- tapOn: Ouvrir les outils
+- extendedWaitUntil:
+    visible:
+      id: tools-briefing-icon
+    timeout: 10000
+- takeScreenshot: briefing-menu
+- tapOn:
+    id: tools-briefing-icon
+- extendedWaitUntil:
+    visible:
+      id: chat-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Dis-moi ta ville et je te donnerai la météo chaque matin\.
+    timeout: 30000
+- assertVisible: Pars un peu plus tôt pour ta réunion\.
+- assertVisible: .*réunion d’équipe à 10 h\.
+- extendedWaitUntil:
+    visible: Briefing du \S+ \S+ \S+
+    timeout: 15000
+- takeScreenshot: briefing-discussion
+
+# Revenir, puis rouvrir : la même discussion, sans nouveau tour.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 15000
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-briefing-icon
+- extendedWaitUntil:
+    visible: Dis-moi ta ville et je te donnerai la météo chaque matin\.
+    timeout: 15000
+- assertVisible: Briefing du \S+ \S+ \S+
+# Le temps qu'un tour relancé aurait mis à écrire : rien ne doit venir.
+- waitForAnimationToEnd:
+    timeout: 3000
+- assertNotVisible: réfléchit…
+- assertNotVisible:
+    text: Dis-moi ta ville et je te donnerai la météo chaque matin\.
+    index: 1
+- takeScreenshot: briefing-rouvert

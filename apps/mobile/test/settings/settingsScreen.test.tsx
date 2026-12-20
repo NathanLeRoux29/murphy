@@ -197,6 +197,22 @@ describe('navigation des réglages', () => {
     openURL.mockRestore();
   });
 
+  it('cite aussi free-exercise-db, domaine public, pour les photos des étirements', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+    await openSettings();
+
+    await press('Crédits');
+
+    await screen.findByTestId('credits-screen');
+    expect(renderedText()).toContain('free-exercise-db');
+    expect(renderedText()).toContain('domaine public');
+    await fireEvent.press(screen.getByRole('link', { name: 'free-exercise-db sur GitHub' }));
+    expect(openURL).toHaveBeenCalledWith('https://github.com/yuhonas/free-exercise-db');
+    openURL.mockRestore();
+  });
+
   it('montre « Mémoire  N / 100 » sous Personnalité', async () => {
     seedSettings();
     fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(23) })));
@@ -209,10 +225,16 @@ describe('navigation des réglages', () => {
       .getAllByRole('button')
       .map((element) => element.props['accessibilityLabel'] as string);
     expect(names.indexOf('Mémoire, 23 faits sur 100')).toBe(names.indexOf('Personnalité') + 1);
-    // La première lecture de l'écran ; celles du bilan de la semaine (#336) partent du démarrage.
+    // La première lecture de l'écran ; celles du bilan de la semaine (#336), du briefing (#385) et
+    // de la voix (#413) partent aussi du démarrage.
     const screenReads = fetchMock.mock.calls
       .map(([input]) => input as string)
-      .filter((input) => !input.startsWith(`${URL}/training/`));
+      .filter(
+        (input) =>
+          !input.startsWith(`${URL}/training/`) &&
+          !input.startsWith(`${URL}/briefing/`) &&
+          input !== `${URL}/voice`,
+      );
     expect(screenReads[0]).toBe(`${URL}/memory`);
     expect(flatStyle(memory).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
   });
@@ -760,6 +782,19 @@ describe('« Tester la connexion »', () => {
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(url).toBe(`${URL}/health`);
     expect(init?.headers).toMatchObject({ authorization: `Bearer ${TOKEN}` });
+  });
+
+  it('donne aussi la version du serveur, à côté du nom du modèle', async () => {
+    fetchMock.mockResolvedValueOnce(json({ status: 'ok', model: 'glm-5', version: '0.1.193' }));
+    await openSettings();
+    await typeAddress(URL);
+    await typeCode(TOKEN);
+
+    await press('Tester la connexion');
+
+    expect(
+      await screen.findByText('Murphy est en ligne · modèle glm-5 · serveur 0.1.193'),
+    ).toBeOnTheScreen();
   });
 
   it('teste avec le code enregistré quand il n’a pas été modifié', async () => {
@@ -1415,6 +1450,78 @@ describe('ligne Agenda Google', () => {
     // La première lecture est périmée : l'état expiré, lu après, reste affiché.
     expect(
       screen.getByRole('button', { name: 'Agenda Google, accès expiré. Voir le détail' }),
+    ).toBeOnTheScreen();
+  });
+});
+
+describe('ligne Briefing du matin (#385)', () => {
+  /** Le serveur : les réglages du briefing donnés, l'agenda connecté, la fiche mémoire vide. */
+  function serveBriefing(settings: unknown): void {
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/briefing/settings')) return Promise.resolve(json(settings));
+      if (url.endsWith('/calendar/status')) {
+        return Promise.resolve(json({ state: 'disconnected' }));
+      }
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+  }
+
+  it('montre l’heure du briefing à droite, sous « Agenda Google »', async () => {
+    serveBriefing({ enabled: true, time: '07:30' });
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', { name: 'Briefing du matin, 7 h 30' });
+    expect(within(row).getByText('Briefing du matin')).toHaveStyle({ color: colors.accent });
+    expect(within(row).getByText('7 h 30')).toHaveStyle({ color: colors.textSecondary });
+    expect(flatStyle(row).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+    const names = screen
+      .getAllByRole('button')
+      .map((element) => element.props['accessibilityLabel'] as string);
+    const calendar = names.findIndex((name) => name.startsWith('Agenda Google'));
+    expect(names.indexOf('Briefing du matin, 7 h 30')).toBe(calendar + 1);
+    // Puis la ligne « Voix » (#414), avant les crédits.
+    expect(names.indexOf('Voix')).toBe(calendar + 2);
+    expect(names.indexOf('Crédits')).toBe(calendar + 3);
+  });
+
+  it('montre « Désactivé » quand le briefing est coupé', async () => {
+    serveBriefing({ enabled: false, time: '07:30' });
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', { name: 'Briefing du matin, désactivé' });
+    expect(within(row).getByText('Désactivé')).toBeOnTheScreen();
+  });
+
+  it('montre « Briefing du matin » seul tant que les réglages n’ont pas pu être lus', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.reject(new TypeError('Network request failed')));
+    await openSettings();
+
+    expect(await screen.findByRole('button', { name: 'Briefing du matin' })).toBeOnTheScreen();
+  });
+
+  it('ouvre l’écran Briefing du matin, et relit l’heure au retour', async () => {
+    let stored = { enabled: true, time: '07:30' };
+    serveBriefing(stored);
+    seedSettings();
+    await openSettings();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Briefing du matin, 7 h 30' }));
+    expect(await screen.findByRole('switch', { name: 'Briefing chaque matin' })).toBeOnTheScreen();
+    expect(screen).toHavePathname('/briefing-settings');
+
+    stored = { enabled: false, time: '07:30' };
+    serveBriefing(stored);
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Briefing du matin, désactivé' }),
     ).toBeOnTheScreen();
   });
 });

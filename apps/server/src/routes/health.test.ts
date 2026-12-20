@@ -1,14 +1,22 @@
 import { healthResponseSchema } from '@murphy/shared';
 import { describe, expect, it } from 'vitest';
 import { buildTestApp, MODEL } from '../../test/helpers.js';
+import { serverVersion } from '../version.js';
 
 describe('GET /health', () => {
-  it('returns the model name', async () => {
-    const { app, authHeaders } = await buildTestApp();
+  it('returns the model name and the version of the server', async () => {
+    const { app, authHeaders } = await buildTestApp({ version: '0.1.42' });
     const response = await app.inject({ method: 'GET', url: '/health', headers: authHeaders });
     expect(response.statusCode).toBe(200);
-    expect(healthResponseSchema.parse(response.json())).toEqual({ status: 'ok', model: MODEL });
-    expect(response.json()).toEqual({ status: 'ok', model: MODEL });
+    const expected = { status: 'ok', model: MODEL, version: '0.1.42' };
+    expect(healthResponseSchema.parse(response.json())).toEqual(expected);
+    expect(response.json()).toEqual(expected);
+  });
+
+  it('gives by default the version of the environment, the package.json + « dev » outside the image', async () => {
+    const { app, authHeaders } = await buildTestApp();
+    const response = await app.inject({ method: 'GET', url: '/health', headers: authHeaders });
+    expect(response.json()).toMatchObject({ version: serverVersion(process.env) });
   });
 
   it('refuses a request without the access code', async () => {

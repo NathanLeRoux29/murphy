@@ -1,0 +1,47 @@
+# Dictée (#413) depuis « Nouvelle discussion » : le micro à la place de la flèche, l'enregistrement
+# (durée, ✓), puis le texte reconnu dans le champ. Le serveur de bout en bout branche un faux service
+# vocal (apps/server/test/fakeVoice.ts) qui entend « Ajoute du pain à la liste de courses. » dans
+# n'importe quel son : le micro de l'émulateur, sans son (-noaudio), enregistre du silence, ce qui
+# suffit.
+appId: dev.murphy.app
+name: Dictée d'un message
+tags:
+  - voix
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+# L'état de la voix est lu sans bloquer l'écran : le micro paraît dès que GET /voice a répondu.
+- extendedWaitUntil:
+    visible: Dicter un message
+    timeout: 15000
+- assertNotVisible: Envoyer
+- tapOn: Dicter un message
+# launchApp accorde déjà les permissions ; si Android demande quand même l'accès au micro (fenêtre
+# du système, en anglais sur l'émulateur), on l'accorde.
+- runFlow:
+    when:
+      visible: While using the app
+    commands:
+      - tapOn: While using the app
+# Le champ devient l'enregistrement : la durée avance (2 s ou plus, quelle que soit la lenteur de
+# l'émulateur), le silence ne coupe pas.
+- extendedWaitUntil:
+    visible: Terminer la dictée
+    timeout: 10000
+- assertVisible: Abandonner la dictée
+- extendedWaitUntil:
+    visible: Enregistrement en cours, (0:0[2-9]|0:[1-5][0-9]|1:[0-5][0-9])
+    timeout: 15000
+- takeScreenshot: dictee-enregistrement
+- tapOn: Terminer la dictée
+# Le texte reconnu arrive dans le champ, à relire : la flèche d'envoi revient.
+- extendedWaitUntil:
+    visible: Ajoute du pain à la liste de courses\.
+    timeout: 20000
+- assertVisible: Envoyer
+- assertNotVisible: Dicter un message
+- takeScreenshot: dictee-texte

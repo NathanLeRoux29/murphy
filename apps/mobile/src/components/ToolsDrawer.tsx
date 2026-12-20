@@ -9,6 +9,7 @@ import { failureMessage, failureOf } from '../api/errors';
 import { todoCountLabel } from '../format/lists';
 import { remindersTodayLabel, todayReminderCount } from '../format/reminders';
 import { trainingCountLabel } from '../format/training';
+import { openBriefing } from '../state/briefing';
 import { onListsChanged } from '../state/listsRefresh';
 import { onRemindersChanged } from '../state/remindersRefresh';
 import {
@@ -22,7 +23,7 @@ import {
   spacing,
 } from '../theme';
 import { Icon } from './Icon';
-import { Bell, Dumbbell, LayoutGrid, ListChecks, X } from './icons';
+import { Bell, Dumbbell, LayoutGrid, ListChecks, Sunrise, X } from './icons';
 
 /** How wide the tools panel is, in px. */
 export const TOOLS_DRAWER_WIDTH = 280;
@@ -148,6 +149,11 @@ function openRemindersScreen(): void {
   router.push('/reminders');
 }
 
+/** The briefing of the day (#386): opened, or written first; a failure is told by an alert. */
+function openBriefingOfDay(): void {
+  void openBriefing();
+}
+
 export interface ToolsMenuProps {
   /** The lists, with their counts; injected by the tests. */
   readLists?: () => Promise<ListSummary[]>;
@@ -161,6 +167,8 @@ export interface ToolsMenuProps {
   readReminders?: () => Promise<string | null>;
   /** Opens the Rappels screen; injected by the tests. */
   onOpenReminders?: () => void;
+  /** Opens the briefing of the day, written first if need be; injected by the tests. */
+  onOpenBriefing?: () => void;
 }
 
 /**
@@ -176,6 +184,7 @@ export function ToolsMenu({
   onOpenTraining = openTrainingScreen,
   readReminders = readRemindersCountFromServer,
   onOpenReminders = openRemindersScreen,
+  onOpenBriefing = openBriefingOfDay,
 }: ToolsMenuProps) {
   const [open, setOpen] = useState(false);
   return (
@@ -212,6 +221,10 @@ export function ToolsMenu({
             setOpen(false);
             onOpenReminders();
           }}
+          onOpenBriefing={() => {
+            setOpen(false);
+            onOpenBriefing();
+          }}
           onClose={() => {
             setOpen(false);
           }}
@@ -232,6 +245,7 @@ interface ToolsDrawerProps {
   onOpenTraining: () => void;
   readReminders: () => Promise<string | null>;
   onOpenReminders: () => void;
+  onOpenBriefing: () => void;
   onClose: () => void;
 }
 
@@ -277,6 +291,7 @@ function ToolsDrawer({
   onOpenTraining,
   readReminders,
   onOpenReminders,
+  onOpenBriefing,
   onClose,
 }: ToolsDrawerProps) {
   const insets = useSafeAreaInsets();
@@ -415,6 +430,21 @@ function ToolsDrawer({
             </Pressable>
           </View>
           <View style={styles.entries}>
+            {/* En tête, sans compteur : le briefing du jour s'ouvre, ou se rédige (#386). */}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Briefing du jour"
+              style={styles.entry}
+              onPress={onOpenBriefing}
+            >
+              <Icon
+                icon={Sunrise}
+                size={iconSize.menu}
+                color={colors.accent}
+                testID="tools-briefing-icon"
+              />
+              <Text style={styles.entryText}>Briefing du jour</Text>
+            </Pressable>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={

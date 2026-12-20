@@ -2,6 +2,7 @@ import {
   ACCESS_TOKEN_MIN_LENGTH,
   accessTokenProblem,
   type AccessTokenProblem,
+  MAX_VOICES,
 } from '@murphy/shared';
 import { z } from 'zod';
 
@@ -39,7 +40,31 @@ export interface Config {
    * calendar off. The secret goes to Google's token endpoint only, never to a log.
    */
   readonly google: { readonly clientId: string; readonly clientSecret: string } | null;
+  /** The voice services, each `null` when its address is unset (see `VoiceConfig`). */
+  readonly voice: VoiceConfig;
 }
+
+/**
+ * The voice services, apart from the server (Docker profile `voix`): each speaks the OpenAI API
+ * under its `url` (`…/v1`). Without an address, the service is « non configuré ».
+ */
+export interface VoiceConfig {
+  /** Speech recognition (Whisper, served by Speaches). */
+  readonly transcription: { readonly url: string; readonly model: string } | null;
+  /** The voice (Qwen3-TTS): the voices offered to the owner, and the voice by default. */
+  readonly speech: {
+    readonly url: string;
+    readonly model: string;
+    readonly voices: readonly string[];
+    readonly voice: string;
+  } | null;
+}
+
+/** The models and voices when only the addresses are given: those of the GPU of the design. */
+const DEFAULT_TRANSCRIPTION_MODEL = 'deepdml/faster-whisper-large-v3-turbo-ct2';
+const DEFAULT_SPEECH_MODEL = 'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice';
+const DEFAULT_VOICES = ['Serena', 'Aiden'];
+const DEFAULT_VOICE = 'Serena';
 
 /**
  * Thrown when the environment is invalid. The message names every faulty
@@ -127,6 +152,94 @@ function integer(min: number, max: number) {
     .refine((n) => n >= min && n <= max, rule);
 }
 
+const VOICES_RULE = 'doit être une liste de voix séparées par des virgules, sans doublon';
+const VOICE_RULE =
+  'doit être un seul nom de voix : lettres, chiffres, _ ou -, 40 caractères au plus';
+const VOICE_NAME = /^[A-Za-z0-9_-]{1,40}$/;
+
+/** `Serena,Aiden`: names of voices, spaces around the commas ignored, no duplicate. */
+const voiceList = requiredString.transform((raw, ctx) => {
+  const voices = raw.split(',').map((voice) => voice.trim());
+  if (!voices.every((voice) => VOICE_NAME.test(voice)) || new Set(voices).size !== voices.length) {
+    ctx.issues.push({ code: 'custom', message: VOICES_RULE, input: raw });
+    return z.NEVER;
+  }
+  // `GET /voice` gives them all, and the app refuses a longer list.
+  if (voices.length > MAX_VOICES) {
+    const message = `doit compter au plus ${String(MAX_VOICES)} voix`;
+    ctx.issues.push({ code: 'custom', message, input: raw });
+    return z.NEVER;
+  }
+  return voices;
+});
+
+/** A model as the voice services name it (`Systran/faster-whisper-small`): no space. */
+const modelName = requiredString.trim().pipe(secret).pipe(z.string().max(200, 'est trop long'));
+
+/** The voice services: each is off without its address. */
+const voiceShape = {
+  VOICE_STT_URL: baseUrl(trimTrailingSlashes).optional(),
+  VOICE_STT_MODEL: modelName.optional(),
+  VOICE_TTS_URL: baseUrl(trimTrailingSlashes).optional(),
+  VOICE_TTS_MODEL: modelName.optional(),
+  VOICE_TTS_VOICES: voiceList.optional(),
+  VOICE_TTS_VOICE: text.regex(VOICE_NAME, VOICE_RULE).optional(),
+};
+
+type VoiceValues = z.output<z.ZodObject<typeof voiceShape>>;
+
+/** `given` set without `missing`: the issue names the missing variable. */
+function requireWith<T extends object>(
+  values: T,
+  ctx: z.RefinementCtx,
+  dependents: readonly (readonly [keyof T & string, keyof T & string])[],
+): void {
+  for (const [given, missing] of dependents) {
+    if (values[given] !== undefined && values[missing] === undefined) {
+      ctx.addIssue({ code: 'custom', path: [missing], message: `manquante : va avec ${given}` });
+    }
+  }
+}
+
+function checkVoice(values: VoiceValues, ctx: z.RefinementCtx): void {
+  requireWith(values, ctx, [
+    ['VOICE_STT_MODEL', 'VOICE_STT_URL'],
+    ['VOICE_TTS_MODEL', 'VOICE_TTS_URL'],
+    ['VOICE_TTS_VOICES', 'VOICE_TTS_URL'],
+    ['VOICE_TTS_VOICE', 'VOICE_TTS_URL'],
+  ]);
+  if (values.VOICE_TTS_URL === undefined) return;
+  const voices = values.VOICE_TTS_VOICES ?? DEFAULT_VOICES;
+  if (!voices.includes(values.VOICE_TTS_VOICE ?? DEFAULT_VOICE)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['VOICE_TTS_VOICE'],
+      message: 'doit faire partie de VOICE_TTS_VOICES',
+    });
+  }
+}
+
+function toVoiceConfig(values: VoiceValues): VoiceConfig {
+  return Object.freeze({
+    transcription:
+      values.VOICE_STT_URL === undefined
+        ? null
+        : Object.freeze({
+            url: values.VOICE_STT_URL,
+            model: values.VOICE_STT_MODEL ?? DEFAULT_TRANSCRIPTION_MODEL,
+          }),
+    speech:
+      values.VOICE_TTS_URL === undefined
+        ? null
+        : Object.freeze({
+            url: values.VOICE_TTS_URL,
+            model: values.VOICE_TTS_MODEL ?? DEFAULT_SPEECH_MODEL,
+            voices: Object.freeze(values.VOICE_TTS_VOICES ?? [...DEFAULT_VOICES]),
+            voice: values.VOICE_TTS_VOICE ?? DEFAULT_VOICE,
+          }),
+  });
+}
+
 /** `proprietaire/depot`: a GitHub account, then a repository name, never `.` nor `..`. */
 const REPOSITORY = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 
@@ -153,20 +266,19 @@ const schema = z
     // Both or neither: the calendar stays off without them.
     GOOGLE_CLIENT_ID: secret.optional(),
     GOOGLE_CLIENT_SECRET: secret.optional(),
+    ...voiceShape,
   })
   .superRefine((values, ctx) => {
-    const pairs = [
+    requireWith(values, ctx, [
       ['GITHUB_TOKEN', 'GITHUB_REPO'],
       ['GITHUB_REPO', 'GITHUB_TOKEN'],
       ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
       ['GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID'],
-    ] as const;
-    for (const [given, missing] of pairs) {
-      if (values[given] !== undefined && values[missing] === undefined) {
-        ctx.addIssue({ code: 'custom', path: [missing], message: `manquante : va avec ${given}` });
-      }
-    }
+    ]);
+    checkVoice(values, ctx);
   });
+
+const voiceSchema = z.object(voiceShape).superRefine(checkVoice);
 
 const OPTIONAL_VARIABLES = [
   'PORT',
@@ -179,19 +291,23 @@ const OPTIONAL_VARIABLES = [
   'GITHUB_REPO',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
+  ...Object.keys(voiceShape),
 ];
 
 /** Names of every environment variable `loadConfig` reads. */
 export const CONFIG_VARIABLES: readonly string[] = Object.keys(schema.shape);
 
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  // A blank optional variable counts as unset (docker compose expands `${VAR}` to "").
+/**
+ * The values of `env` read by `target`; a blank optional variable counts as unset (docker compose
+ * expands `${VAR}` to ""). Throws a `ConfigError` naming every faulty variable, never a value.
+ */
+function parseEnv<T>(target: z.ZodType<T>, env: NodeJS.ProcessEnv): T {
   const input = Object.fromEntries(
     Object.entries(env).filter(
       ([name, value]) => !(OPTIONAL_VARIABLES.includes(name) && value?.trim() === ''),
     ),
   );
-  const result = schema.safeParse(input);
+  const result = target.safeParse(input);
   if (!result.success) {
     const problems = new Map<string, string>();
     for (const issue of result.error.issues) {
@@ -201,7 +317,19 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     const details = [...problems].map(([name, message]) => `${name} (${message})`).join(', ');
     throw new ConfigError(`Configuration invalide : ${details}`);
   }
-  const values = result.data;
+  return result.data;
+}
+
+/**
+ * The voice services alone, for `voice:smoke`: neither the model nor the access code are needed
+ * to measure them.
+ */
+export function loadVoiceConfig(env: NodeJS.ProcessEnv): VoiceConfig {
+  return toVoiceConfig(parseEnv(voiceSchema, env));
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv): Config {
+  const values = parseEnv(schema, env);
   return Object.freeze({
     llm: Object.freeze({
       baseUrl: values.LLM_BASE_URL,
@@ -226,5 +354,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
             clientId: values.GOOGLE_CLIENT_ID,
             clientSecret: values.GOOGLE_CLIENT_SECRET,
           }),
+    voice: toVoiceConfig(values),
   });
 }

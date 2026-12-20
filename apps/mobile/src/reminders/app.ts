@@ -3,12 +3,14 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Alert, AppState, Platform } from 'react-native';
 
-import type { TrainingPain, TrainingSessionDetail } from '@murphy/shared';
+import type { BriefingSettings, TrainingPain, TrainingSessionDetail } from '@murphy/shared';
 
 import { reminderCardsStore } from '../state/reminderCards';
 import type { TrainingTurnResult } from '../state/trainingTurn';
-import { remindersApi, trainingApi } from '../api';
+import { briefingApi, remindersApi, trainingApi } from '../api';
+import { alignBriefing } from './briefing';
 import { scheduleNextMorning } from './nextMorning';
+import { cancelWorkRing, scheduleWorkRing } from './trainingWork';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
@@ -228,10 +230,33 @@ async function openWeekReview(): Promise<void> {
   if (!result.ok) Alert.alert('Bilan de la semaine', result.message);
 }
 
+/**
+ * How the briefing of the day opens (#386): `openBriefing`, given by the root layout, which tells
+ * a failure itself. Not imported here, as for the review: the background task of the buttons
+ * loads this module. Before the layout gives it, a touch on the briefing does nothing.
+ */
+let briefingOpener: (() => Promise<unknown>) | undefined;
+
+export function setBriefingOpener(open: (() => Promise<unknown>) | undefined): void {
+  briefingOpener = open;
+}
+
+/** The touch on the morning briefing: the briefing opened, or an opening that threw, said. */
+async function openBriefing(): Promise<void> {
+  const open = briefingOpener;
+  if (open === undefined) return;
+  try {
+    await open();
+  } catch {
+    Alert.alert('Briefing du matin', 'Murphy n’a pas pu préparer le briefing.');
+  }
+}
+
 /** What a touch on a notification does, wired to the real app. */
 export function respondDeps(): RespondDeps {
   return {
     openWeekReview,
+    openBriefing,
     openPage: () => {
       router.push('/reminders');
     },
@@ -267,15 +292,18 @@ export function respondDeps(): RespondDeps {
 let started = false;
 
 /**
- * The one-time start: the channels, the categories of the buttons, the behaviour when a
- * notification arrives while the app is on the fore (shown, with its sound), and the handling of
- * the touches on the notifications while the app is alive.
+ * The one-time start: the channels, the categories of the buttons, the ring of a set timed left
+ * by a launch killed during it removed (#407), the behaviour when a notification arrives while
+ * the app is on the fore (shown, with its sound), and the handling of the touches on the
+ * notifications while the app is alive.
  */
 export function startReminders(): void {
   if (started) return;
   started = true;
   void ensureChannels({ notifications });
   void ensureCategories({ notifications });
+  // No set is timed at the start: the ring of a launch killed during one would sound for nothing.
+  void cancelTrainingWorkRing();
   ExpoNotifications.setNotificationHandler({
     handleNotification: () =>
       Promise.resolve({
@@ -325,6 +353,24 @@ export async function syncTrainingReview(): Promise<void> {
     await runner.locked(() => alignWeekReview({ notifications }, review));
     // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
     if (review !== null) void askReminderPermissions(syncDeps).catch(() => undefined);
+  } catch {
+    // Jamais au propriétaire : la prochaine synchronisation refera l'essai.
+  }
+}
+
+/**
+ * Aligns the notification of the morning briefing (#385) on its settings: at the start-up, at the
+ * return to the foreground (read from the server), and after a change made on the screen « Briefing
+ * du matin » (the settings the server gave back). Behind the synchronisation's lock. Never throws:
+ * out of reach or unreadable, the phone keeps what it has. A briefing scheduled asks the
+ * notification permission, like a reminder does.
+ */
+export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
+  try {
+    const wanted = settings ?? (await briefingApi.getSettings());
+    await runner.locked(() => alignBriefing({ notifications }, wanted));
+    // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
+    if (wanted.enabled) void askReminderPermissions(syncDeps).catch(() => undefined);
   } catch {
     // Jamais au propriétaire : la prochaine synchronisation refera l'essai.
   }
@@ -489,5 +535,29 @@ export async function scheduleTrainingNextMorning(
     await scheduleNextMorning({ notifications }, session, pains, Date.now());
   } catch {
     // Sans notification, le ressenti reste enregistré : rien à dire au propriétaire ici.
+  }
+}
+
+/**
+ * The ring at the end of a set done in time (#407), scheduled at its start: it sounds with the
+ * screen asleep too. Never throws: without it, the set is still timed and noted.
+ */
+export async function scheduleTrainingWorkRing(
+  set: Parameters<typeof scheduleWorkRing>[1],
+  at: number,
+): Promise<void> {
+  try {
+    await scheduleWorkRing({ notifications }, set, at);
+  } catch {
+    // Sans sonnerie, la série est quand même chronométrée et notée.
+  }
+}
+
+/** The set timed stopped before its end, or the session left: its ring goes. Never throws. */
+export async function cancelTrainingWorkRing(): Promise<void> {
+  try {
+    await cancelWorkRing({ notifications });
+  } catch {
+    // Une sonnerie restée sonnera pour rien : rien à dire au propriétaire ici.
   }
 }

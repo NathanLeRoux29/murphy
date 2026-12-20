@@ -258,6 +258,90 @@ export const photos = sqliteTable(
   (table) => [index('photos_message_id_idx').on(table.messageId)],
 );
 
+/** The kinds of documents (`documentKindSchema`), as the base holds them. */
+const DOCUMENT_KINDS = ['pdf', 'pdf-scanned', 'word', 'sheet', 'text'] as const;
+
+/**
+ * The documents the owner sent: their file lives in the folder `<database>.documents/` next to
+ * the database, named by the id; their text, read when they came, in `document_parts`. Attached
+ * to nothing until a message takes them; gone with that message, and so with its conversation
+ * (the files are erased by the server, out of the database).
+ */
+export const documents = sqliteTable(
+  'documents',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+    /** The name of the file on the phone: shown, never used for a path. */
+    name: text('name').notNull(),
+    kind: text('kind', { enum: DOCUMENT_KINDS }).notNull(),
+    /** The type the file is served with (`application/pdf`…), recognized by its content. */
+    mediaType: text('media_type').notNull(),
+    /** The size of the stored file. */
+    bytes: integer('bytes').notNull(),
+    /** A PDF's pages, those Word counted; null otherwise. */
+    pages: integer('pages'),
+    /** A workbook's sheets; null otherwise. */
+    sheets: integer('sheets'),
+    createdAt: integer('created_at').notNull(),
+    /** Its place among the attachments of its message, from 0; `null` until attached. */
+    position: integer('position'),
+  },
+  (table) => [
+    index('documents_message_id_idx').on(table.messageId),
+    check(
+      'documents_kind_check',
+      sql`${table.kind} IN ('pdf', 'pdf-scanned', 'word', 'sheet', 'text')`,
+    ),
+  ],
+);
+
+/**
+ * The text of the documents, part by part: a page of a PDF, a sheet of a workbook (its name as
+ * `title`), the whole text of the others. The index of the search in the documents, the FTS5
+ * table `document_parts_fts` and its triggers, lives in the SQL migration
+ * `drizzle/0023_documents.sql`, out of this schema: it reads `id`, `title` and `text`, and a
+ * change to these columns must change it too. `id` is the rowid of the index: an INTEGER PRIMARY
+ * KEY, which VACUUM keeps.
+ */
+export const documentParts = sqliteTable(
+  'document_parts',
+  {
+    id: integer('id').primaryKey(),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    /** The page (from 1), the sheet (from 1), or 1. */
+    position: integer('position').notNull(),
+    title: text('title'),
+    text: text('text').notNull(),
+  },
+  (table) => [
+    uniqueIndex('document_parts_document_id_position_unique').on(table.documentId, table.position),
+  ],
+);
+
+/**
+ * The first pages of a scanned PDF (`pdf-scanned`), rendered as JPEG pictures to be read as
+ * photos: their files live next to the document's, in the documents folder, named
+ * `<document id>.<position>.jpg`; gone with the document (the files erased by the server).
+ */
+export const documentPageImages = sqliteTable(
+  'document_page_images',
+  {
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    /** The page (from 1). */
+    position: integer('position').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    /** The size of its JPEG. */
+    bytes: integer('bytes').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.documentId, table.position] })],
+);
+
 /**
  * The connection to the owner's Google Calendar, one row at most (`id` is always 1), written by
  * the `google:connect` command and read by the server. The refresh token never leaves the server:
@@ -365,8 +449,9 @@ export const greetings = sqliteTable(
 );
 
 /**
- * The catalog of exercises: the entries of Everkinetic, imported by `exercises:import` with their
- * French texts, and later those Murphy adds (`murphy`, never with a drawing). The lists (steps,
+ * The catalog of exercises: the entries of Everkinetic and the stretches of free-exercise-db,
+ * imported by `exercises:import` with their French texts, and later those Murphy adds (`murphy`,
+ * never with an image). The lists (steps,
  * mistakes, muscles, equipment) are JSON arrays of texts, read back through the shared schema.
  * The `*_key` columns hold the French and English names lowercased and without their accents,
  * for the search alone.
@@ -385,10 +470,13 @@ export const exercises = sqliteTable(
     secondaryMuscles: text('secondary_muscles').notNull(),
     equipment: text('equipment').notNull(),
     level: text('level', { enum: ['beginner', 'intermediate', 'advanced'] }),
-    /** The drawings of the start and of the end, relative to the data folder: both or none. */
+    /**
+     * The images of the start and of the end, relative to the data folder: both or none. Drawings
+     * (`.svg`) for Everkinetic, photos (`.jpg`) for free-exercise-db.
+     */
     imageStart: text('image_start'),
     imageEnd: text('image_end'),
-    source: text('source', { enum: ['everkinetic', 'murphy'] }).notNull(),
+    source: text('source', { enum: ['everkinetic', 'free-exercise-db', 'murphy'] }).notNull(),
     license: text('license'),
     nameKey: text('name_key').notNull(),
     primaryMusclesKey: text('primary_muscles_key').notNull(),
@@ -397,14 +485,17 @@ export const exercises = sqliteTable(
   },
   (table) => [
     uniqueIndex('exercises_slug_unique').on(table.slug),
-    check('exercises_source_check', sql`${table.source} IN ('everkinetic', 'murphy')`),
+    check(
+      'exercises_source_check',
+      sql`${table.source} IN ('everkinetic', 'free-exercise-db', 'murphy')`,
+    ),
     check(
       'exercises_level_check',
       sql`${table.level} IS NULL OR ${table.level} IN ('beginner', 'intermediate', 'advanced')`,
     ),
     check(
       'exercises_images_check',
-      sql`(${table.imageStart} IS NULL) = (${table.imageEnd} IS NULL) AND (${table.source} = 'everkinetic' OR ${table.imageStart} IS NULL)`,
+      sql`(${table.imageStart} IS NULL) = (${table.imageEnd} IS NULL) AND (${table.source} <> 'murphy' OR ${table.imageStart} IS NULL)`,
     ),
     check(
       'exercises_license_check',
@@ -671,3 +762,16 @@ export const trainingWeekConversations = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.programId, table.weekNumber] })],
 );
+
+/**
+ * The conversation « Briefing du vendredi 18 décembre » of a day, where the app launches the
+ * morning briefing: one per day, its local day `YYYY-MM-DD`. Gone with its conversation: the
+ * next opening of that day creates another one.
+ */
+export const briefingConversations = sqliteTable('briefing_conversations', {
+  day: text('day').primaryKey(),
+  conversationId: text('conversation_id')
+    .notNull()
+    .unique()
+    .references(() => conversations.id, { onDelete: 'cascade' }),
+});

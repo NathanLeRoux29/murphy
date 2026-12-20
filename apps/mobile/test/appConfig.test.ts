@@ -1,8 +1,18 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import type { ConfigContext, ExpoConfig } from 'expo/config';
+
+import appConfig from '../app.config';
 import appJson from '../app.json';
 import { SPLASH_IMAGE_WIDTH } from '../src/components/StartupSplash';
 import { colors } from '../src/theme';
 
 const { expo } = appJson;
+
+/** Ce que l'appli dit du micro (iOS), le même pour les deux greffons qui le déclarent. */
+const MICROPHONE_TEXT = 'Murphy utilise le micro pour que tu lui dictes un message.';
 
 describe('app.json', () => {
   it('nomme l’appli Murphy, sans identifiant personnel', () => {
@@ -51,13 +61,29 @@ describe('app.json', () => {
     expect(expo.plugins).toContainEqual(['expo-secure-store', { faceIDPermission: false }]);
   });
 
-  it('déclare expo-image-picker : l’appareil photo avec un texte en français, sans micro', () => {
+  it('déclare expo-image-picker : l’appareil photo avec un texte en français, sans bloquer le micro', () => {
+    // `microphonePermission: false` ajouterait RECORD_AUDIO aux permissions bloquées d'Android : la
+    // dictée (#413) ne pourrait plus demander le micro. Le texte est celui d'expo-audio.
     expect(expo.plugins).toContainEqual([
       'expo-image-picker',
       {
         cameraPermission: 'Murphy utilise l’appareil photo pour que tu lui envoies une photo.',
         photosPermission: false,
-        microphonePermission: false,
+        microphonePermission: MICROPHONE_TEXT,
+      },
+    ]);
+  });
+
+  it('déclare expo-audio : le micro pour la dictée, sans lecture ni enregistrement en arrière-plan', () => {
+    // Le greffon ajoute RECORD_AUDIO (demandée au premier micro touché) ; sans arrière-plan, il
+    // n'ajoute ni service de premier plan ni sa permission.
+    expect(expo.plugins).toContainEqual([
+      'expo-audio',
+      {
+        microphonePermission: MICROPHONE_TEXT,
+        recordAudioAndroid: true,
+        enableBackgroundPlayback: false,
+        enableBackgroundRecording: false,
       },
     ]);
   });
@@ -71,6 +97,28 @@ describe('app.json', () => {
         icon: './assets/images/notification-icon.png',
         sounds: ['./assets/sounds/minuteur_alarme.wav'],
       },
+    ]);
+  });
+
+  it('déclare expo-share-intent : « Partager vers Murphy » pour les documents lus et les images, Android seul', () => {
+    // Les formats que le serveur lit (sauf `text/plain`, que le module traite comme un texte
+    // partagé, sans fichier) et les images, qui deviennent des photos en attente. Un seul fichier
+    // comme plusieurs à la fois.
+    const types = [
+      'application/pdf',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'application/vnd.oasis.opendocument.spreadsheet',
+      'text/csv',
+      'text/comma-separated-values',
+      'text/tab-separated-values',
+      'text/markdown',
+      'text/x-markdown',
+      'image/*',
+    ];
+    expect(expo.plugins).toContainEqual([
+      'expo-share-intent',
+      { androidIntentFilters: types, androidMultiIntentFilters: types, disableIOS: true },
     ]);
   });
 
@@ -104,5 +152,78 @@ describe('app.json', () => {
     // (`owner`) ne doit jamais être committé : eas init peut l'écrire à côté de l'identifiant.
     expect(expo.extra.eas.projectId).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
     expect(expo.extra.eas).not.toHaveProperty('owner');
+  });
+});
+
+describe('app.config.ts', () => {
+  const projectRoot = path.join(__dirname, '..');
+  const roots: string[] = [];
+
+  afterAll(() => {
+    for (const root of roots) rmSync(root, { recursive: true, force: true });
+  });
+
+  function context(root: string): ConfigContext {
+    return {
+      projectRoot: root,
+      staticConfigPath: path.join(root, 'app.json'),
+      packageJsonPath: path.join(root, 'package.json'),
+      // app.json read as JSON: its strings are not narrowed to Expo's literal types.
+      config: expo as Partial<ExpoConfig>,
+    };
+  }
+
+  /** A project at `<tmp>/apps/mobile` whose `<tmp>/scripts/version.sh` is `script`, if given. */
+  function fakeProject(script?: string): string {
+    const root = mkdtempSync(path.join(tmpdir(), 'murphy-app-config-'));
+    roots.push(root);
+    const mobile = path.join(root, 'apps', 'mobile');
+    mkdirSync(mobile, { recursive: true });
+    if (script !== undefined) {
+      mkdirSync(path.join(root, 'scripts'));
+      writeFileSync(path.join(root, 'scripts', 'version.sh'), `#!/usr/bin/env bash\n${script}\n`);
+    }
+    return mobile;
+  }
+
+  it('reprend app.json tel quel, avec la version et le versionCode d’Android en plus', () => {
+    const config = appConfig(context(fakeProject('echo 0.1.57')));
+    expect(config).toEqual({
+      ...expo,
+      version: '0.1.57',
+      android: { ...expo.android, versionCode: 57 },
+    });
+  });
+
+  it('n’écrit pas de version dans app.json : elle est calculée au build', () => {
+    expect(expo).not.toHaveProperty('version');
+    expect(expo.android).not.toHaveProperty('versionCode');
+  });
+
+  it('version 0.1.N et versionCode N : chaque APK est une mise à jour pour Android', () => {
+    const config = appConfig(context(fakeProject('echo 0.1.193')));
+    expect(config.version).toBe('0.1.193');
+    expect(config.android?.versionCode).toBe(193);
+  });
+
+  it('garde la version « dev » de scripts/version.sh, avec le versionCode 1', () => {
+    const config = appConfig(context(fakeProject('echo 0.1.0-dev')));
+    expect(config.version).toBe('0.1.0-dev');
+    expect(config.android?.versionCode).toBe(1);
+  });
+
+  it('retombe sur la version du package.json + « dev » quand le script manque ou échoue', () => {
+    for (const mobile of [fakeProject(), fakeProject('echo 0.1.12\nexit 1')]) {
+      const config = appConfig(context(mobile));
+      expect(config.version).toBe('0.1.0-dev');
+      expect(config.android?.versionCode).toBe(1);
+    }
+  });
+
+  it('dans ce dépôt, rend ce que calcule scripts/version.sh', () => {
+    const script = path.join(projectRoot, '..', '..', 'scripts', 'version.sh');
+    const expected = execFileSync('bash', [script], { encoding: 'utf8' }).trim();
+    expect(expected).toMatch(/^0\.1\.(?:[1-9]\d*|0-dev)$/);
+    expect(appConfig(context(projectRoot)).version).toBe(expected);
   });
 });

@@ -1,10 +1,19 @@
 import {
   actionContent,
+  deletesSomething,
   issueEdit,
   issueForm,
   MAX_ISSUE_TITLE_LENGTH,
 } from '../../src/format/actionCard';
-import { createdIssue, ISSUE_CONTEXT, issueAction, listDeleteAction } from '../fakeServer';
+import {
+  calendarAction,
+  calendarDeleteAction,
+  calendarUpdateAction,
+  createdIssue,
+  ISSUE_CONTEXT,
+  issueAction,
+  listDeleteAction,
+} from '../fakeServer';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -196,5 +205,18 @@ describe('formulaire « Modifier »', () => {
     expect(issueEdit(args, base, { ...base, body: '\n' }).valid).toBe(false);
     expect(issueEdit(args, base, base).changed).toBe(false);
     expect(issueEdit(args, base, { ...base, title: `${base.title} ` }).changed).toBe(false);
+  });
+});
+
+describe('carte qui supprime, pour la confirmation à la voix (#415)', () => {
+  it('une suppression de liste ou d’un événement supprime', () => {
+    expect(deletesSomething(listDeleteAction())).toBe(true);
+    expect(deletesSomething(calendarDeleteAction())).toBe(true);
+  });
+
+  it('une issue, un événement créé ou modifié ne suppriment rien', () => {
+    expect(deletesSomething(issueAction())).toBe(false);
+    expect(deletesSomething(calendarAction())).toBe(false);
+    expect(deletesSomething(calendarUpdateAction())).toBe(false);
   });
 });

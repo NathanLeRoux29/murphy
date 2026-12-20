@@ -1,0 +1,46 @@
+name: Version
+
+# Pose l'étiquette v0.1.N sur chaque commit poussé sur dev (N = nombre de commits de dev, calculé
+# par scripts/version.sh). Le badge du README lit la dernière. Le workflow ne pousse jamais de
+# commit : il crée seulement l'étiquette, par l'API, et ne touche à aucune branche. Une étiquette
+# qui existe déjà n'est pas déplacée.
+
+on:
+  push:
+    branches: [dev]
+
+permissions: {}
+
+concurrency:
+  group: version-tag
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: étiquette de version
+    runs-on: ubuntu-latest
+    permissions:
+      # Créer l'étiquette ; rien d'autre.
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Tout l'historique et les étiquettes : N compte les commits.
+          fetch-depth: 0
+      - name: Étiquette v0.1.N
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(bash scripts/version.sh)"
+          case "$version" in
+            *-dev) echo "::error::historique incomplet, version $version : pas d'étiquette"; exit 1 ;;
+          esac
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "L'étiquette $tag existe déjà : rien à faire."
+            exit 0
+          fi
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+          echo "Étiquette $tag posée sur $GITHUB_SHA."

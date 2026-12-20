@@ -19,6 +19,7 @@ import {
   renameConversationRequestSchema,
 } from './api';
 import { MAX_DISPLAY_TEXT_LENGTH } from './display';
+import { DOCUMENT_EXPIRED_MESSAGE, MAX_ATTACHMENTS_PER_MESSAGE } from './documents';
 import { MAX_PHOTOS_PER_MESSAGE } from './photos';
 
 const ID = '00000000-0000-4000-8000-000000000001';
@@ -446,6 +447,17 @@ describe('response schemas', () => {
     expect(() => healthResponseSchema.parse({ status: 'ok', model: '' })).toThrow(ZodError);
   });
 
+  it('keeps the version of the server, absent from older servers but never empty', () => {
+    expect(healthResponseSchema.parse({ status: 'ok', model: 'm', version: '0.1.42' })).toEqual({
+      status: 'ok',
+      model: 'm',
+      version: '0.1.42',
+    });
+    expect(() => healthResponseSchema.parse({ status: 'ok', model: 'm', version: '' })).toThrow(
+      ZodError,
+    );
+  });
+
   it('accepts a conversation list, empty or not', () => {
     expect(conversationListResponseSchema.parse({ conversations: [] })).toEqual({
       conversations: [],
@@ -504,6 +516,22 @@ describe('photos of a message', () => {
   const photo = (n: number) => ({ id: photoId(n), width: 1600, height: 1200 });
 
   describe('createMessageRequestSchema', () => {
+    it('takes `spoken`, a message said aloud: the reply is short, to be heard', () => {
+      expect(createMessageRequestSchema.parse({ content: 'Salut', spoken: true })).toEqual({
+        content: 'Salut',
+        spoken: true,
+      });
+      expect(createMessageRequestSchema.parse({ content: 'Salut', spoken: false })).toEqual({
+        content: 'Salut',
+        spoken: false,
+      });
+      for (const spoken of ['oui', 1, null]) {
+        expect(createMessageRequestSchema.safeParse({ content: 'Salut', spoken }).success).toBe(
+          false,
+        );
+      }
+    });
+
     it('pins the most photos of a message', () => {
       expect(MAX_PHOTOS_PER_MESSAGE).toBe(3);
     });
@@ -598,5 +626,115 @@ describe('photos of a message', () => {
         messageSchema.parse({ ...message, photos: [{ ...photo(1), width: 0 }] }),
       ).toThrow(ZodError);
     });
+  });
+});
+
+describe('documents of a message', () => {
+  const documentId = (n: number) => `00000000-0000-4000-8000-0000000000d${String(n)}`;
+  const photoId = (n: number) => `00000000-0000-4000-8000-0000000000a${String(n)}`;
+  const document = (n: number) => ({
+    id: documentId(n),
+    name: `contrat-${String(n)}.pdf`,
+    kind: 'pdf',
+    bytes: 1200,
+    pages: 12,
+  });
+
+  describe('createMessageRequestSchema', () => {
+    it('pins the most attachments of a message, photos and documents together', () => {
+      expect(MAX_ATTACHMENTS_PER_MESSAGE).toBe(3);
+    });
+
+    it('accepts documents, in the order given, beside photos', () => {
+      expect(
+        createMessageRequestSchema.parse({
+          content: 'Lis',
+          documents: [documentId(2), documentId(1)],
+        }),
+      ).toEqual({ content: 'Lis', documents: [documentId(2), documentId(1)] });
+      expect(
+        createMessageRequestSchema.parse({
+          content: 'Vois',
+          photos: [photoId(1)],
+          documents: [documentId(1), documentId(2)],
+        }),
+      ).toEqual({
+        content: 'Vois',
+        photos: [photoId(1)],
+        documents: [documentId(1), documentId(2)],
+      });
+    });
+
+    it('takes a document without text: the text reads as empty', () => {
+      const documents = [documentId(1)];
+      expect(createMessageRequestSchema.parse({ documents })).toEqual({ content: '', documents });
+      expect(createMessageRequestSchema.parse({ content: '  ', documents })).toEqual({
+        content: '',
+        documents,
+      });
+    });
+
+    it('refuses more than three attachments in all', () => {
+      expect(() =>
+        createMessageRequestSchema.parse({ documents: [1, 2, 3, 4].map(documentId) }),
+      ).toThrow(ZodError);
+      expect(() =>
+        createMessageRequestSchema.parse({
+          photos: [photoId(1), photoId(2)],
+          documents: [documentId(1), documentId(2)],
+        }),
+      ).toThrow(ZodError);
+    });
+
+    it('refuses the same document twice, or an id that is not a uuid', () => {
+      expect(() =>
+        createMessageRequestSchema.parse({ documents: [documentId(1), documentId(1)] }),
+      ).toThrow(ZodError);
+      expect(() => createMessageRequestSchema.parse({ documents: ['42'] })).toThrow(ZodError);
+    });
+
+    it('still refuses a message with neither text nor attachment', () => {
+      expect(() =>
+        createMessageRequestSchema.parse({ content: '', photos: [], documents: [] }),
+      ).toThrow(ZodError);
+    });
+  });
+
+  describe('messageSchema', () => {
+    const message = {
+      id: ID,
+      conversationId: OTHER_ID,
+      role: 'user',
+      content: '',
+      status: 'complete',
+      createdAt: DATE,
+    };
+
+    it('reads the documents of a message, in order', () => {
+      const documents = [
+        document(2),
+        { ...document(1), kind: 'sheet', pages: undefined, sheets: 3 },
+      ];
+      expect(messageSchema.parse({ ...message, documents }).documents).toEqual(documents);
+    });
+
+    it('reads a message without documents as before', () => {
+      expect(messageSchema.parse(message).documents).toBeUndefined();
+    });
+
+    it('refuses more than three documents, or an invalid one', () => {
+      expect(() =>
+        messageSchema.parse({ ...message, documents: [1, 2, 3, 4].map(document) }),
+      ).toThrow(ZodError);
+      expect(() =>
+        messageSchema.parse({ ...message, documents: [{ ...document(1), kind: 'doc' }] }),
+      ).toThrow(ZodError);
+    });
+  });
+
+  it('pins the message of a document that cannot be attached', () => {
+    expect(DOCUMENT_EXPIRED_MESSAGE).toBe(
+      'Un document a expiré ou a déjà été envoyé : renvoie-le.',
+    );
   });
 });

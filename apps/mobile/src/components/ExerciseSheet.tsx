@@ -9,7 +9,9 @@ import { failureMessage, failureOf } from '../api/errors';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BackButton } from './BackButton';
 import { HIDDEN } from './common';
-import { ExerciseDrawings } from './ExerciseDrawings';
+import { ExerciseDrawings, ExercisePhotos } from './ExerciseDrawings';
+import { useSessionTimerShown } from './sessionTimer';
+import { SessionTimerBar } from './SessionTimerBar';
 
 type Load =
   | { stage: 'loading' }
@@ -18,6 +20,9 @@ type Load =
 
 /** What the sheet says when no well-formed exercise id came with the address. */
 const NO_EXERCISE = 'Exercice introuvable.';
+
+/** What the sheet says in place of the drawings of an entry that has none (#394). */
+const NO_DRAWING = 'Pas de dessin pour cet exercice.';
 
 const LEVELS: Readonly<Record<NonNullable<TrainingExercise['level']>, string>> = {
   beginner: 'débutant',
@@ -43,8 +48,14 @@ function tagsSummary(exercise: TrainingExercise): string {
     .join(' ');
 }
 
-/** The credit of an entry of Everkinetic: its drawings and its steps, with its license. */
+/**
+ * The credit of an imported entry: the drawings and the steps of Everkinetic, with its license;
+ * the photos and the steps of free-exercise-db, in the public domain.
+ */
 function creditOf(exercise: TrainingExercise): string | null {
+  if (exercise.source === 'free-exercise-db') {
+    return 'Photos et étapes : free-exercise-db (domaine public)';
+  }
   if (exercise.source !== 'everkinetic') return null;
   const what = exercise.images === null ? 'Étapes' : 'Dessins et étapes';
   return `${what} : Everkinetic, ${exercise.license ?? 'CC BY-SA 4.0'}`;
@@ -59,17 +70,21 @@ interface ExerciseSheetProps {
   exerciseId: string | undefined;
   /** The tip Murphy tied to a pain for this exercise of a session (« Pour ton genou… »). */
   painTip: string | null;
+  /** The session the sheet was opened from: the band of its timer follows (#406). */
+  sessionId?: string | undefined;
 }
 
 /**
  * The sheet of an exercise (issue #329, maquette de l'entraînement, section 2): its two drawings,
  * its muscles, equipment and level, its steps, the mistakes to avoid and, when the session gives
- * one, the tip tied to a pain. An entry without drawings (one Murphy added) shows its steps and
- * muscles only. The credit of Everkinetic leads to the Crédits screen. Every text of the entry is
- * shown as plain text.
+ * one, the tip tied to a pain. An entry without drawings says so where they would be, then shows
+ * its steps and muscles. The credit of Everkinetic leads to the Crédits screen. Every text of the
+ * entry is shown as plain text. Opened from a session, the band of its rest or of its set timed
+ * stays at the bottom (#406).
  */
-export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
+export function ExerciseSheet({ exerciseId, painTip, sessionId }: ExerciseSheetProps) {
   const insets = useSafeAreaInsets();
+  const bandShown = useSessionTimerShown(sessionId);
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [attempt, setAttempt] = useState(0);
   // Another exercise on the same screen (its address changed): nothing of the previous one stays
@@ -142,9 +157,17 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
       {exercise !== null && (
         <ScrollView
           testID="exercise-content"
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
+          // The band of the timer covers the gesture bar: the sheet ends above it.
+          contentContainerStyle={[
+            styles.content,
+            { paddingBottom: (bandShown ? 0 : insets.bottom) + spacing[4] },
+          ]}
         >
-          {exercise.images !== null && (
+          {exercise.images === null ? (
+            <Text style={styles.note}>{NO_DRAWING}</Text>
+          ) : exercise.images.start.endsWith('.jpg') ? (
+            <ExercisePhotos key={exercise.id} exerciseId={exercise.id} />
+          ) : (
             <ExerciseDrawings key={exercise.id} exerciseId={exercise.id} />
           )}
           {credit !== null && (
@@ -216,6 +239,7 @@ export function ExerciseSheet({ exerciseId, painTip }: ExerciseSheetProps) {
           )}
         </ScrollView>
       )}
+      <SessionTimerBar sessionId={sessionId} />
     </View>
   );
 }

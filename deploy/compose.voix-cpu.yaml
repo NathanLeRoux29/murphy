@@ -1,0 +1,20 @@
+# Services vocaux sur une machine sans carte graphique NVIDIA : surcharge de
+# compose.yaml (voir « Services vocaux » dans le README du serveur). Ses balises
+# !reset et !override demandent Docker Compose 2.24 au moins.
+#   docker compose -f deploy/compose.yaml -f deploy/compose.voix-cpu.yaml --profile voix up -d stt
+# La reconnaissance passe sur le processeur, avec Whisper small (environ 3 s de
+# calcul pour 12 s de parole). La voix Qwen3-TTS est trop lente sans carte
+# graphique : `tts` passe dans un profil que personne n'active, et l'appli
+# masque ses boutons.
+
+services:
+  stt:
+    image: ghcr.io/speaches-ai/speaches:0.9.0-rc.3-cpu@sha256:2163775b6df5e451a71200e8f675fed68dbd8ab184fc604453d549e486f22fd2
+    environment:
+      MURPHY_STT_MODEL: ${VOICE_STT_MODEL:-Systran/faster-whisper-small}
+      PRELOAD_MODELS: '["${VOICE_STT_MODEL:-Systran/faster-whisper-small}"]'
+      WHISPER__COMPUTE_TYPE: int8
+    deploy: !reset {}
+
+  tts:
+    profiles: !override [voix-gpu]

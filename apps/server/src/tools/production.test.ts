@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 describe('createProductionTools', () => {
-  it('registers the date and time tool, the calculation tool, the search in the conversations and the memory without web tools: no weather tool', () => {
+  it('registers the date and time tool, the calculation tool, the search in the conversations, the documents and the memory without web tools: no weather tool', () => {
     // The weather comes from web search (`WEB_SEARCH_INSTRUCTIONS`).
     const names = createProductionTools({})
       .all()
@@ -29,6 +29,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -62,6 +63,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -104,6 +106,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -131,6 +134,7 @@ describe('createProductionTools', () => {
       'datetime',
       'calculate',
       'search_conversations',
+      'documents',
       'memory',
       'lists',
       'lists_delete',
@@ -184,5 +188,24 @@ describe('createProductionTools', () => {
     const result = await calculate?.execute({ expression: '120 USD to EUR' }, toolContext());
     expect(result).toMatchObject({ ok: false });
     expect(result !== undefined && !result.ok ? result.error : '').toMatch(/unknown symbol "USD"/);
+  });
+
+  it('tells the log given the code of a breakdown of the documents tool', async () => {
+    const warn = vi.fn();
+    const tools = createProductionTools({ log: { warn } }).all();
+    const documents = tools.find((tool) => tool.name === 'documents');
+    const broken = {
+      documents: {
+        search: () => {
+          throw Object.assign(new Error('texte'), { code: 'SQLITE_BUSY' });
+        },
+      },
+    } as never;
+    const result = await documents?.execute(
+      { action: 'search', query: 'préavis', documentId: null },
+      toolContext({ db: broken }),
+    );
+    expect(result).toMatchObject({ ok: false, outage: true });
+    expect(warn).toHaveBeenCalledWith({ code: 'SQLITE_BUSY' }, 'documents tool failed');
   });
 });
