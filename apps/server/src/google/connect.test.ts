@@ -7,6 +7,7 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_GMAIL_SCOPE,
   startFakeGoogle,
   type FakeGoogle,
 } from '../../test/fakeGoogle.js';
@@ -100,16 +101,18 @@ describe('google:connect', () => {
     expect(page.status).toBe(200);
     expect(page.headers.get('cache-control')).toBe('no-store');
     expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
-    expect(await page.text()).toContain('Agenda Google connecté, tu peux fermer cette page.');
+    expect(await page.text()).toContain(
+      'Google connecté : agenda et Gmail. Tu peux fermer cette page.',
+    );
 
     expect(await running).toBe(0);
     expect(db.googleConnection.get()).toEqual({
       refreshToken: fake.refreshTokens[0],
-      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+      scope: `${FAKE_GOOGLE_CALENDAR_SCOPE} ${FAKE_GOOGLE_GMAIL_SCOPE}`,
       state: 'connected',
       connectedAt: 5_000,
     });
-    expect(term.printed.at(-1)).toBe('Agenda Google connecté.');
+    expect(term.printed.at(-1)).toBe('Google connecté : agenda et Gmail.');
     expect(term.listening()).toBe(false);
   });
 
@@ -123,11 +126,44 @@ describe('google:connect', () => {
     expect(await running).toBe(0);
   });
 
+  it('asks for the calendar and Gmail rights together', async () => {
+    const term = terminal();
+    const running = connect(term);
+    const consent = await consentOf(term);
+    expect(consent.searchParams.get('scope')?.split(' ')).toEqual([
+      FAKE_GOOGLE_CALENDAR_SCOPE,
+      FAKE_GOOGLE_GMAIL_SCOPE,
+    ]);
+    await fetch(consent);
+    expect(await running).toBe(0);
+  });
+
+  it('stores the calendar alone when Gmail was unticked, and says how to open Gmail', async () => {
+    fake.consent = 'without-gmail';
+    const term = terminal();
+    const running = connect(term);
+    const page = await fetch(await consentOf(term));
+    expect(await page.text()).toContain(
+      'Agenda Google connecté, Gmail non autorisé : regarde le terminal. Tu peux fermer cette page.',
+    );
+    expect(await running).toBe(0);
+    expect(db.googleConnection.get()).toMatchObject({
+      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+      state: 'connected',
+    });
+    expect(term.printed.at(-1)).toBe(
+      "Agenda Google connecté. Gmail n'a pas été autorisé : relance la commande et coche Gmail pour l'ouvrir à Murphy.",
+    );
+  });
+
   it('prints the consent address, and how to paste the return address', async () => {
     const term = terminal();
     const running = connect(term);
     const consent = await consentOf(term);
     expect(term.printed).toContain(consent.toString());
+    expect(term.printed).toContain(
+      "Ouvre cette adresse dans ton navigateur et accepte l'accès à l'agenda et à Gmail :",
+    );
     expect(term.printed.join('\n')).toContain('colle-la ici');
     await fetch(consent);
     await running;
@@ -249,7 +285,7 @@ describe('google:connect', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     fake.release();
     expect(await running).toBe(0);
-    expect(term.printed.at(-1)).toBe('Agenda Google connecté.');
+    expect(term.printed.at(-1)).toBe('Google connecté : agenda et Gmail.');
     expect(db.googleConnection.get()?.refreshToken).toBe(fake.refreshTokens[0]);
     expect(term.listening()).toBe(false);
     await abandoned;
@@ -342,7 +378,7 @@ describe('google:disconnect', () => {
     expect(fake.revoked).toEqual(['faux-rafraichir']);
     expect(db.googleConnection.get()).toBeUndefined();
     expect(term.printed).toEqual([
-      'Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC.',
+      'Google déconnecté : accès retiré chez Google et effacé sur le PC.',
     ]);
   });
 
@@ -372,7 +408,7 @@ describe('google:disconnect', () => {
     expect(fake.revoked).toEqual([]);
     expect(db.googleConnection.get()).toBeUndefined();
     expect(term.printed).toEqual([
-      'Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC.',
+      'Google déconnecté : accès déjà retiré chez Google, effacé sur le PC.',
     ]);
   });
 
@@ -394,7 +430,7 @@ describe('google:disconnect', () => {
     const term = terminal();
     expect(await disconnect(term)).toBe(0);
     expect(fake.requests).toEqual([]);
-    expect(term.printed).toEqual(["L'agenda Google n'était pas connecté."]);
+    expect(term.printed).toEqual(["Google n'était pas connecté."]);
   });
 });
 
@@ -468,7 +504,7 @@ describe('runGoogleCommand', { timeout: 20_000 }, () => {
     );
     expect(code).toBe(1);
     expect(term.printed).toEqual([
-      'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent dans la configuration : voir le README du serveur, section « Agenda Google ».',
+      'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent dans la configuration : voir le README du serveur, section « Google ».',
     ]);
     expect(fs.existsSync(dbPath)).toBe(false);
   });

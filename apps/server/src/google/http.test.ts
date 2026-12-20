@@ -179,6 +179,120 @@ describe('the requests to Google', () => {
     },
   );
 
+  it('turns a 404 into a resource not found, keeping its status', async () => {
+    const { url } = await serve((_req, res) => {
+      json(res, 404, { error: { code: 404, message: 'Requested entity was not found.' } });
+    });
+    const error: unknown = await createGoogleHttp()
+      .json({ url, accessToken: ACCESS_TOKEN }, answerSchema, signal)
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ reason: 'notFound', status: 404, refusal: null });
+    expect((error as Error).message).toBe('Google resource not found.');
+  });
+
+  it.each([
+    [{ errors: [{ reason: 'insufficientPermissions' }] }],
+    [{ status: 'PERMISSION_DENIED', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] }],
+  ])('turns a 403 for a right withdrawn into a lost connection', async (detail) => {
+    const { url } = await serve((_req, res) => {
+      json(res, 403, { error: { code: 403, message: 'Insufficient Permission', ...detail } });
+    });
+    await expect(
+      createGoogleHttp().json({ url, accessToken: ACCESS_TOKEN }, answerSchema, signal),
+    ).rejects.toMatchObject({ reason: 'disconnected', status: 403 });
+  });
+
+  it('keeps another 403, a quota, as an outage', async () => {
+    const { url } = await serve((_req, res) => {
+      json(res, 403, {
+        error: { code: 403, errors: [{ reason: 'userRateLimitExceeded' }], message: 'Quota' },
+      });
+    });
+    await expect(
+      createGoogleHttp().json({ url, accessToken: ACCESS_TOKEN }, answerSchema, signal),
+    ).rejects.toMatchObject({ reason: 'unavailable', status: 403 });
+  });
+
+  it.each([
+    [429, 'Mail sending limit exceeded for user.', 'sending_limit'],
+    [400, 'Invalid To header', 'address'],
+    [400, 'Recipient address required', 'address'],
+    [400, 'Invalid Cc header', 'address'],
+    [400, "Précondition échouée d'une autre sorte", 'other'],
+  ] as const)(
+    'turns a %i of a refusable request (%s) into a refusal, its kind alone kept',
+    async (status, message, refusal) => {
+      const { url } = await serve((_req, res) => {
+        json(res, status, { error: { code: status, message, errors: [{ message }] } });
+      });
+      const error: unknown = await createGoogleHttp()
+        .json(
+          { url, method: 'POST', json: { raw: 'x' }, accessToken: ACCESS_TOKEN, refusable: true },
+          answerSchema,
+          signal,
+        )
+        .catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ reason: 'refused', status, refusal });
+      expect((error as Error).message).toBe('Google refused the request.');
+      expect(everything(error)).not.toContain(message);
+    },
+  );
+
+  it('turns any 429 of a refusable request into the limit of the day, whatever its message', async () => {
+    const { url } = await serve((_req, res) => {
+      json(res, 429, { error: { code: 429, message: 'User-rate limit exceeded' } });
+    });
+    await expect(
+      createGoogleHttp().json(
+        { url, accessToken: ACCESS_TOKEN, refusable: true },
+        answerSchema,
+        signal,
+      ),
+    ).rejects.toMatchObject({ reason: 'refused', status: 429, refusal: 'sending_limit' });
+  });
+
+  it('keeps a 429 or a 400 of a request that is not refusable as an outage', async () => {
+    let answer: [number, string] = [429, 'Mail sending limit exceeded'];
+    const { url } = await serve((_req, res) => {
+      json(res, answer[0], { error: { code: answer[0], message: answer[1] } });
+    });
+    const http = createGoogleHttp();
+    await expect(
+      http.json({ url, accessToken: ACCESS_TOKEN }, answerSchema, signal),
+    ).rejects.toMatchObject({ reason: 'unavailable', status: 429, refusal: null });
+    answer = [400, 'Invalid To header'];
+    await expect(
+      http.json({ url, accessToken: ACCESS_TOKEN }, answerSchema, signal),
+    ).rejects.toMatchObject({ reason: 'unavailable', status: 400 });
+  });
+
+  it('reads an answer up to the bound the request gives, past the usual one', async () => {
+    const value = 'x'.repeat(MAX_RESPONSE_BYTES + 10);
+    const { url } = await serve((_req, res) => {
+      json(res, 200, { value });
+    });
+    const http = createGoogleHttp();
+    await expect(http.json({ url }, answerSchema, signal)).rejects.toMatchObject({
+      reason: 'unreadable',
+    });
+    await expect(
+      http.json({ url, maxBytes: MAX_RESPONSE_BYTES + 100 }, answerSchema, signal),
+    ).resolves.toEqual({ value });
+  });
+
+  it('waits as long as the request says, when it gives its own delay', async () => {
+    const timers = manualTimers();
+    const { url, requests } = await serve(() => undefined);
+    const attempt = createGoogleHttp({ timers })
+      .json({ url, timeoutMs: GOOGLE_TIMEOUT_MS * 6 }, answerSchema, signal)
+      .catch((caught: unknown) => caught);
+    await expect.poll(() => requests.length).toBe(1);
+    timers.advance(GOOGLE_TIMEOUT_MS * 6 - 1);
+    expect(timers.pending()).toBe(1);
+    timers.advance(1);
+    expect(await attempt).toMatchObject({ reason: 'unavailable' });
+  });
+
   it('turns an error answer too large to read into an outage', async () => {
     const { url } = await serve((_req, res) => {
       res.writeHead(400).end(`{"error":"invalid_grant","pad":"${'x'.repeat(100_000)}"}`);

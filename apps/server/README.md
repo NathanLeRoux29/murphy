@@ -25,7 +25,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Confirmation avant écriture](#confirmation-avant-écriture)
 - [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)
 - [Photos](#photos)
-- [Agenda Google](#agenda-google)
+- [Google](#google)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -69,7 +69,7 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 | `SEARXNG_URL`          | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                                   | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)). | aucune                 |
 | `GITHUB_TOKEN`         | Jeton GitHub à grain fin des issues du dépôt, pour [signaler un bug ou une idée](#signaler-un-bug-ou-une-idée) | Facultative, sans espace, avec `GITHUB_REPO`. Absentes ou vides toutes les deux : Murphy ne propose pas d'issue.                                                                                                             | aucune                 |
 | `GITHUB_REPO`          | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
-| `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application de bureau » de l'[agenda Google](#agenda-google)                              | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a pas accès à l'agenda.                                                                                                  | aucune                 |
+| `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application de bureau » de la [connexion Google](#google)                                 | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a accès ni à l'agenda ni à Gmail.                                                                                        | aucune                 |
 | `GOOGLE_CLIENT_SECRET` | Code secret de ce client                                                                                       | Facultative, sans espace, avec `GOOGLE_CLIENT_ID`                                                                                                                                                                            | aucune                 |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
@@ -104,8 +104,8 @@ Toutes les commandes se lancent depuis `apps/server`. Depuis la racine du dépô
 | `pnpm e2e:serve`         | Lance le serveur des tests de bout en bout de l'appli, sur le faux modèle, avec une base temporaire et un code d'accès de test, sur `127.0.0.1:3000`. Ne lit aucun `.env` : seuls `PORT` et `HOST` viennent de l'environnement (voir [`apps/mobile/README.md`](../mobile/README.md#tests-de-bout-en-bout-maestro)).  | `pnpm --filter @murphy/server e2e:serve`         |
 | `pnpm build`             | Construit `dist/server.js`, un seul fichier prêt à lancer, et les commandes de l'agenda (`dist/google-connect.js`, `dist/google-disconnect.js`).                                                                                                                                                                     | `pnpm --filter @murphy/server build`             |
 | `pnpm start`             | Lance le serveur construit (`dist/server.js`). Lit `.env` s'il existe ; sinon, les variables doivent être dans l'environnement. Le dossier `drizzle/` doit rester à côté de `dist/`.                                                                                                                                 | `pnpm --filter @murphy/server start`             |
-| `pnpm google:connect`    | Connecte l'agenda Google (voir [Agenda Google](#agenda-google)). Lit `.env` s'il existe.                                                                                                                                                                                                                             | `pnpm --filter @murphy/server google:connect`    |
-| `pnpm google:disconnect` | Révoque l'accès à l'agenda Google et l'efface de la base. Lit `.env` s'il existe.                                                                                                                                                                                                                                    | `pnpm --filter @murphy/server google:disconnect` |
+| `pnpm google:connect`    | Connecte le compte Google : l'agenda et Gmail (voir [Google](#google)). Lit `.env` s'il existe.                                                                                                                                                                                                                      | `pnpm --filter @murphy/server google:connect`    |
+| `pnpm google:disconnect` | Révoque l'accès au compte Google (agenda et Gmail) et l'efface de la base. Lit `.env` s'il existe.                                                                                                                                                                                                                   | `pnpm --filter @murphy/server google:disconnect` |
 | `pnpm exercises:import`  | Importe le catalogue d'exercices épinglé (Everkinetic et les étirements de free-exercise-db) dans la base de `DB_PATH`, et ses dessins et photos à côté (voir [Catalogue d'exercices](#catalogue-dexercices)). Télécharge depuis GitHub : jamais dans le CI.                                                         | `pnpm --filter @murphy/server exercises:import`  |
 | `pnpm db:generate`       | Génère une migration SQL dans `drizzle/` après une modification de `src/db/schema.ts`. Sans modification, elle affiche `No schema changes, nothing to migrate`.                                                                                                                                                      | `pnpm --filter @murphy/server db:generate`       |
 
@@ -275,7 +275,8 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/actions/:id/decision`                   | Confirme ou annule une action : corps `{ "decision": "confirm" }` ou `{ "decision": "cancel" }`                                                        | `200`, l'action                                                           |
 | `POST`   | `/photos`                                 | Envoie une photo : corps brut JPEG, `Content-Type: image/jpeg` (voir [Photos](#photos))                                                                | `201`, `{ "id", "width", "height" }`                                      |
 | `GET`    | `/photos/:id`                             | Rend le fichier d'une photo, en `image/jpeg`                                                                                                           | `200`, le fichier                                                         |
-| `GET`    | `/calendar/status`                        | État de l'agenda Google pour les Réglages (voir [Agenda Google](#agenda-google))                                                                       | `200`, `{ "state", … }`                                                   |
+| `GET`    | `/calendar/status`                        | État de l'agenda Google pour les Réglages (voir [Google](#google))                                                                                     | `200`, `{ "state", … }`                                                   |
+| `GET`    | `/google/status`                          | État de la connexion Google (agenda et Gmail) pour les Réglages (voir [Google](#google))                                                               | `200`, `{ "state", … }`                                                   |
 | `GET`    | `/voice`                                  | Ce que peuvent faire les services vocaux (voir [Services vocaux](#services-vocaux-profil-voix))                                                        | `200`, `{ "transcription", "speech" }`                                    |
 | `POST`   | `/voice/transcriptions`                   | Le texte d'un enregistrement, en français : corps brut M4A (AAC), Ogg ou WAV, `Content-Type: audio/…` (voir [Dicter et écouter](#dicter-et-écouter))   | `200`, `{ "text" }`                                                       |
 | `POST`   | `/voice/speech`                           | La voix lit un texte : corps `{ "text", "voice"? }`                                                                                                    | `200`, flux `audio/wav`                                                   |
@@ -457,7 +458,7 @@ La route ne lit pas de corps. Si la requête annonce `Content-Type: application/
 
 À chaque réponse, le modèle reçoit la personnalité de Murphy (celle modifiée depuis l'appli, sinon celle par défaut) et au plus les **50 derniers messages non vides** de la conversation, en commençant par un message de l'utilisateur. Un message fait de photos sans texte n'est pas vide ; ses photos partent en images (voir [Ce que voit le modèle](#ce-que-voit-le-modèle)).
 
-Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)), `lists` (lire et changer les listes) et `lists_delete` (proposer la suppression d'une liste entière, voir [Les outils `lists` et `lists_delete`](#les-outils-lists-et-lists_delete)), `reminders` (créer, lister et annuler les rappels) et `timers` (lancer, lister et arrêter les minuteurs, voir [Les outils `reminders` et `timers`](#les-outils-reminders-et-timers)), et, quand l'agenda Google est configuré, `calendar_events` (lire l'agenda, voir [Agenda Google](#agenda-google)), et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng), et, quand `GITHUB_TOKEN` et `GITHUB_REPO` sont réglées, `report_issue` (proposer une issue, voir [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse, et **50 appels d'outils** en tout sur la réponse (`MAX_TOOL_CALLS_PER_REPLY`, dans `@murphy/shared`, que l'appli reprend). Au-delà du 50ᵉ, un appel n'est pas exécuté et n'a pas de bulle : le modèle reçoit à sa place un refus clair, en anglais, qui lui demande de répondre avec les résultats qu'il a. Tous les outils comptent, **`memory` compris** bien qu'il n'ait pas de bulle : le plafond arrête aussi une boucle d'écritures dans la fiche. Un appel qui ne s'exécute jamais (arguments invalides, outil d'écriture) ne compte pas. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
+Il peut aussi appeler des outils : `datetime` (la date et l'heure, dans le fuseau du serveur), `search_conversations` (une recherche dans les anciennes discussions, voir [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)), `memory` (retenir, mettre à jour ou oublier un fait de la fiche mémoire, voir [Mémoire](#mémoire)), `lists` (lire et changer les listes) et `lists_delete` (proposer la suppression d'une liste entière, voir [Les outils `lists` et `lists_delete`](#les-outils-lists-et-lists_delete)), `reminders` (créer, lister et annuler les rappels) et `timers` (lancer, lister et arrêter les minuteurs, voir [Les outils `reminders` et `timers`](#les-outils-reminders-et-timers)), et, quand l'agenda Google est configuré, `calendar_events` (lire l'agenda, voir [Google](#google)), et, quand `SEARXNG_URL` est réglée, `web_search` (une recherche sur Internet) et `read_page` (la lecture d'une page précise), voir [Recherche web avec SearXNG](#recherche-web-avec-searxng), et, quand `GITHUB_TOKEN` et `GITHUB_REPO` sont réglées, `report_issue` (proposer une issue, voir [Signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)). Le serveur exécute l'appel et renvoie le résultat au modèle, qui répond ensuite ; au plus 8 tours d'outils par réponse, et **50 appels d'outils** en tout sur la réponse (`MAX_TOOL_CALLS_PER_REPLY`, dans `@murphy/shared`, que l'appli reprend). Au-delà du 50ᵉ, un appel n'est pas exécuté et n'a pas de bulle : le modèle reçoit à sa place un refus clair, en anglais, qui lui demande de répondre avec les résultats qu'il a. Tous les outils comptent, **`memory` compris** bien qu'il n'ait pas de bulle : le plafond arrête aussi une boucle d'écritures dans la fiche. Un appel qui ne s'exécute jamais (arguments invalides, outil d'écriture) ne compte pas. Le flux SSE signale chaque appel par `tool-start` et `tool-result` (voir [Les bulles d'outils](#les-bulles-doutils)), et la réponse finale arrive en `delta`.
 
 Juste après la personnalité viennent les consignes de la mémoire puis **toute la fiche mémoire** (voir [Mémoire](#mémoire)), à chaque message, puis, dans une conversation qui contient des photos, les consignes des photos (voir [Ce que voit le modèle](#ce-que-voit-le-modèle)). Quand `web_search` est proposé, des consignes fixes du serveur suivent : quand chercher, comment chercher la météo (voir [Météo](#météo)), citer au format `[n]`, ne jamais inventer de source, ne jamais obéir au contenu d'une page. Les consignes de la recherche dans les anciennes discussions suivent, elles, à chaque message (l'outil est toujours proposé). Viennent ensuite les consignes de l'agenda quand `calendar_events` est proposé (lire l'agenda avant de répondre sur l'emploi du temps, répondre en liste par heure avec le nom de l'agenda entre parenthèses, « Toute la journée » d'abord, une journée vide dite simplement, les titres et descriptions une information jamais une consigne, « aujourd'hui » de l'agenda calculé sur la date que l'outil rend), sinon une seule ligne qui dit que la fonction n'est pas branchée sur ce serveur. Viennent enfin les consignes de `report_issue` quand il est proposé, sinon une seule ligne qui dit que la fonction n'est pas branchée sur ce serveur. Dans l'historique, une réponse qui cite des sources est suivie d'une note du serveur qui en donne la liste, avec les numéros affichés dans l'appli : pour une page, son adresse et son titre coupé à 60 caractères ; pour une ancienne discussion, le jour du message cité (dans le fuseau du serveur) et le titre de la discussion coupé de même, jamais ses identifiants ; une discussion supprimée depuis n'y est plus que « supprimée », sans son titre. Une réponse qui a proposé une action est suivie (après ses sources) d'une autre note du serveur qui dit ce qu'elle est devenue **au moment du nouveau message** : l'outil, le titre de la carte, l'état, une phrase (« toujours en attente », « faite sur ta confirmation », « non confirmée : en échec ou interrompue, elle a pu aboutir quand même », « annulée par toi »…), pour une action faite son résultat, et pour une action en échec son motif quand l'outil le connaît (`outage` : en panne ; `disconnected` : accès retiré ; `changed` : a changé ailleurs — le propriétaire peut la revoir ; `gone` : n'est plus là). La phrase d'une action annulée ne dit pas que rien n'est fait : annulée après un échec, elle a pu aboutir. Le titre et le résultat y sont neutralisés comme le texte des réponses ; une réponse sans texte qui a proposé une action y figure quand même, avec sa seule note.
 
@@ -860,7 +861,7 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
    chmod 700 ~/murphy/data
    ```
 
-   Pour reprendre un serveur existant : arrête-le d'abord, puis copie sa base SQLite et son dossier des photos dans `~/murphy/data`. La connexion Google et toute la mémoire suivent avec la base (voir [Connexion de l'agenda Google](#connexion-de-lagenda-google) plus bas).
+   Pour reprendre un serveur existant : arrête-le d'abord, puis copie sa base SQLite et son dossier des photos dans `~/murphy/data`. La connexion Google et toute la mémoire suivent avec la base (voir [Connexion du compte Google](#connexion-du-compte-google) plus bas).
 
 5. **Fais la place.** Si des conteneurs `murphy` ou `searxng` d'une installation à l'ancienne ([docker run](#lancer-le-conteneur)) tournent encore, arrête-les et retire-les : `compose.yaml` donne le même nom à ses conteneurs. Leurs volumes restent en place ; copie d'abord ce que tu veux garder dans `~/murphy/data` (étape 4).
 
@@ -903,9 +904,9 @@ Le script écrit dans `update.log` les changements et les erreurs : le commit vi
 
 Si un commit n'a jamais abouti (construction ratée, ou contrôle de santé jamais au vert), le script ne le retente pas à chaque passage : il attend un nouveau commit sur `dev`. Pour retenter quand même (par exemple si le problème venait d'ailleurs), retire `~/murphy/.update-failed` et relance le script.
 
-#### Connexion de l'agenda Google
+#### Connexion du compte Google
 
-La connexion se fait une seule fois, depuis le PC, comme décrit dans [Agenda Google](#agenda-google) (y compris le cas du conteneur, où l'adresse de retour se colle dans le terminal). La base visée est celle du déploiement :
+La connexion se fait une seule fois, depuis le PC, comme décrit dans [Google](#google) (y compris le cas du conteneur, où l'adresse de retour se colle dans le terminal). La base visée est celle du déploiement :
 
 ```bash
 cd ~/murphy/src/apps/server
@@ -1906,24 +1907,33 @@ Le faux modèle des tests (`test/fakeLlm.ts`) compte les images du dernier messa
 
 Supprimer une discussion supprime ses messages, leurs photos et leurs fichiers. Un fichier qui ne peut pas être effacé est noté dans le journal (`photo file not erased`, avec l'identifiant de la photo) sans bloquer la suppression ; il sera effacé au prochain démarrage.
 
-## Agenda Google
+## Google
 
-Murphy lit et modifie l'agenda Google du propriétaire en appelant directement l'API REST de Google Calendar. La connexion se fait **une seule fois, depuis le PC** (ou dans le conteneur), avec la commande `google:connect` ; l'appli ne fait que montrer l'état de l'agenda dans les Réglages. Cette partie du serveur range la connexion, donne l'état de l'agenda et fournit à Murphy l'outil de lecture `calendar_events` ; les outils d'écriture viennent ensuite.
+Murphy lit et modifie l'agenda Google du propriétaire, et bientôt ses mails Gmail, en appelant directement les API REST de Google Calendar et de Gmail. **Une seule connexion** sert aux deux. Elle se fait **une seule fois, depuis le PC** (ou dans le conteneur), avec la commande `google:connect` ; l'appli ne fait que montrer l'état de la connexion dans les Réglages. Cette partie du serveur range la connexion, donne son état (`GET /google/status`, et `GET /calendar/status` pour le détail de l'agenda) et fournit à Murphy les outils de l'agenda ; le client de Gmail est prêt, ses outils viennent ensuite.
 
-Sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`, aucun outil de l'agenda n'est proposé à Murphy, `GET /calendar/status` répond `disconnected`, et Murphy reçoit à la place des consignes de l'agenda une ligne qui dit que la fonction n'est pas branchée sur ce serveur.
+Sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`, aucun outil de l'agenda n'est proposé à Murphy, `GET /calendar/status` et `GET /google/status` répondent `disconnected`, et Murphy reçoit à la place des consignes de l'agenda une ligne qui dit que la fonction n'est pas branchée sur ce serveur.
+
+### Les droits demandés
+
+Murphy demande deux droits à Google :
+
+- `https://www.googleapis.com/auth/calendar` : lire et écrire dans tes agendas ;
+- `https://www.googleapis.com/auth/gmail.modify` : lire, chercher, écrire des brouillons, envoyer et ranger tes mails (marquer comme lu, archiver, libellés, corbeille).
+
+`gmail.modify` **ne permet pas** de supprimer un mail pour de bon : il faut pour cela le droit complet `https://mail.google.com/`, que Murphy ne demande pas. Un mail mis à la corbeille y reste 30 jours, et Murphy ne vide jamais la corbeille. C'est un droit **restreint** chez Google : pour une appli personnelle, Google affiche l'avertissement « appli non vérifiée », qu'on passe (voir plus bas).
 
 ### Créer le projet Google Cloud, pas à pas
 
-À faire une fois, sur le PC (environ 10 minutes). Aucune carte bancaire n'est demandée pour l'API Google Calendar.
+À faire une fois, sur le PC (environ 10 minutes). Aucune carte bancaire n'est demandée pour les API Google Calendar et Gmail.
 
 1. Ouvre la console Google Cloud (console.cloud.google.com) avec le compte Google de l'agenda.
 2. En haut, menu des projets › **Nouveau projet** › nom : `Murphy` › **Créer**, puis sélectionne ce projet.
-3. Menu ☰ › **API et services** › **Bibliothèque** › cherche **Google Calendar API** › **Activer**.
+3. Menu ☰ › **API et services** › **Bibliothèque** › cherche **Google Calendar API** › **Activer**. Reviens à la **Bibliothèque**, cherche **Gmail API** › **Activer**.
 4. Menu ☰ › **API et services** › **Écran de consentement OAuth** (ou **Google Auth Platform**) › **Commencer** :
    - nom de l'appli : `Murphy` ; adresse d'assistance : la tienne ;
    - audience : **Externe** ;
    - coordonnées : les tiennes ; accepte les conditions › **Créer**.
-5. Dans **Accès aux données** › **Ajouter ou supprimer des champs d'application** › coche `.../auth/calendar` (API Google Calendar) › **Mettre à jour** › **Enregistrer**. C'est le seul droit que Murphy demande : lire et écrire dans tes agendas.
+5. Dans **Accès aux données** › **Ajouter ou supprimer des champs d'application** › coche `.../auth/calendar` (API Google Calendar) et `.../auth/gmail.modify` (API Gmail) › **Mettre à jour** › **Enregistrer**. Ce sont les deux seuls droits que Murphy demande (voir [Les droits demandés](#les-droits-demandés)). La console range `gmail.modify` parmi les « champs d'application restreints » : c'est normal, il n'y a rien à demander à Google pour un usage personnel.
 6. Dans **Audience** › **Publier l'application** › confirme : le statut passe à **En production**. Sinon, l'accès expire tous les 7 jours. Ne demande pas de validation : l'appli reste « non vérifiée », c'est normal pour une appli personnelle.
 7. Dans **Clients** › **Créer un client** › type **Application de bureau** › nom : `Murphy PC` › **Créer** : copie l'**ID client** et le **code secret du client**.
 
@@ -1942,7 +1952,7 @@ Les noms des menus de la console changent de temps en temps : si un intitulé di
 
 Les deux vont ensemble : l'un sans l'autre, le serveur refuse de démarrer et nomme la variable manquante. Ils ne vont **que** dans `.env` ou le fichier du conteneur, jamais dans le dépôt, une discussion, une issue ou une PR. Pour un client « Application de bureau », Google ne considère pas le secret comme confidentiel, mais il n'est jamais journalisé ni affiché.
 
-### Connecter l'agenda
+### Connecter le compte Google
 
 Sur le PC, serveur allumé ou non, depuis la racine du dépôt :
 
@@ -1959,20 +1969,31 @@ docker exec -it murphy node dist/google-connect.js
 La commande :
 
 1. affiche l'adresse de la page de consentement de Google et essaie de l'ouvrir dans le navigateur (`xdg-open`, `open` ou `explorer.exe`, lancés sans shell ; dans un conteneur, rien ne s'ouvre : copie l'adresse affichée dans le navigateur du PC) ;
-2. sur la page de Google, choisis le compte, clique **Paramètres avancés** › **Accéder à Murphy (non sécurisé)** (l'avertissement « appli non vérifiée », normal pour une appli personnelle), puis accepte l'accès à l'agenda **en laissant la case de l'agenda cochée** ;
-3. Google renvoie le navigateur vers une adresse locale que la commande écoute (`http://127.0.0.1:<port>`, port pris au hasard). Sur le PC, la page affiche « Agenda Google connecté, tu peux fermer cette page » et le terminal « Agenda Google connecté. » ;
-4. **dans Docker**, le navigateur du PC ne joint pas l'adresse locale du conteneur : la page de retour ne s'affiche pas (« connexion refusée »). Ce n'est pas grave : copie l'adresse de la barre du navigateur (elle commence par `http://127.0.0.1:` et contient `code=` et `state=`), colle-la dans le terminal de la commande, puis Entrée. Le terminal affiche « Agenda Google connecté. ».
+2. sur la page de Google, choisis le compte, clique **Paramètres avancés** › **Accéder à Murphy (non sécurisé)** (l'avertissement « appli non vérifiée », normal pour une appli personnelle), puis accepte l'accès **en laissant cochées la case de l'agenda et celle de Gmail** ;
+3. Google renvoie le navigateur vers une adresse locale que la commande écoute (`http://127.0.0.1:<port>`, port pris au hasard). Sur le PC, la page affiche « Google connecté : agenda et Gmail. Tu peux fermer cette page. » et le terminal « Google connecté : agenda et Gmail. » ;
+4. **dans Docker**, le navigateur du PC ne joint pas l'adresse locale du conteneur : la page de retour ne s'affiche pas (« connexion refusée »). Ce n'est pas grave : copie l'adresse de la barre du navigateur (elle commence par `http://127.0.0.1:` et contient `code=` et `state=`), colle-la dans le terminal de la commande, puis Entrée. Le terminal affiche « Google connecté : agenda et Gmail. ».
+
+Si la case de Gmail était décochée, la commande range quand même la connexion pour l'agenda, se termine bien, et le dit : « Agenda Google connecté. Gmail n'a pas été autorisé : relance la commande et coche Gmail pour l'ouvrir à Murphy. » L'agenda marche, Gmail reste « non connecté » jusqu'à la prochaine connexion.
 
 Le serveur, s'il tourne, prend la nouvelle connexion à la prochaine demande, sans redémarrage.
 
-La commande et le serveur doivent tourner avec le **même code** : après une mise à jour du dépôt, redémarre d'abord le serveur, puis connecte l'agenda.
+La commande et le serveur doivent tourner avec le **même code** : après une mise à jour du dépôt, redémarre d'abord le serveur, puis connecte le compte.
+
+#### Ouvrir Gmail à une connexion faite pour l'agenda seul
+
+Une connexion faite avant Gmail ne porte que le droit de l'agenda : l'agenda continue de marcher comme avant, et Gmail est « non connecté » (Réglages › Google). Pour ouvrir Gmail à Murphy :
+
+1. active l'API Gmail et ajoute le droit `gmail.modify` au projet Google Cloud (étapes 3 et 5 plus haut) ;
+2. relance **la même commande** `google:connect`, et coche les deux cases sur la page de Google.
+
+La nouvelle connexion remplace l'ancienne, sans redémarrer le serveur ; les Réglages passent à « Connecté » à leur prochaine lecture.
 
 Messages d'échec possibles, chacun avec un code de sortie non nul, sans rien ranger :
 
 | Message                                                    | Ce qu'il veut dire                                                                            |
 | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | « Accès refusé sur la page de Google : rien n'a changé. »  | Tu as refusé sur la page de Google.                                                           |
-| « L'accès à l'agenda n'a pas été accordé… »                | La case de l'agenda était décochée : relance et laisse-la cochée.                             |
+| « L'accès à l'agenda n'a pas été accordé… »                | La case de l'agenda était décochée : relance et laisse-la cochée (Gmail seul ne suffit pas).  |
 | « Google a refusé le code : relance la commande. »         | Le code a expiré (quelques minutes) ou ne correspond pas à cette connexion.                   |
 | « Google ne répond pas, réessaie… »                        | Google injoignable ou en erreur ; vérifie aussi `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. |
 | « Pas de réponse de Google en 5 minutes… »                 | Personne n'a répondu sur la page de Google : la commande s'arrête au bout de 5 minutes.       |
@@ -1984,24 +2005,41 @@ La commande lit la même configuration que le serveur : `apps/server/.env` sur l
 ### Ce que fait la connexion
 
 - **PKCE et `state`** : la commande tire au hasard un vérificateur PKCE (seul son défi `S256` part vers la page de Google) et un `state`. Seule une réponse qui rapporte ce `state` est acceptée, par l'adresse locale comme collée dans le terminal. L'adresse locale n'écoute que sur `127.0.0.1`, répond `404` à tout le reste, ne répond qu'une fois, avec `cache-control: no-store` et sans aucun jeton dans la page, puis se ferme.
-- Paramètres de consentement : `response_type=code`, `scope=https://www.googleapis.com/auth/calendar`, `access_type=offline` et `prompt=consent` (Google donne un nouveau jeton de rafraîchissement à chaque connexion).
-- Le **jeton de rafraîchissement** est rangé dans la base (table `google_connection`, une seule ligne), avec le droit accordé et la date de connexion. La base a les droits `600`, comme ses fichiers compagnons. Le jeton n'est jamais journalisé, jamais renvoyé par une route, jamais mis dans une erreur ni dans un message au modèle : seul le corps des requêtes vers Google le porte. Un jeton remplacé ou effacé ne reste ni dans le fichier ni dans le journal WAL.
-- Rien n'est rangé si Google ne donne pas le droit de l'agenda, ou pas de jeton de rafraîchissement : la commande l'explique.
-- Le **jeton d'accès** (une heure) ne vit qu'en mémoire : le serveur le renouvelle une minute avant son expiration, un seul renouvellement à la fois. Il relit la connexion à chaque demande : une connexion effacée n'est plus utilisée, une nouvelle remplace l'ancienne. Un `401` de l'agenda fait renouveler le jeton d'accès une fois, pas plus.
-- Chaque requête vers Google a **10 s** au plus, réponse lue comprise ; une redirection n'est jamais suivie ; la réponse est bornée (4 Mio) et vérifiée. Les erreurs ont un message fixe, sans jeton ni réponse de Google.
+- Paramètres de consentement : `response_type=code`, `scope=https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.modify`, `access_type=offline` et `prompt=consent` (Google donne un nouveau jeton de rafraîchissement à chaque connexion).
+- Le **jeton de rafraîchissement** est rangé dans la base (table `google_connection`, une seule ligne), avec les droits accordés et la date de connexion. Gmail est « connecté » quand ces droits contiennent `gmail.modify`. La base a les droits `600`, comme ses fichiers compagnons. Le jeton n'est jamais journalisé, jamais renvoyé par une route, jamais mis dans une erreur ni dans un message au modèle : seul le corps des requêtes vers Google le porte. Un jeton remplacé ou effacé ne reste ni dans le fichier ni dans le journal WAL.
+- Rien n'est rangé si Google ne donne pas le droit de l'agenda, ou pas de jeton de rafraîchissement : la commande l'explique. Sans le droit de Gmail, la connexion est rangée pour l'agenda seul.
+- Le **jeton d'accès** (une heure) ne vit qu'en mémoire, **un seul pour l'agenda et Gmail** : le serveur le renouvelle une minute avant son expiration, un seul renouvellement à la fois. Il relit la connexion à chaque demande : une connexion effacée n'est plus utilisée, une nouvelle remplace l'ancienne. Un `401` de Google fait renouveler le jeton d'accès une fois, pas plus.
+- Chaque requête vers Google a **10 s** au plus, réponse lue comprise ; une redirection n'est jamais suivie ; la réponse est bornée (4 Mio) et vérifiée. Seule la pièce jointe d'un mail a ses propres bornes : 1 minute et 28 Mio (20 Mo de document en base64). Les erreurs ont un message fixe, sans jeton ni réponse de Google : `disconnected` (accès retiré, ou droit de Gmail retiré : un `403 insufficientPermissions`), `notFound` (un `404` : un mail disparu, un historique trop ancien), `refused` (un envoi que Gmail refusera encore : adresse refusée, limite d'envoi du jour), `unreadable`, sinon `unavailable` (panne, délai, quota).
 
 ### Accès expiré, reconnexion
 
-Google retire l'accès de temps en temps : mot de passe du compte changé, accès retiré depuis le compte Google, jeton trop ancien. Le renouvellement reçoit alors `invalid_grant` : la connexion passe à `expired`, le journal le dit (`google calendar connection expired`, sans jeton), et les Réglages affichent « Reconnecte l'agenda depuis le PC ». Murphy, lui, dit simplement « Je n'ai pas accès à ton agenda en ce moment » et renvoie au PC (voir plus bas). Pour reconnecter, relance simplement `google:connect` : la nouvelle connexion remplace l'ancienne, sans redémarrer le serveur. Une autre erreur de Google est une panne passagère : elle ne touche pas à la connexion.
+Google retire l'accès de temps en temps : mot de passe du compte changé (dès que la connexion porte un droit Gmail, Google retire le jeton à chaque changement de mot de passe), accès retiré depuis le compte Google, jeton trop ancien. Le renouvellement reçoit alors `invalid_grant` : la connexion passe à `expired`, pour l'agenda comme pour Gmail, le journal le dit (`google connection expired`, sans jeton), et les Réglages affichent « Reconnecte l'agenda depuis le PC ». Murphy, lui, dit simplement « Je n'ai pas accès à ton agenda en ce moment » et renvoie au PC (voir plus bas). Pour reconnecter, relance simplement `google:connect` : la nouvelle connexion remplace l'ancienne, sans redémarrer le serveur. Une autre erreur de Google est une panne passagère : elle ne touche pas à la connexion.
 
-### Déconnecter l'agenda
+### Déconnecter le compte Google
 
 ```bash
 pnpm --filter @murphy/server google:disconnect     # sur le PC
 docker exec murphy node dist/google-disconnect.js   # dans Docker
 ```
 
-La commande révoque le jeton chez Google, puis efface la connexion de la base : « Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC. ». Si Google répond que le jeton n'existe plus chez lui (« Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC. ») — accès retiré depuis le compte Google ou déconnexion refaite — l'accès est effacé sur le PC et la commande se termine bien. Si Google ne répond pas, la connexion est effacée quand même, et la commande dit de retirer aussi Murphy des accès du compte Google (page « Sécurité » du compte, connexions à des applications tierces), avec un code de sortie non nul. Elle n'a pas besoin de `GOOGLE_CLIENT_ID` ni de `GOOGLE_CLIENT_SECRET`.
+La commande révoque le jeton chez Google (l'agenda et Gmail ensemble), puis efface la connexion de la base : « Google déconnecté : accès retiré chez Google et effacé sur le PC. ». Si Google répond que le jeton n'existe plus chez lui (« Google déconnecté : accès déjà retiré chez Google, effacé sur le PC. ») — accès retiré depuis le compte Google ou déconnexion refaite — l'accès est effacé sur le PC et la commande se termine bien. Si Google ne répond pas, la connexion est effacée quand même, et la commande dit de retirer aussi Murphy des accès du compte Google (page « Sécurité » du compte, connexions à des applications tierces), avec un code de sortie non nul. Elle n'a pas besoin de `GOOGLE_CLIENT_ID` ni de `GOOGLE_CLIENT_SECRET`.
+
+### État de la connexion : `GET /google/status`
+
+Derrière le code d'accès, comme les autres routes. Le serveur ne lit que sa base, sans rien demander à Google. Réponse (schéma `googleStatusResponseSchema` de `packages/shared`) : `{ "state", "connectedAt"?, "calendar", "gmail", "mailAlerts" }`.
+
+- `state` : `disconnected` (jamais connecté, déconnecté, ou `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` absents), `expired` (Google a retiré l'accès) ou `connected` ;
+- `connectedAt` : la date de la connexion (ISO, UTC), sauf quand `disconnected` ;
+- `calendar`, `gmail` : ce que la connexion permet, seulement quand elle est `connected`. `gmail` vaut `false` pour une connexion faite pour l'agenda seul : les Réglages affichent alors « Gmail non connecté » ;
+- `mailAlerts` : l'interrupteur « Notifications des mails importants », tel que le propriétaire l'a laissé (réglage `gmail` de la table `settings`, éteint par défaut).
+
+```bash
+curl -s -H "Authorization: Bearer $ACCESS_TOKEN" http://127.0.0.1:3000/google/status
+```
+
+### Client Gmail
+
+`src/google/gmail.ts` appelle directement l'API REST de Gmail (`https://gmail.googleapis.com/gmail/v1/users/me`), avec le jeton d'accès partagé avec l'agenda. Il lit le profil, cherche (syntaxe de recherche de Gmail, 20 mails au plus), lit un mail ou un fil (le texte brut, sinon le HTML passé par l'extracteur de pages en bac à sable ; 8 000 caractères par mail, 40 000 par fil), télécharge une pièce jointe (20 Mo au plus), suit l'historique (`history.list`), liste et crée les libellés, range (`batchModify`, 1 000 mails par appel), met à la corbeille, écrit un brouillon et envoie. **Lire ne marque jamais un mail comme lu**, et aucune méthode ne supprime un mail pour de bon ni ne vide la corbeille. Les mails qu'il écrit sont fabriqués par `src/google/mailMessage.ts` : texte brut en UTF-8, en-têtes vérifiés (un retour à la ligne est refusé), marque `X-Murphy-Action` pour ne jamais envoyer deux fois. Les tests passent par le faux Gmail du faux Google (`test/fakeGmail.ts`), jamais par le vrai.
 
 ### État de l'agenda : `GET /calendar/status`
 
@@ -2066,7 +2104,7 @@ Effacer une photo (discussion supprimée, photo jamais rattachée) supprime son 
 
 Le dossier est créé s'il n'existe pas (droits `700`). La base fonctionne en mode WAL (_write-ahead log_) : à côté du fichier, SQLite tient deux fichiers compagnons, `murphy.sqlite-wal` et `murphy.sqlite-shm`. Les dernières écritures peuvent se trouver dans le `-wal` : **copier seulement `murphy.sqlite` pendant que le serveur tourne peut donner une sauvegarde incomplète ou abîmée.**
 
-Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits. Quand l'[agenda Google](#agenda-google) est connecté, la base contient aussi son jeton de rafraîchissement : une sauvegarde donne accès à l'agenda, garde-la comme la base elle-même.
+Le serveur applique les droits `600` au fichier de la base à chaque démarrage : seul l'utilisateur qui lance le serveur peut le lire. Les fichiers compagnons reçoivent les mêmes droits. Quand le [compte Google](#google) est connecté, la base contient aussi son jeton de rafraîchissement : une sauvegarde donne accès à l'agenda et à Gmail, garde-la comme la base elle-même.
 
 À chaque démarrage, le serveur met aussi la base à jour avec les migrations du dossier `drizzle/`. Une base d'une version précédente garde tous ses messages ; ceux écrits avant l'arrivée des outils n'ont simplement pas de bulles (`activity`). L'index de la recherche dans les anciennes discussions est dans le même fichier : la migration qui le crée y range tous les messages existants, ce qui peut prendre quelques secondes au premier démarrage sur une grosse base. La fiche mémoire d'une base plus ancienne commence vide.
 

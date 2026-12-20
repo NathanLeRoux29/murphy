@@ -192,7 +192,7 @@ describe('startServer', { timeout: 20_000 }, () => {
       google.expireAccessTokens();
       expect(await status(server)).toEqual({ state: 'expired' });
       const log = lines.join('');
-      expect(log).toContain('google calendar connection expired');
+      expect(log).toContain('google connection expired');
       for (const token of [
         ...google.issued,
         'faux-rafraichir-demarrage',

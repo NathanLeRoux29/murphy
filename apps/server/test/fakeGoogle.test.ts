@@ -4,6 +4,7 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_GMAIL_SCOPE,
   FAKE_GOOGLE_OUTAGE_WORD,
   startFakeGoogle,
   type FakeGoogle,
@@ -102,6 +103,19 @@ describe('the fake Google', () => {
     expect(google.refreshTokens).toEqual([body['refresh_token']]);
     expect(google.accessTokens).toEqual([body['access_token']]);
     expect((await exchange(code)).status).toBe(400);
+  });
+
+  it('grants the calendar and Gmail rights asked, or the calendar alone when Gmail is unticked', async () => {
+    const both = `${FAKE_GOOGLE_CALENDAR_SCOPE} ${FAKE_GOOGLE_GMAIL_SCOPE}`;
+    let code = (await consent({ scope: `${both} https://exemple.test/autre` })).searchParams.get(
+      'code',
+    );
+    expect(((await (await exchange(code ?? '')).json()) as { scope: string }).scope).toBe(both);
+    google.consent = 'without-gmail';
+    code = (await consent({ scope: both })).searchParams.get('code');
+    expect(((await (await exchange(code ?? '')).json()) as { scope: string }).scope).toBe(
+      FAKE_GOOGLE_CALENDAR_SCOPE,
+    );
   });
 
   it('grants another right, or no refresh token, when asked', async () => {
@@ -314,5 +328,72 @@ describe('the fake Google, writing', () => {
       expect((await create(body)).status).toBe(503);
       expect((await create(body)).status).toBe(200);
     });
+  });
+});
+
+describe('the fake Gmail', () => {
+  let google: FakeGoogle;
+
+  beforeEach(async () => {
+    google = await startFakeGoogle();
+  });
+  afterEach(() => google.close());
+
+  const call = (path: string, init: RequestInit = {}, token = google.issueAccessToken()) =>
+    fetch(`${google.gmailApiUrl}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    });
+
+  it('wants a valid access token', async () => {
+    expect((await call('/profile', {}, 'jeton-inconnu')).status).toBe(401);
+    expect((await call('/profile')).status).toBe(200);
+  });
+
+  it('refuses every deletion for good, as Gmail does under gmail.modify', async () => {
+    expect((await call('/messages/m-diner', { method: 'DELETE' })).status).toBe(403);
+    expect((await call('/threads/t-diner', { method: 'DELETE' })).status).toBe(403);
+    const batch = await call('/messages/batchDelete', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ['m-diner'] }),
+    });
+    expect(batch.status).toBe(403);
+    expect(google.gmail.mails.some(({ id }) => id === 'm-diner')).toBe(true);
+  });
+
+  it('refuses a label that already exists, whatever its case', async () => {
+    const create = (name: string) =>
+      call('/labels', { method: 'POST', body: JSON.stringify({ name }) });
+    expect((await create('Maison')).status).toBe(200);
+    expect((await create('maison')).status).toBe(409);
+    expect((await create(' ')).status).toBe(400);
+  });
+
+  it('receives a mail in the inbox, unread, with its record in the history', async () => {
+    const mail = google.gmail.receive({ from: 'a@exemple.test', subject: 'Nouveau' });
+    expect(mail.labelIds).toEqual(['INBOX', 'UNREAD']);
+    expect(google.gmail.historyId).toBe(1001);
+    const history = (await (await call('/history?startHistoryId=1000&labelId=INBOX')).json()) as {
+      history: { messagesAdded: { message: { id: string } }[] }[];
+    };
+    expect(history.history[0]?.messagesAdded[0]?.message.id).toBe(mail.id);
+  });
+
+  it('answers 404 on a mail, a thread or an attachment it does not hold', async () => {
+    expect((await call('/messages/inconnu')).status).toBe(404);
+    expect((await call('/threads/inconnu')).status).toBe(404);
+    expect((await call('/messages/m-devis-1/attachments/inconnue')).status).toBe(404);
+    expect((await call('/inconnu')).status).toBe(404);
+  });
+
+  it('refuses a sending without recipient, and a batch of no mail', async () => {
+    const raw = Buffer.from('Subject: Rien\r\n\r\n').toString('base64url');
+    const sent = await call('/messages/send', { method: 'POST', body: JSON.stringify({ raw }) });
+    expect(sent.status).toBe(400);
+    const batch = await call('/messages/batchModify', {
+      method: 'POST',
+      body: JSON.stringify({ ids: [], addLabelIds: ['STARRED'] }),
+    });
+    expect(batch.status).toBe(400);
   });
 });

@@ -13,6 +13,7 @@ import { TITLE_TIMEOUT_MS } from './llm/title.js';
 import { actionRoutes } from './routes/actions.js';
 import { briefingRoutes } from './routes/briefing.js';
 import { calendarRoutes } from './routes/calendar.js';
+import { googleRoutes } from './routes/google.js';
 import { conversationRoutes } from './routes/conversations.js';
 import { exerciseRoutes } from './routes/exercises.js';
 import { greetingRoutes } from './routes/greetings.js';
@@ -264,6 +265,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(greetingRoutes, { greetings });
   await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
+  await app.register(googleRoutes, { db: deps.db, configured: deps.config.google !== null });
   // The voice services of `config.voice`, asked with a short delay; none when they are unset.
   await app.register(voiceRoutes, {
     availability: createVoiceAvailability(deps.config.voice),

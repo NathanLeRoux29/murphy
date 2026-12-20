@@ -4,6 +4,7 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_GMAIL_SCOPE,
   startFakeGoogle,
   type FakeGoogle,
 } from '../../test/fakeGoogle.js';
@@ -11,6 +12,8 @@ import { createGoogleHttp, GoogleError } from './http.js';
 import {
   CALENDAR_SCOPE,
   consentAddress,
+  GMAIL_SCOPE,
+  grantedRights,
   createGoogleOAuth,
   createPkce,
   GOOGLE_CONSENT_URL,
@@ -38,8 +41,28 @@ describe('PKCE and state', () => {
   });
 });
 
+describe('grantedRights', () => {
+  it('reads the calendar and Gmail rights out of the scope stored', () => {
+    expect(grantedRights(`${CALENDAR_SCOPE} ${GMAIL_SCOPE}`)).toEqual({
+      calendar: true,
+      gmail: true,
+    });
+    expect(grantedRights(CALENDAR_SCOPE)).toEqual({ calendar: true, gmail: false });
+    expect(grantedRights(`openid ${GMAIL_SCOPE}`)).toEqual({ calendar: false, gmail: true });
+    expect(grantedRights('')).toEqual({ calendar: false, gmail: false });
+  });
+
+  it('wants the exact rights, not a longer one that starts the same', () => {
+    expect(
+      grantedRights(
+        'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/gmail.modify.extra',
+      ),
+    ).toEqual({ calendar: false, gmail: false });
+  });
+});
+
 describe('the consent address', () => {
-  it("asks Google's page for a code, the calendar right, offline access, with PKCE and the state", () => {
+  it("asks Google's page for a code, the calendar and Gmail rights, offline access, with PKCE and the state", () => {
     const address = new URL(
       consentAddress({
         clientId: 'client',
@@ -53,7 +76,7 @@ describe('the consent address', () => {
       response_type: 'code',
       client_id: 'client',
       redirect_uri: REDIRECT,
-      scope: CALENDAR_SCOPE,
+      scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE}`,
       access_type: 'offline',
       prompt: 'consent',
       code_challenge: 'defi',
@@ -61,6 +84,8 @@ describe('the consent address', () => {
       state: 'etat',
     });
     expect(CALENDAR_SCOPE).toBe('https://www.googleapis.com/auth/calendar');
+    // Read, compose, send and tidy up; never delete for good (that takes https://mail.google.com/).
+    expect(GMAIL_SCOPE).toBe('https://www.googleapis.com/auth/gmail.modify');
   });
 
   it('uses the consent page given', () => {
@@ -110,7 +135,7 @@ describe('the OAuth client', () => {
     const exchanged = await oauth.exchangeCode({ code, verifier, redirectUri: REDIRECT }, signal);
     expect(exchanged).toEqual({
       refreshToken: fake.refreshTokens[0],
-      scopes: [FAKE_GOOGLE_CALENDAR_SCOPE],
+      scopes: [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE],
     });
     const sent = fake.requests.at(-1);
     expect(sent?.method).toBe('POST');
@@ -123,7 +148,10 @@ describe('the OAuth client', () => {
     const code = await codeFor(challenge);
     await expect(
       oauth.exchangeCode({ code, verifier, redirectUri: REDIRECT }, signal),
-    ).resolves.toEqual({ refreshToken: null, scopes: [FAKE_GOOGLE_CALENDAR_SCOPE] });
+    ).resolves.toEqual({
+      refreshToken: null,
+      scopes: [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE],
+    });
   });
 
   it('fails as disconnected with a wrong verifier: invalid_grant', async () => {

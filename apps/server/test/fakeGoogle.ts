@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { expandSeries } from './rrule.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createFakeGmail, type FakeGmail } from './fakeGmail.js';
 import { startLocalHttpServer, type RecordedRequest } from './httpServer.js';
 
 /** The OAuth client of the fake Google: test values, never real ones. */
@@ -9,6 +10,12 @@ export const FAKE_GOOGLE_CLIENT_SECRET = 'secret-de-test-google';
 
 /** The right Murphy asks for: reading and writing the calendars. */
 export const FAKE_GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+
+/** The right Murphy asks for along with it: reading, writing, sending and tidying up the mails. */
+export const FAKE_GOOGLE_GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+
+/** The rights the fake consent page knows: the others asked are not granted. */
+const KNOWN_SCOPES: readonly string[] = [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE];
 
 /**
  * A summary holding this word makes the fake Google fail the first creation it sees, as a service
@@ -75,17 +82,29 @@ interface FakeEvent {
 }
 
 /**
- * What the consent page does: grant the right asked, refuse (`access_denied`), grant another
- * right only (the owner unticked the calendar), or grant it without any refresh token.
+ * What the consent page does: grant the rights asked, refuse (`access_denied`), grant another
+ * right only (the owner unticked the calendar), the calendar without Gmail (the owner unticked
+ * Gmail), or grant them without any refresh token.
  */
-type FakeConsent = 'grant' | 'deny' | 'without-calendar' | 'without-refresh-token';
+type FakeConsent =
+  'grant' | 'deny' | 'without-calendar' | 'without-gmail' | 'without-refresh-token';
 
 /**
  * How the next request goes wrong (the consent page aside): `invalid_grant` (a 400 as the token
  * endpoint gives it), an error answer, no answer at all, an answer that is no JSON, an answer
- * held until `release()`, or a 429 (`too-many`, another 4xx than 400).
+ * held until `release()`, a 429 (`too-many`, another 4xx than 400), or a 403 for a right the
+ * access token lacks (`insufficient-permissions`: Gmail withdrawn), or a 404 (`not-found`: what
+ * was asked for is gone).
  */
-type FakeGoogleFailure = 'invalid_grant' | 'error' | 'hang' | 'unreadable' | 'delay' | 'too-many';
+type FakeGoogleFailure =
+  | 'invalid_grant'
+  | 'error'
+  | 'hang'
+  | 'unreadable'
+  | 'delay'
+  | 'too-many'
+  | 'insufficient-permissions'
+  | 'not-found';
 
 /** A code the consent page gave, waiting for its exchange. */
 interface PendingCode {
@@ -102,6 +121,10 @@ export interface FakeGoogle {
   consentUrl: string;
   /** The base of its calendar API, instead of Google's. */
   apiUrl: string;
+  /** The base of its Gmail API (`/gmail/v1/users/me`), instead of Google's. */
+  gmailApiUrl: string;
+  /** The owner's Gmail: mails, drafts, labels, history, and what Murphy wrote. */
+  gmail: FakeGmail;
   consent: FakeConsent;
   /** The owner's calendars. */
   calendars: FakeCalendar[];
@@ -447,7 +470,8 @@ export interface FakeGoogleOptions {
  * - `POST /calendar/v3/calendars/{id}/events/{eventId}/move?destination=`: a move to another
  *   calendar of the account, its identifier kept;
  * - `GET /calendar/v3/calendars/{id}/events/{eventId}/instances`: the occurrences of a series
- *   over a window.
+ *   over a window;
+ * - `/gmail/v1/users/me/…`: the owner's Gmail, with a valid access token (see `createFakeGmail`).
  *
  * Plain code, without vitest: the e2e server runs outside.
  */
@@ -497,7 +521,16 @@ export async function startFakeGoogle({
       return [302, back.toString()];
     }
     const code = next('faux-code');
-    const scope = fake.consent === 'without-calendar' ? 'openid' : FAKE_GOOGLE_CALENDAR_SCOPE;
+    const asked = (query.get('scope') ?? '').split(' ');
+    const scope =
+      fake.consent === 'without-calendar'
+        ? 'openid'
+        : asked
+            .filter((right) => KNOWN_SCOPES.includes(right))
+            .filter(
+              (right) => fake.consent !== 'without-gmail' || right !== FAKE_GOOGLE_GMAIL_SCOPE,
+            )
+            .join(' ');
     codes.set(code, {
       challenge: query.get('code_challenge') ?? '',
       redirectUri,
@@ -570,6 +603,11 @@ export async function startFakeGoogle({
   async function carriedOut(req: IncomingMessage, url: URL): Promise<[number, unknown]> {
     if (req.method === 'POST' && url.pathname === '/token') return token(req);
     if (req.method === 'POST' && url.pathname === '/revoke') return revoke(req);
+    if (url.pathname.startsWith('/gmail/')) {
+      const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+      if (!fake.accessTokens.includes(bearer)) return [401, { error: { code: 401 } }];
+      return (await gmailFake.handle(req, url)) ?? [404, { error: { code: 404 } }];
+    }
     if (req.method === 'GET' && url.pathname === '/calendar/v3/users/me/calendarList') {
       const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
       if (!fake.accessTokens.includes(bearer)) return [401, { error: { code: 401 } }];
@@ -1024,14 +1062,31 @@ export async function startFakeGoogle({
       sendJson(res, 429, { error: 'rate_limit' });
       return;
     }
+    if (failure === 'not-found') {
+      sendJson(res, 404, { error: { code: 404, message: 'Requested entity was not found.' } });
+      return;
+    }
+    if (failure === 'insufficient-permissions') {
+      sendJson(res, 403, {
+        error: {
+          code: 403,
+          message: 'Request had insufficient authentication scopes.',
+          errors: [{ reason: 'insufficientPermissions' }],
+          status: 'PERMISSION_DENIED',
+        },
+      });
+      return;
+    }
     if (failure === 'unreadable') {
       res.writeHead(200, { 'content-type': 'text/html' }).end('<html>');
       return;
     }
     const [status, body] = await carriedOut(req, url);
-    sendJson(res, status, body);
+    if (status === 204) res.writeHead(204).end();
+    else sendJson(res, status, body);
   }
 
+  const gmailFake = createFakeGmail();
   const server = await startLocalHttpServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (req.method === 'GET' && url.pathname === '/auth') {
@@ -1047,6 +1102,8 @@ export async function startFakeGoogle({
     oauthUrl: server.url,
     consentUrl: `${server.url}/auth`,
     apiUrl: `${server.url}/calendar/v3`,
+    gmailApiUrl: `${server.url}/gmail/v1/users/me`,
+    gmail: gmailFake.gmail,
     consent: 'grant',
     calendars: defaultCalendars(),
     events: defaultEvents(),

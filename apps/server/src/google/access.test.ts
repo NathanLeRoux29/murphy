@@ -119,7 +119,7 @@ describe('the access tokens of the calendar', () => {
     const error: unknown = await access.accessToken(signal).catch((caught: unknown) => caught);
     expect(error).toMatchObject({ reason: 'disconnected' });
     expect(db.googleConnection.get()?.state).toBe('expired');
-    expect(warnings).toEqual(['google calendar connection expired']);
+    expect(warnings).toEqual(['google connection expired']);
     expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(refreshToken);
     // Expired: Google is not asked again.
     await expect(access.accessToken(signal)).rejects.toMatchObject({ reason: 'disconnected' });
