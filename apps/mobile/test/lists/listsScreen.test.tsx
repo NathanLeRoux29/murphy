@@ -28,7 +28,8 @@ const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
 
 const COURSES = list(1, 'Courses');
-const A_FAIRE = list(3, 'À faire', '2026-12-08T11:00:00.000Z');
+// La liste fixe du serveur (#457) : toujours en tête, même touchée moins récemment.
+const A_FAIRE = list(3, 'À faire', '2026-12-08T08:00:00.000Z', true);
 const IDEA = list(2, 'Idées cadeaux', '2026-12-08T09:00:00.000Z');
 
 /** Courses, four to do; À faire, one to do; Idées cadeaux, only checked items left. */
@@ -159,6 +160,15 @@ describe('écran Listes', () => {
     expect(rows[2]?.props['accessibilityLabel']).toBe('Idées cadeaux, tout est fait');
   });
 
+  it('propose des exemples de noms sans « À faire », qui existe déjà', async () => {
+    await openScreen();
+    await press('Nouvelle liste');
+
+    expect(
+      screen.getByText('Une liste de choses à cocher : « Courses », « Films »…'),
+    ).toBeOnTheScreen();
+  });
+
   it('pousse le compte et le chevron à droite du nom, comme dans la maquette', async () => {
     await openScreen();
 
@@ -183,6 +193,7 @@ describe('écran Listes', () => {
   });
 
   it('sans aucune liste, montre l’état vide et garde « Nouvelle liste » ouvrable', async () => {
+    // Le serveur a toujours « À faire » depuis #457 : cet état ne reste qu'un filet de sécurité.
     await openScreen(stateOf([], []));
 
     expect(
@@ -247,7 +258,7 @@ describe('écran Listes', () => {
     expect(screen.getAllByTestId('lists-row')).toHaveLength(4);
   });
 
-  it('insère la liste créée en tête, avant même la relecture', async () => {
+  it('insère la liste créée en tête, juste sous « À faire », avant même la relecture', async () => {
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -271,19 +282,17 @@ describe('écran Listes', () => {
       expect(screen.queryByTestId('lists-new-panel')).toBeNull();
     });
     // En tête, comme la mettra l'ordre du serveur : la création ne doit ni attendre la
-    // relecture pour prendre sa place, ni arriver en fin de liste.
-    expect(screen.getAllByTestId('lists-row')[0]?.props['accessibilityLabel']).toBe(
-      'Épicerie, vide',
-    );
+    // relecture pour prendre sa place, ni arriver en fin de liste, ni passer devant « À faire ».
+    const labels = () =>
+      screen.getAllByTestId('lists-row').map((row) => row.props['accessibilityLabel'] as string);
+    expect(labels().slice(0, 2)).toEqual(['À faire, 1 à faire', 'Épicerie, vide']);
 
-    // La relecture échoue : la ligne créée reste en tête.
+    // La relecture échoue : la ligne créée reste à sa place.
     await act(async () => {
       release();
       await gate;
     });
-    expect(screen.getAllByTestId('lists-row')[0]?.props['accessibilityLabel']).toBe(
-      'Épicerie, vide',
-    );
+    expect(labels().slice(0, 2)).toEqual(['À faire, 1 à faire', 'Épicerie, vide']);
   });
 
   it('« Réessayer » efface l’ancien message, remontre le chargement, et n’envoie qu’une lecture', async () => {

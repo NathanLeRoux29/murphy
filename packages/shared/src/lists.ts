@@ -14,6 +14,13 @@ export const MAX_LIST_NAME_LENGTH = 40;
 export const MAX_LIST_ITEM_LENGTH = 120;
 
 /**
+ * The name of the fixed list (#457): it always exists, it is neither renamed nor deleted, and it
+ * is the only list the morning briefing reads. A thing to do the owner names no list for goes
+ * there.
+ */
+export const TODO_LIST_NAME = 'À faire';
+
+/**
  * One line of visible text, as a list name or an item must be (`cleanLine`). The tools clean a
  * name the model gives the same way before comparing it.
  */
@@ -38,6 +45,8 @@ export function listNameKey(name: string): string {
 const listFields = {
   id: z.uuid(),
   name: listNameSchema,
+  /** Whether it is the fixed list « À faire » (`TODO_LIST_NAME`): one list at most carries it. */
+  fixed: z.boolean(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 };

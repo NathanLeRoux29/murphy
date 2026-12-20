@@ -23,10 +23,20 @@ export const lists = sqliteTable(
     name: text('name').notNull(),
     /** The name lowercased and without its accents: the uniqueness of the names is this one. */
     nameKey: text('name_key').notNull(),
+    /**
+     * The fixed list « À faire » (#457): never renamed nor removed, the only list the briefing
+     * reads. One list at most carries it, and the migration that brought it made it (0028).
+     */
+    fixed: integer('fixed', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
-  (table) => [uniqueIndex('lists_name_key_unique').on(table.nameKey)],
+  (table) => [
+    uniqueIndex('lists_name_key_unique').on(table.nameKey),
+    uniqueIndex('lists_fixed_unique')
+      .on(table.fixed)
+      .where(sql`${table.fixed} = 1`),
+  ],
 );
 
 /**

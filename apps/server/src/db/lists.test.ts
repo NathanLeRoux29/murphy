@@ -64,6 +64,83 @@ describe('ListStore', () => {
     return { id: list.id, items };
   }
 
+  /** The lists of the owner but the fixed one, which every base holds from its migrations on. */
+  function others() {
+    return db.lists.list().filter((list) => !list.fixed);
+  }
+
+  /** The fixed list « À faire », which every base holds from its migrations on (#457). */
+  function fixedList() {
+    const found = db.lists.list().find((list) => list.fixed);
+    if (found === undefined) throw new Error('No fixed list.');
+    return found;
+  }
+
+  describe('the fixed list « À faire » (#457)', () => {
+    it('stands in a new base, empty, marked fixed, the only one marked', () => {
+      expect(db.lists.list()).toEqual([
+        expect.objectContaining({ name: 'À faire', fixed: true, todoCount: 0, itemCount: 0 }),
+      ]);
+      const created = db.lists.create('Courses');
+      expect(created.fixed).toBe(false);
+      expect(db.lists.list().filter((list) => list.fixed)).toHaveLength(1);
+    });
+
+    it('comes first of the lists, whatever the others touched since', () => {
+      const courses = seedList('Courses', ['Du lait']);
+      db.lists.addItems(courses.id, ['Des œufs']);
+      expect(db.lists.list().map((list) => list.name)).toEqual(['À faire', 'Courses']);
+    });
+
+    it('takes its name: another list cannot be called « À faire », whatever its case', () => {
+      expect(refusal(() => db.lists.create('a FAIRE'))).toBe('name_taken');
+    });
+
+    it('is never renamed, not even to its own name, nor removed: the reason is said in French', () => {
+      const { id } = fixedList();
+      for (const fn of [
+        () => db.lists.rename(id, 'Tâches'),
+        () => db.lists.rename(id, 'à faire'),
+        () => db.lists.remove(id),
+      ]) {
+        expect(refusal(fn)).toBe('fixed_list');
+      }
+      expect(() => db.lists.remove(id)).toThrow(
+        'La liste « À faire » est fixe : elle ne peut être ni renommée ni supprimée.',
+      );
+      expect(db.lists.get(id)?.list).toMatchObject({ name: 'À faire', fixed: true });
+    });
+
+    it('takes, checks and gives back its items like any list', () => {
+      const { id } = fixedList();
+      const [plumber, garage] = db.lists.addItems(id, ['Appeler le plombier', 'Garage']);
+      if (plumber === undefined || garage === undefined) throw new Error('Not added.');
+      db.lists.setItemChecked(id, plumber.id, true);
+      expect(db.lists.removeItem(id, garage.id)).toBe(true);
+      expect(db.lists.clearChecked(id)).toBe(1);
+      expect(db.lists.get(id)?.items).toEqual([]);
+    });
+
+    it('holds one fixed list at most in the base itself, beyond the store', () => {
+      const uniqueDir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-lists-fixed-'));
+      try {
+        const file = path.join(uniqueDir, 'base.sqlite');
+        createDb(file, { migrationsFolder }).close();
+        const raw = new Database(file);
+        expect(() =>
+          raw
+            .prepare(
+              "INSERT INTO lists (id, name, name_key, fixed, created_at, updated_at) VALUES ('x', 'Tâches', 'taches', 1, 1, 1)",
+            )
+            .run(),
+        ).toThrow(/UNIQUE/);
+        raw.close();
+      } finally {
+        fs.rmSync(uniqueDir, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe('lists created and renamed by the owner', () => {
     it('creates a list, its name cleaned, its case and accents kept', () => {
       const list = db.lists.create('  Épicerie du  coin ');
@@ -74,12 +151,12 @@ describe('ListStore', () => {
 
     it('lists the lists, the most recently touched first', () => {
       const first = db.lists.create('Courses');
-      const second = db.lists.create('À faire');
+      const second = db.lists.create('Films');
       // Touching a list raises it: an item added moves the list to the front.
       db.lists.addItems(first.id, ['Du lait']);
-      expect(db.lists.list().map((list) => list.id)).toEqual([first.id, second.id]);
-      expect(db.lists.list()[0]).toMatchObject({ name: 'Courses', todoCount: 1, itemCount: 1 });
-      expect(db.lists.list()[1]).toMatchObject({ name: 'À faire', todoCount: 0, itemCount: 0 });
+      expect(others().map((list) => list.id)).toEqual([first.id, second.id]);
+      expect(others()[0]).toMatchObject({ name: 'Courses', todoCount: 1, itemCount: 1 });
+      expect(others()[1]).toMatchObject({ name: 'Films', todoCount: 0, itemCount: 0 });
     });
 
     it.each([
@@ -89,7 +166,7 @@ describe('ListStore', () => {
       ['too long', 'x'.repeat(MAX_LIST_NAME_LENGTH + 1)],
     ])('refuses a %s name', (_label, name) => {
       expect(refusal(() => db.lists.create(name))).toBe('invalid_name');
-      expect(db.lists.list()).toEqual([]);
+      expect(others()).toEqual([]);
     });
 
     it('refuses a name another list already holds, without case nor accents', () => {
@@ -130,8 +207,8 @@ describe('ListStore', () => {
       expect(refusal(() => db.lists.create('Courses'))).toBe('name_taken');
     });
 
-    it('refuses a list beyond the ceiling, nothing created', () => {
-      for (let index = 0; index < MAX_LISTS; index += 1) {
+    it('refuses a list beyond the ceiling, the fixed one counted, nothing created', () => {
+      for (let index = 0; index < MAX_LISTS - 1; index += 1) {
         db.lists.create(`Liste ${String(index)}`);
       }
       expect(refusal(() => db.lists.create('Une de plus'))).toBe('lists_full');
@@ -145,16 +222,17 @@ describe('ListStore', () => {
       expect(renamed.createdAt).toBe(list.createdAt);
       // The clock moved for the rename: the updatedAt is later, and the list comes first.
       expect(Date.parse(renamed.updatedAt)).toBeGreaterThan(Date.parse(list.updatedAt));
-      expect(db.lists.list()[0]?.name).toBe('Courses du samedi');
+      expect(others()[0]?.name).toBe('Courses du samedi');
     });
 
     it('refuses a rename to a name another list already holds, and keeps the old one', () => {
       db.lists.create('Courses');
-      const other = db.lists.create('À faire');
+      const other = db.lists.create('Idées');
       expect(refusal(() => db.lists.rename(other.id, 'courses'))).toBe('name_taken');
-      expect(db.lists.get(other.id)?.list.name).toBe('À faire');
+      expect(refusal(() => db.lists.rename(other.id, 'à FAIRE'))).toBe('name_taken');
+      expect(db.lists.get(other.id)?.list.name).toBe('Idées');
       // Renaming a list to its own name is no conflict.
-      expect(db.lists.rename(other.id, 'à faire').name).toBe('à faire');
+      expect(db.lists.rename(other.id, 'idees').name).toBe('idees');
     });
 
     it('refuses an invalid rename, and keeps the old name', () => {
@@ -173,17 +251,17 @@ describe('ListStore', () => {
       const { id } = seedList('Courses', ['Du lait']);
       expect(db.lists.remove(id)).toBe(true);
       expect(db.lists.get(id)).toBeUndefined();
-      expect(db.lists.list()).toEqual([]);
+      expect(others()).toEqual([]);
       // The name is free again.
       expect(db.lists.create('Courses').name).toBe('Courses');
       expect(db.lists.remove('00000000-0000-4000-8000-0000000000ff')).toBe(false);
     });
 
     it('lets a removed list be replaced: the ceiling counts the lists still there', () => {
-      for (let index = 0; index < MAX_LISTS; index += 1) {
+      for (let index = 0; index < MAX_LISTS - 1; index += 1) {
         db.lists.create(`Liste ${String(index)}`);
       }
-      const first = db.lists.list()[MAX_LISTS - 1];
+      const first = others()[MAX_LISTS - 2];
       if (first === undefined) throw new Error('No list.');
       expect(db.lists.remove(first.id)).toBe(true);
       expect(db.lists.create('Une de plus').name).toBe('Une de plus');
@@ -250,10 +328,10 @@ describe('ListStore', () => {
       const { id, items } = seedList('Courses', ['Du lait', 'Pain']);
       db.lists.setItemChecked(id, nth(items, 0).id, true);
       db.lists.setItemChecked(id, nth(items, 1).id, true);
-      expect(db.lists.list()[0]).toMatchObject({ todoCount: 0, itemCount: 2 });
+      expect(others()[0]).toMatchObject({ todoCount: 0, itemCount: 2 });
       db.lists.create('Vide');
-      expect(db.lists.list()[0]).toMatchObject({ todoCount: 0, itemCount: 0 });
-      expect(db.lists.list()[1]).toMatchObject({ todoCount: 0, itemCount: 2 });
+      expect(others()[0]).toMatchObject({ todoCount: 0, itemCount: 0 });
+      expect(others()[1]).toMatchObject({ todoCount: 0, itemCount: 2 });
     });
 
     it('checks an item: it leaves the to-do for the checked ones, its date kept', () => {
@@ -331,7 +409,7 @@ describe('ListStore', () => {
 
     it('refuses a check of an unknown item or of an item of another list', () => {
       const { id, items } = seedList('Courses', ['Du lait']);
-      const other = seedList('À faire', ['Tâche']);
+      const other = seedList('Bricolage', ['Perceuse']);
       expect(
         refusal(() => db.lists.setItemChecked(id, '00000000-0000-4000-8000-0000000000ff', true)),
       ).toBe('item_not_found');

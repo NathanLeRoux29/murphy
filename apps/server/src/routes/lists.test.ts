@@ -21,6 +21,7 @@ const ITEMS_OVERFLOW =
   "Cet ajout dépasserait la limite de 300 éléments par liste : rien n'est ajouté.";
 const LIST_NOT_FOUND = 'Liste introuvable.';
 const ITEM_NOT_FOUND = 'Élément introuvable.';
+const FIXED_LIST = 'La liste « À faire » est fixe : elle ne peut être ni renommée ni supprimée.';
 
 function expectError(body: unknown, code: string, message: string): void {
   expect(apiErrorSchema.parse(body).error).toEqual({ code, message });
@@ -49,28 +50,92 @@ describe('lists routes', () => {
   });
 
   describe('GET /lists', () => {
-    it('returns no list at first', async () => {
+    it('returns the fixed list « À faire » alone at first, empty', async () => {
       const { app, authHeaders } = await buildTestApp();
       const response = await app.inject({ method: 'GET', url: '/lists', headers: authHeaders });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toEqual({ lists: [] });
+      const { lists } = listsListResponseSchema.parse(response.json());
+      expect(lists).toEqual([
+        expect.objectContaining({ name: 'À faire', fixed: true, todoCount: 0, itemCount: 0 }),
+      ]);
     });
 
-    it('returns the lists, the most recently touched first, with their items to do', async () => {
+    it('returns « À faire » first, then the lists the most recently touched first', async () => {
       let clock = 1_000;
       const { app, db, authHeaders } = await buildTestApp({
         dbOptions: { now: () => (clock += 10) },
       });
       const first = db.lists.create('Courses');
-      db.lists.create('À faire');
+      db.lists.create('Films');
       db.lists.addItems(first.id, ['Du lait', 'Pain']);
       db.lists.setItemChecked(first.id, db.lists.get(first.id)?.items[0]?.id ?? '', true);
 
       const response = await app.inject({ method: 'GET', url: '/lists', headers: authHeaders });
       const { lists } = listsListResponseSchema.parse(response.json());
-      expect(lists.map((list) => list.name)).toEqual(['Courses', 'À faire']);
-      expect(lists[0]).toMatchObject({ todoCount: 1, itemCount: 2 });
-      expect(lists[1]).toMatchObject({ todoCount: 0, itemCount: 0 });
+      expect(lists.map((list) => [list.name, list.fixed])).toEqual([
+        ['À faire', true],
+        ['Courses', false],
+        ['Films', false],
+      ]);
+      expect(lists[1]).toMatchObject({ todoCount: 1, itemCount: 2 });
+      expect(lists[2]).toMatchObject({ todoCount: 0, itemCount: 0 });
+    });
+  });
+
+  describe('the fixed list « À faire » (#457)', () => {
+    /** The id of « À faire ». */
+    function todoId(db: Awaited<ReturnType<typeof buildTestApp>>['db']): string {
+      const found = db.lists.list().find((list) => list.fixed);
+      if (found === undefined) throw new Error('No fixed list.');
+      return found.id;
+    }
+
+    it('refuses its rename and its deletion (409), the reason in French, and stays', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const id = todoId(db);
+      const rename = await app.inject({
+        method: 'PATCH',
+        url: `/lists/${id}`,
+        headers: authHeaders,
+        payload: { name: 'Tâches' },
+      });
+      expect(rename.statusCode).toBe(409);
+      expectError(rename.json(), 'conflict', FIXED_LIST);
+      const removal = await app.inject({
+        method: 'DELETE',
+        url: `/lists/${id}`,
+        headers: authHeaders,
+      });
+      expect(removal.statusCode).toBe(409);
+      expectError(removal.json(), 'conflict', FIXED_LIST);
+      expect(db.lists.get(id)?.list).toMatchObject({ name: 'À faire', fixed: true });
+    });
+
+    it('takes, checks and gives back its items like any list', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const id = todoId(db);
+      const added = await app.inject({
+        method: 'POST',
+        url: `/lists/${id}/items`,
+        headers: authHeaders,
+        payload: { items: ['Appeler le plombier'] },
+      });
+      expect(added.statusCode).toBe(201);
+      const [item] = listItemsAddResponseSchema.parse(added.json()).items;
+      const checked = await app.inject({
+        method: 'PATCH',
+        url: `/lists/${id}/items/${item?.id ?? ''}/checked`,
+        headers: authHeaders,
+        payload: { checked: true },
+      });
+      expect(checked.statusCode).toBe(200);
+      const removed = await app.inject({
+        method: 'DELETE',
+        url: `/lists/${id}/items/${item?.id ?? ''}`,
+        headers: authHeaders,
+      });
+      expect(removed.statusCode).toBe(204);
+      expect(db.lists.get(id)?.items).toEqual([]);
     });
   });
 
@@ -125,7 +190,8 @@ describe('lists routes', () => {
 
     it('refuses a list beyond the ceiling (409)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
-      for (let index = 0; index < MAX_LISTS; index += 1) {
+      // « À faire » counts among them.
+      for (let index = 0; index < MAX_LISTS - 1; index += 1) {
         db.lists.create(`Liste ${String(index)}`);
       }
       const response = await app.inject({
@@ -202,7 +268,7 @@ describe('lists routes', () => {
     it('refuses an invalid name (400), an unknown list (404), a taken name (409)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       db.lists.create('Courses');
-      const other = db.lists.create('À faire');
+      const other = db.lists.create('Bricolage');
       const invalid = await app.inject({
         method: 'PATCH',
         url: `/lists/${other.id}`,
@@ -545,7 +611,7 @@ describe('lists routes', () => {
     it('refuses an item of another list, and leaves it in place (404)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const here = db.lists.create('Courses');
-      const there = db.lists.create('À faire');
+      const there = db.lists.create('Bricolage');
       const [secret] = db.lists.addItems(there.id, ['Secret zqxjkv']);
       if (secret === undefined) throw new Error('No item.');
       const response = await app.inject({
@@ -596,7 +662,7 @@ describe('lists routes', () => {
     it('gives 404 on a change of text, a check and leaves it in place', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const here = db.lists.create('Courses');
-      const there = db.lists.create('À faire');
+      const there = db.lists.create('Bricolage');
       const [secret] = db.lists.addItems(there.id, ['Du lait secret']);
       if (secret === undefined) throw new Error('No item.');
       const base = `/lists/${here.id}/items/${secret.id}`;

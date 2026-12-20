@@ -2,7 +2,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { conversationSchema, messageSchema } from '@murphy/shared';
+import {
+  conversationSchema,
+  listNameKey,
+  listSchema,
+  MAX_LISTS,
+  messageSchema,
+} from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -693,5 +699,178 @@ describe('Db.transaction', () => {
     append('after');
     expect(db.messages.list(id)).toHaveLength(2);
     db.close();
+  });
+});
+
+describe('the upgrade to the fixed list « À faire » (#457)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  interface ListRow {
+    id: string;
+    name: string;
+    name_key: string;
+    fixed: number;
+    created_at: number;
+    updated_at: number;
+  }
+
+  /**
+   * Upgrades a base of the version before, which held `lists` (`[id, name, name key]`) and an
+   * item in the first one, as the migrator runs it: in one transaction, the foreign keys on. The
+   * lists come back, by name.
+   */
+  function upgrade(lists: [string, string, string][]): Map<string, ListRow> {
+    const file = path.join(dir, 'upgrade.sqlite');
+    const before = new Database(file);
+    for (const name of fs
+      .readdirSync(migrationsFolder)
+      .filter((name) => name.endsWith('.sql') && name < '0028')
+      .sort()) {
+      before.exec(fs.readFileSync(path.join(migrationsFolder, name), 'utf8'));
+    }
+    for (const [id, name, key] of lists) {
+      before
+        .prepare(
+          'INSERT INTO lists (id, name, name_key, created_at, updated_at) VALUES (?, ?, ?, 5, 7)',
+        )
+        .run(id, name, key);
+    }
+    const [first] = lists;
+    if (first !== undefined) {
+      before
+        .prepare(
+          "INSERT INTO list_items (id, list_id, text, checked, position) VALUES ('i1', ?, 'Plombier', 0, 1)",
+        )
+        .run(first[0]);
+    }
+    before.close();
+
+    const upgraded = new Database(file);
+    upgraded.pragma('foreign_keys = ON');
+    upgraded.exec('BEGIN');
+    upgraded.exec(
+      fs.readFileSync(
+        path.join(
+          migrationsFolder,
+          fs.readdirSync(migrationsFolder).find((name) => name.startsWith('0028_')) ?? '',
+        ),
+        'utf8',
+      ),
+    );
+    upgraded.exec('COMMIT');
+    const rows = upgraded.prepare('SELECT * FROM lists').all() as ListRow[];
+    expect(upgraded.prepare('SELECT list_id FROM list_items').all()).toEqual(
+      first === undefined ? [] : [{ list_id: first[0] }],
+    );
+    upgraded.close();
+    return new Map(rows.map((row) => [row.name, row]));
+  }
+
+  it('creates « À faire », empty and fixed, when no list is one of things to do', () => {
+    const before = Date.now();
+    const lists = upgrade([['c1', 'Courses', 'courses']]);
+    expect([...lists.keys()].sort()).toEqual(['Courses', 'À faire']);
+    expect(lists.get('Courses')).toMatchObject({ fixed: 0, updated_at: 7 });
+    const todo = lists.get('À faire');
+    expect(todo).toMatchObject({ name_key: 'a faire', fixed: 1 });
+    // Its identifier is a UUID as the routes answer it, its dates those of the upgrade.
+    expect(listSchema.shape.id.safeParse(todo?.id).success).toBe(true);
+    expect(todo?.created_at).toBe(todo?.updated_at);
+    expect(todo?.created_at).toBeGreaterThanOrEqual(before - 1_000);
+    expect(todo?.created_at).toBeLessThan(Date.now() + 1_000);
+  });
+
+  it('creates it in a base without any list', () => {
+    const lists = upgrade([]);
+    expect([...lists.values()]).toEqual([expect.objectContaining({ name: 'À faire', fixed: 1 })]);
+  });
+
+  it('turns a list of things to do into it, its items and dates kept, its name made « À faire »', () => {
+    const lists = upgrade([
+      ['t1', 'TÂCHES', 'taches'],
+      ['c1', 'Courses', 'courses'],
+    ]);
+    expect([...lists.keys()].sort()).toEqual(['Courses', 'À faire']);
+    expect(lists.get('À faire')).toEqual({
+      id: 't1',
+      name: 'À faire',
+      name_key: 'a faire',
+      fixed: 1,
+      created_at: 5,
+      updated_at: 7,
+    });
+  });
+
+  it.each([
+    'A faire',
+    'à faire',
+    'Tâches',
+    'Tâche',
+    'To do',
+    'Todo',
+    'To-do',
+    'To do list',
+    'Todo list',
+    'To-do list',
+    'Choses à faire',
+    'Liste de tâches',
+    'Liste des tâches',
+    'Mes tâches',
+  ])('knows « %s » for a list of things to do, by the key the lists give it', (name) => {
+    const lists = upgrade([['t1', name, listNameKey(name)]]);
+    expect([...lists.values()]).toEqual([
+      expect.objectContaining({ id: 't1', name: 'À faire', fixed: 1 }),
+    ]);
+  });
+
+  it('chooses among several by the order of the names: « À faire », then « Tâches », then « To do »…', () => {
+    const lists = upgrade([
+      ['d1', 'Todo', 'todo'],
+      ['t1', 'Tâches', 'taches'],
+      ['a1', 'A FAIRE', 'a faire'],
+    ]);
+    expect(lists.get('À faire')).toMatchObject({ id: 'a1', fixed: 1 });
+    // The others stay as they were: lists like the others, out of the briefing.
+    expect(lists.get('Tâches')).toMatchObject({ id: 't1', fixed: 0 });
+    expect(lists.get('Todo')).toMatchObject({ id: 'd1', fixed: 0 });
+
+    const second = upgradeAgain([
+      ['d1', 'Todo', 'todo'],
+      ['t1', 'Tâches', 'taches'],
+    ]);
+    expect(second.get('À faire')).toMatchObject({ id: 't1', fixed: 1 });
+    expect(second.get('Todo')).toMatchObject({ id: 'd1', fixed: 0 });
+  });
+
+  /** `upgrade` on a new base. */
+  function upgradeAgain(lists: [string, string, string][]): Map<string, ListRow> {
+    fs.rmSync(dir, { recursive: true, force: true });
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
+    return upgrade(lists);
+  }
+
+  it('creates it on a full shelf of lists too: one past the ceiling, until the owner removes some', () => {
+    const lists = upgrade(
+      Array.from({ length: MAX_LISTS }, (_, index): [string, string, string] => [
+        `l${String(index)}`,
+        `Liste ${String(index)}`,
+        `liste ${String(index)}`,
+      ]),
+    );
+    expect(lists.size).toBe(MAX_LISTS + 1);
+    expect(lists.get('À faire')).toMatchObject({ fixed: 1 });
+  });
+
+  it('leaves alone a list that only looks like one: « Faire les courses »', () => {
+    const lists = upgrade([['c1', 'Faire les courses', 'faire les courses']]);
+    expect(lists.get('Faire les courses')).toMatchObject({ id: 'c1', fixed: 0 });
+    expect(lists.get('À faire')).toMatchObject({ fixed: 1 });
   });
 });

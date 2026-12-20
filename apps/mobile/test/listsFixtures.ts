@@ -14,8 +14,14 @@ export function itemId(n: number): string {
   return id(n);
 }
 
-export function list(n: number, name: string, updated = '2026-12-08T10:00:00.000Z'): List {
-  return { id: id(n), name, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: updated };
+/** A list of the fixtures; `fixed` makes it the fixed one « À faire » of the server (#457). */
+export function list(
+  n: number,
+  name: string,
+  updated = '2026-12-08T10:00:00.000Z',
+  fixed = false,
+): List {
+  return { id: id(n), name, fixed, createdAt: '2026-12-01T10:00:00.000Z', updatedAt: updated };
 }
 
 export function item(
@@ -46,10 +52,10 @@ export function stateOf(lists: List[], items: ListItem[]): ListsState {
   return { lists, items, nextId: NEXT_ID };
 }
 
-/** The summaries, with their counts, the most recently touched first. */
+/** The summaries, with their counts, the fixed list first, then the most recently touched first. */
 function summaries(state: ListsState): ListSummary[] {
   return [...state.lists]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .sort((a, b) => Number(b.fixed) - Number(a.fixed) || b.updatedAt.localeCompare(a.updatedAt))
     .map((list) => {
       const items = state.items.filter((item) => item.listId === list.id);
       return {
@@ -87,6 +93,19 @@ function notFound(): Response {
   return json({ error: { code: 'not_found', message: 'Liste introuvable.' } }, 404);
 }
 
+/** The fixed list refused a rename or a deletion, as the server says it. */
+function fixedList(): Response {
+  return json(
+    {
+      error: {
+        code: 'conflict',
+        message: 'La liste « À faire » est fixe : elle ne peut être ni renommée ni supprimée.',
+      },
+    },
+    409,
+  );
+}
+
 function itemNotFound(): Response {
   return json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404);
 }
@@ -117,6 +136,7 @@ function handle(request: Request): Response {
     const created: List = {
       id: id(state.nextId),
       name,
+      fixed: false,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -133,6 +153,7 @@ function handle(request: Request): Response {
       const detail = detailOf(state, id);
       return detail === null ? notFound() : json(detail);
     }
+    if ((method === 'PATCH' || method === 'DELETE') && list.fixed) return fixedList();
     if (method === 'PATCH') {
       const name = clean((body as { name: string }).name);
       if (state.lists.some((l) => l.id !== id && listNameKey(l.name) === listNameKey(name))) {

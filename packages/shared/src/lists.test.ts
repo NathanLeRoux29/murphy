@@ -14,7 +14,9 @@ import {
   listToolResultSchema,
   listNameSchema,
   listsListResponseSchema,
+  listSchema,
   listSummarySchema,
+  TODO_LIST_NAME,
 } from './lists';
 
 const LIST_ID = '00000000-0000-4000-8000-000000000001';
@@ -114,6 +116,7 @@ describe('the schemas of the routes', () => {
   const list = {
     id: LIST_ID,
     name: 'Courses',
+    fixed: false,
     createdAt: DATE,
     updatedAt: DATE,
   };
@@ -124,6 +127,15 @@ describe('the schemas of the routes', () => {
     checked: false,
     checkedAt: null,
   };
+
+  it('reads whether a list is the fixed one « À faire », a mark every list carries', () => {
+    expect(listSchema.parse({ ...list, name: TODO_LIST_NAME, fixed: true })).toMatchObject({
+      name: 'À faire',
+      fixed: true,
+    });
+    expect(listSchema.safeParse({ ...list, fixed: undefined }).success).toBe(false);
+    expect(listSchema.safeParse({ ...list, fixed: 'oui' }).success).toBe(false);
+  });
 
   it('reads a list summary, with its counts of items still to do and in total', () => {
     const summary = { ...list, todoCount: 2, itemCount: 5 };

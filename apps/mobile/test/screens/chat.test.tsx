@@ -1686,6 +1686,7 @@ describe('les cartes des listes (#277)', () => {
           list: {
             id: COURSES_ID,
             name: 'Courses',
+            fixed: false,
             createdAt: '2026-12-08T10:00:00.000Z',
             updatedAt: '2026-12-08T10:00:00.000Z',
           },
@@ -1705,6 +1706,7 @@ describe('les cartes des listes (#277)', () => {
             {
               id: COURSES_ID,
               name: 'Courses',
+              fixed: false,
               createdAt: '2026-12-08T10:00:00.000Z',
               updatedAt: '2026-12-08T10:00:00.000Z',
               todoCount: 1,

@@ -93,6 +93,8 @@ Il couvre l'arithmétique exacte, les pourcentages et les unités (« 3,5 mi en 
   - Le texte fait au plus 120 caractères.
   - Le nettoyage des caractères invisibles est le même que pour la mémoire.
 - **Plafonds** : 50 listes, 300 éléments par liste.
+- **Liste fixe « À faire »** (modifié le 2026-12-20, #457). Une colonne `fixed` la marque ; un index unique partiel garantit qu'une seule liste la porte. Elle existe toujours, compte dans les 50 listes, vient en tête, et ne peut être ni renommée ni supprimée (refus en français : « La liste « À faire » est fixe : elle ne peut être ni renommée ni supprimée. », 409 sur les routes). Ses éléments se gèrent comme ceux des autres listes. C'est la seule liste que lit le briefing du matin.
+  - **Migration 0028** : si une liste existante porte un nom de liste de tâches (clé sans accents ni casse : « à faire », « tâches », « tâche », « to do », « todo », « to-do », « to do list », « todo list », « to-do list », « choses à faire », « liste de tâches », « liste des tâches », « mes tâches »), elle devient « À faire » : elle est renommée et garde ses éléments et ses dates. S'il y en a plusieurs, la première dans cet ordre l'emporte (les clés étant uniques, l'ordre suffit à départager) ; les autres restent des listes normales. Sinon, « À faire » est créée vide ; sur une base qui a déjà ses 50 listes, elle fait une 51ᵉ liste, et la création d'une liste reste refusée tant qu'il y en a 50 ou plus.
 
 ### Routes
 
@@ -118,6 +120,7 @@ Elles sont derrière le code d'accès, comme le reste :
   - renommer.
 - **Retrouver une liste.** Murphy la trouve par son nom, sans tenir compte de la casse ni des accents. « Ajoute du lait aux courses » vise la liste « Courses ». Si aucune liste ne correspond, il le dit au lieu d'en créer une en silence.
 - **Supprimer une liste entière.** C'est une **proposition** sur la confirmation asynchrone existante : une carte à confirmer, comme pour les issues.
+- **« À faire »** (modifié le 2026-12-20, #457). Sans liste nommée, Murphy réfléchit à la nature de l'élément : il lit les listes existantes si besoin et range l'élément dans celle qui lui correspond (« ajoute Dune », « note le film Dune » vont dans Films si cette liste existe). « À faire » est le choix par défaut, pour une vraie chose à faire quand aucune autre liste ne correspond (« ajoute appeler le plombier », « note qu'il faut que je… »). En cas de doute entre plusieurs listes, il demande au lieu de deviner. Une demande avec une heure (« rappelle-moi à 18 h… ») reste un rappel. Murphy ne renomme ni ne propose de supprimer « À faire » : l'outil refuse, en français, et il l'explique au propriétaire.
 - **Dans la discussion**, chaque action sur une liste affiche une petite carte (« Ajouté à Courses : lait, œufs ») avec un lien vers la liste.
 
 ### Appli
@@ -126,7 +129,7 @@ Elles sont derrière le code d'accès, comme le reste :
 
 **Page « Listes ».**
 
-- Les listes, avec le nombre d'éléments restant à faire.
+- Les listes, avec le nombre d'éléments restant à faire ; « À faire » en tête (modifié le 2026-12-20, #457).
 - Le bouton « Nouvelle liste ».
 
 **Page d'une liste.**
@@ -135,7 +138,7 @@ Elles sont derrière le code d'accès, comme le reste :
 - Les éléments à faire, puis les éléments cochés, barrés, en bas.
 - Le bouton « Vider les cochés ».
 - Un appui long sur un élément pour le modifier ou le supprimer.
-- Le menu de la liste pour la renommer ou la supprimer, avec confirmation.
+- Le menu de la liste pour la renommer ou la supprimer, avec confirmation. « À faire » n'a pas ce menu (modifié le 2026-12-20, #457).
 
 **Synchronisation.** La page relit la liste à l'affichage et après chaque action de Murphy, comme les Réglages relisent l'agenda.
 

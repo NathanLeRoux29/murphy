@@ -40,6 +40,7 @@ function httpError(error: ListError): AppError {
     case 'name_taken':
     case 'lists_full':
     case 'items_full':
+    case 'fixed_list':
       return conflict(error.message);
     case 'list_not_found':
     case 'item_not_found':
@@ -105,7 +106,7 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
 
   app.delete('/lists/:id', (request, reply) => {
     const id = parseId(request.params, INVALID_LIST_ID);
-    if (!db.lists.remove(id)) throw notFound(LIST_NOT_FOUND);
+    if (!write(() => db.lists.remove(id))) throw notFound(LIST_NOT_FOUND);
     return reply.code(204).send();
   });
 

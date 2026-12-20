@@ -1,7 +1,8 @@
 import { listNameSchema } from '@murphy/shared';
 import { z } from 'zod';
 
-import { ambiguousRefusal, listByName } from './lists.js';
+import { FIXED_LIST } from '../db/lists.js';
+import { ambiguousRefusal, FIXED_LIST_REFUSAL, listByName } from './lists.js';
 import { ProposalGone } from './proposeAction.js';
 import type { ToolDefinition, ToolResult } from './registry.js';
 
@@ -111,6 +112,8 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
           throw new ProposalGone(LIST_DELETE_UNKNOWN, LIST_DELETE_UNKNOWN_FOR_OWNER);
         }
         const found = aimed.list;
+        // « À faire » is fixed (#457): no card to delete it, the model tells the owner why.
+        if (found.fixed) throw new ProposalGone(FIXED_LIST_REFUSAL, FIXED_LIST);
         return {
           id: found.id,
           name: found.name,
@@ -139,6 +142,10 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       // card showed is no longer the one to delete.
       if (read === undefined) {
         return Promise.resolve({ ok: false, error: LIST_DELETE_GONE, failure: 'gone' });
+      }
+      // Fixed since the card, by the upgrade that made « À faire » of it (#457): never deleted.
+      if (read.list.fixed) {
+        return Promise.resolve({ ok: false, error: FIXED_LIST_REFUSAL, failure: 'changed' });
       }
       // Renamed, or its items added to or taken from since the card: the owner read another
       // list. The frozen name and the set of the ids of the items say what the card showed; a

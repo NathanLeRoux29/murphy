@@ -38,6 +38,7 @@ const BASE = TEST_SETTINGS.serverUrl;
 const LIST_A: ListSummary = {
   id: '11111111-1111-4111-8111-111111111111',
   name: 'Courses',
+  fixed: false,
   createdAt: '2026-12-08T10:00:00.000Z',
   updatedAt: '2026-12-08T10:00:00.000Z',
   todoCount: 2,
@@ -46,6 +47,7 @@ const LIST_A: ListSummary = {
 const LIST_B: ListSummary = {
   id: '22222222-2222-4222-8222-222222222222',
   name: 'À faire',
+  fixed: true,
   createdAt: '2026-12-08T10:00:00.000Z',
   updatedAt: '2026-12-08T11:00:00.000Z',
   todoCount: 3,
