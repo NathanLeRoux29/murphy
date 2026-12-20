@@ -316,6 +316,69 @@ describe('the reading of the inbox (mailWatch)', () => {
     expect(db.mailAlerts.pendingMails(0, 100)).toHaveLength(5);
   });
 
+  it('keeps the 100 newest mails of a reading, and leaves the others aside with their number alone', async () => {
+    await started();
+    for (let index = 0; index < 105; index += 1) {
+      fake.gmail.receive({ id: `m-${String(index)}`, from: 'a@exemple.test', subject: 'Mail' });
+    }
+
+    await watch.poll();
+
+    expect(logged).toContainEqual({
+      level: 'warn',
+      details: { dropped: 5 },
+      message: 'gmail watch overflow',
+    });
+    expect(db.mailAlerts.triageState('m-0')).toBe('skipped');
+    expect(db.mailAlerts.triageState('m-4')).toBe('skipped');
+    expect(db.mailAlerts.triageState('m-5')).not.toBe('skipped');
+    expect(db.mailAlerts.knownMails(['m-0', 'm-104'])).toEqual(new Set(['m-0', 'm-104']));
+    expect(logged).toContainEqual({
+      level: 'info',
+      details: { added: 100, important: 0 },
+      message: 'gmail watch',
+    });
+  });
+
+  it('takes a mail whose first entry of the history is not yet in the inbox', async () => {
+    await started();
+    fake.gmail.receive({ id: 'm-tard', from: 'a@exemple.test', subject: 'Urgent' });
+    const history = client.history.bind(client);
+    client.history = async (start, s) => {
+      const read = await history(start, s);
+      return {
+        ...read,
+        added: [{ id: 'm-tard', threadId: 'm-tard', labelIds: ['UNREAD'] }, ...read.added],
+      };
+    };
+
+    await watch.poll();
+
+    expect(db.mailAlerts.triageState('m-tard')).toBe('important');
+  });
+
+  it('judges the other mails when one cannot be read, and leaves that one at the third reading', async () => {
+    await started();
+    fake.gmail.receive({ id: 'm-casse', from: 'a@exemple.test', subject: 'Urgent' });
+    fake.gmail.receive({ id: 'm-ok', from: 'a@exemple.test', subject: 'Urgent' });
+    const mail = client.mail.bind(client);
+    client.mail = (id, maxText, s) =>
+      id === 'm-casse' ? Promise.reject(new GoogleError('unavailable', 500)) : mail(id, maxText, s);
+
+    await watch.poll();
+    expect(db.mailAlerts.triageState('m-ok')).toBe('important');
+    expect(db.mailAlerts.triageState('m-casse')).toBe('pending');
+    await watch.poll();
+    await watch.poll();
+
+    expect(db.mailAlerts.triageState('m-casse')).toBe('skipped');
+    expect(logged.filter(({ message }) => message === 'gmail triage failed')).toEqual([
+      { level: 'warn', details: { reason: 'unavailable' }, message: 'gmail triage failed' },
+      { level: 'warn', details: { reason: 'unavailable' }, message: 'gmail triage failed' },
+      { level: 'warn', details: { reason: 'unavailable' }, message: 'gmail triage failed' },
+    ]);
+  });
+
   it('gives the model the whole memory card', async () => {
     db.memory.add('Mails : toujours la banque');
     await started();

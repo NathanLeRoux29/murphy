@@ -179,17 +179,22 @@ export function createMailWatch(deps: {
     signal: AbortSignal,
   ): Promise<number> {
     const history = await client.history(historyId, signal);
+    // The labels of each entry first: a mail may reach the inbox in a later entry than its first.
     const seen = new Set<string>();
     const candidates = history.added.filter(({ id, labelIds }) => {
-      if (seen.has(id)) return false;
+      const inbox =
+        labelIds.includes('INBOX') && !labelIds.includes('SENT') && !labelIds.includes('DRAFT');
+      if (!inbox || seen.has(id)) return false;
       seen.add(id);
-      return (
-        labelIds.includes('INBOX') && !labelIds.includes('SENT') && !labelIds.includes('DRAFT')
-      );
+      return true;
     });
     const known = db.mailAlerts.knownMails(candidates.map(({ id }) => id));
-    // The newest only: past them, the reading was stopped too long to tell anything in time.
-    const fresh = candidates.filter(({ id }) => !known.has(id)).slice(-MAX_NEW_PER_READING);
+    const unknown = candidates.filter(({ id }) => !known.has(id));
+    // The newest only: past them, the reading was stopped too long to tell anything in time. The
+    // others are kept as left aside, never judged, and only their number is logged.
+    const fresh = unknown.slice(-MAX_NEW_PER_READING);
+    const dropped = unknown.slice(0, unknown.length - fresh.length).map(({ id }) => id);
+    if (dropped.length > 0) log.warn({ dropped: dropped.length }, 'gmail watch overflow');
     const owner = fresh.length === 0 ? '' : (await account.address(db, signal)).toLowerCase();
     const read = await readEach(fresh, ({ id }) => client.message(id, signal));
     const mails = read.flatMap(({ value }) => {
@@ -197,7 +202,7 @@ export function createMailWatch(deps: {
       const received = value.date === null ? now() : Date.parse(value.date);
       return [{ messageId: value.id, receivedAt: received }];
     });
-    return db.mailAlerts.recordHistory(mails, history.historyId);
+    return db.mailAlerts.recordHistory(mails, history.historyId, dropped);
   }
 
   /** Judges one group of pending mails; returns how many were important. */
@@ -206,9 +211,24 @@ export function createMailWatch(deps: {
     group: readonly { messageId: string; receivedAt: number }[],
     signal: AbortSignal,
   ): Promise<number> {
-    const read = await readEach(group, ({ messageId }) =>
-      client.mail(messageId, TRIAGE_TEXT_LENGTH, signal),
-    );
+    // Each mail read on its own: one that cannot be read never holds the others back.
+    const read = await readEach(group, async ({ messageId }) => {
+      try {
+        return { mail: await client.mail(messageId, TRIAGE_TEXT_LENGTH, signal) };
+      } catch (error) {
+        // Gone from Gmail (left aside by `readEach`), the reading stopped, or Gmail disconnected:
+        // not a failure of this mail.
+        if (
+          signal.aborted ||
+          (error instanceof GoogleError &&
+            (error.reason === 'notFound' || error.reason === 'disconnected'))
+        ) {
+          throw error;
+        }
+        const failure: WatchFailure = error instanceof GoogleError ? error.reason : 'internal';
+        return { failure };
+      }
+    });
     const toJudge: {
       ref: string;
       messageId: string;
@@ -218,7 +238,13 @@ export function createMailWatch(deps: {
         sender: string;
       };
     }[] = [];
-    for (const { item, value } of read) {
+    for (const { item, value: answer } of read) {
+      if (answer !== undefined && 'failure' in answer) {
+        db.mailAlerts.failAttempt([item.messageId], MAX_TRIAGE_ATTEMPTS);
+        log.warn({ reason: answer.failure }, 'gmail triage failed');
+        continue;
+      }
+      const value = answer?.mail;
       // Gone from Gmail, or already read or archived by the owner: nothing to tell.
       if (value === undefined || !value.unread || !value.labelIds.includes('INBOX')) {
         db.mailAlerts.markJudged(item.messageId, 'skipped');

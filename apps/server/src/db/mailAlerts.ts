@@ -13,6 +13,9 @@ import { conversations, gmailWatch, mailAlertBatches, mailAlerts, mailTriage } f
 /** The only row of `gmail_watch`. */
 const WATCH_ROW = 1;
 
+/** How many ids one query of `knownMails` holds, well below the variables SQLite allows. */
+const KNOWN_MAILS_PACKET = 500;
+
 /** The longest reason kept of a judgement: a short phrase for the model of the next turn. */
 const MAX_ALERT_REASON_LENGTH = 200;
 
@@ -57,10 +60,11 @@ export interface MailAlertStore {
    */
   restartWatch(historyId: string, connectedAt: number): void;
   /**
-   * The new mails found, `pending` unless already known, then the history id the next reading
-   * starts from: in one transaction, the history id last. Returns how many mails were new.
+   * The new mails found, `pending` unless already known, and those the reading left aside
+   * (`skipped`: too many at once), then the history id the next reading starts from: in one
+   * transaction, the history id last. Returns how many mails were new and pending.
    */
-  recordHistory(mails: readonly NewMail[], historyId: string): number;
+  recordHistory(mails: readonly NewMail[], historyId: string, skipped?: readonly string[]): number;
   /** Which of the mails the reading already found. */
   knownMails(ids: readonly string[]): Set<string>;
   /** The mails still to judge received before `before` are left: no late notice. Returns how many. */
@@ -171,7 +175,7 @@ export function createMailAlertStore(
       writeWatch({ historyId, connectedAt, expiryNotified: false, lastPollAt: now() });
     },
 
-    recordHistory(mails, historyId) {
+    recordHistory(mails, historyId, skipped = []) {
       return db.transaction((tx) => {
         const createdAt = now();
         let added = 0;
@@ -183,6 +187,13 @@ export function createMailAlertStore(
             .run();
           added += result.changes;
         }
+        // After the new ones, which win. Never judged, but known: a later reading does not take them for new.
+        for (const messageId of skipped) {
+          tx.insert(mailTriage)
+            .values({ messageId, state: 'skipped', attempts: 0, receivedAt: createdAt, createdAt })
+            .onConflictDoNothing()
+            .run();
+        }
         // Last: a reading cut short before this line finds the same mails again, known by then.
         writeWatch({ historyId, lastPollAt: createdAt });
         return added;
@@ -190,13 +201,17 @@ export function createMailAlertStore(
     },
 
     knownMails(ids) {
-      if (ids.length === 0) return new Set();
-      const rows = db
-        .select({ messageId: mailTriage.messageId })
-        .from(mailTriage)
-        .where(inArray(mailTriage.messageId, [...ids]))
-        .all();
-      return new Set(rows.map(({ messageId }) => messageId));
+      const known = new Set<string>();
+      // By packets: SQLite bounds the variables of one statement.
+      for (let at = 0; at < ids.length; at += KNOWN_MAILS_PACKET) {
+        const rows = db
+          .select({ messageId: mailTriage.messageId })
+          .from(mailTriage)
+          .where(inArray(mailTriage.messageId, ids.slice(at, at + KNOWN_MAILS_PACKET)))
+          .all();
+        for (const { messageId } of rows) known.add(messageId);
+      }
+      return known;
     },
 
     skipPendingBefore(before) {

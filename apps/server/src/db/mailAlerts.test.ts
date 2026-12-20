@@ -86,6 +86,27 @@ describe('the reading of the inbox', () => {
     ]);
   });
 
+  it('keeps the mails left aside by the reading as skipped, without counting them as new', () => {
+    const base = db();
+    const added = base.mailAlerts.recordHistory([{ messageId: 'm1', receivedAt: NOW }], '1002', [
+      'm0',
+      'm1',
+    ]);
+
+    expect(added).toBe(1);
+    expect(base.mailAlerts.triageState('m0')).toBe('skipped');
+    expect(base.mailAlerts.triageState('m1')).toBe('pending');
+    expect(base.mailAlerts.knownMails(['m0'])).toEqual(new Set(['m0']));
+  });
+
+  it('knows the mails of a list of any length', () => {
+    const base = db();
+    base.mailAlerts.recordHistory([{ messageId: 'm-39999', receivedAt: NOW }], '1');
+    const ids = Array.from({ length: 40_000 }, (_, index) => `m-${String(index)}`);
+
+    expect(base.mailAlerts.knownMails(ids)).toEqual(new Set(['m-39999']));
+  });
+
   it('leaves the mails older than the window, and gives at most the number asked', () => {
     const base = db();
     base.mailAlerts.recordHistory(
