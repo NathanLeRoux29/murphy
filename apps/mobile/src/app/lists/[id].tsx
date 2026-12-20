@@ -407,7 +407,8 @@ export default function ListScreen() {
         <Text testID="list-title" accessibilityRole="header" numberOfLines={1} style={styles.title}>
           {load.stage === 'ready' ? load.list.name : 'Liste'}
         </Text>
-        {ready && (
+        {/* « À faire » est fixe (#457) : ni renommée ni supprimée, elle n'a pas de menu. */}
+        {ready && !load.list.fixed && (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Menu de la liste"

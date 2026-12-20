@@ -13,6 +13,7 @@ const OTHER_ITEM_ID = '7b6a5c4d-3e2f-4a1b-9c8d-7e6f5a4b3c2d';
 const list: List = {
   id: LIST_ID,
   name: 'Courses',
+  fixed: false,
   createdAt: '2026-12-08T10:00:00.000Z',
   updatedAt: '2026-12-08T10:00:00.000Z',
 };

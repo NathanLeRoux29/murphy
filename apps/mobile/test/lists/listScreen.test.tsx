@@ -713,6 +713,23 @@ describe('écran d’une liste', () => {
     expect(screen.queryByRole('checkbox', { name: 'Lait' })).toBeNull();
   });
 
+  it('n’offre pas de menu sur « À faire », la liste fixe, mais en garde l’ajout et les cases (#457)', async () => {
+    const todo = list(2, 'À faire', '2026-12-08T10:00:00.000Z', true);
+    listsServer(
+      (handler) => {
+        serve(fetchMock, BASE, handler);
+      },
+      stateOf([COURSES, todo], [item(20, todo.id, 'Appeler le plombier')]),
+    );
+    await renderRouter('./src/app', { initialUrl: `/lists/${todo.id}` });
+    await screen.findByTestId('list-content');
+
+    expect(screen.getByTestId('list-title')).toHaveTextContent('À faire');
+    expect(screen.queryByRole('button', { name: 'Menu de la liste' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toBeOnTheScreen();
+    expect(checkbox('Appeler le plombier')).toBeOnTheScreen();
+  });
+
   it('le menu de la liste ouvre « Renommer » et « Supprimer »', async () => {
     await openScreen();
 
