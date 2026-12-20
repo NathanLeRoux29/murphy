@@ -43,10 +43,16 @@ export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
 
 /**
  * Whether a step became a card under the reply — of the lists (#277), of a reminder or of a timer
- * (#283): it no longer shows as a bubble, nor counts among the steps.
+ * (#283), of the mails Murphy shows (#441): it no longer shows as a bubble, nor counts among the
+ * steps.
  */
-function isCardStep(step: Pick<ActivityStep, 'list' | 'reminder' | 'timer'>): boolean {
-  return step.list !== undefined || step.reminder !== undefined || step.timer !== undefined;
+function isCardStep(step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail'>): boolean {
+  return (
+    step.list !== undefined ||
+    step.reminder !== undefined ||
+    step.timer !== undefined ||
+    step.mail !== undefined
+  );
 }
 
 /**

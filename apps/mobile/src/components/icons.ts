@@ -19,11 +19,13 @@ import Check from 'lucide-react-native/icons/check';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
+import CircleCheck from 'lucide-react-native/icons/circle-check';
 import CircleDot from 'lucide-react-native/icons/circle-dot';
 import Clock from 'lucide-react-native/icons/clock';
 import Dot from 'lucide-react-native/icons/dot';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
+import ExternalLink from 'lucide-react-native/icons/external-link';
 import FileSpreadsheet from 'lucide-react-native/icons/file-spreadsheet';
 import FileText from 'lucide-react-native/icons/file-text';
 import Footprints from 'lucide-react-native/icons/footprints';
@@ -38,10 +40,12 @@ import Mic from 'lucide-react-native/icons/mic';
 import MicOff from 'lucide-react-native/icons/mic-off';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
+import Paperclip from 'lucide-react-native/icons/paperclip';
 import Play from 'lucide-react-native/icons/play';
 import Plus from 'lucide-react-native/icons/plus';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
+import Reply from 'lucide-react-native/icons/reply';
 import ScanText from 'lucide-react-native/icons/scan-text';
 import Settings from 'lucide-react-native/icons/settings';
 import SkipForward from 'lucide-react-native/icons/skip-forward';
@@ -71,11 +75,13 @@ export {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
   CircleDot,
   Clock,
   Dot,
   Dumbbell,
   EllipsisVertical,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   Footprints,
@@ -90,10 +96,12 @@ export {
   MicOff,
   Moon,
   Mountain,
+  Paperclip,
   Play,
   Plus,
   Redo2,
   Repeat,
+  Reply,
   ScanText,
   Settings,
   SkipForward,

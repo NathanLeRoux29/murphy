@@ -25,6 +25,7 @@ import {
   source,
   timerCard,
 } from '../fakeServer';
+import { mailShowCard } from '../mailFixtures';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -2063,6 +2064,50 @@ describe('cartes des rappels et des minuteurs (#283)', () => {
 
     expect(screen.getByText('1 étape · 1 échec')).toBeOnTheScreen();
     expect(screen.queryByTestId('reminder-cards')).toBeNull();
+  });
+});
+
+describe('cartes des mails (#441)', () => {
+  it('montre la carte du mail sous la réponse, à la place de sa bulle', async () => {
+    await render(
+      <AssistantMessage
+        content="Menuiserie Exemple t’a envoyé le devis."
+        status="complete"
+        onCopy={jest.fn()}
+        stepsExpanded
+        activity={[
+          { tool: 'gmail_search', label: 'a cherché « devis » dans tes mails', state: 'done' },
+          {
+            tool: 'gmail_show',
+            label: 'a montré le mail',
+            state: 'done',
+            mail: mailShowCard(),
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('mail-card-1')).toHaveTextContent(/Devis cuisine/);
+    // La carte remplace sa bulle : seule la recherche compte.
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    const labels = screen
+      .getAllByTestId('step-label')
+      .map((row) => row.props['children'] as string);
+    expect(labels).toEqual(['A cherché « devis » dans tes mails']);
+  });
+
+  it('une carte refusée n’a pas de carte : sa bulle reste, en échec', async () => {
+    await render(
+      <AssistantMessage
+        content="Je n'ai pas pu."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[{ tool: 'gmail_show', label: "n'a pas pu montrer les mails", state: 'failed' }]}
+      />,
+    );
+
+    expect(screen.getByText('1 étape · 1 échec')).toBeOnTheScreen();
+    expect(screen.queryByTestId('mail-cards')).toBeNull();
   });
 });
 

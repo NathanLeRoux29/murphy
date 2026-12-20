@@ -58,6 +58,7 @@ import {
   type Request,
 } from '../fakeServer';
 import { TEST_SETTINGS } from '../secureStore';
+import { mailShowCard } from '../mailFixtures';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const BASE = TEST_SETTINGS.serverUrl;
@@ -667,6 +668,26 @@ describe('envoi d’un message', () => {
     const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
     expect(activity[0]?.reminder).toEqual(reminderCard());
     expect(activity[1]?.timer).toEqual(timerCard());
+  });
+
+  it('garde la carte des mails sur son étape (#441)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'montre les mails', 'gmail_show'),
+      toolResult(1, 'a montré les mails', { tool: 'gmail_show', mail: mailShowCard() }),
+      delta('Voici le devis.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    const { keys, messages } = harness.store.getState();
+    const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
+    expect(activity[0]?.mail).toEqual(mailShowCard());
   });
 
   it.each([

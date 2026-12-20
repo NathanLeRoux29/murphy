@@ -1107,7 +1107,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
           ]);
         },
-        onToolResult({ toolCallId, label, state = 'done', list, reminder, timer }) {
+        onToolResult({ toolCallId, label, state = 'done', list, reminder, timer, mail }) {
           const index =
             steps?.findIndex(
               (step) => step.toolCallId === toolCallId && step.state === 'running',
@@ -1132,6 +1132,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
               ...(list !== undefined && { list }),
               ...(reminder !== undefined && { reminder }),
               ...(timer !== undefined && { timer }),
+              ...(mail !== undefined && { mail }),
             }),
           );
         },
