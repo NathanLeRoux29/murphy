@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { messageActivitySchema } from './api';
 import {
+  GMAIL_LINK_PREFIX,
   MAX_MAIL_SUMMARY_LENGTH,
   MAX_MAILS_SHOWN,
   mailCardResultSchema,
@@ -84,5 +85,13 @@ describe('mailCardResultSchema', () => {
     expect(
       decodeStreamEvent(`data: ${JSON.stringify({ ...event, mail: { mails: 'x' } })}\n\n`),
     ).toEqual(event);
+  });
+});
+
+describe('GMAIL_LINK_PREFIX', () => {
+  it('is Gmail on Google’s own site: what every link of a card of the mails starts with', () => {
+    expect(GMAIL_LINK_PREFIX).toBe('https://mail.google.com/mail/');
+    expect(mailCardResultSchema.safeParse({ mails: [MAIL] }).success).toBe(true);
+    expect(MAIL.url.startsWith(GMAIL_LINK_PREFIX)).toBe(true);
   });
 });

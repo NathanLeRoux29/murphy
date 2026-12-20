@@ -1,4 +1,6 @@
 import {
+  cleanLine,
+  isVisibleText,
   MAX_ACTION_DETAIL_LENGTH,
   MAX_MAIL_BODY_LENGTH,
   MAX_MAIL_CARD_MAILS,
@@ -75,7 +77,15 @@ const messageIdSchema = z
 
 /** A person the model names: an address Murphy may write, and a name when the owner gave one. */
 const personSchema = z.object({
-  name: z.preprocess(absentIfBlank, z.string().trim().max(MAX_PERSON_NAME_LENGTH).optional()),
+  name: z.preprocess(
+    absentIfBlank,
+    z
+      .string()
+      .trim()
+      .max(MAX_PERSON_NAME_LENGTH)
+      .refine(isVisibleText, 'A name without hidden characters.')
+      .optional(),
+  ),
   address: z.string().trim().refine(isMailAddress, 'An address `local@domain`, nothing around it.'),
 });
 
@@ -274,7 +284,8 @@ async function reading<T>(read: () => Promise<T>): Promise<T> {
 
 /** The person as a mail holds them: the name kept when Murphy may write it, the address always. */
 function keptPerson({ name, address }: MailAddress): MailPerson {
-  const shown = name?.trim() ?? '';
+  // Read from a mail: shown on the card as plain text, without a hidden character.
+  const shown = cleanLine(name ?? '');
   // A name too long, or one that could break a header, goes: the address alone is written.
   const writable =
     shown !== '' &&
@@ -336,9 +347,10 @@ async function collectReply(
     messageId: replyTo.messageId,
     all: replyTo.all === true,
     threadId: thread.id,
-    threadSubject: thread.mails[0]?.subject ?? answered.subject,
+    // Read from mails: one line of visible text, as the card shows it.
+    threadSubject: cleanLine(thread.mails[0]?.subject ?? answered.subject),
     threadCount: thread.mails.length,
-    subject: answered.subject,
+    subject: cleanLine(answered.subject),
     inReplyTo: answered.messageIdHeader,
     references: answered.references,
     to,
@@ -858,13 +870,16 @@ function createOrganizeTool({
           label: { name: known?.name ?? args.label, create: known === undefined },
         };
       });
+      // Read from mails: one line of visible text each, as the card shows it.
       const listed = mails.map((mail) => ({
         from: shortened(
-          mail.from?.name ?? mail.from?.address ?? 'Expéditeur inconnu',
+          cleanLine(mail.from?.name ?? '') ||
+            cleanLine(mail.from?.address ?? '') ||
+            'Expéditeur inconnu',
           MAX_PERSON_NAME_LENGTH * 2,
         ),
         ...(mail.date === null ? {} : { date: mail.date }),
-        subject: shortened(mail.subject, MAX_OUTGOING_SUBJECT_LENGTH),
+        subject: shortened(cleanLine(mail.subject), MAX_OUTGOING_SUBJECT_LENGTH),
       }));
       const lines = listed.map(({ from, date, subject }) =>
         [

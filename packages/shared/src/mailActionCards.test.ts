@@ -68,6 +68,8 @@ describe('mailCardSchema', () => {
     ['an empty text', { body: ' ' }],
     ['a thread of no mail', { thread: { subject: 'Devis', count: 0 } }],
     ['an unknown kind', { kind: 'forward' }],
+    ['a name that hides characters', { to: [{ name: 'Clai\u200bre', address: 'c@exemple.test' }] }],
+    ['a thread whose subject hides characters', { thread: { subject: 'Devis\u202e', count: 2 } }],
   ])('refuses a mail with %s', (_name, fields) => {
     expect(() => mailCardSchema.parse({ ...send, ...fields })).toThrow(ZodError);
   });
@@ -95,6 +97,8 @@ describe('mailCardSchema', () => {
     ],
     ['an unknown tidying', { action: 'delete' }],
     ['a mail without a sender', { mails: [{ from: ' ', subject: 'Objet' }] }],
+    ['a sender that hides characters', { mails: [{ from: 'Banque\u200b', subject: 'Objet' }] }],
+    ['a subject that hides characters', { mails: [{ from: 'Banque', subject: 'Ob\u2028jet' }] }],
   ])('refuses a tidying with %s', (_name, fields) => {
     expect(() => mailCardSchema.parse({ ...organize, ...fields })).toThrow(ZodError);
   });
