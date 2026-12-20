@@ -137,7 +137,7 @@ describe('GET /calendar/status', () => {
     connect(db);
     fake.refreshTokens.splice(0);
     expect((await status()).body).toEqual({ state: 'expired' });
-    expect(lines.join('')).toContain('google calendar connection expired');
+    expect(lines.join('')).toContain('google connection expired');
   });
 
   it('becomes disconnected when the connection is removed during the request', async () => {

@@ -11,10 +11,10 @@ export interface GoogleLog {
   warn(message: string): void;
 }
 
-/** The access tokens of the calendar, kept in memory only. */
+/** The access tokens of the Google connection, the calendar's and Gmail's, kept in memory only. */
 export interface GoogleAccess {
   /**
-   * A valid access token. Fails as `disconnected` when the calendar is not connected, or no longer
+   * A valid access token. Fails as `disconnected` when Google is not connected, or no longer
    * (the connection is read at each call), with a `GoogleError` when Google fails, or with the
    * reason of `signal` once it aborts.
    */
@@ -56,7 +56,7 @@ export function createGoogleAccess({
   google: GoogleClient;
   oauthUrl?: string;
   timers?: Timers;
-  /** The requests to Google; the one of the calendar client by default, so that one serves all. */
+  /** The requests to Google; give the one of the clients, so that one serves all. */
   http?: GoogleHttp;
   now?: () => number;
   log: GoogleLog;
@@ -82,7 +82,7 @@ export function createGoogleAccess({
     } catch (error) {
       if (error instanceof GoogleError && error.reason === 'disconnected') {
         db.googleConnection.markExpired(refreshToken);
-        log.warn('google calendar connection expired');
+        log.warn('google connection expired');
       }
       throw error;
     }

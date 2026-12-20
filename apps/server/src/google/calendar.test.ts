@@ -489,12 +489,12 @@ describe('listEvents', () => {
     }
   });
 
-  it('fails as unavailable on an unknown calendar, status 404, without leaking its id in the message', async () => {
+  it('fails as not found on an unknown calendar, status 404, without leaking its id in the message', async () => {
     const error: unknown = await client
       .listEvents('inconnu@exemple.test', PERIOD, signal)
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(GoogleError);
-    expect(error).toMatchObject({ reason: 'unavailable', status: 404 });
+    expect(error).toMatchObject({ reason: 'notFound', status: 404 });
     expect((error as GoogleError).message).not.toContain('inconnu');
   });
 
