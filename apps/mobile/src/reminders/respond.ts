@@ -1,5 +1,6 @@
 import * as ExpoNotifications from 'expo-notifications';
 
+import { GOOGLE_EXPIRED_MARK, MAIL_MARK } from '../mail/alerts';
 import {
   capQueue,
   mergeAction,
@@ -126,7 +127,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function mailBatchOfData(data: unknown): string | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
   const { murphy, batchId } = data as Record<string, unknown>;
-  return murphy === 'mail' && typeof batchId === 'string' && UUID.test(batchId)
+  return murphy === MAIL_MARK && typeof batchId === 'string' && UUID.test(batchId)
     ? batchId
     : undefined;
 }
@@ -135,7 +136,7 @@ function mailBatchOfData(data: unknown): string | undefined {
 function isGoogleExpired(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false;
   const { murphy } = data as Record<string, unknown>;
-  return murphy === 'google-expired';
+  return murphy === GOOGLE_EXPIRED_MARK;
 }
 
 /** The buttons of the next morning's notification, and the answer each one gives. */
