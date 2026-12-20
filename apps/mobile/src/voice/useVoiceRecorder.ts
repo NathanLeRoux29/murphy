@@ -1,4 +1,5 @@
 import {
+  getRecordingPermissionsAsync,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
   useAudioRecorder,
@@ -18,15 +19,28 @@ interface RecorderReading {
 }
 
 /**
- * The microphone of a screen (#413), on `expo-audio`: the dictation uses it, and the hands-free
- * mode will (#415). One recording at a time.
+ * Whether the microphone is allowed, asked for only when it is not yet: on Android, each request
+ * opens the system's window, even for a permission already given, and the app goes to the
+ * background while it shows (the hands-free mode would pause at each turn). `ask: false` never
+ * asks: only whether it is allowed.
+ */
+export async function microphoneAllowed({ ask = true } = {}): Promise<boolean> {
+  const current = await getRecordingPermissionsAsync();
+  if (current.granted || !ask) return current.granted;
+  return (await requestRecordingPermissionsAsync()).granted;
+}
+
+/**
+ * The microphone of a screen (#413), on `expo-audio`: the dictation and the hands-free mode
+ * (#415) use it. One recording at a time.
  */
 export interface VoiceRecorder {
   /**
-   * Asks for the microphone, then records. `denied` when it is refused; rejects when the
-   * recorder does not start (the normal audio mode is then back).
+   * Asks for the microphone when it is not allowed yet (`ask: false`: never), then records.
+   * `denied` when it is refused; rejects when the recorder does not start (the normal audio mode
+   * is then back).
    */
-  start(): Promise<RecorderStart>;
+  start(options?: { ask?: boolean }): Promise<RecorderStart>;
   /** Stops the recording and gives its file, or `null` when nothing was recording. */
   stop(): Promise<string | null>;
   /** The file of the recording under way or just stopped, known once it started. */
@@ -83,9 +97,8 @@ export function useVoiceRecorder({
   // One object per recorder: the bar reads it on a timer that a new object would restart.
   return useMemo<VoiceRecorder>(
     () => ({
-      async start() {
-        const permission = await requestRecordingPermissionsAsync();
-        if (!permission.granted) return 'denied';
+      async start({ ask = true } = {}) {
+        if (!(await microphoneAllowed({ ask }))) return 'denied';
         await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
         try {
           await recorder.prepareToRecordAsync();

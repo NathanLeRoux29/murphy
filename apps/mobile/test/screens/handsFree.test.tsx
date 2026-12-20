@@ -10,6 +10,7 @@ import { useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
 import { readRecording } from '../../src/voice/files';
 import { CARD_CONFIRMED, ECHO_GUARD_MS } from '../../src/voice/handsFree';
+import { MIC_DENIED } from '../../src/voice/notices';
 import { SILENCE_END_MS } from '../../src/voice/silence';
 import { useSpeechStore } from '../../src/voice/speech';
 import {
@@ -239,6 +240,36 @@ describe('écran mains libres (#415)', () => {
     expect(keptAwake).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Pause' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Terminer' })).toBeOnTheScreen();
+  });
+
+  it('le micro se demande avant d’ouvrir l’écran : la fenêtre d’Android ne le met pas en pause', async () => {
+    startServer();
+    // Android ouvre sa fenêtre à chaque demande, même pour un micro déjà accordé : l'appli passe
+    // en arrière-plan le temps qu'elle se ferme.
+    audioFake.onPermissionRequest = () => {
+      for (const listener of [...appStateListeners]) {
+        listener('background');
+        listener('active');
+      }
+    };
+
+    await openHandsFree();
+
+    expect(audioFake.permissionRequests).toBe(1);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+    expect(lastRecorder().isRecording).toBe(true);
+    expect(screen.queryByText('En pause')).toBeNull();
+  });
+
+  it('micro refusé au bouton : l’écran le dit, sans redemander', async () => {
+    startServer();
+    audioFake.permission = 'denied';
+
+    await openHandsFree();
+
+    expect(await screen.findByText(MIC_DENIED)).toBeOnTheScreen();
+    expect(audioFake.permissionRequests).toBe(1);
+    expect(lastRecorder().isRecording).toBe(false);
   });
 
   it('parler puis se taire : envoie à voix haute, réfléchit, lit la réponse, puis réécoute', async () => {

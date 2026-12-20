@@ -43,6 +43,45 @@ describe('useVoiceRecorder', () => {
     expect(recorder().uri()).toBe('file:///cache/Audio/recording-1.m4a');
   });
 
+  it('micro déjà accordé : ne le redemande pas (Android ouvrirait sa fenêtre)', async () => {
+    audioFake.granted = true;
+    const { recorder } = await renderRecorder();
+
+    let started: string | undefined;
+    await act(async () => {
+      started = await recorder().start();
+    });
+
+    expect(started).toBe('recording');
+    expect(audioFake.permissionRequests).toBe(0);
+  });
+
+  it('demande le micro une fois : les départs suivants ne le redemandent pas', async () => {
+    const { recorder } = await renderRecorder();
+
+    await act(async () => {
+      await recorder().start();
+      await recorder().stop();
+      await recorder().start();
+    });
+
+    expect(audioFake.permissionRequests).toBe(1);
+    expect(lastRecorder().isRecording).toBe(true);
+  });
+
+  it('sans demander (`ask: false`) : un micro pas encore accordé est refusé, sans fenêtre', async () => {
+    const { recorder } = await renderRecorder();
+
+    let started: string | undefined;
+    await act(async () => {
+      started = await recorder().start({ ask: false });
+    });
+
+    expect(started).toBe('denied');
+    expect(audioFake.permissionRequests).toBe(0);
+    expect(lastRecorder().isRecording).toBe(false);
+  });
+
   it('micro refusé : n’enregistre rien', async () => {
     audioFake.permission = 'denied';
     const { recorder } = await renderRecorder();

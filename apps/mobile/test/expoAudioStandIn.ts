@@ -18,6 +18,15 @@ export {
 export const audioFake = {
   /** The answer to the permission's request. */
   permission: 'granted' as 'granted' | 'denied',
+  /** Whether the microphone is already allowed, before any request (`getRecordingPermissionsAsync`). */
+  granted: false,
+  /**
+   * How many times the permission was requested: on Android, each request opens the system's
+   * window, even for a permission already given, and the app goes to the background meanwhile.
+   */
+  permissionRequests: 0,
+  /** Called at each request, before its answer: the test plays what the system does meanwhile. */
+  onPermissionRequest: null as (() => void) | null,
   /** `prepareToRecordAsync` fails with this error, when set. */
   prepareError: null as Error | null,
   /** The recorders created, in order. */
@@ -34,6 +43,9 @@ export const audioFake = {
 /** Empties the stand-in between tests. */
 export function resetExpoAudio(): void {
   audioFake.permission = 'granted';
+  audioFake.granted = false;
+  audioFake.permissionRequests = 0;
+  audioFake.onPermissionRequest = null;
   audioFake.prepareError = null;
   audioFake.recorders.length = 0;
   audioFake.modes.length = 0;
@@ -126,14 +138,24 @@ export function useAudioRecorder(
   return recorder;
 }
 
-export function requestRecordingPermissionsAsync() {
-  const granted = audioFake.permission === 'granted';
-  return Promise.resolve({
+function permissionResponse(granted: boolean) {
+  return {
     granted,
-    status: audioFake.permission,
-    canAskAgain: granted,
+    status: granted ? 'granted' : audioFake.permission,
+    canAskAgain: granted || audioFake.permission === 'granted',
     expires: 'never',
-  });
+  };
+}
+
+export function getRecordingPermissionsAsync() {
+  return Promise.resolve(permissionResponse(audioFake.granted));
+}
+
+export function requestRecordingPermissionsAsync() {
+  audioFake.permissionRequests += 1;
+  audioFake.onPermissionRequest?.();
+  audioFake.granted = audioFake.permission === 'granted';
+  return Promise.resolve(permissionResponse(audioFake.granted));
 }
 
 export function setAudioModeAsync(mode: unknown): Promise<void> {
