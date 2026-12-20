@@ -7,6 +7,7 @@ import {
   documentSchema,
   healthResponseSchema,
   listToolResultSchema,
+  mailCardResultSchema,
   MAX_TOOL_CALLS_PER_REPLY,
   messageSchema,
   personalityResponseSchema,
@@ -41,7 +42,7 @@ export interface Timers {
  * the app cannot read is left out, the step kept. The card of an action on the lists (`list`,
  * #277) is kept, so a conversation read again shows it as the live reply did; one the app cannot
  * read is left out, the bubble kept. The cards of a reminder and of a timer (`reminder`, `timer`,
- * #283) are read the same way.
+ * #283) are read the same way, and the card of the mails Murphy shows (`mail`, #441).
  */
 const activityStepSchema = z
   .object({
@@ -51,8 +52,9 @@ const activityStepSchema = z
     list: listToolResultSchema.optional().catch(undefined),
     reminder: reminderToolResultSchema.optional().catch(undefined),
     timer: timerToolResultSchema.optional().catch(undefined),
+    mail: mailCardResultSchema.optional().catch(undefined),
   })
-  .transform(({ tool, label, state, list, reminder, timer }) => {
+  .transform(({ tool, label, state, list, reminder, timer, mail }) => {
     const name = toolNameSchema.safeParse(tool);
     return {
       ...(name.success && { tool: name.data }),
@@ -61,6 +63,7 @@ const activityStepSchema = z
       ...(list !== undefined && { list }),
       ...(reminder !== undefined && { reminder }),
       ...(timer !== undefined && { timer }),
+      ...(mail !== undefined && { mail }),
     };
   });
 

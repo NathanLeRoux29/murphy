@@ -3,6 +3,7 @@ import { MAX_TOOL_CALLS_PER_REPLY } from '@murphy/shared';
 import { createApiClient, type ApiClient, type Settings } from '../../src/api/client';
 import { ApiError, type ApiFailure } from '../../src/api/errors';
 import { listCard, reminderCard, timerCard } from '../fakeServer';
+import { mailShowCard } from '../mailFixtures';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -434,6 +435,35 @@ describe('réponses du serveur', () => {
     const { client } = setup(() => json({ messages: [withCards] }));
 
     await expect(client.listMessages(ID)).resolves.toEqual([withCards]);
+  });
+
+  it('garde la carte des mails, relue avec les messages (#441)', async () => {
+    const withCard = {
+      ...message,
+      activity: [
+        { tool: 'gmail_show', label: 'a montré le mail', state: 'done', mail: mailShowCard() },
+      ],
+    };
+    const { client } = setup(() => json({ messages: [withCard] }));
+
+    await expect(client.listMessages(ID)).resolves.toEqual([withCard]);
+  });
+
+  it('lit une carte des mails illisible comme absente, la bulle gardée', async () => {
+    const { client } = setup(() =>
+      json({
+        messages: [
+          {
+            ...message,
+            activity: [{ tool: 'gmail_show', label: 'a fait', state: 'done', mail: { mails: [] } }],
+          },
+        ],
+      }),
+    );
+
+    const [read] = await client.listMessages(ID);
+
+    expect(read?.activity).toEqual([{ tool: 'gmail_show', label: 'a fait', state: 'done' }]);
   });
 
   it('lit une carte de rappel ou de minuteur illisible comme absente, la bulle gardée', async () => {
