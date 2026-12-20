@@ -4,6 +4,7 @@ import {
   MAX_LIST_ITEMS_PER_LIST,
   MAX_LIST_NAME_LENGTH,
   MAX_LISTS,
+  TODO_LIST_NAME,
   listNameKey,
   listNameSchema,
   type List,
@@ -12,7 +13,7 @@ import {
 } from '@murphy/shared';
 import { z } from 'zod';
 
-import { ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
+import { FIXED_LIST, ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
 import { neutralized, withoutServerNotes } from '../llm/history.js';
 import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
@@ -53,6 +54,11 @@ const LIST_FULL =
 const LIST_OVERFLOW =
   `Adding these would go past the ${String(MAX_LIST_ITEMS_PER_LIST)} items a list holds: ` +
   'nothing was added. Tell the owner they may remove some first.';
+/**
+ * The fixed list « À faire » refused a rename or a deletion (#457): in French, as the owner reads
+ * it, for the model to tell them.
+ */
+export const FIXED_LIST_REFUSAL = `${FIXED_LIST} Rien n'a été fait : dis-le au propriétaire.`;
 const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
 const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
 
@@ -155,6 +161,8 @@ function refusalOf(error: ListError): { ok: false; error: string } {
       return refusal(LIST_GONE);
     case 'item_not_found':
       return refusal(LIST_ITEM_UNKNOWN);
+    case 'fixed_list':
+      return refusal(FIXED_LIST_REFUSAL);
   }
 }
 
@@ -505,7 +513,9 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       `${String(MAX_LIST_ITEMS_PER_LIST)} items at most, the owner ${String(MAX_LISTS)} lists of ` +
       `names of ${String(MAX_LIST_NAME_LENGTH)} characters at most, items of ` +
       `${String(MAX_LIST_ITEM_LENGTH)} at most. To delete a whole list, propose it with ` +
-      'lists_delete instead: the owner confirms it.',
+      `lists_delete instead: the owner confirms it. The list « ${TODO_LIST_NAME} » is fixed: it ` +
+      'is never renamed nor deleted, and a thing to do the owner asks to note with no list named ' +
+      'goes there.',
     parameters: listsParameters,
     kind: 'read',
     // The result carries the card the app shows in the conversation, its names and texts raw

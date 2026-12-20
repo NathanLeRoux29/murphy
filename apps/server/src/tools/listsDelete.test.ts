@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
+import { FIXED_LIST_REFUSAL } from './lists.js';
 import { ACTION_PROPOSED } from './proposeAction.js';
 import {
   createToolRegistry,
@@ -48,6 +49,11 @@ describe('lists_delete', () => {
   afterEach(() => {
     db.close();
   });
+
+  /** The lists of the owner but the fixed « À faire », which every base holds (#457). */
+  function ownLists() {
+    return db.lists.list().filter((list) => !list.fixed);
+  }
 
   /** A list named `name`, with the items of `texts` still to do. */
   function seedList(name: string, texts: string[] = []): string {
@@ -186,6 +192,30 @@ describe('lists_delete', () => {
     });
   });
 
+  describe('the fixed list « À faire » (#457)', () => {
+    /** The id of « À faire ». */
+    function todoId(): string {
+      const found = db.lists.list().find((list) => list.fixed);
+      if (found === undefined) throw new Error('No fixed list.');
+      return found.id;
+    }
+
+    it('is never proposed for deletion: the model reads why, in French', async () => {
+      db.lists.addItems(todoId(), ['Appeler le plombier']);
+      const result = await call({ list: 'a faire' });
+      expect(result).toEqual({ ok: false, error: FIXED_LIST_REFUSAL });
+      expect(proposed).toEqual([]);
+      expect(action()).toBeUndefined();
+    });
+
+    it('is never deleted, even by a card frozen on it before it was fixed', async () => {
+      const id = todoId();
+      const result = await run({ list: 'À faire', target: { id, name: 'À faire', items: [] } });
+      expect(result).toEqual({ ok: false, error: FIXED_LIST_REFUSAL, failure: 'changed' });
+      expect(db.lists.get(id)?.list).toMatchObject({ name: 'À faire', fixed: true });
+    });
+  });
+
   describe('once confirmed', () => {
     it('removes the list it was proposed for, standing as the card showed it', async () => {
       seedList('Idées cadeaux', ['Un livre']);
@@ -194,7 +224,7 @@ describe('lists_delete', () => {
 
       const result = await run(saved?.args);
       expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
-      expect(db.lists.list()).toEqual([]);
+      expect(ownLists()).toEqual([]);
     });
 
     it('deletes a list whose items were checked since the card: ticking changes nothing', async () => {
@@ -205,7 +235,7 @@ describe('lists_delete', () => {
 
       const result = await run(saved?.args);
       expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
-      expect(db.lists.list()).toEqual([]);
+      expect(ownLists()).toEqual([]);
     });
 
     it('deletes a list whose items were unchecked since the card', async () => {
@@ -218,7 +248,7 @@ describe('lists_delete', () => {
 
       const result = await run(saved?.args);
       expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
-      expect(db.lists.list()).toEqual([]);
+      expect(ownLists()).toEqual([]);
     });
 
     it('deletes nothing of a list renamed since the card, and says so', async () => {
@@ -280,19 +310,19 @@ describe('lists_delete', () => {
 
       const result = await run(saved?.args);
       expect(result).toEqual({ ok: true, value: { label: 'Liste supprimée' } });
-      expect(db.lists.list()).toEqual([]);
+      expect(ownLists()).toEqual([]);
     });
 
     it('deletes nothing of the new list a deleted one gave its name back to', async () => {
       seedList('Courses', ['Du lait']);
       await call({ list: 'Courses' });
-      db.lists.remove(db.lists.list()[0]?.id ?? '');
+      db.lists.remove(ownLists()[0]?.id ?? '');
       const again = db.lists.create('Courses');
       const saved = action();
 
       const result = await run(saved?.args);
       expect(result).toMatchObject({ ok: false, failure: 'gone' });
-      expect(db.lists.list()).toEqual([
+      expect(ownLists()).toEqual([
         expect.objectContaining({ id: again.id, name: 'Courses', itemCount: 0 }) as unknown,
       ]);
     });
@@ -305,7 +335,7 @@ describe('lists_delete', () => {
 
       const result = await run(saved?.args);
       expect(result).toMatchObject({ ok: false, failure: 'gone' });
-      expect(db.lists.list()).toEqual([]);
+      expect(ownLists()).toEqual([]);
     });
 
     it('does nothing without an action to carry out', async () => {

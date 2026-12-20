@@ -1540,8 +1540,13 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       body: { decision: 'cancel' },
     });
 
-    const kept = (await (await call(`${url}/lists`)).json()) as { lists: { id: string }[] };
-    expect(kept.lists.map(({ id: listId }) => listId)).toEqual([list.id]);
+    const kept = (await (await call(`${url}/lists`)).json()) as {
+      lists: { id: string; fixed: boolean }[];
+    };
+    // « À faire » stands first, fixed (#457); the list is still there.
+    expect(kept.lists.filter(({ fixed }) => !fixed).map(({ id: listId }) => listId)).toEqual([
+      list.id,
+    ]);
     const detail = (await (await call(`${url}/lists/${list.id}`)).json()) as {
       items: { text: string }[];
     };
@@ -1569,7 +1574,10 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       state: 'done',
       result: { label: 'Liste supprimée' },
     });
-    expect(await (await call(`${url}/lists`)).json()).toEqual({ lists: [] });
+    // Only « À faire » is left, fixed (#457).
+    expect(await (await call(`${url}/lists`)).json()).toEqual({
+      lists: [expect.objectContaining({ name: 'À faire', fixed: true }) as unknown],
+    });
     const history = (await (await call(`${url}/conversations/${id}/messages`)).json()) as {
       messages: { role: string; actions?: { state: string }[] }[];
     };
@@ -1598,6 +1606,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       lists: { name: string; itemCount: number }[];
     };
     expect(lists.lists).toEqual([
+      expect.objectContaining({ name: 'À faire', itemCount: 0 }) as unknown,
       expect.objectContaining({ name: 'Courses', itemCount: 2 }) as unknown,
     ]);
     // Saved with the cards: the reply reads them again from the activity.
@@ -1625,8 +1634,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       }) as unknown,
     ]);
     // Nothing is deleted until the owner confirms: the list is still there.
-    const lists = (await (await call(`${url}/lists`)).json()) as { lists: unknown[] };
-    expect(lists.lists).toHaveLength(1);
+    const lists = (await (await call(`${url}/lists`)).json()) as { lists: { name: string }[] };
+    expect(lists.lists.map(({ name }) => name)).toEqual(['À faire', 'Courses']);
     expect(await lastMessage(url, id)).toMatchObject({ actions: proposed });
   });
 

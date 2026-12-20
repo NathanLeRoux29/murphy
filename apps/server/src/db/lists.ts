@@ -3,6 +3,7 @@ import {
   MAX_LIST_ITEM_LENGTH,
   MAX_LIST_ITEMS_PER_LIST,
   MAX_LIST_NAME_LENGTH,
+  TODO_LIST_NAME,
   listItemTextSchema,
   listNameKey,
   listNameSchema,
@@ -17,8 +18,8 @@ import { listItems, lists } from './schema';
 /**
  * Why the lists refused a write: a name or a text they do not take (`invalid_name`,
  * `invalid_text`), a name another list already holds (`name_taken`), a full shelf of lists or a
- * full list (`lists_full`, `items_full`), or something that is not there (`list_not_found`,
- * `item_not_found`).
+ * full list (`lists_full`, `items_full`), something that is not there (`list_not_found`,
+ * `item_not_found`), or the fixed list « À faire », never renamed nor removed (`fixed_list`).
  */
 export type ListRefusal =
   | 'invalid_name'
@@ -27,7 +28,8 @@ export type ListRefusal =
   | 'lists_full'
   | 'items_full'
   | 'list_not_found'
-  | 'item_not_found';
+  | 'item_not_found'
+  | 'fixed_list';
 
 /** A write the lists refused, nothing written: its message is French, for the owner. */
 export class ListError extends Error {
@@ -48,6 +50,7 @@ const LIST_ITEMS_FULL = `Cette liste est pleine (${String(MAX_LIST_ITEMS_PER_LIS
 export const LIST_ITEMS_OVERFLOW = `Cet ajout dépasserait la limite de ${String(MAX_LIST_ITEMS_PER_LIST)} éléments par liste : rien n'est ajouté.`;
 export const LIST_NOT_FOUND = 'Liste introuvable.';
 export const LIST_ITEM_NOT_FOUND = 'Élément introuvable.';
+export const FIXED_LIST = `La liste « ${TODO_LIST_NAME} » est fixe : elle ne peut être ni renommée ni supprimée.`;
 
 type ListRow = typeof lists.$inferSelect;
 type ItemRow = typeof listItems.$inferSelect;
@@ -70,6 +73,7 @@ function toList(row: ListRow): List {
   return {
     id: row.id,
     name: row.name,
+    fixed: row.fixed,
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
   };
@@ -86,15 +90,21 @@ function toItem(row: ItemRow): ListItem {
 }
 
 export interface ListStore {
-  /** Every list, the most recently touched first, with its counts of items to do and in all. */
+  /**
+   * Every list, the fixed one « À faire » first, then the most recently touched first, with its
+   * counts of items to do and in all.
+   */
   list(): ListSummary[];
   /** A list, its to-do items in order, then its checked ones; `undefined` when there is none. */
   get(id: string): { list: List; items: ListItem[] } | undefined;
   /** A list created by the owner; refused when a name is taken or the shelf of lists is full. */
   create(name: string): List;
-  /** A list renamed, its name unique without case nor accents, its own name included. */
+  /**
+   * A list renamed, its name unique without case nor accents, its own name included; the fixed
+   * list is refused.
+   */
   rename(id: string, name: string): List;
-  /** Removes a list and its items: `false` when there was none. */
+  /** Removes a list and its items: `false` when there was none; the fixed list is refused. */
   remove(id: string): boolean;
   /**
    * Items added at the end of the to-do ones, in the order given, all of them or none: refused
@@ -151,6 +161,11 @@ export function createListStore(
     const row = findItem(listId, itemId);
     if (row === undefined) throw new ListError('item_not_found', LIST_ITEM_NOT_FOUND);
     return row;
+  }
+
+  /** The fixed list « À faire » is never renamed nor removed. */
+  function refuseFixed(row: ListRow): void {
+    if (row.fixed) throw new ListError('fixed_list', FIXED_LIST);
   }
 
   function listCount(): number {
@@ -213,7 +228,7 @@ export function createListStore(
 
   return {
     list() {
-      const rows = db.select().from(lists).orderBy(desc(lists.updatedAt)).all();
+      const rows = db.select().from(lists).orderBy(desc(lists.fixed), desc(lists.updatedAt)).all();
       const todo = new Map(
         db
           .select({ listId: listItems.listId, todo: count() })
@@ -266,6 +281,7 @@ export function createListStore(
       const checked = checkedName(name);
       const renamed = db.transaction(() => {
         const row = requireList(id);
+        refuseFixed(row);
         if (nameTaken(checked, row.id)) throw new ListError('name_taken', LIST_NAME_TAKEN);
         if (row.name === checked) return { row, changed: false };
         db.update(lists)
@@ -279,9 +295,12 @@ export function createListStore(
       return toList(renamed.row);
     },
     remove(id) {
-      const removed = db.transaction(
-        () => db.delete(lists).where(eq(lists.id, id)).run().changes > 0,
-      );
+      const removed = db.transaction(() => {
+        const row = findList(id);
+        if (row === undefined) return false;
+        refuseFixed(row);
+        return db.delete(lists).where(eq(lists.id, id)).run().changes > 0;
+      });
       if (removed) afterErase();
       return removed;
     },

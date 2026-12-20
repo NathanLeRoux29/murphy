@@ -13,6 +13,7 @@ import { LISTS_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import type { ListModelResult } from './listModelResult.js';
 import {
   createListsTool,
+  FIXED_LIST_REFUSAL,
   LIST_ITEM_AMBIGUOUS,
   LIST_ITEM_UNKNOWN,
   LISTS_FULL,
@@ -73,6 +74,11 @@ async function refusal(args: unknown): Promise<string> {
   return result.error;
 }
 
+/** The lists of the owner but the fixed « À faire », which every base holds (#457). */
+function ownLists() {
+  return db.lists.list().filter((list) => !list.fixed);
+}
+
 /** A list named `name`, with the items of `texts` still to do. */
 function seedList(name: string, texts: string[] = []): void {
   const list = db.lists.create(name);
@@ -126,7 +132,7 @@ describe('createListsTool: the definition', () => {
       action: 'renamed',
       list: { untrustedName: 'No\u00E9l' },
     });
-    expect(db.lists.list().map(({ name }) => name)).toEqual(['No\u00E9l']);
+    expect(ownLists().map(({ name }) => name)).toEqual(['No\u00E9l']);
     // The bidi control gone from the query too: the cleaned name still finds the list.
     await expect(ok({ action: 'read', list: 'No\u00E9l\u202E' })).resolves.toMatchObject({
       list: { untrustedName: 'No\u00E9l' },
@@ -135,7 +141,7 @@ describe('createListsTool: the definition', () => {
 
   it('refuses a name of list empty once cleaned', async () => {
     expect(await refusal({ action: 'create', list: '\u200B' })).toContain('Invalid arguments');
-    expect(db.lists.list()).toEqual([]);
+    expect(ownLists()).toEqual([]);
   });
 
   it('refuses a name of list beyond its forty characters', async () => {
@@ -155,7 +161,7 @@ describe('createListsTool: the definition', () => {
   it('keeps no bidi character nor line break in the name it stores nor shows', async () => {
     const result = await ok({ action: 'create', list: 'A\u202EB\nligne' });
     expect(result).toMatchObject({ action: 'created', list: { untrustedName: 'AB ligne' } });
-    expect(db.lists.list().map(({ name }) => name)).toEqual(['AB ligne']);
+    expect(ownLists().map(({ name }) => name)).toEqual(['AB ligne']);
     const labels = tool.labels[0]?.({ action: 'create', list: 'A\u202EB\nligne' });
     expect(labels?.running).toBe('cr\u00E9e la liste \u00AB AB ligne \u00BB');
   });
@@ -264,6 +270,7 @@ describe('createListsTool: reading the lists', () => {
     expect(result).toEqual({
       action: 'listed',
       lists: [
+        { id: expect.any(String) as unknown, untrustedName: 'À faire', todoCount: 0, itemCount: 0 },
         {
           id: expect.any(String) as unknown,
           untrustedName: 'Films à voir',
@@ -275,13 +282,18 @@ describe('createListsTool: reading the lists', () => {
     });
   });
 
-  it('lists nothing when there is no list yet', async () => {
-    expect(await ok({ action: 'list' })).toEqual({ action: 'listed', lists: [] });
+  it('lists « À faire » alone when the owner made no list yet', async () => {
+    expect(await ok({ action: 'list' })).toEqual({
+      action: 'listed',
+      lists: [
+        { id: expect.any(String) as unknown, untrustedName: 'À faire', todoCount: 0, itemCount: 0 },
+      ],
+    });
   });
 
   it('reads one list, its items to do first then the checked ones', async () => {
     seedList('Courses', ['Du lait', '6 œufs']);
-    const { id } = db.lists.list()[0] ?? { id: '' };
+    const { id } = ownLists()[0] ?? { id: '' };
     db.lists.setItemChecked(id, db.lists.get(id)?.items[1]?.id ?? '', true);
     const result = await ok({ action: 'read', list: 'courses' });
     expect(result).toEqual({
@@ -297,7 +309,7 @@ describe('createListsTool: reading the lists', () => {
   it('finds a list without the case, the accents nor the extra spaces', async () => {
     seedList('Courses');
     seedList('Décor de fête');
-    const byName = new Map(db.lists.list().map((list) => [list.name, list.id]));
+    const byName = new Map(ownLists().map((list) => [list.name, list.id]));
     expect(await ok({ action: 'read', list: 'COURSES' })).toMatchObject({
       action: 'read',
       list: { id: byName.get('Courses'), untrustedName: 'Courses' },
@@ -315,7 +327,7 @@ describe('createListsTool: reading the lists', () => {
 
   it('finds a list under a leading article or possessive of French, once nothing else matches', async () => {
     seedList('Courses');
-    const { id } = db.lists.list()[0] ?? { id: '' };
+    const { id } = ownLists()[0] ?? { id: '' };
     expect(await ok({ action: 'read', list: 'les courses' })).toMatchObject({
       action: 'read',
       list: { id, untrustedName: 'Courses' },
@@ -365,7 +377,7 @@ describe('createListsTool: reading the lists', () => {
   it('finds each of two lists whose bare names meet, by its exact name', async () => {
     seedList('Courses');
     seedList('Les courses');
-    const byName = new Map(db.lists.list().map((list) => [list.name, list.id]));
+    const byName = new Map(ownLists().map((list) => [list.name, list.id]));
     expect(await ok({ action: 'read', list: 'les courses' })).toMatchObject({
       list: { id: byName.get('Les courses') },
     });
@@ -377,7 +389,7 @@ describe('createListsTool: reading the lists', () => {
   it('prefers the exact name over the one an article would strip from it', async () => {
     seedList('Courses');
     seedList('Les courses');
-    const byName = new Map(db.lists.list().map((list) => [list.name, list.id]));
+    const byName = new Map(ownLists().map((list) => [list.name, list.id]));
     expect(await ok({ action: 'read', list: 'les courses' })).toMatchObject({
       action: 'read',
       list: { id: byName.get('Les courses') },
@@ -392,7 +404,7 @@ describe('createListsTool: reading the lists', () => {
     seedList('Courses');
     expect(await refusal({ action: 'read', list: 'Noël' })).toBe(LIST_UNKNOWN);
     expect(await refusal({ action: 'add', list: 'Noël', items: ['Du lait'] })).toBe(LIST_UNKNOWN);
-    expect(db.lists.list()).toHaveLength(1);
+    expect(ownLists()).toHaveLength(1);
   });
 });
 
@@ -403,17 +415,18 @@ describe('createListsTool: creating and renaming', () => {
       action: 'created',
       list: { id: expect.any(String) as unknown, untrustedName: 'Idées cadeaux' },
     });
-    expect(db.lists.list().map(({ name }) => name)).toEqual(['Idées cadeaux']);
+    expect(ownLists().map(({ name }) => name)).toEqual(['Idées cadeaux']);
   });
 
   it('refuses a creation twice the same name, without case nor accents', async () => {
     seedList('Courses');
     expect(await refusal({ action: 'create', list: 'COURSES' })).toBe(NAME_TAKEN);
-    expect(db.lists.list()).toHaveLength(1);
+    expect(ownLists()).toHaveLength(1);
   });
 
   it('refuses a creation past the ceiling of lists', async () => {
-    for (let index = 0; index < MAX_LISTS; index += 1) {
+    // « À faire » counts among them.
+    for (let index = 0; index < MAX_LISTS - 1; index += 1) {
       db.lists.create(`Liste ${String(index)}`);
     }
     expect(await refusal({ action: 'create', list: 'Une de plus' })).toBe(LISTS_FULL);
@@ -424,7 +437,7 @@ describe('createListsTool: creating and renaming', () => {
     expect(
       await refusal({ action: 'create', list: 'x'.repeat(MAX_LIST_NAME_LENGTH + 1) }),
     ).toContain('Invalid arguments');
-    expect(db.lists.list()).toHaveLength(0);
+    expect(ownLists()).toHaveLength(0);
   });
 
   it('renames a list found by its name, and tells the new one', async () => {
@@ -434,7 +447,7 @@ describe('createListsTool: creating and renaming', () => {
       action: 'renamed',
       list: { id: expect.any(String) as unknown, untrustedName: 'Liste de courses' },
     });
-    expect(db.lists.list().map(({ name }) => name)).toEqual(['Liste de courses']);
+    expect(ownLists().map(({ name }) => name)).toEqual(['Liste de courses']);
   });
 
   it('refuses a rename to a name another list holds, and keeps the old one', async () => {
@@ -442,8 +455,7 @@ describe('createListsTool: creating and renaming', () => {
     seedList('Noël');
     expect(await refusal({ action: 'rename', list: 'noel', name: 'courses' })).toBe(NAME_TAKEN);
     expect(
-      db.lists
-        .list()
+      ownLists()
         .map(({ name }) => name)
         .sort(),
     ).toEqual(['Courses', 'Noël']);
@@ -462,7 +474,7 @@ describe('createListsTool: adding items', () => {
         { id: expect.any(String) as unknown, untrustedText: '6 œufs', checked: false },
       ],
     });
-    expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items.map(({ text }) => text)).toEqual([
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items.map(({ text }) => text)).toEqual([
       'Du pain',
       'Du lait',
       '6 œufs',
@@ -473,7 +485,7 @@ describe('createListsTool: adding items', () => {
     seedList('Courses');
     const error = await refusal({ action: 'add', list: 'Courses', items: [] });
     expect(error).toContain('Invalid arguments');
-    expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items).toEqual([]);
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toEqual([]);
   });
 
   it('refuses an addition past the ceiling of a list, entirely', async () => {
@@ -483,7 +495,7 @@ describe('createListsTool: adding items', () => {
     );
     const error = await refusal({ action: 'add', list: 'Courses', items: ['Du lait'] });
     expect(error).toContain(String(MAX_LIST_ITEMS_PER_LIST));
-    expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items).toHaveLength(MAX_LIST_ITEMS_PER_LIST);
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toHaveLength(MAX_LIST_ITEMS_PER_LIST);
   });
 
   it('tells an addition that would overflow apart from a list already full', async () => {
@@ -498,9 +510,7 @@ describe('createListsTool: adding items', () => {
     });
     expect(error).toContain('Adding these');
     expect(error).toContain(String(MAX_LIST_ITEMS_PER_LIST));
-    expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items).toHaveLength(
-      MAX_LIST_ITEMS_PER_LIST - 1,
-    );
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toHaveLength(MAX_LIST_ITEMS_PER_LIST - 1);
   });
 
   it('refuses an item too long, and adds none of the batch', async () => {
@@ -510,14 +520,14 @@ describe('createListsTool: adding items', () => {
       list: 'Courses',
       items: ['Du lait', 'y'.repeat(MAX_LIST_ITEM_LENGTH + 1)],
     });
-    expect(db.lists.get(db.lists.list()[0]?.id ?? '')?.items).toEqual([]);
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toEqual([]);
   });
 });
 
 describe('createListsTool: checking, unchecking and removing an item', () => {
   const seed = (): string => {
     seedList('Courses', ['Du lait', '6 œufs']);
-    return db.lists.list()[0]?.id ?? '';
+    return ownLists()[0]?.id ?? '';
   };
 
   it('checks the item its text names, and tells it checked', async () => {
@@ -608,11 +618,50 @@ describe('createListsTool: checking, unchecking and removing an item', () => {
   it('refuses a check of an item an identifier of another list names', async () => {
     seed();
     seedList('Noël', ['Du chocolat']);
-    const other = db.lists.list().find(({ name }) => name === 'Noël');
+    const other = ownLists().find(({ name }) => name === 'Noël');
     const item = db.lists.get(other?.id ?? '')?.items[0];
     expect(await refusal({ action: 'check', list: 'Courses', itemId: item?.id })).toBe(
       LIST_ITEM_UNKNOWN,
     );
+  });
+});
+
+describe('createListsTool: the fixed list « À faire » (#457)', () => {
+  it('tells the model of it: fixed, and where a thing to do without a list goes', () => {
+    expect(tool.description).toContain('« À faire » is fixed');
+    expect(tool.description).toContain('no list named');
+  });
+
+  it('refuses its rename, in French, to any name, and keeps it', async () => {
+    expect(FIXED_LIST_REFUSAL).toBe(
+      "La liste « À faire » est fixe : elle ne peut être ni renommée ni supprimée. Rien n'a été fait : dis-le au propriétaire.",
+    );
+    for (const name of ['Tâches', 'à faire']) {
+      expect(await refusal({ action: 'rename', list: 'À FAIRE', name })).toBe(FIXED_LIST_REFUSAL);
+    }
+    expect(db.lists.list().map(({ name, fixed }) => [name, fixed])).toEqual([['À faire', true]]);
+  });
+
+  it('refuses a creation of another list of its name', async () => {
+    expect(await refusal({ action: 'create', list: 'a faire' })).toBe(NAME_TAKEN);
+  });
+
+  it('takes, checks and gives back its items like any list, found without its accent', async () => {
+    const added = await ok({ action: 'add', list: 'a faire', items: ['Appeler le plombier'] });
+    expect(added).toMatchObject({ action: 'added', list: { untrustedName: 'À faire' } });
+    expect(
+      await ok({ action: 'check', list: 'À faire', itemText: 'appeler le plombier' }),
+    ).toMatchObject({ action: 'checked' });
+    expect(
+      await ok({ action: 'remove', list: 'À faire', itemText: 'Appeler le plombier' }),
+    ).toMatchObject({ action: 'removed_item' });
+  });
+
+  it('hands the model the rule of the things to do and of the reminders', () => {
+    expect(LISTS_INSTRUCTIONS).toContain('« À faire »');
+    expect(LISTS_INSTRUCTIONS).toContain('sans nommer de liste');
+    expect(LISTS_INSTRUCTIONS).toContain('reste un rappel');
+    expect(LISTS_INSTRUCTIONS).toContain('ni renommée ni supprimée');
   });
 });
 
@@ -677,7 +726,7 @@ describe('createListsTool: the untrusted text', () => {
 describe('createListsTool: an item gone meanwhile', () => {
   it('says the item is no longer there when it was removed since the reading', async () => {
     seedList('Courses', ['Du lait', '6 œufs']);
-    const id = db.lists.list()[0]?.id ?? '';
+    const id = ownLists()[0]?.id ?? '';
     const item = db.lists.get(id)?.items[0];
     db.lists.removeItem(id, item?.id ?? '');
     expect(await refusal({ action: 'check', list: 'Courses', itemId: item?.id ?? '' })).toBe(
