@@ -8,6 +8,7 @@ export * from './clientInfo';
 export * from './days';
 export * from './display';
 export * from './documents';
+export * from './google';
 export * from './greetings';
 export * from './lists';
 export * from './memory';

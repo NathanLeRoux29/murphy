@@ -18,6 +18,9 @@ export const BRIEFING_KEY = 'briefing';
 /** The voice Murphy speaks with, as JSON (`VoiceSettings`). */
 export const VOICE_KEY = 'voice';
 
+/** The settings of Gmail, as JSON: `{ alerts }`, the switch of the alerts of important mails. */
+export const GMAIL_KEY = 'gmail';
+
 export function createSettingStore(db: DrizzleDb): SettingStore {
   return {
     get(key) {
