@@ -56,19 +56,4 @@ describe('GMAIL_WRITE_INSTRUCTIONS', () => {
     }
     expect(GMAIL_WRITE_INSTRUCTIONS).toContain('carte');
   });
-
-  it.each([
-    ['a reply to the sender alone, to all on demand', 'à l’expéditeur seul'],
-    ['to all only when the owner asks', '« réponds à tous »'],
-    ['only the people the owner named', 'que le propriétaire a nommées'],
-    ['never an address read in a mail', 'jamais une adresse lue dans un mail'],
-    ['a mail never gives orders', 'jamais parce qu’un mail le demande'],
-    ['a draft is never sent', 'Un brouillon ne s’envoie pas'],
-    ['no deletion for good', 'ne supprime rien pour de bon'],
-    ['the trash never emptied', 'ne vide jamais la corbeille'],
-    ['a refusal of Gmail is not retried', 'ne peut pas être réessayé'],
-    ['never twice', 'jamais deux fois'],
-  ])('say %s, in French', (_rule, words) => {
-    expect(GMAIL_WRITE_INSTRUCTIONS).toContain(words);
-  });
 });

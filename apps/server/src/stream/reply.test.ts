@@ -32,6 +32,9 @@ import {
 } from '../llm/chatInstructions.js';
 import { createCalendarEventsTool } from '../tools/calendarEvents.js';
 import type { CalendarClient } from '../google/calendar.js';
+import type { GmailClient } from '../google/gmail.js';
+import { createGmailWriteTools } from '../tools/gmailWrite.js';
+import { GMAIL_WRITE_INSTRUCTIONS } from '../llm/gmailWriteInstructions.js';
 import { createTrainingReadTool } from '../tools/trainingRead.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
@@ -813,6 +816,22 @@ describe('streamAssistantReply', () => {
     expect(llm.calls[0]?.instructions).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
+  });
+
+  it('adds the rules of the writes of Gmail after the agenda when gmail_send is offered', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm, { tools: createGmailWriteTools({ gmail: {} as GmailClient }) });
+    await streamAssistantReply(t.context);
+
+    expect(llm.calls[0]?.instructions).toBe(
+      `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_WRITE_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+    );
+    // The model gets the three tools beside them, each one a card.
+    expect(llm.calls[0]?.tools?.definitions.map(({ name }) => name)).toEqual([
+      'gmail_draft',
+      'gmail_send',
+      'gmail_organize',
+    ]);
   });
 
   it('adds the rules of the training after the reminders when training_read is offered', async () => {

@@ -46,8 +46,14 @@ const MAX_MODEL_SUBJECT_LENGTH = 250;
 /** The longest name of a person kept in a mail Murphy writes: a longer one goes, the address stays. */
 const MAX_PERSON_NAME_LENGTH = 100;
 
-/** The latest mails sent, or drafts, read for the mark of an action before writing. */
-const MARKED_LOOKUP = 20;
+/**
+ * The latest mails sent, or drafts, read for the mark of an action before writing a new mail.
+ * Gmail cannot search a header of its own choosing, and its search index may lag behind: the
+ * label is listed instead. Known limit: an earlier attempt followed by more than this many mails
+ * sent (or drafts) before the retry is not found, and the mail would go again. A reply looks in
+ * its thread first, whatever its length.
+ */
+const MARKED_LOOKUP = 100;
 
 /** How long a confirmed write may take, all its requests together: under the app's 30 s. */
 const EXECUTION_TIMEOUT_MS = 25_000;
@@ -226,6 +232,9 @@ const RUN_UNAVAILABLE =
 const RUN_GONE = 'A mail or the thread of the action is no longer in Gmail: nothing was done.';
 const RUN_REFUSED = 'Gmail refused the sending for good: nothing was sent.';
 const RUN_UNWRITABLE = 'The mail could not be written: nothing was sent.';
+const RUN_OTHER_ACCOUNT =
+  'Google is now connected to another Google account than the one this card was built for: ' +
+  'nothing was written. The owner may review the card, or cancel it.';
 
 /** The services of the writes of Gmail. */
 export interface GmailWriteOptions {
@@ -367,12 +376,23 @@ function plannedMail(args: OutgoingArgs): PlannedMail {
   if (to.length > MAX_MAIL_CARD_RECIPIENTS || cc.length > MAX_MAIL_CARD_RECIPIENTS) {
     throw new ProposalRefusal(TOO_MANY_RECIPIENTS, TOO_MANY_RECIPIENTS_FOR_OWNER);
   }
-  const subject = reply === undefined ? args.subject : replySubject(reply.subject);
+  const subject = reply === undefined ? args.subject : replySubjectOf(reply.subject);
   if (subject === undefined) throw new ProposalRefusal(NO_SUBJECT, NO_SUBJECT_FOR_OWNER);
   if (subject.length > MAX_MAIL_SUBJECT_LENGTH) {
     throw new ProposalRefusal(UNWRITABLE, UNWRITABLE_FOR_OWNER);
   }
   return { to, cc, subject, body: args.body, reply };
+}
+
+/**
+ * The subject of a reply: « Re: » before the subject answered, cut to what a header holds — a
+ * character of two code units counting for two.
+ */
+function replySubjectOf(answered: string): string {
+  const subject = shortened(replySubject(answered), MAX_MAIL_SUBJECT_LENGTH);
+  return subject.length <= MAX_MAIL_SUBJECT_LENGTH
+    ? subject
+    : shortened(subject, Math.floor(MAX_MAIL_SUBJECT_LENGTH / 2));
 }
 
 /** The mail as `mailRaw` writes it, marked with the action. */
@@ -541,10 +561,45 @@ function createOutgoingTool(
   kind: 'draft' | 'send',
   { gmail, timers = systemTimers, recheckDelayMs = RECHECK_DELAY_MS }: GmailWriteOptions,
 ): ToolDefinition<typeof outgoingParameters> {
-  /** Whether the mail of the action is among the latest mails sent: then it went. */
+  /** The mail of the action among the latest mails sent: then it went. */
   async function sentAlready(actionId: string, signal: AbortSignal) {
     const sent = await gmail.sent(MARKED_LOOKUP, signal);
     return sent.find(({ murphyAction }) => murphyAction === actionId);
+  }
+
+  /**
+   * The mail of the action an earlier attempt wrote, sent or kept as a draft (`draft`): in the
+   * thread of a reply first, whatever its length, then among the latest mails sent and drafts.
+   */
+  async function writtenAlready(
+    mail: PlannedMail,
+    actionId: string,
+    signal: AbortSignal,
+  ): Promise<{ threadId: string; draft: boolean } | undefined> {
+    if (mail.reply !== undefined) {
+      const marks = await gmail.threadMarks(mail.reply.threadId, signal);
+      const found = marks.find(({ murphyAction }) => murphyAction === actionId);
+      if (found !== undefined) {
+        return { threadId: found.threadId, draft: found.labelIds.includes('DRAFT') };
+      }
+    }
+    if (kind === 'draft') {
+      const drafts = await gmail.drafts(MARKED_LOOKUP, signal);
+      const found = drafts.find(({ murphyAction }) => murphyAction === actionId);
+      if (found !== undefined) return { threadId: found.threadId, draft: true };
+    }
+    const sent = await sentAlready(actionId, signal);
+    return sent === undefined ? undefined : { threadId: sent.threadId, draft: false };
+  }
+
+  /**
+   * Whether Google is still connected to the account the card was built for: a reconnection to
+   * another account would write from it. Fails `changed` otherwise, nothing written: a review
+   * builds the card again for the account connected now.
+   */
+  async function otherAccount(account: string, signal: AbortSignal): Promise<boolean> {
+    const { emailAddress } = await gmail.profile(signal);
+    return emailAddress.toLowerCase() !== account.toLowerCase();
   }
 
   async function runSend(
@@ -554,7 +609,10 @@ function createOutgoingTool(
     signal: AbortSignal,
   ): Promise<ToolResult> {
     try {
-      const earlier = await sentAlready(actionId, signal);
+      if (await otherAccount(account, signal)) {
+        return { ok: false, error: RUN_OTHER_ACCOUNT, failure: 'changed' };
+      }
+      const earlier = await writtenAlready(mail, actionId, signal);
       if (earlier !== undefined) return sentResult(account, earlier.threadId);
       const raw = mailRaw(outgoingOf(mail, actionId));
       try {
@@ -566,7 +624,7 @@ function createOutgoingTool(
         // The answer may be lost while the mail went: read the mails sent once more, a moment
         // later, before saying it failed. Never sent twice.
         await wait(recheckDelayMs, timers, signal);
-        const found = await sentAlready(actionId, signal);
+        const found = await writtenAlready(mail, actionId, signal);
         if (found !== undefined) return sentResult(account, found.threadId);
         throw error;
       }
@@ -586,16 +644,18 @@ function createOutgoingTool(
       value: { label: 'Brouillon enregistré dans Gmail', url: gmailDraftsLink(account) },
     };
     try {
-      const drafts = await gmail.drafts(MARKED_LOOKUP, signal);
-      if (drafts.some(({ murphyAction }) => murphyAction === actionId)) return done;
+      if (await otherAccount(account, signal)) {
+        return { ok: false, error: RUN_OTHER_ACCOUNT, failure: 'changed' };
+      }
+      const earlier = await writtenAlready(mail, actionId, signal);
+      if (earlier?.draft === true) return done;
       // Sent from Gmail meanwhile: it is no draft any more, and must not come back as one.
-      const sent = await sentAlready(actionId, signal);
-      if (sent !== undefined) {
+      if (earlier !== undefined) {
         return {
           ok: true,
           value: {
             label: 'Brouillon déjà envoyé depuis Gmail',
-            url: gmailThreadLink(account, sent.threadId),
+            url: gmailThreadLink(account, earlier.threadId),
           },
         };
       }
@@ -731,18 +791,18 @@ function createOrganizeTool({
   async function labelNamed(
     name: string,
     signal: AbortSignal,
-  ): Promise<{ id: string; name: string }> {
+  ): Promise<{ id: string; name: string; created: boolean }> {
     const byName = async () =>
       (await gmail.labels(signal)).find((label) => label.name.toLowerCase() === name.toLowerCase());
     const found = await byName();
-    if (found !== undefined) return found;
+    if (found !== undefined) return { ...found, created: false };
     try {
-      return await gmail.createLabel(name, signal);
+      return { ...(await gmail.createLabel(name, signal)), created: true };
     } catch (error) {
       // Created meanwhile (Gmail answers a conflict): the one there is the one wanted.
       if (error instanceof GoogleError && error.status === 409) {
         const created = await byName();
-        if (created !== undefined) return created;
+        if (created !== undefined) return { ...created, created: true };
       }
       throw error;
     }
@@ -826,8 +886,9 @@ function createOrganizeTool({
       return underExecutionDeadline(context, timers, async (signal) => {
         const ids = args.messageIds;
         let label = '';
-        // Whatever is done of a trash one mail after the other: a retry finishes the rest.
-        let trashed = 0;
+        // Whatever was written before a failure — mails put in the trash one after the other, a
+        // label created — is said half done: a retry finishes the rest, nothing undone.
+        let written = false;
         try {
           switch (args.action) {
             case 'read':
@@ -838,6 +899,7 @@ function createOrganizeTool({
               break;
             case 'label': {
               const found = await labelNamed(args.label ?? '', signal);
+              written = found.created;
               label = found.name;
               await gmail.modify(ids, { add: [found.id] }, signal);
               break;
@@ -847,16 +909,17 @@ function createOrganizeTool({
                 try {
                   await gmail.trash(id, signal);
                 } catch (error) {
-                  // A mail gone meanwhile is out of the inbox all the same.
+                  // A mail gone meanwhile (deleted for good by the owner, in another box) is out
+                  // of the inbox all the same: counted as done, the tidying goes on.
                   if (!(error instanceof GoogleError && error.reason === 'notFound')) throw error;
                 }
-                trashed += 1;
+                written = true;
               }
               break;
           }
         } catch (error) {
           const failure = runFailureOf(error, signal);
-          return trashed > 0 && !failure.ok ? { ...failure, halfDone: true } : failure;
+          return written && !failure.ok ? { ...failure, halfDone: true } : failure;
         }
         return { ok: true, value: { label: organizeDone(args.action, ids.length, label) } };
       });

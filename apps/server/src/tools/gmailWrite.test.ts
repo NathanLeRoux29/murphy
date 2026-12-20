@@ -1,4 +1,10 @@
-import { actionProposalSchema, type Action, type ActionArgs, type MailCard } from '@murphy/shared';
+import {
+  actionProposalSchema,
+  MAX_MAIL_SUBJECT_LENGTH,
+  type Action,
+  type ActionArgs,
+  type MailCard,
+} from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -139,6 +145,35 @@ describe('the writes of Gmail', () => {
       (mail) => mail.murphyAction === actionId && mail.labelIds.includes('SENT'),
     );
 
+  /** Clock of the mails added by the tests: each one newer than the one before. */
+  let added = Date.parse('2026-12-20T10:00:00Z');
+  const later = () => new Date((added += 60_000));
+
+  /** A mail an earlier attempt of the action wrote, its answer lost. */
+  function markedEarlier(fields: { threadId?: string; labelIds: string[] }) {
+    return fake.gmail.receive({
+      from: FAKE_GMAIL_ACCOUNT,
+      to: CLAIRE.address,
+      subject: 'Écrit par un essai précédent',
+      murphyAction: ACTION_ID,
+      receivedAt: later(),
+      ...fields,
+    });
+  }
+
+  /** Mails the owner sent since, each newer than the last. */
+  function sendMany(count: number): void {
+    for (let index = 0; index < count; index += 1) {
+      fake.gmail.receive({
+        from: FAKE_GMAIL_ACCOUNT,
+        to: CLAIRE.address,
+        subject: `Envoyé ${String(index)}`,
+        labelIds: ['SENT'],
+        receivedAt: later(),
+      });
+    }
+  }
+
   it('names the three tools, all writes that propose a card', () => {
     expect([draft, send, organize].map(({ name, kind }) => [name, kind])).toEqual([
       [GMAIL_DRAFT_TOOL_NAME, 'write'],
@@ -235,6 +270,21 @@ describe('the writes of Gmail', () => {
         replyTo: { messageId: 'm-devis-1' },
       });
       expect(card).toMatchObject({ to: [MENUISERIE], cc: [CLAIRE] });
+    });
+
+    it('cuts the subject of a mail answered too long for a header, « Re: » kept', async () => {
+      const long = `Relance ${'très '.repeat(300)}longue`;
+      const mail = fake.gmail.receive({ from: 'Claire <claire@exemple.test>', subject: long });
+      const { args, proposal } = await propose(send, {
+        body: 'Bien reçu.',
+        replyTo: { messageId: mail.id },
+      });
+      const subject = proposal.mail?.kind === 'send' ? proposal.mail.subject : '';
+      expect(subject.startsWith('Re: Relance très')).toBe(true);
+      expect(subject.endsWith('…')).toBe(true);
+      expect(subject.length).toBeLessThanOrEqual(MAX_MAIL_SUBJECT_LENGTH);
+      expect(await confirm(send, args)).toMatchObject({ ok: true });
+      expect(header(fake.gmail.written.at(-1) ?? '', 'Subject')).toBe(subject);
     });
 
     it('keeps the subject of the thread in a reply, whatever the model writes', async () => {
@@ -407,6 +457,47 @@ describe('the writes of Gmail', () => {
       expect(await confirm(sendTool, args)).toMatchObject({ ok: false, failure });
     });
 
+    it('finds the reply of an earlier attempt in its thread, however many mails went since', async () => {
+      const { args } = await propose(send, { body: 'Merci.', replyTo: { messageId: 'm-diner' } });
+      markedEarlier({ threadId: 't-diner', labelIds: ['SENT'] });
+      sendMany(120);
+      const written = fake.gmail.written.length;
+      expect(await confirm(send, args)).toEqual({
+        ok: true,
+        value: { label: 'Envoyé', url: gmailThreadLink(FAKE_GMAIL_ACCOUNT, 't-diner') },
+      });
+      expect(fake.gmail.written).toHaveLength(written);
+    });
+
+    it('finds a new mail of an earlier attempt among the last hundred sent', async () => {
+      const { args } = await propose(send, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
+      const earlier = markedEarlier({ labelIds: ['SENT'] });
+      sendMany(60);
+      const written = fake.gmail.written.length;
+      expect(await confirm(send, args)).toMatchObject({
+        ok: true,
+        value: { url: gmailThreadLink(FAKE_GMAIL_ACCOUNT, earlier.threadId) },
+      });
+      expect(fake.gmail.written).toHaveLength(written);
+    });
+
+    it.each(['send', 'draft'] as const)(
+      'writes nothing (%s) once the account connected is no longer the one of the card',
+      async (kind) => {
+        const tool = kind === 'send' ? send : draft;
+        const { args } = await propose(tool, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
+        fake.gmail.account = 'autre-compte@exemple.test';
+        const result = await confirm(tool, args);
+        expect(result).toEqual({
+          ok: false,
+          error: expect.stringContaining('another Google account') as unknown,
+          failure: 'changed',
+        });
+        expect(fake.gmail.written).toHaveLength(0);
+        expect(fake.gmail.drafts).toHaveLength(0);
+      },
+    );
+
     it('never runs without its action', async () => {
       const { args } = await propose(send, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
       const result = await send.execute(send.parameters.parse(args), toolContext());
@@ -455,6 +546,22 @@ describe('the writes of Gmail', () => {
       expect(kept).toMatchObject({ threadId: 't-diner', labelIds: ['DRAFT'] });
       // Nothing sent.
       expect(sentFor(ACTION_ID)).toHaveLength(0);
+    });
+
+    it('finds the draft of an earlier attempt among the last hundred', async () => {
+      const { args } = await propose(draft, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
+      const earlier = markedEarlier({ labelIds: ['DRAFT'] });
+      fake.gmail.drafts.push({ id: 'r-plus-ancien', messageId: earlier.id });
+      for (let index = 0; index < 60; index += 1) {
+        const other = fake.gmail.receive({
+          from: FAKE_GMAIL_ACCOUNT,
+          subject: `Brouillon ${String(index)}`,
+          labelIds: ['DRAFT'],
+        });
+        fake.gmail.drafts.push({ id: `r-autre-${String(index)}`, messageId: other.id });
+      }
+      expect(await confirm(draft, args)).toMatchObject({ ok: true });
+      expect(fake.gmail.drafts).toHaveLength(61);
     });
 
     it('keeps no new draft when the owner sent it from Gmail meanwhile', async () => {
@@ -575,6 +682,35 @@ describe('the writes of Gmail', () => {
         expect(request.method).not.toBe('DELETE');
         expect(request.url.pathname).not.toMatch(DELETIONS);
       }
+    });
+
+    it('says when a label was created but the mails were not changed: half done', async () => {
+      const failing: GmailClient = {
+        ...gmail,
+        modify: () => Promise.reject(new GoogleError('unavailable', 503)),
+      };
+      const { organizeTool } = toolsOn(failing);
+      const created = await propose(organizeTool, {
+        action: 'label',
+        label: 'Maison',
+        messageIds: ['m-devis-1'],
+      });
+      expect(await confirm(organizeTool, created.args)).toEqual({
+        ok: false,
+        error: expect.any(String) as unknown,
+        outage: true,
+        failure: 'outage',
+        halfDone: true,
+      });
+      // A label already there: nothing was written before the failure.
+      const existing = await propose(organizeTool, {
+        action: 'label',
+        label: 'Factures',
+        messageIds: ['m-devis-1'],
+      });
+      expect(await confirm(organizeTool, existing.args, OTHER_ACTION_ID)).not.toHaveProperty(
+        'halfDone',
+      );
     });
 
     it('says when a trash stopped half way: confirming again finishes it', async () => {
