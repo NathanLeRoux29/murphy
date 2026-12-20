@@ -703,6 +703,13 @@ describe('GMAIL_INSTRUCTIONS', () => {
     expect(rule).toContain("guide d'installation");
   });
 
+  it('keep the owner’s rules on notifications in the memory, in a sentence that starts « Mails : »', () => {
+    const rule = GMAIL_INSTRUCTIONS.split('\n').find((line) => line.includes('« Mails : »'));
+    expect(rule).toContain(MEMORY_TOOL_NAME);
+    expect(rule).toContain('notification');
+    expect(rule).toContain('pas besoin de me prévenir pour ça');
+  });
+
   it('say a scanned attachment is shared with Murphy from Gmail', () => {
     const rule = GMAIL_INSTRUCTIONS.split('\n').find((line) => line.includes('scanné'));
     expect(rule).toContain('Partager');

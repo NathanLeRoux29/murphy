@@ -791,6 +791,7 @@
     "apps/server/scripts/e2e-serve.ts",
     "apps/server/test/documents.ts",
     "apps/server/test/e2eGmail.ts",
+    "apps/server/test/e2eMailAlerts.ts",
     "apps/server/test/e2eServer.ts",
     "apps/server/test/fakeGithub.ts",
     "apps/server/test/fakeGmail.ts",

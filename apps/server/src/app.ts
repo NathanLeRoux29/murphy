@@ -1,13 +1,15 @@
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyPluginCallback } from 'fastify';
 import { MAX_TIMER_MS, type Config } from './config.js';
 import { registerCore } from './core.js';
 import { hideArgKeys } from './db/actions.js';
 import type { Db } from './db/client.js';
 import { acceptEmptyJsonBody } from './jsonBody.js';
 import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
+import { createMailWatch, type MailWatch } from './gmail/watch.js';
 import { createGreetings } from './greetings/service.js';
 import { buildLoggerOptions } from './logger.js';
 import type { CalendarClient } from './google/calendar.js';
+import type { GmailClient } from './google/gmail.js';
 import type { LlmClient } from './llm/client.js';
 import { TITLE_TIMEOUT_MS } from './llm/title.js';
 import { actionRoutes } from './routes/actions.js';
@@ -19,6 +21,7 @@ import { exerciseRoutes } from './routes/exercises.js';
 import { greetingRoutes } from './routes/greetings.js';
 import { healthRoutes } from './routes/health.js';
 import { listRoutes } from './routes/lists.js';
+import { mailAlertRoutes } from './routes/mailAlerts.js';
 import { memoryRoutes } from './routes/memory.js';
 import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
@@ -40,6 +43,7 @@ import { ActionWatchers } from './actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from './stream/reply.js';
 import { systemTimers, type Timers } from './timers.js';
 import { serverVersion } from './version.js';
+import type { GmailAccount } from './tools/gmailCommon.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { createVoiceAvailability } from './voice/availability.js';
 
@@ -97,6 +101,11 @@ export interface AppDeps {
    * `GET /calendar/status` then answers `disconnected`.
    */
   calendar?: CalendarClient;
+  /**
+   * The owner's Gmail, on the same connection; none when Google is not configured, and the
+   * reading of the inbox then never reads anything.
+   */
+  gmail?: { client: GmailClient; account: GmailAccount };
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
   /** The version `GET /health` gives; `serverVersion(process.env)` by default. */
@@ -110,6 +119,16 @@ export interface AppDeps {
   photoTimers?: Timers;
   /** The timer of the documents' purge; the global ones by default, apart for the same reason. */
   documentTimers?: Timers;
+  /**
+   * The timers of the reading of the inbox and of its purge; the global ones by default, apart for
+   * the same reason.
+   */
+  mailTimers?: Timers;
+  /**
+   * Routes registered last, given the services of the app: the test routes of the end-to-end
+   * server. None in production.
+   */
+  extraRoutes?: FastifyPluginCallback<{ mailWatch: MailWatch }>;
   /** Reads the documents sent; in processes of their own by default. */
   documentExtractor?: DocumentExtractor;
   /**
@@ -198,6 +217,16 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const actionRuns = new ActionRuns();
   // The greetings of the day, prepared in the background when a date asks for them.
   const greetings = createGreetings({ db: deps.db, llm: deps.llm, timers, log: app.log });
+  // The reading of the inbox every 5 minutes, and the judgement of the new mails (#440): it waits
+  // for the replies in progress.
+  const mailWatch = createMailWatch({
+    db: deps.db,
+    gmail: deps.gmail,
+    llm: deps.llm,
+    timers: deps.mailTimers ?? systemTimers,
+    log: app.log,
+    replies: activeReplies,
+  });
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
@@ -208,11 +237,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     });
     photos.close();
     documents.close();
+    // The reading in progress is aborted at once; waited for below, with the replies.
+    const mailWatchClosed = mailWatch.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
     await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
     // One deadline for all: the greetings are not waited for after the replies.
-    const ended = Promise.all([replies, actionRuns.abortAll(), greetingsClosed]);
+    const ended = Promise.all([replies, actionRuns.abortAll(), greetingsClosed, mailWatchClosed]);
     if (!(await settlesWithin(ended, options.shutdownTimeoutMs, timers))) {
       // A reply still generating its title counts in both.
       const pending = activeReplies.inFlight;
@@ -266,6 +297,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
   await app.register(googleRoutes, { db: deps.db, configured: deps.config.google !== null });
+  await app.register(mailAlertRoutes, {
+    db: deps.db,
+    configured: deps.config.google !== null,
+    onAlertsOn: () => {
+      void mailWatch.poll();
+    },
+  });
   // The voice services of `config.voice`, asked with a short delay; none when they are unset.
   await app.register(voiceRoutes, {
     availability: createVoiceAvailability(deps.config.voice),
@@ -284,5 +322,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // erased.
   await photos.start();
   await documents.start();
+  if (deps.extraRoutes !== undefined) await app.register(deps.extraRoutes, { mailWatch });
+  mailWatch.start();
   return app;
 }

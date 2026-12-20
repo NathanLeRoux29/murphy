@@ -108,6 +108,9 @@ import {
   E2E_TRAINING_PROGRAM_TRIGGER,
   E2E_UPDATE_TRIGGER,
   E2E_UPDATED_FACT,
+  E2E_IMPORTANT_MAIL,
+  E2E_IMPORTANT_MAIL_ROUTE,
+  E2E_MAIL_TURN_REPLY,
   e2eGreetingsBatch,
   e2eDocumentReply,
   e2ePhotoReply,
@@ -2254,6 +2257,77 @@ describe('the morning briefing (#384)', () => {
     expect(text).toContain('**Séance**');
     expect(await open()).toEqual({ conversationId: first.conversationId, written: true });
     const again = await call(`${url}/conversations/${first.conversationId}/briefing-turn`, {
+      method: 'POST',
+      body: {},
+    });
+    expect(again.status).toBe(409);
+  });
+});
+
+describe('the notifications of important mails (#440)', () => {
+  it('judges a mail dropped by the test route, gives it once to the phone, then Murphy presents it', async () => {
+    const { url } = await start();
+    const claim = async (claimId: string) =>
+      (await (
+        await call(`${url}/mail/alerts/claim`, { method: 'POST', body: { claimId } })
+      ).json()) as {
+        batch: {
+          id: string;
+          alerts: { sender: string; subject: string; summary: string }[];
+        } | null;
+        accessExpired: boolean;
+      };
+    expect(
+      (await call(`${url}/gmail/settings`, { method: 'PUT', body: { alerts: true } })).status,
+    ).toBe(200);
+
+    const dropped = await call(`${url}${E2E_IMPORTANT_MAIL_ROUTE}`, { method: 'POST', body: {} });
+    expect(dropped.status).toBe(200);
+    const claimed = await claim('7b0c5d3e-2f1a-4c8b-9d6e-1a2b3c4d5e6f');
+
+    expect(claimed.accessExpired).toBe(false);
+    expect(claimed.batch?.alerts).toEqual([
+      {
+        sender: 'Banque Exemple',
+        subject: E2E_IMPORTANT_MAIL.subject,
+        summary: expect.stringContaining(E2E_IMPORTANT_MAIL.subject) as string,
+        receivedAt: expect.any(String) as string,
+      },
+    ]);
+    expect((await claim('8c1d6e4f-3a2b-4d9c-8e7f-2b3c4d5e6f70')).batch).toBeNull();
+
+    const open = async () =>
+      (await (
+        await call(`${url}/mail/alerts/batches/${claimed.batch?.id ?? ''}/conversation`, {
+          method: 'POST',
+          body: {},
+        })
+      ).json()) as { conversationId: string; written: boolean };
+    const opened = await open();
+    expect(opened.written).toBe(false);
+    const events = await readSse(
+      await call(`${url}/conversations/${opened.conversationId}/mail-turn`, {
+        method: 'POST',
+        body: {},
+      }),
+    );
+
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: GMAIL_READ_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_READ_TOOL_NAME, state: 'done' },
+      { type: 'tool-start', tool: GMAIL_SHOW_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_SHOW_TOOL_NAME, state: 'done' },
+    ]);
+    const shown = events.find(
+      (event) => event.type === 'tool-result' && event.tool === GMAIL_SHOW_TOOL_NAME,
+    );
+    expect(
+      shown?.type === 'tool-result' ? shown.mail?.mails.map(({ subject }) => subject) : [],
+    ).toEqual([E2E_IMPORTANT_MAIL.subject]);
+    const text = events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+    expect(text).toBe(E2E_MAIL_TURN_REPLY);
+    expect(await open()).toEqual({ conversationId: opened.conversationId, written: true });
+    const again = await call(`${url}/conversations/${opened.conversationId}/mail-turn`, {
       method: 'POST',
       body: {},
     });

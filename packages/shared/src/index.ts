@@ -12,6 +12,7 @@ export * from './google';
 export * from './greetings';
 export * from './lists';
 export * from './mailActionCards';
+export * from './mailAlerts';
 export * from './mailResults';
 export * from './memory';
 export * from './occurrences';

@@ -18,6 +18,7 @@ import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
 import type { ScannedPage } from '../llm/documents.js';
 import { briefingTurnPrompt } from '../llm/briefingTurn.js';
+import { mailTurnPromptOf } from '../llm/mailTurn.js';
 import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import { errorCode } from '../photos/files.js';
@@ -317,6 +318,15 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const conversationId = parseId(request.params);
     await replyInConversation(request, reply, conversationId, () =>
       turnRows(db, conversationId, briefingTurnPrompt(db, conversationId)),
+    );
+  });
+
+  // The turn of a notification of important mails the app launches (#440), in the conversation
+  // of its batch. The body is not read: the mails are the batch's own.
+  app.post('/conversations/:id/mail-turn', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    await replyInConversation(request, reply, conversationId, () =>
+      turnRows(db, conversationId, mailTurnPromptOf(db, conversationId)),
     );
   });
 
