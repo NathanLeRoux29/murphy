@@ -12,8 +12,11 @@ import { z } from 'zod';
 /** The longest text of a mail Murphy writes, in characters. */
 export const MAX_MAIL_BODY_LENGTH = 8_000;
 
-/** The longest subject of a mail Murphy writes, in characters. */
-export const MAX_MAIL_SUBJECT_LENGTH = 250;
+/**
+ * The longest subject a card shows, in characters: the longest line of a mail (RFC 5322). The
+ * model writes shorter ones; a reply takes the subject of the mail it answers, « Re: » before.
+ */
+export const MAX_MAIL_SUBJECT_LENGTH = 998;
 
 /** The most people a card names in `to`, and in `cc`: a reply to all of a long thread included. */
 export const MAX_MAIL_CARD_RECIPIENTS = 50;
