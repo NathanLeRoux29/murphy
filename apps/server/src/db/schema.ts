@@ -208,13 +208,18 @@ export const actions = sqliteTable(
     /** JSON of the result of an action done, `{ label, url? }`; null otherwise. */
     result: text('result'),
     /**
-     * Why an action `failed` failed, as its tool said it: `outage`, `disconnected`, `changed` or
-     * `gone`; null for any other state, and for a failure without a reason. Cleared when the
-     * action is started again.
+     * Why an action `failed` failed, as its tool said it: `outage`, `disconnected`, `changed`,
+     * `gone` or `refused`; null for any other state, and for a failure without a reason. Cleared
+     * when the action is started again — never the case of `refused`, which is only cancelled.
      */
     failure: text('failure', {
-      enum: ['outage', 'disconnected', 'changed', 'gone'],
+      enum: ['outage', 'disconnected', 'changed', 'gone', 'refused'],
     }),
+    /**
+     * Why the service refused a `failed` action of the reason `refused`: `sending_limit`,
+     * `address` or `other`; null otherwise. Cleared with the reason.
+     */
+    refusal: text('refusal', { enum: ['sending_limit', 'address', 'other'] }),
     /**
      * Whether part of what a `failed` action does is already in place (a run cut short after its
      * first write): the app says so, and confirming again finishes the work. Cleared when the
@@ -232,7 +237,11 @@ export const actions = sqliteTable(
     ),
     check(
       'actions_failure_check',
-      sql`${table.failure} IS NULL OR ${table.failure} IN ('outage', 'disconnected', 'changed', 'gone')`,
+      sql`${table.failure} IS NULL OR ${table.failure} IN ('outage', 'disconnected', 'changed', 'gone', 'refused')`,
+    ),
+    check(
+      'actions_refusal_check',
+      sql`${table.refusal} IS NULL OR ${table.refusal} IN ('sending_limit', 'address', 'other')`,
     ),
   ],
 );

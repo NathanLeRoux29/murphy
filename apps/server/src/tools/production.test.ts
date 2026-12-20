@@ -99,7 +99,7 @@ describe('createProductionTools', () => {
     ).toMatchObject({ success: true, data: { trainingSessionId: session } });
   });
 
-  it('adds the tools that read Gmail when it is given Gmail, after those of the agenda', () => {
+  it('adds the tools of Gmail when it is given Gmail, after those of the agenda', () => {
     const client = {} as GmailClient;
     const names = createProductionTools({
       gmail: {
@@ -110,12 +110,20 @@ describe('createProductionTools', () => {
     })
       .all()
       .map((tool) => tool.name);
-    expect(names.slice(-4)).toEqual([
+    expect(names.slice(-7)).toEqual([
       'gmail_search',
       'gmail_read',
       'gmail_attachment',
       'gmail_show',
+      'gmail_draft',
+      'gmail_send',
+      'gmail_organize',
     ]);
+    expect(
+      createProductionTools({})
+        .all()
+        .map((tool) => tool.name),
+    ).not.toContain('gmail_send');
   });
 
   it('adds report_issue, last, when it is given the issues of the repository', () => {

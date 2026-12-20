@@ -102,8 +102,8 @@ export async function startServer(
       app?.log.warn(details, message);
     },
   };
-  // One connection for the calendar and Gmail: the Gmail client goes to its tools and to the
-  // reading of the inbox.
+  // One connection for the calendar and Gmail, whose clients are handed to their tools; the
+  // Gmail client also goes to the reading of the inbox.
   const google =
     config.google === null
       ? undefined

@@ -459,6 +459,23 @@ describe('selectHistory', () => {
       );
     });
 
+    it('says that an action the service refused for good did nothing, and why', () => {
+      const refused = replyWith('Voilà.', [
+        { ...ACTION, state: 'failed', failure: 'refused', refusal: 'sending_limit' },
+      ]);
+      expect(noteOf(refused)).toEqual({
+        tool: 'report_issue',
+        untrustedTitle: ACTION.proposal.title,
+        state: 'failed',
+        failure: 'refused',
+        refusal: 'sending_limit',
+        outcome:
+          'Refused for good by the service (Gmail): nothing was done, nothing was sent. It ' +
+          'cannot be retried, only cancelled. Tell the owner why, and propose to try again ' +
+          'later, or to keep the mail as a draft.',
+      });
+    });
+
     it('gives the result of an action done', () => {
       const result = { label: 'Issue #182', url: 'https://github.com/exemple/depot/issues/182' };
       const content = replyWith('Je te propose cette issue.', [

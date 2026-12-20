@@ -417,6 +417,50 @@ describe('ActionStore', () => {
       });
     });
 
+    it('keeps why a service refused an action for good, which may then only be cancelled', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const refused = db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'refused',
+        refusal: 'sending_limit',
+      });
+      expect(refused).toEqual({
+        ...action,
+        state: 'failed',
+        failure: 'refused',
+        refusal: 'sending_limit',
+        updatedAt: expect.any(Number) as unknown,
+      });
+      if (refused === undefined) throw new Error('Not finished.');
+      expect(shownAction(refused)).toMatchObject({ failure: 'refused', refusal: 'sending_limit' });
+      // The same sending would be refused again: never started anew, whatever the attempt.
+      const error = caught(() => db.actions.start(action.id));
+      expect(error.reason).toBe('conflict');
+      expect(error.message).toBe('Gmail a refusé cet envoi : il ne peut pas être réessayé.');
+      expect(db.actions.get(action.id)?.state).toBe('failed');
+      // Cancelled, nothing of the refusal is left.
+      expect(db.actions.cancel(action.id)).toEqual({
+        ...action,
+        state: 'cancelled',
+        updatedAt: expect.any(Number) as unknown,
+      });
+    });
+
+    it('keeps why a service refused with the reason refused alone', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const failed = db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'outage',
+        refusal: 'address',
+      });
+      expect(failed?.refusal).toBeUndefined();
+      expect(db.actions.start(action.id).state).toBe('running');
+    });
+
     it('refuses to cancel a running action', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);

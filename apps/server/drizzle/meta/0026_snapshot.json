@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "9b6fe860-f7a4-4031-9bf0-d50a2696acf9",
-  "prevId": "0b193443-8f05-47b1-88e9-9ee0db336726",
+  "id": "27087465-3359-4ea5-b297-2366fd1be59c",
+  "prevId": "285ae4ad-20ef-40a4-8d0c-2266c366485c",
   "tables": {
     "actions": {
       "name": "actions",
@@ -63,6 +63,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "refusal": {
+          "name": "refusal",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "half_done": {
           "name": "half_done",
           "type": "integer",
@@ -118,7 +125,11 @@
         },
         "actions_failure_check": {
           "name": "actions_failure_check",
-          "value": "\"actions\".\"failure\" IS NULL OR \"actions\".\"failure\" IN ('outage', 'disconnected', 'changed', 'gone')"
+          "value": "\"actions\".\"failure\" IS NULL OR \"actions\".\"failure\" IN ('outage', 'disconnected', 'changed', 'gone', 'refused')"
+        },
+        "actions_refusal_check": {
+          "name": "actions_refusal_check",
+          "value": "\"actions\".\"refusal\" IS NULL OR \"actions\".\"refusal\" IN ('sending_limit', 'address', 'other')"
         }
       }
     },

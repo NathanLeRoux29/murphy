@@ -527,6 +527,23 @@ describe('the Gmail client', () => {
       expect(list?.url.searchParams.has('q')).toBe(false);
     });
 
+    it('reads the marks of a thread and the labels of its mails, drafts and mails sent alike, in metadata alone', async () => {
+      const sent = await client.send(raw('Re: Devis cuisine'), 't-devis', signal);
+      const before = gmailRequests().length;
+      const marks = await client.threadMarks('t-devis', signal);
+      expect(marks).toEqual([
+        { id: 'm-devis-1', threadId: 't-devis', murphyAction: null, labelIds: ['INBOX'] },
+        { id: 'm-devis-2', threadId: 't-devis', murphyAction: null, labelIds: ['SENT'] },
+        { id: sent.id, threadId: 't-devis', murphyAction: ACTION, labelIds: ['SENT'] },
+      ]);
+      const reads = gmailRequests().slice(before);
+      expect(reads).toHaveLength(1);
+      expect(reads[0]?.method).toBe('GET');
+      expect(reads[0]?.url.pathname).toMatch(/\/threads\/t-devis$/);
+      expect(reads[0]?.url.searchParams.get('format')).toBe('metadata');
+      expect(reads[0]?.url.searchParams.getAll('metadataHeaders')).toEqual(['X-Murphy-Action']);
+    });
+
     it('answers in the thread given', async () => {
       const sent = await client.send(raw('Re: Devis cuisine'), 't-devis', signal);
       expect(sent.threadId).toBe('t-devis');

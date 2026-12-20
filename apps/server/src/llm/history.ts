@@ -120,6 +120,15 @@ const OUTCOMES: Record<ActionState, string> = {
 };
 
 /**
+ * What became of an action the service refused for good (`refused`): nothing was done, and the
+ * same action would be refused again.
+ */
+const REFUSED_OUTCOME =
+  'Refused for good by the service (Gmail): nothing was done, nothing was sent. It cannot be ' +
+  'retried, only cancelled. Tell the owner why, and propose to try again later, or to keep the ' +
+  'mail as a draft.';
+
+/**
  * The start of a server note, in a reply folded as the model may read it (`folded`): in a reply,
  * only the server's own may stand, so one the model wrote (or a page made it write) is
  * neutralized. The two words with any separator between them, or none, after an opening bracket
@@ -250,13 +259,15 @@ function listed(source: ReplySource, { timeZone, conversationExists }: SourceOpt
  * of Google Agenda holds the identifier of the calendar inside it, and no address of a result
  * is ever the model's to read: it is the app's alone.
  */
-export function toldAction({ tool, proposal, state, failure, result }: Action) {
+export function toldAction({ tool, proposal, state, failure, refusal, result }: Action) {
+  const refused = state === 'failed' && failure === 'refused';
   return {
     tool,
     untrustedTitle: withoutServerNotes(proposal.title),
     state,
     ...(failure === undefined ? {} : { failure }),
-    outcome: OUTCOMES[state],
+    ...(refused && refusal !== undefined ? { refusal } : {}),
+    outcome: refused ? REFUSED_OUTCOME : OUTCOMES[state],
     ...(result === undefined
       ? {}
       : { untrustedResult: { label: withoutServerNotes(result.label) } }),
