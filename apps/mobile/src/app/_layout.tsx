@@ -257,6 +257,11 @@ export default function RootLayout() {
             options={{ headerShown: false, animation: 'fade' }}
           />
           <Stack.Screen
+            name="mails/[batch]"
+            // Le lien d'un lot de mails importants (#444) ne dessine rien et repart aussitôt.
+            options={{ headerShown: false, animation: 'none' }}
+          />
+          <Stack.Screen
             name="credits"
             options={{
               title: 'Crédits',

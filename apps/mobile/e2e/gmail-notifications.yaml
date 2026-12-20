@@ -21,8 +21,6 @@ env:
   SERVER_URL: http://10.0.2.2:3000
   HOST_SERVER_URL: http://127.0.0.1:3000
   ACCESS_CODE: code-de-test-bout-en-bout
-  # Un claimId au format du serveur, propre au parcours : jamais celui de l'appli.
-  CLAIM_ID: 00000000-0000-4000-8000-000000000444
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer
@@ -36,6 +34,11 @@ env:
       visible: Plus tard
     commands:
       - tapOn: Plus tard
+
+# L'interrupteur vit sur le serveur : un passage précédent sur le même serveur a pu l'allumer. Il
+# repart éteint, ce qui vide aussi les alertes en attente.
+- evalScript: "${output.reset = http.put(HOST_SERVER_URL + '/gmail/settings', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ alerts: false }) }).status}"
+- assertTrue: '${output.reset == 200}'
 
 # Réglages › Google : connecté, Gmail compris.
 - tapOn: Ouvrir le menu
@@ -101,7 +104,10 @@ env:
 # Le mail important : déposé, jugé, réclamé, puis son lot.
 - evalScript: "${output.dropped = http.post(HOST_SERVER_URL + '/e2e/mails/important', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: '{}' }).status}"
 - assertTrue: '${output.dropped == 200}'
-- evalScript: "${output.claimed = http.post(HOST_SERVER_URL + '/mail/alerts/claim', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ claimId: CLAIM_ID }) }).status}"
+# Un claimId au format du serveur, neuf à chaque passage (un claimId déjà servi rendrait son
+# ancien lot) et jamais celui de l'appli.
+- evalScript: "${output.claimId = '00000000-0000-4000-8000-' + ('000000000000' + Date.now().toString(16)).slice(-12)}"
+- evalScript: "${output.claimed = http.post(HOST_SERVER_URL + '/mail/alerts/claim', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ claimId: output.claimId }) }).status}"
 - assertTrue: '${output.claimed == 200}'
 - evalScript: "${output.batch = json(http.get(HOST_SERVER_URL + '/e2e/mails/batch', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).batchId}"
 - assertTrue: "${typeof output.batch == 'string'}"

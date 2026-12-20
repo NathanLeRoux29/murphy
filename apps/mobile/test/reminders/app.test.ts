@@ -245,9 +245,10 @@ describe('le démarrage des rappels', () => {
 });
 
 describe('un report pressé sur une notification', () => {
-  // L'occurrence reportée par le serveur, toujours à venir : la synchronisation ne programme rien
-  // de passé, et une date figée finirait par l'être.
-  const snoozedDue = new Date(Date.now() + 10 * 60_000).toISOString();
+  // L'occurrence reportée par le serveur, toujours à venir (la synchronisation ne programme rien
+  // de passé, et une date figée finirait par l'être), et loin de la sonnerie de secours à
+  // maintenant + 10 min : les tests voient laquelle des deux reste programmée.
+  const snoozedDue = new Date(Date.now() + 30 * 60_000).toISOString();
 
   it('en ligne : envoyé au serveur, puis la synchronisation programme la nouvelle occurrence', async () => {
     const reportée = { ...reminder, dueAt: snoozedDue };
