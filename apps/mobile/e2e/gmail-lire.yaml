@@ -56,19 +56,23 @@ env:
       id: steps-list
     timeout: 15000
 
-# Les non-lus, en liste : le titre les compte, chaque ligne porte son point violet.
+# Les non-lus, en liste : le titre les compte, chaque ligne porte son point violet. La liste, haute,
+# pousse la réponse au-dessus de l'écran : on y remonte ensuite.
 - tapOn: Message pour Murphy
 - inputText: Stp resume mes non lus
 - tapOn: Envoyer
-- extendedWaitUntil:
-    visible: .*Claire t’invite à dîner samedi\.
-    timeout: 30000
+- hideKeyboard
 - extendedWaitUntil:
     visible:
       id: mail-list-1
-    timeout: 15000
+    timeout: 30000
 - assertVisible: \d+ mails non lus
 - assertVisible:
     id: mail-list-1-unread-1
 - assertVisible: '.*Claire.*Dîner samedi \?.*'
 - takeScreenshot: gmail-non-lus
+- scrollUntilVisible:
+    element:
+      text: .*Claire t’invite à dîner samedi\.
+    direction: UP
+    timeout: 20000
