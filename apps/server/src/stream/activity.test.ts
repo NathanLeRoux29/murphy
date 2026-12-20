@@ -180,6 +180,30 @@ describe('ReplyActivity', () => {
     ]);
   });
 
+  it('keeps the card of the mails with its bubble', () => {
+    const activity = new ReplyActivity();
+    const mailCard = {
+      mails: [
+        {
+          id: 'm-diner',
+          threadId: 't-diner',
+          from: 'Claire',
+          date: '2026-12-20T08:42:00.000Z',
+          subject: 'Dîner samedi ?',
+          unread: true,
+          attachment: false,
+          summary: 'Samedi 20 h chez elle.',
+          url: 'https://mail.google.com/mail/?authuser=proprietaire%40exemple.test#all/t-diner',
+        },
+      ],
+    };
+    activity.start(A, 'gmail_show', 'montre le mail');
+    activity.finish(A, 'a montré le mail', 'done', { mail: mailCard });
+    expect(activity.entries()).toEqual([
+      { tool: 'gmail_show', label: 'a montré le mail', state: 'done', mail: mailCard },
+    ]);
+  });
+
   it('keeps no card when the result brings none', () => {
     const activity = new ReplyActivity();
     activity.start(A, 'web_search', 'cherche');

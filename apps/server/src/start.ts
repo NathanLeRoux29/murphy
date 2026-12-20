@@ -8,8 +8,10 @@ import { createGoogleClients } from './google/clients.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import { documentsDirFor } from './documents/service.js';
+import { createDocumentExtractor } from './documents/extraction.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
+import { createGmailAccount } from './tools/gmailCommon.js';
 import {
   createCurrencyRatesService,
   createEcbRatesReader,
@@ -41,7 +43,7 @@ export interface StartOptions {
    * Test seams: the model client built from the config, the services of web search (given, they
    * turn web search on whatever `SEARXNG_URL` says), the address of GitHub's API (a fake GitHub;
    * `report_issue` still needs `GITHUB_TOKEN` and `GITHUB_REPO`), the addresses of Google's OAuth
-   * endpoints and calendar API (a fake Google; the calendar still needs `GOOGLE_CLIENT_ID` and
+   * endpoints, calendar API and Gmail API (a fake Google; both still need `GOOGLE_CLIENT_ID` and
    * `GOOGLE_CLIENT_SECRET`), the daily rates of the ECB (a fake bank; the real one is the
    * default), tools offered besides those of production (the test write tool of the end-to-end
    * server), and the app's default options.
@@ -52,6 +54,7 @@ export interface StartOptions {
   githubApiUrl?: string;
   googleOAuthUrl?: string;
   googleApiUrl?: string;
+  gmailApiUrl?: string;
   extraTools?: readonly ToolDefinition[];
   options?: Partial<AppOptions>;
 }
@@ -105,10 +108,20 @@ export async function startServer(
           google: config.google,
           oauthUrl: options.googleOAuthUrl,
           calendarApiUrl: options.googleApiUrl,
+          gmailApiUrl: options.gmailApiUrl,
           extractor: createExtractor(log),
           log: { warn: (message) => app?.log.warn(message) },
         });
   const calendar = google?.calendar;
+  // Gmail's tools read the attachments as the documents are read: in a process of their own.
+  const gmail =
+    google === undefined
+      ? undefined
+      : {
+          client: google.gmail,
+          documents: createDocumentExtractor(log),
+          account: createGmailAccount(google.gmail),
+        };
   try {
     app = await buildApp({
       config,
@@ -122,6 +135,7 @@ export async function startServer(
           web: webSearchServices(config, options.web, log),
           issues: repositoryIssues(config, options.githubApiUrl),
           calendar,
+          gmail,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
           log,
         }).all(),

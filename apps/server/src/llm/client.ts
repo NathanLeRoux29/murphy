@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   listToolResultSchema,
+  mailCardResultSchema,
   reminderToolResultSchema,
   timerToolResultSchema,
   type ListToolResult,
+  type MailCardResult,
   type ReminderToolResult,
   type TimerToolResult,
   type ToolResultState,
@@ -30,6 +32,7 @@ import {
   type ToolDefinition,
   type ToolLabels,
   type ToolResult,
+  type ToolResultCard,
   type WordingContext,
 } from '../tools/registry.js';
 import type { ReplySources } from '../tools/sources.js';
@@ -91,10 +94,12 @@ export type LlmChunk =
       label: string;
       state: ToolResultState;
       /** The structured result of a tool whose result is a card for the app, when it holds together:
-       * the lists under `list`, the reminders under `reminder`, the timers under `timer`. */
+       * the lists under `list`, the reminders under `reminder`, the timers under `timer`, the
+       * mails Murphy shows under `mail`. */
       list?: ListToolResult;
       reminder?: ReminderToolResult;
       timer?: TimerToolResult;
+      mail?: MailCardResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -289,7 +294,7 @@ interface ToolRun {
   /** The wording the call got: the same from its start to its result. */
   labels: ToolLabels;
   /** The kind of structured card the success `value` of the tool carries, when it carries one. */
-  resultCard: 'list' | 'reminder' | 'timer' | undefined;
+  resultCard: ToolResultCard | undefined;
 }
 
 /**
@@ -317,8 +322,8 @@ function toolBubbles(tools: ChatTools, random: () => number) {
       const parsed = validate(definition, part.input);
       if (parsed === undefined || !admit() || definition.bubble === false) return undefined;
       // Built on the validated arguments only, as `execute` gets them.
-      const { db, conversationId } = tools;
-      const labels = pickLabels(definition, parsed.args, random, { db, conversationId });
+      const { db, conversationId, sources } = tools;
+      const labels = pickLabels(definition, parsed.args, random, { db, conversationId, sources });
       const run: ToolRun = {
         toolCallId: randomUUID(),
         tool: definition.name,
@@ -354,10 +359,7 @@ function toolBubbles(tools: ChatTools, random: () => number) {
         label: run.labels[state],
         state,
       };
-      if (card === undefined) return base;
-      if (run.resultCard === 'list') return { ...base, list: card as ListToolResult };
-      if (run.resultCard === 'reminder') return { ...base, reminder: card as ReminderToolResult };
-      return { ...base, timer: card as TimerToolResult };
+      return card === undefined ? base : { ...base, ...card };
     },
   };
 }
@@ -369,22 +371,44 @@ function toolBubbles(tools: ChatTools, random: () => number) {
  * the app shows the same data under `name` and `text`, like the routes do. The kind of the card
  * (`resultCard`) says which schema reads it.
  */
-function cardOf(
-  run: ToolRun,
-  output: unknown,
-): ListToolResult | ReminderToolResult | TimerToolResult | undefined {
+function cardOf(run: ToolRun, output: unknown): ToolCard | undefined {
   if (run.resultCard === undefined) return undefined;
   const result = output as ToolResult | undefined;
   if (!result?.ok) return undefined;
   const value = withoutUntrustedKeys(result.value);
-  const parsed =
-    run.resultCard === 'list'
-      ? listToolResultSchema.safeParse(value)
-      : run.resultCard === 'reminder'
-        ? reminderToolResultSchema.safeParse(value)
-        : timerToolResultSchema.safeParse(value);
-  return parsed.success ? parsed.data : undefined;
+  const kind = run.resultCard;
+  switch (kind) {
+    case 'list': {
+      const parsed = listToolResultSchema.safeParse(value);
+      return parsed.success ? { list: parsed.data } : undefined;
+    }
+    case 'reminder': {
+      const parsed = reminderToolResultSchema.safeParse(value);
+      return parsed.success ? { reminder: parsed.data } : undefined;
+    }
+    case 'timer': {
+      const parsed = timerToolResultSchema.safeParse(value);
+      return parsed.success ? { timer: parsed.data } : undefined;
+    }
+    case 'mail': {
+      const parsed = mailCardResultSchema.safeParse(value);
+      return parsed.success ? { mail: parsed.data } : undefined;
+    }
+    default: {
+      // Every kind has its case: a new one breaks the build here. A kind the types forbid (a
+      // faulty registry) rides no card.
+      kind satisfies never;
+      return undefined;
+    }
+  }
 }
+
+/** A card, under the key the app reads it by. */
+type ToolCard =
+  | { list: ListToolResult }
+  | { reminder: ReminderToolResult }
+  | { timer: TimerToolResult }
+  | { mail: MailCardResult };
 
 /** The value with every `untrusted…` key renamed to the plain one the app reads (`untrustedName` → `name`). */
 function withoutUntrustedKeys(value: unknown): unknown {

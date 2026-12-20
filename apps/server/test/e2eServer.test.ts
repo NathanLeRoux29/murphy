@@ -20,6 +20,12 @@ import {
 import { GREETING_MARKER, GREETING_REVIEW_INSTRUCTIONS } from '../src/greetings/instructions.js';
 import { MEMORY_CARD_START } from '../src/llm/chatInstructions.js';
 import { MEMORY_FULL, NOT_NOTED_SECRET } from '../src/tools/memory.js';
+import {
+  GMAIL_ATTACHMENT_TOOL_NAME,
+  GMAIL_READ_TOOL_NAME,
+  GMAIL_SEARCH_TOOL_NAME,
+  GMAIL_SHOW_TOOL_NAME,
+} from '../src/tools/gmailRead.js';
 import { LISTS_TOOL_NAME } from '../src/tools/lists.js';
 import { LISTS_DELETE_TOOL_NAME } from '../src/tools/listsDelete.js';
 import { REMINDERS_TOOL_NAME } from '../src/tools/reminders.js';
@@ -44,6 +50,11 @@ import {
   E2E_BUG_OUTAGE_TRIGGER,
   E2E_BUG_TRIGGER,
   E2E_CALENDAR_DELAY_MS,
+  E2E_GMAIL_DEVIS_REPLY,
+  E2E_GMAIL_DEVIS_TRIGGER,
+  E2E_GMAIL_FAILED_REPLY,
+  E2E_GMAIL_UNREAD_REPLY,
+  E2E_GMAIL_UNREAD_TRIGGER,
   E2E_CALENDAR_DISCONNECTED_REPLY,
   E2E_CALENDAR_DISCONNECTED_TRIGGER,
   E2E_CALENDAR_REPLY,
@@ -498,6 +509,10 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,
       CALENDAR_DELETE_TOOL_NAME,
+      GMAIL_SEARCH_TOOL_NAME,
+      GMAIL_READ_TOOL_NAME,
+      GMAIL_ATTACHMENT_TOOL_NAME,
+      GMAIL_SHOW_TOOL_NAME,
       'web_search',
       'read_page',
       REPORT_ISSUE_TOOL_NAME,
@@ -669,6 +684,105 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
     ]);
     expect(text).toBe(E2E_CALENDAR_DISCONNECTED_REPLY);
     expect(JSON.parse(String(toolResult(fake)))).toMatchObject({ ok: false });
+  });
+
+  /** The card of the mails a stream carried, with the result of `gmail_show`. */
+  function mailCard(events: StreamEvent[]) {
+    const shown = events.find(
+      (event) => event.type === 'tool-result' && event.tool === GMAIL_SHOW_TOOL_NAME,
+    );
+    return shown?.type === 'tool-result' ? shown.mail : undefined;
+  }
+
+  it(`${E2E_GMAIL_DEVIS_TRIGGER}: the fake model searches, reads the thread and its PDF, then shows the mail`, async () => {
+    const { fake, url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Tu peux ${E2E_GMAIL_DEVIS_TRIGGER.toUpperCase()} de la menuiserie ?`,
+    );
+
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: GMAIL_SEARCH_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_SEARCH_TOOL_NAME, state: 'done' },
+      { type: 'tool-start', tool: GMAIL_READ_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_READ_TOOL_NAME, state: 'done' },
+      { type: 'tool-start', tool: GMAIL_ATTACHMENT_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_ATTACHMENT_TOOL_NAME, state: 'done' },
+      { type: 'tool-start', tool: GMAIL_SHOW_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_SHOW_TOOL_NAME, state: 'done' },
+    ]);
+    const labels = events.flatMap((event) => (event.type === 'tool-result' ? [event.label] : []));
+    expect(labels.slice(1, 3)).toEqual([
+      'a lu le mail « Devis cuisine – réf. 2026-118 »',
+      'a lu la pièce jointe devis-cuisine.pdf',
+    ]);
+    expect(text).toBe(E2E_GMAIL_DEVIS_REPLY);
+    expect(mailCard(events)).toEqual({
+      mails: [
+        expect.objectContaining({
+          id: 'm-devis-1',
+          from: 'Menuiserie Exemple',
+          subject: 'Devis cuisine – réf. 2026-118',
+          attachment: true,
+          url: expect.stringMatching(
+            /^https:\/\/mail\.google\.com\/mail\/.*#all\/t-devis$/,
+          ) as unknown,
+        }),
+      ],
+    });
+    // The PDF joined was read as a document: its text reached the model, under an untrusted key.
+    const received = fake.requests.map((request) => JSON.stringify(request.body)).join('\n');
+    expect(received).toContain('4 820');
+    // The links carry the address of the account: they never reach the model.
+    expect(received).not.toContain('mail.google.com');
+  });
+
+  it(`${E2E_GMAIL_UNREAD_TRIGGER}: the fake model searches the unread mails and shows them in a list, still unread`, async () => {
+    const { url } = await startWithFake();
+
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Stp ${E2E_GMAIL_UNREAD_TRIGGER.toUpperCase()}`,
+    );
+
+    expect(toolEvents(events).map(({ tool }) => tool)).toEqual([
+      GMAIL_SEARCH_TOOL_NAME,
+      GMAIL_SEARCH_TOOL_NAME,
+      GMAIL_SHOW_TOOL_NAME,
+      GMAIL_SHOW_TOOL_NAME,
+    ]);
+    expect(text).toBe(E2E_GMAIL_UNREAD_REPLY);
+    const card = mailCard(events);
+    expect(card?.mails.map(({ id }) => id)).toEqual([
+      'm-diner',
+      'm-releve',
+      'm-sorties',
+      'm-piege',
+    ]);
+    expect(card?.mails.every(({ unread }) => unread)).toBe(true);
+
+    // Read again: the mails are still unread, nothing marked them.
+    const again = await sendInNewConversation(url, E2E_GMAIL_UNREAD_TRIGGER);
+    expect(mailCard(again.events)?.mails.every(({ unread }) => unread)).toBe(true);
+  });
+
+  it(`${E2E_GMAIL_DEVIS_TRIGGER} on a lost connection: the search fails, and the fake model sends back to the PC`, async () => {
+    server = await startE2eServer({
+      port: 0,
+      loggerStream: silent,
+      searchDelayMs: 0,
+      googleDisconnected: true,
+    });
+    const url = `http://127.0.0.1:${String(server.port)}`;
+
+    const { events, text } = await sendInNewConversation(url, E2E_GMAIL_DEVIS_TRIGGER);
+
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: GMAIL_SEARCH_TOOL_NAME, state: undefined },
+      { type: 'tool-result', tool: GMAIL_SEARCH_TOOL_NAME, state: 'failed' },
+    ]);
+    expect(text).toBe(E2E_GMAIL_FAILED_REPLY);
   });
 
   it('a message asking to search the conversations: the fake model finds an earlier one, and cites it', async () => {

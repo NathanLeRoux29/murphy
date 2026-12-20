@@ -99,11 +99,13 @@ export interface ToolLabels {
 
 /**
  * What a wording may read besides the arguments: the database and the conversation of the reply,
- * to name what the arguments point at (the name of a document, say). Reading only.
+ * to name what the arguments point at (the name of a document, say), and the reply's sources,
+ * what its earlier calls were given (the subject of a mail found). Reading only.
  */
 export interface WordingContext {
   db: Db;
   conversationId: string;
+  sources?: ReplySources | undefined;
 }
 
 /**
@@ -200,13 +202,14 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
   /**
    * The kind of structured result the success `value` carries for the app: `'list'` for the
    * lists (`listToolResultSchema`), `'reminder'` for the reminders (`reminderToolResultSchema`)
-   * and `'timer'` for the timers (`timerToolResultSchema`). It rides the `tool-result` event and
+   * `'timer'` for the timers (`timerToolResultSchema`) and `'mail'` for the mails Murphy shows
+   * (`mailCardResultSchema`). It rides the `tool-result` event and
    * the bubble it is kept with, and the model gets it as is, its names and texts under
    * `untrusted…` keys. A value that does not hold together rides nothing: the bubble stays
    * whole, and a refusal of the tool shows as a failure. Ready for the kinds the next cards
    * bring.
    */
-  resultCard?: 'list' | 'reminder' | 'timer';
+  resultCard?: ToolResultCard;
   /**
    * The success `value` as the model reads it, when it must differ from what the app keeps of the
    * same call: the lists return the raw names and texts of the lists, the card shows them as they
@@ -244,6 +247,9 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   execute(args: output<Parameters>, context: ToolContext): Promise<ToolResult>;
 }
+
+/** The kinds of structured result a tool's success may carry for the app (`resultCard`). */
+export type ToolResultCard = 'list' | 'reminder' | 'timer' | 'mail';
 
 export interface ToolRegistry {
   all(): readonly ToolDefinition[];

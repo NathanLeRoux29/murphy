@@ -7,6 +7,8 @@ import {
   type Source,
 } from '@murphy/shared';
 
+import { ReplyMails } from './replyMails.js';
+
 /** The most web searches one reply makes. */
 export const MAX_SEARCHES_PER_REPLY = 3;
 
@@ -51,6 +53,8 @@ export function showableTitle(title: string | null): string | null {
  * one series, so a source keeps its number whichever tool saw it, and the budget is shared.
  */
 export class ReplySources {
+  /** The mails the reply was given, and their attachments (`gmail_show` shows only those). */
+  readonly mails = new ReplyMails();
   /** Key → source, in the order of their numbers. */
   readonly #sources = new Map<string, ReplySource>();
   /** Keys of the search results: the addresses `read_page` may open. Not bounded by the sources. */
