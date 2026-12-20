@@ -13,11 +13,18 @@ const REPORT_ISSUE = 'report_issue';
 export const LISTS_DELETE = 'lists_delete';
 
 /**
- * Whether the action deletes something of the owner: a whole list, or an event of the agenda. Said
- * aloud, it asks for a plain « oui » (#415).
+ * Whether the action deletes something of the owner, or cannot be taken back: a whole list, an
+ * event of the agenda, mails put in the Gmail trash, a mail sent (#441). Said aloud, it asks for a
+ * plain « oui » (#415).
  */
 export function deletesSomething(action: Action): boolean {
-  return action.tool === LISTS_DELETE || calendarCard(action)?.operation === 'delete';
+  const mail = mailActionCard(action);
+  return (
+    action.tool === LISTS_DELETE ||
+    calendarCard(action)?.operation === 'delete' ||
+    mail?.kind === 'send' ||
+    (mail?.kind === 'organize' && mail.action === 'trash')
+  );
 }
 
 /** The longest title of an issue, in code points once trimmed, as the server's tool allows. */
