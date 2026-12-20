@@ -98,23 +98,56 @@ describe('l’heure du lendemain matin (#335)', () => {
 
 describe('le texte du lendemain matin', () => {
   it('nomme la zone de la douleur, et dit « hier » le lendemain de la séance', () => {
-    expect(nextMorningContent('Genou droit', '2026-12-30', local(2026, 12, 31, 8, 15))).toEqual({
+    expect(nextMorningContent(['Genou droit'], '2026-12-30', local(2026, 12, 31, 8, 15))).toEqual({
       title: 'Genou droit : ce matin ?',
       body: 'Après la séance d’hier : comme d’habitude, mieux ou moins bien ?',
     });
   });
 
   it('donne la date de la séance quand elle n’était pas la veille', () => {
-    expect(nextMorningContent('Genou droit', '2026-12-28', local(2026, 12, 31, 8, 15)).body).toBe(
+    expect(nextMorningContent(['Genou droit'], '2026-12-28', local(2026, 12, 31, 8, 15)).body).toBe(
       'Après la séance du 28 décembre : comme d’habitude, mieux ou moins bien ?',
     );
+  });
+
+  it('plusieurs douleurs : toutes les zones au titre, et la réponse vaut pour toutes (#435)', () => {
+    expect(
+      nextMorningContent(['Genou droit', 'Bas du dos'], '2026-12-30', local(2026, 12, 31, 8, 15)),
+    ).toEqual({
+      title: 'Genou droit et bas du dos : ce matin ?',
+      body: 'Après la séance d’hier, pour ces douleurs : comme d’habitude, mieux ou moins bien ?',
+    });
+  });
+
+  it('une zone qui porte déjà une virgule reste lisible : la dernière est liée par « et »', () => {
+    expect(
+      nextMorningContent(
+        ['Genou droit, sous la rotule', 'Bas du dos'],
+        '2026-12-30',
+        local(2026, 12, 31, 8, 15),
+      ).title,
+    ).toBe('Genou droit, sous la rotule et bas du dos : ce matin ?');
+  });
+
+  it('une zone nommée par un code de vertèbres garde ses capitales au milieu du titre', () => {
+    expect(
+      nextMorningContent(['Genou', 'L5-S1'], '2026-12-30', local(2026, 12, 31, 8, 15)).title,
+    ).toBe('Genou et L5-S1 : ce matin ?');
+  });
+
+  it('une zone écrite en capitales garde ses capitales au milieu du titre', () => {
+    expect(
+      nextMorningContent(['Genou', 'ATM', 'Épaule'], '2026-12-30', local(2026, 12, 31, 8, 15))
+        .title,
+    ).toBe('Genou, ATM et épaule : ce matin ?');
   });
 });
 
 describe('la programmation du lendemain matin', () => {
   const now = local(2026, 12, 30, 19, 30);
+  const OTHER_SESSION = '66666666-6666-4666-8666-666666666666';
 
-  it('une notification par douleur notée pendant la séance, avec ses boutons', async () => {
+  it('une seule notification pour la séance, qui cite toutes les douleurs, avec ses boutons (#435)', async () => {
     const notifications = fakeNotifications();
     await scheduleNextMorning(
       { notifications },
@@ -131,11 +164,11 @@ describe('la programmation du lendemain matin', () => {
     );
     expect(notifications.scheduleCalls).toEqual([
       {
-        identifier: `next-morning:${SESSION_ID}:${KNEE_ID}`,
+        identifier: `next-morning:${SESSION_ID}`,
         content: {
-          title: 'Genou droit : ce matin ?',
-          body: 'Après la séance d’hier : comme d’habitude, mieux ou moins bien ?',
-          data: { murphy: 'training-morning', painId: KNEE_ID, sessionId: SESSION_ID },
+          title: 'Genou droit et bas du dos : ce matin ?',
+          body: 'Après la séance d’hier, pour ces douleurs : comme d’habitude, mieux ou moins bien ?',
+          data: { murphy: 'training-morning', painIds: [KNEE_ID, BACK_ID], sessionId: SESSION_ID },
           categoryIdentifier: 'lendemain',
         },
         trigger: {
@@ -144,10 +177,48 @@ describe('la programmation du lendemain matin', () => {
           channelId: 'rappels',
         },
       },
+    ]);
+  });
+
+  it('une seule douleur : le titre de toujours', async () => {
+    const notifications = fakeNotifications();
+    await scheduleNextMorning(
+      { notifications },
+      { id: SESSION_ID, day: '2026-12-30', painsDuring: [{ painId: KNEE_ID, value: 3 }] },
+      pains,
+      now,
+    );
+    expect(notifications.scheduleCalls).toEqual([
       expect.objectContaining({
-        identifier: `next-morning:${SESSION_ID}:${BACK_ID}`,
+        identifier: `next-morning:${SESSION_ID}`,
         content: expect.objectContaining({
-          title: 'Bas du dos : ce matin ?',
+          title: 'Genou droit : ce matin ?',
+          data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },
+        }) as unknown,
+      }),
+    ]);
+  });
+
+  it('une douleur notée deux fois n’est citée qu’une fois', async () => {
+    const notifications = fakeNotifications();
+    await scheduleNextMorning(
+      { notifications },
+      {
+        id: SESSION_ID,
+        day: '2026-12-30',
+        painsDuring: [
+          { painId: KNEE_ID, value: 3 },
+          { painId: KNEE_ID, value: 4 },
+        ],
+      },
+      pains,
+      now,
+    );
+    expect(notifications.scheduleCalls).toEqual([
+      expect.objectContaining({
+        content: expect.objectContaining({
+          title: 'Genou droit : ce matin ?',
+          data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },
         }) as unknown,
       }),
     ]);
@@ -164,51 +235,125 @@ describe('la programmation du lendemain matin', () => {
     expect(notifications.scheduleCalls).toEqual([]);
   });
 
-  it('une douleur inconnue de la liste ne sonne pas : sa zone manque', async () => {
+  it('une douleur inconnue de la liste est laissée de côté : sa zone manque', async () => {
     const notifications = fakeNotifications();
+    const UNKNOWN = '99999999-9999-4999-8999-999999999999';
     await scheduleNextMorning(
       { notifications },
       {
         id: SESSION_ID,
         day: '2026-12-30',
-        painsDuring: [{ painId: '99999999-9999-4999-8999-999999999999', value: 2 }],
+        painsDuring: [
+          { painId: UNKNOWN, value: 2 },
+          { painId: BACK_ID, value: 4 },
+        ],
       },
       pains,
       now,
     );
-    expect(notifications.scheduleCalls).toEqual([]);
+    expect(notifications.scheduleCalls).toEqual([
+      expect.objectContaining({
+        content: expect.objectContaining({
+          title: 'Bas du dos : ce matin ?',
+          data: { murphy: 'training-morning', painIds: [BACK_ID], sessionId: SESSION_ID },
+        }) as unknown,
+      }),
+    ]);
+    const onlyUnknown = fakeNotifications();
+    await scheduleNextMorning(
+      { notifications: onlyUnknown },
+      { id: SESSION_ID, day: '2026-12-30', painsDuring: [{ painId: UNKNOWN, value: 2 }] },
+      pains,
+      now,
+    );
+    expect(onlyUnknown.scheduleCalls).toEqual([]);
   });
 
-  it('un ressenti corrigé retire la notification d’une douleur qui n’y est plus, et seulement elle', async () => {
+  it('les anciennes notifications par douleur de la séance sont annulées, pas celles d’une autre séance', async () => {
     const notifications = fakeNotifications();
-    const OTHER_SESSION = '66666666-6666-4666-8666-666666666666';
     notifications.scheduled.push(
       {
-        identifier: 'back-of-this-session',
+        identifier: `next-morning:${SESSION_ID}:${KNEE_ID}`,
+        data: { murphy: 'training-morning', painId: KNEE_ID, sessionId: SESSION_ID },
+      },
+      {
+        identifier: `next-morning:${SESSION_ID}:${BACK_ID}`,
         data: { murphy: 'training-morning', painId: BACK_ID, sessionId: SESSION_ID },
       },
       {
-        identifier: 'back-of-another-session',
+        identifier: `next-morning:${OTHER_SESSION}:${BACK_ID}`,
         data: { murphy: 'training-morning', painId: BACK_ID, sessionId: OTHER_SESSION },
       },
       { identifier: 'a-reminder', data: { murphy: 'reminder', reminderId: 'r', dueAt: 'd' } },
     );
     await scheduleNextMorning(
       { notifications },
+      {
+        id: SESSION_ID,
+        day: '2026-12-30',
+        painsDuring: [
+          { painId: KNEE_ID, value: 3 },
+          { painId: BACK_ID, value: 6 },
+        ],
+      },
+      pains,
+      now,
+    );
+    expect(notifications.cancelled).toEqual([
+      `next-morning:${SESSION_ID}:${KNEE_ID}`,
+      `next-morning:${SESSION_ID}:${BACK_ID}`,
+    ]);
+    expect(notifications.scheduleCalls.map((call) => call.identifier)).toEqual([
+      `next-morning:${SESSION_ID}`,
+    ]);
+  });
+
+  it('un ressenti corrigé remplace la notification groupée, sans l’annuler d’abord', async () => {
+    const notifications = fakeNotifications();
+    notifications.scheduled.push({
+      identifier: `next-morning:${SESSION_ID}`,
+      data: { murphy: 'training-morning', painIds: [KNEE_ID, BACK_ID], sessionId: SESSION_ID },
+    });
+    await scheduleNextMorning(
+      { notifications },
       { id: SESSION_ID, day: '2026-12-30', painsDuring: [{ painId: KNEE_ID, value: 3 }] },
       pains,
       now,
     );
-    expect(notifications.cancelled).toEqual(['back-of-this-session']);
-    expect(notifications.scheduleCalls.map((call) => call.identifier)).toEqual([
-      `next-morning:${SESSION_ID}:${KNEE_ID}`,
+    expect(notifications.cancelled).toEqual([]);
+    expect(notifications.scheduleCalls).toEqual([
+      expect.objectContaining({
+        identifier: `next-morning:${SESSION_ID}`,
+        content: expect.objectContaining({
+          data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },
+        }) as unknown,
+      }),
     ]);
+  });
+
+  it('un ressenti corrigé sans plus aucune douleur annule la notification groupée', async () => {
+    const notifications = fakeNotifications();
+    notifications.scheduled.push({
+      identifier: `next-morning:${SESSION_ID}`,
+      data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },
+    });
+    await scheduleNextMorning(
+      { notifications },
+      { id: SESSION_ID, day: '2026-12-30', painsDuring: [] },
+      pains,
+      now,
+    );
+    expect(notifications.cancelled).toEqual([`next-morning:${SESSION_ID}`]);
+    expect(notifications.scheduleCalls).toEqual([]);
   });
 
   it('réenregistré une fois le lendemain matin passé : rien n’est reprogrammé, et ce qui reste est annulé', async () => {
     const notifications = fakeNotifications();
-    const OTHER_SESSION = '66666666-6666-4666-8666-666666666666';
     notifications.scheduled.push(
+      {
+        identifier: 'grouped-of-this-session',
+        data: { murphy: 'training-morning', painIds: [KNEE_ID], sessionId: SESSION_ID },
+      },
       {
         identifier: 'knee-of-this-session',
         data: { murphy: 'training-morning', painId: KNEE_ID, sessionId: SESSION_ID },
@@ -224,7 +369,7 @@ describe('la programmation du lendemain matin', () => {
       pains,
       local(2026, 12, 31, 9),
     );
-    expect(notifications.cancelled).toEqual(['knee-of-this-session']);
+    expect(notifications.cancelled).toEqual(['grouped-of-this-session', 'knee-of-this-session']);
     expect(notifications.scheduleCalls).toEqual([]);
   });
 });

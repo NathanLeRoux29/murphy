@@ -14,7 +14,7 @@ import { cancelWorkRing, scheduleWorkRing } from './trainingWork';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
-import { act, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
+import { act, enqueue, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
 import {
   askReminderPermissions,
   createReminderSync,
@@ -265,14 +265,20 @@ export function respondDeps(): RespondDeps {
     },
     // Une même réponse n'agit qu'une fois, même sortie deux fois d'expo-notifications.
     seen: secureStorage(SEEN_KEY),
-    act: async (action, meta) => {
-      await runner.locked(() =>
-        act(action, {
-          queueStorage: syncDeps.queueStorage,
-          send: senderOf(syncDeps),
-          snoozeStandIn: (standIn, ringsAt) => scheduleSnoozeStandIn(standIn, ringsAt, meta?.title),
-        }),
-      );
+    act: async (pressed, meta) => {
+      const actions = Array.isArray(pressed) ? pressed : [pressed];
+      await runner.locked(async () => {
+        // Plusieurs réponses d'une même presse (#435) : toutes en file avant le premier envoi.
+        if (actions.length > 1) await enqueue(actions, { queueStorage: syncDeps.queueStorage });
+        for (const action of actions) {
+          await act(action, {
+            queueStorage: syncDeps.queueStorage,
+            send: senderOf(syncDeps),
+            snoozeStandIn: (standIn, ringsAt) =>
+              scheduleSnoozeStandIn(standIn, ringsAt, meta?.title),
+          });
+        }
+      });
       // L'action est prise en compte (envoyée, en file, ou de secours sonnée) : la
       // synchronisation suit, et remplace la sonnerie de secours par l'occurrence du serveur.
       // Attendue, dans la limite du délai : appli tuée, la tâche ne rend la main qu'après —
@@ -550,7 +556,8 @@ export function takeTrainingRunDrop(
 }
 
 /**
- * Schedules the notifications of the next morning (#335) for the pains noted during a session.
+ * Schedules the notification of the next morning (#335) for the pains noted during a session: one
+ * for the session, naming them all (#435).
  * Called only with the session the server answered once it took the feeling: it refuses (409)
  * an answer for a session not done or a pain not noted. Never throws: a notification that could
  * not be scheduled must not hide that the feeling is saved.
