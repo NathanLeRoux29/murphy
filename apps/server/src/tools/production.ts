@@ -35,7 +35,7 @@ import { createWebSearchTool, type WebSearchServices } from './webSearch.js';
  * The owner's Gmail for its tools: the client, the reader of the documents for the attachments,
  * and the address of the account for the links of the cards (one for every tool of Gmail).
  */
-export interface GmailServices {
+interface GmailServices {
   client: GmailClient;
   documents: DocumentExtractor;
   account: GmailAccount;
