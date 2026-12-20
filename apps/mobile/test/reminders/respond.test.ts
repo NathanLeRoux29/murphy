@@ -159,6 +159,56 @@ describe('la réponse lue depuis la tâche d’arrière-plan', () => {
     expect(responseOfTask({ data: {} })).toBeUndefined();
     expect(responseOfTask({ actionIdentifier: 'stop', notification: {} })).toBeUndefined();
   });
+
+  it('garde la date de la notification, et ignore une date qui n’est pas un nombre (#434)', () => {
+    const content = { dataString: JSON.stringify(reminderData) };
+    const dated = responseOfTask({
+      actionIdentifier: 'stop',
+      notification: { date: 1_766_210_000_000, request: { identifier: NOTIFICATION_ID, content } },
+    });
+    expect(dated?.notification.date).toBe(1_766_210_000_000);
+    const odd = responseOfTask({
+      actionIdentifier: 'stop',
+      notification: { date: 'hier', request: { identifier: NOTIFICATION_ID, content } },
+    });
+    expect(odd).toBeDefined();
+    expect(odd?.notification).not.toHaveProperty('date');
+  });
+});
+
+describe('la clé d’une réponse : la notification, sa date et l’action (#434)', () => {
+  function memory(): QueueStorage {
+    const box = { value: null as string | null };
+    return { get: () => box.value, set: (value) => ((box.value = value), Promise.resolve()) };
+  }
+
+  const touch = (date?: number) => ({
+    actionIdentifier: 'expo.modules.notifications.actions.DEFAULT',
+    notification: {
+      ...(date === undefined ? {} : { date }),
+      request: { identifier: 'morning-briefing', content: { data: reminderData } },
+    },
+  });
+
+  it('une notification répétée sous le même identifiant agit à chaque jour', async () => {
+    const seen = memory();
+    const one = deps();
+    await expect(respondToResponse(touch(1_000), { ...one, seen })).resolves.toBe('opened');
+    await expect(respondToResponse(touch(1_000 + 86_400_000), { ...one, seen })).resolves.toBe(
+      'opened',
+    );
+    expect(one.opened).toBe(2);
+  });
+
+  it('la même livraison n’agit qu’une fois, avec ou sans date', async () => {
+    const seen = memory();
+    const one = deps();
+    await respondToResponse(touch(1_000), { ...one, seen });
+    await expect(respondToResponse(touch(1_000), { ...one, seen })).resolves.toBe('ignored');
+    await respondToResponse(touch(), { ...one, seen });
+    await expect(respondToResponse(touch(), { ...one, seen })).resolves.toBe('ignored');
+    expect(one.opened).toBe(2);
+  });
 });
 
 describe('la réponse lue depuis la notification', () => {

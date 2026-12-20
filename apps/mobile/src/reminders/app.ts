@@ -287,9 +287,15 @@ export function respondDeps(): RespondDeps {
  * The task of the buttons when the app is dead is defined in `reminders/task.ts`, the first
  * module the entry point loads: a launch without a screen evaluates nothing else. `startReminders`
  * registers it (`registerTaskAsync` below); the touch on the *body* of a notification opens the
- * app instead and is answered by the initial response.
+ * app instead and is answered by the app itself: the listener, or the last response read again.
  */
 let started = false;
+
+/**
+ * Whether the screens can take a navigation: set once the root layout calls
+ * `handleInitialResponse`. Before, a touch on the body is left to that initial response.
+ */
+let screensReady = false;
 
 /**
  * The one-time start: the channels, the categories of the buttons, the ring of a set timed left
@@ -314,12 +320,22 @@ export function startReminders(): void {
       }),
   });
   void ExpoNotifications.registerTaskAsync(RESPONSE_TASK);
-  // The listener only serves the foreground: in the background or dead, the task above acts.
   ExpoNotifications.addNotificationResponseReceivedListener((response) => {
-    if (AppState.currentState !== 'active') return;
+    // Un bouton, hors du premier plan, revient à la tâche ci-dessus. Le toucher du corps, lui,
+    // ramène l'appli au premier plan : il arrive avant qu'elle ne soit active, et la tâche ne le
+    // reçoit jamais (#434). Il est traité dès que les écrans peuvent naviguer.
+    const body = response.actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER;
+    if (body ? !screensReady : AppState.currentState !== 'active') return;
     void respondToResponse(response, respondDeps()).catch(() => {
       // A touch whose action failed stays queued: nothing to answer to the user here.
     });
+  });
+  // Au retour au premier plan, la dernière réponse gardée par le module est relue : un toucher
+  // dont l'événement n'a pas été traité n'est pas perdu. Un bouton que ni la tâche ni l'écouteur
+  // n'a pris (pressé juste en quittant l'appli) agit alors, en retard plutôt que jamais. La
+  // déduplication l'empêche d'agir deux fois.
+  AppState.addEventListener('change', (state) => {
+    if (state === 'active' && screensReady) answerLastResponse();
   });
 }
 
@@ -378,9 +394,21 @@ export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
 
 /**
  * The response the app was opened by, when it was (a touch on the body of a notification while
- * it was not running): the touch is handled once the screens are ready.
+ * it was not running): the touch is handled once the screens are ready. Called by the root
+ * layout at that moment, which also lets the listener and the return to the foreground navigate.
+ * Gives back what to call when the screens go: Android may recreate the activity while the
+ * JavaScript lives on, and a touch must then wait for the next initial response.
  */
-export function handleInitialResponse(): void {
+export function handleInitialResponse(): () => void {
+  screensReady = true;
+  answerLastResponse();
+  return () => {
+    screensReady = false;
+  };
+}
+
+/** The last response kept by `expo-notifications`, answered once, then cleared. */
+function answerLastResponse(): void {
   const response = ExpoNotifications.getLastNotificationResponse();
   if (response == null) return;
   void respondToResponse(response, respondDeps()).catch(() => {
