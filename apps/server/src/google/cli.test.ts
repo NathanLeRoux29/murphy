@@ -92,7 +92,7 @@ describe('the built Google commands, run as processes', () => {
       const { code, stdout, stderr } = await run('google-disconnect.js', env(), dir);
       expect({ code, stdout, stderr }).toEqual({
         code: 0,
-        stdout: "L'agenda Google n'était pas connecté.\n",
+        stdout: "Google n'était pas connecté.\n",
         stderr: '',
       });
       expect(fs.statSync(dbPath).mode & 0o777).toBe(0o600);
@@ -112,7 +112,7 @@ describe('the built Google commands, run as processes', () => {
       const { code, stdout, stderr } = await run('google-connect.js', env(), dir);
       expect(code).toBe(1);
       expect(stdout).toBe(
-        'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent dans la configuration : voir le README du serveur, section « Agenda Google ».\n',
+        'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent dans la configuration : voir le README du serveur, section « Google ».\n',
       );
       expect(stderr).toBe('');
     },

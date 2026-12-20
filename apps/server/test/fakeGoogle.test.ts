@@ -4,6 +4,7 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_GMAIL_SCOPE,
   FAKE_GOOGLE_OUTAGE_WORD,
   startFakeGoogle,
   type FakeGoogle,
@@ -102,6 +103,19 @@ describe('the fake Google', () => {
     expect(google.refreshTokens).toEqual([body['refresh_token']]);
     expect(google.accessTokens).toEqual([body['access_token']]);
     expect((await exchange(code)).status).toBe(400);
+  });
+
+  it('grants the calendar and Gmail rights asked, or the calendar alone when Gmail is unticked', async () => {
+    const both = `${FAKE_GOOGLE_CALENDAR_SCOPE} ${FAKE_GOOGLE_GMAIL_SCOPE}`;
+    let code = (await consent({ scope: `${both} https://exemple.test/autre` })).searchParams.get(
+      'code',
+    );
+    expect(((await (await exchange(code ?? '')).json()) as { scope: string }).scope).toBe(both);
+    google.consent = 'without-gmail';
+    code = (await consent({ scope: both })).searchParams.get('code');
+    expect(((await (await exchange(code ?? '')).json()) as { scope: string }).scope).toBe(
+      FAKE_GOOGLE_CALENDAR_SCOPE,
+    );
   });
 
   it('grants another right, or no refresh token, when asked', async () => {

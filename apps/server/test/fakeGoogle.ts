@@ -10,6 +10,12 @@ export const FAKE_GOOGLE_CLIENT_SECRET = 'secret-de-test-google';
 /** The right Murphy asks for: reading and writing the calendars. */
 export const FAKE_GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
 
+/** The right Murphy asks for along with it: reading, writing, sending and tidying up the mails. */
+export const FAKE_GOOGLE_GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+
+/** The rights the fake consent page knows: the others asked are not granted. */
+const KNOWN_SCOPES: readonly string[] = [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE];
+
 /**
  * A summary holding this word makes the fake Google fail the first creation it sees, as a service
  * out for a moment would: the next attempt goes through (the same word as the fake GitHub's).
@@ -75,10 +81,12 @@ interface FakeEvent {
 }
 
 /**
- * What the consent page does: grant the right asked, refuse (`access_denied`), grant another
- * right only (the owner unticked the calendar), or grant it without any refresh token.
+ * What the consent page does: grant the rights asked, refuse (`access_denied`), grant another
+ * right only (the owner unticked the calendar), the calendar without Gmail (the owner unticked
+ * Gmail), or grant them without any refresh token.
  */
-type FakeConsent = 'grant' | 'deny' | 'without-calendar' | 'without-refresh-token';
+type FakeConsent =
+  'grant' | 'deny' | 'without-calendar' | 'without-gmail' | 'without-refresh-token';
 
 /**
  * How the next request goes wrong (the consent page aside): `invalid_grant` (a 400 as the token
@@ -497,7 +505,16 @@ export async function startFakeGoogle({
       return [302, back.toString()];
     }
     const code = next('faux-code');
-    const scope = fake.consent === 'without-calendar' ? 'openid' : FAKE_GOOGLE_CALENDAR_SCOPE;
+    const asked = (query.get('scope') ?? '').split(' ');
+    const scope =
+      fake.consent === 'without-calendar'
+        ? 'openid'
+        : asked
+            .filter((right) => KNOWN_SCOPES.includes(right))
+            .filter(
+              (right) => fake.consent !== 'without-gmail' || right !== FAKE_GOOGLE_GMAIL_SCOPE,
+            )
+            .join(' ');
     codes.set(code, {
       challenge: query.get('code_challenge') ?? '',
       redirectUri,

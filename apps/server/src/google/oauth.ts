@@ -3,8 +3,20 @@ import { number, object, string } from 'zod';
 
 import type { GoogleHttp } from './http.js';
 
-/** The one right Murphy asks for: reading and writing the owner's calendars. */
+/** The right to read and write the owner's calendars. */
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar';
+
+/**
+ * The right to read, write, send and tidy up the owner's mails (labels, trash). It excludes the
+ * deletion for good, which takes `https://mail.google.com/`: Murphy never asks for that one.
+ */
+export const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
+
+/** The rights a connection holds, read out of the scope Google granted (space-separated). */
+export function grantedRights(scope: string): { calendar: boolean; gmail: boolean } {
+  const granted = new Set(scope.split(' '));
+  return { calendar: granted.has(CALENDAR_SCOPE), gmail: granted.has(GMAIL_SCOPE) };
+}
 
 /** Google's consent page, unless a test gives its fake's. */
 export const GOOGLE_CONSENT_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -32,7 +44,10 @@ export function newState(): string {
   return randomBytes(32).toString('base64url');
 }
 
-/** The address of Google's consent page for the calendar right, with PKCE and `state`. */
+/**
+ * The address of Google's consent page for the calendar and Gmail rights, with PKCE and `state`.
+ * Google shows one box per right: the owner may untick Gmail and keep the calendar.
+ */
 export function consentAddress({
   consentUrl = GOOGLE_CONSENT_URL,
   clientId,
@@ -50,7 +65,7 @@ export function consentAddress({
     response_type: 'code',
     client_id: clientId,
     redirect_uri: redirectUri,
-    scope: CALENDAR_SCOPE,
+    scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE}`,
     // A refresh token, every time: `prompt=consent` makes Google give a new one at each connection.
     access_type: 'offline',
     prompt: 'consent',

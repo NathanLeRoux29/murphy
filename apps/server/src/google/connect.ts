@@ -7,10 +7,10 @@ import { MIGRATIONS_FOLDER } from '../migrations.js';
 import { NEVER, systemTimers, type Timers } from '../timers.js';
 import { createGoogleHttp, GoogleError, type GoogleHttp } from './http.js';
 import {
-  CALENDAR_SCOPE,
   consentAddress,
   createGoogleOAuth,
   createPkce,
+  grantedRights,
   newState,
   revokeGoogleToken,
   type GoogleClient,
@@ -43,7 +43,9 @@ interface ConsentAnswer {
 }
 
 const MESSAGES = {
-  connected: 'Agenda Google connecté.',
+  connected: 'Google connecté : agenda et Gmail.',
+  connectedWithoutGmail:
+    "Agenda Google connecté. Gmail n'a pas été autorisé : relance la commande et coche Gmail pour l'ouvrir à Murphy.",
   denied: "Accès refusé sur la page de Google : rien n'a changé.",
   refusedByGoogle: 'Google a refusé la connexion : relance la commande.',
   codeRefused: 'Google a refusé le code : relance la commande.',
@@ -62,7 +64,9 @@ const MESSAGES = {
 
 /** What the browser shows once back: never a token nor a code. */
 const PAGES = {
-  connected: 'Agenda Google connecté, tu peux fermer cette page.',
+  connected: 'Google connecté : agenda et Gmail. Tu peux fermer cette page.',
+  connectedWithoutGmail:
+    'Agenda Google connecté, Gmail non autorisé : regarde le terminal. Tu peux fermer cette page.',
   denied: "Accès refusé : rien n'a changé. Tu peux fermer cette page.",
   failed: 'La connexion a échoué : regarde le terminal.',
 } as const;
@@ -123,11 +127,12 @@ function pastedQuery(line: string): URLSearchParams | undefined {
 }
 
 /**
- * Connects the owner's Google Calendar: prints the address of Google's consent page and tries to
+ * Connects the owner's Google account, its calendar and Gmail: prints the address of Google's consent page and tries to
  * open it, then waits, 5 minutes at most, for its answer on a local address (`127.0.0.1`, a port
  * the system picks, the `redirect_uri`) or pasted in the terminal (the browser of the PC cannot
  * reach a container). The answer must bring the `state` back. The code is exchanged, with its PKCE
- * verifier, for a refresh token, stored only with the calendar right. Resolves with the exit code;
+ * verifier, for a refresh token, stored only with the calendar right (Gmail may be missing:
+ * the command then says how to grant it). Resolves with the exit code;
  * nothing printed holds a token, a code or the secret.
  */
 export async function connectGoogle({
@@ -193,7 +198,7 @@ export async function connectGoogle({
     challenge,
     state,
   });
-  io.print("Ouvre cette adresse dans ton navigateur et accepte l'accès à l'agenda :");
+  io.print("Ouvre cette adresse dans ton navigateur et accepte l'accès à l'agenda et à Gmail :");
   io.print(address);
   io.print(
     "Si la page de retour ne s'affiche pas (serveur dans Docker), copie l'adresse de la barre du navigateur et colle-la ici, puis Entrée.",
@@ -218,7 +223,7 @@ export async function connectGoogle({
     });
     await answer.reply?.(PAGES[outcome.page]);
     io.print(MESSAGES[outcome.message]);
-    return outcome.message === 'connected' ? 0 : 1;
+    return outcome.message === 'connected' || outcome.message === 'connectedWithoutGmail' ? 0 : 1;
   } finally {
     stopListening();
     timers.clearTimeout(timer);
@@ -270,9 +275,8 @@ async function exchangeConsent(
     const refused = caught instanceof GoogleError && caught.reason === 'disconnected';
     return { message: refused ? 'codeRefused' : 'unavailable', page: 'failed' };
   }
-  if (!exchange.scopes.includes(CALENDAR_SCOPE)) {
-    return { message: 'noCalendarRight', page: 'failed' };
-  }
+  const rights = grantedRights(exchange.scopes.join(' '));
+  if (!rights.calendar) return { message: 'noCalendarRight', page: 'failed' };
   if (exchange.refreshToken === null) return { message: 'noRefreshToken', page: 'failed' };
   try {
     db.googleConnection.save({
@@ -283,11 +287,15 @@ async function exchangeConsent(
     // The base refused the write: nothing is stored, and no token is named.
     return { message: 'notStored', page: 'failed' };
   }
-  return { message: 'connected', page: 'connected' };
+  // Without Gmail, the calendar works all the same: the connection is kept, and the owner told how
+  // to open Gmail to Murphy.
+  return rights.gmail
+    ? { message: 'connected', page: 'connected' }
+    : { message: 'connectedWithoutGmail', page: 'connectedWithoutGmail' };
 }
 
 /**
- * Disconnects the calendar: revokes the refresh token at Google, then forgets the connection, even
+ * Disconnects Google, its calendar and Gmail: revokes the refresh token at Google, then forgets the connection, even
  * when Google does not answer (the command then says what to do). Resolves with the exit code.
  */
 export async function disconnectGoogle({
@@ -303,7 +311,7 @@ export async function disconnectGoogle({
 }): Promise<number> {
   const connection = db.googleConnection.get();
   if (connection === undefined) {
-    io.print("L'agenda Google n'était pas connecté.");
+    io.print("Google n'était pas connecté.");
     return 0;
   }
   const http = createGoogleHttp(timers === undefined ? {} : { timers });
@@ -325,8 +333,8 @@ export async function disconnectGoogle({
   }
   io.print(
     outcome === 'revoked'
-      ? 'Agenda Google déconnecté : accès retiré chez Google et effacé sur le PC.'
-      : 'Agenda Google déconnecté : accès déjà retiré chez Google, effacé sur le PC.',
+      ? 'Google déconnecté : accès retiré chez Google et effacé sur le PC.'
+      : 'Google déconnecté : accès déjà retiré chez Google, effacé sur le PC.',
   );
   return 0;
 }
@@ -356,7 +364,7 @@ export async function runGoogleCommand(
   else if (google !== null) run = (db) => connectGoogle({ db, google, io, ...seams });
   else {
     io.print(
-      'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent dans la configuration : voir le README du serveur, section « Agenda Google ».',
+      'GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET manquent dans la configuration : voir le README du serveur, section « Google ».',
     );
     return 1;
   }
