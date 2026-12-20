@@ -7,6 +7,7 @@ import {
   GMAIL_SEARCH_TOOL_NAME,
   GMAIL_SHOW_TOOL_NAME,
 } from '../src/tools/gmailRead.js';
+import { GMAIL_DRAFT_TOOL_NAME, GMAIL_SEND_TOOL_NAME } from '../src/tools/gmailWrite.js';
 
 /**
  * Words that make the fake model look for the quote of the joinery in the fake Gmail, wherever
@@ -16,6 +17,26 @@ import {
 export const E2E_GMAIL_DEVIS_TRIGGER = 'cherche le devis';
 /** Words that make it sum up the unread mails: a search, then a list of the mails. */
 export const E2E_GMAIL_UNREAD_TRIGGER = 'resume mes non lus';
+
+/**
+ * Words that make the fake model propose to answer the quote, in its thread: a card of
+ * `gmail_send`, to the joinery alone.
+ */
+export const E2E_GMAIL_SEND_TRIGGER = 'reponds au devis';
+/** Words that make it propose a draft of an answer to Claire's invitation: a card of `gmail_draft`. */
+export const E2E_GMAIL_DRAFT_TRIGGER = 'brouillon pour claire';
+
+/** The text of the answer to the quote. */
+export const E2E_GMAIL_SEND_BODY =
+  'Bonjour,\nMerci pour le devis, c’est bon pour moi. Je vous renvoie le bon signé cette semaine.\nBonne journée';
+/** The text of the draft for Claire. */
+export const E2E_GMAIL_DRAFT_BODY =
+  'Coucou Claire,\nAvec plaisir pour samedi, j’apporte le dessert.\nÀ samedi !';
+
+/** Murphy's reply once a card of Gmail is proposed: nothing goes before the owner confirms. */
+export const E2E_GMAIL_WRITE_REPLY = 'Relis la carte : rien ne part sans ton accord.';
+/** Murphy's reply when the card could not be built. */
+export const E2E_GMAIL_WRITE_REFUSED_REPLY = "Je n'ai pas pu préparer ce mail.";
 
 /** Murphy's reply once the quote and its PDF were read. */
 export const E2E_GMAIL_DEVIS_REPLY =
@@ -130,4 +151,38 @@ export function gmailReadScenario(body: unknown, reader: ScriptReader): StreamSc
   if (found.ok !== true || mails.length === 0) return say(E2E_GMAIL_FAILED_REPLY);
   if (!devis) return showCall(mails.map(({ id }) => id));
   return call(GMAIL_READ_TOOL_NAME, { threadId: mails[0]?.threadId });
+}
+
+/** The writes of Gmail the fake model proposes, by their words: the tool, and what it writes. */
+const WRITES = [
+  {
+    trigger: E2E_GMAIL_SEND_TRIGGER,
+    tool: GMAIL_SEND_TOOL_NAME,
+    args: { replyTo: { messageId: DEVIS_MAIL }, body: E2E_GMAIL_SEND_BODY },
+  },
+  {
+    trigger: E2E_GMAIL_DRAFT_TRIGGER,
+    tool: GMAIL_DRAFT_TOOL_NAME,
+    args: { replyTo: { messageId: 'm-diner' }, body: E2E_GMAIL_DRAFT_BODY },
+  },
+] as const;
+
+/**
+ * The step of a write of Gmail a request asks for: the card of the answer to the quote, or of the
+ * draft for Claire, then the reply once it is proposed (`E2E_GMAIL_WRITE_REFUSED_REPLY` when the
+ * card could not be built). `undefined` for a request of no such scenario.
+ */
+export function gmailWriteScenario(
+  body: unknown,
+  reader: ScriptReader,
+): StreamScenario | undefined {
+  const text = reader.userTextOf(body).toLowerCase();
+  const write = WRITES.find(({ trigger }) => text.includes(trigger));
+  if (write === undefined) return undefined;
+  if (reader.asksFor(body, write.trigger)) return call(write.tool, write.args);
+  const proposed = reader.endingResultOf(body, write.tool);
+  if (proposed === undefined) return undefined;
+  return say(
+    resultOf(proposed).ok === true ? E2E_GMAIL_WRITE_REPLY : E2E_GMAIL_WRITE_REFUSED_REPLY,
+  );
 }

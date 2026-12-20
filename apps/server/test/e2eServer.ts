@@ -59,7 +59,7 @@ import {
   type StreamScenario,
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
-import { gmailReadScenario, joinDevisPdf } from './e2eGmail.js';
+import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
 import {
   e2eMailRoutes,
   e2eTriageAnswer,
@@ -178,13 +178,19 @@ const SECRET_FACT = 'Code de la porte : 4821';
 export {
   E2E_GMAIL_DEVIS_REPLY,
   E2E_GMAIL_DEVIS_TRIGGER,
+  E2E_GMAIL_DRAFT_BODY,
+  E2E_GMAIL_DRAFT_TRIGGER,
   E2E_GMAIL_FAILED_REPLY,
+  E2E_GMAIL_SEND_BODY,
+  E2E_GMAIL_SEND_TRIGGER,
   E2E_GMAIL_UNREAD_REPLY,
   E2E_GMAIL_UNREAD_TRIGGER,
+  E2E_GMAIL_WRITE_REPLY,
 } from './e2eGmail.js';
 export {
   E2E_IMPORTANT_MAIL,
   E2E_IMPORTANT_MAIL_ROUTE,
+  E2E_MAIL_BATCH_ROUTE,
   E2E_MAIL_TURN_REPLY,
 } from './e2eMailAlerts.js';
 
@@ -1066,6 +1072,9 @@ function e2eReply(body: unknown): StreamScenario {
   // The reading of Gmail (#438): its search, its thread, its attachment, its card.
   const mails = gmailReadScenario(body, { endingResultOf, userTextOf, asksFor });
   if (mails !== undefined) return mails;
+  // The writes of Gmail (#444): the card of an answer to the quote, or of a draft for Claire.
+  const mailWrite = gmailWriteScenario(body, { endingResultOf, userTextOf, asksFor });
+  if (mailWrite !== undefined) return mailWrite;
   const agenda = endingResultOf(body, CALENDAR_EVENTS_TOOL_NAME);
   if (agenda !== undefined) {
     const write = calendarWriteCall(userTextOf(body), agenda);
@@ -1341,10 +1350,13 @@ export interface E2eServer extends RunningServer {
  * fake Google, then gets `E2E_CALENDAR_REPLY` (`E2E_CALENDAR_DISCONNECTED_TRIGGER` on a server
  * whose agenda is disconnected: `E2E_CALENDAR_DISCONNECTED_REPLY`); one holding
  * `E2E_GMAIL_DEVIS_TRIGGER` or `E2E_GMAIL_UNREAD_TRIGGER` reads the fake Gmail, then shows the
- * mails on a card (`gmailReadScenario`); the turn of a notification of important mails reads
+ * mails on a card (`gmailReadScenario`); one holding `E2E_GMAIL_SEND_TRIGGER` or
+ * `E2E_GMAIL_DRAFT_TRIGGER` proposes the card of an answer to the quote or of a draft for Claire
+ * (`gmailWriteScenario`); the turn of a notification of important mails reads
  * them and shows them on a card (`mailTurnScenario`), and the judgement of new mails calls
  * important those whose subject says « urgent » (`e2eTriageAnswer`): the test route
- * `E2E_IMPORTANT_MAIL_ROUTE` drops one in the fake Gmail and reads the inbox at once; one that
+ * `E2E_IMPORTANT_MAIL_ROUTE` drops one in the fake Gmail and reads the inbox at once, and
+ * `E2E_MAIL_BATCH_ROUTE` gives the batch last claimed; one that
  * carries documents
  * gets « J’ai lu contrat.pdf », see `e2eDocumentReply`; one that
  * carries photos gets « Je vois 1 photo », « Je vois 2 photos », see `e2ePhotoReply`; one said
@@ -1476,8 +1488,9 @@ export async function startE2eServer({
             }),
         },
         extraTools: [createTestWriteTool()],
-        // The test route that drops an important mail, then reads the inbox at once.
-        extraRoutes: e2eMailRoutes(google),
+        // The test routes that drop an important mail, then read the inbox at once, and that
+        // give the batch last claimed.
+        extraRoutes: e2eMailRoutes(google, join(dataDir, 'murphy.sqlite')),
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },
     );
