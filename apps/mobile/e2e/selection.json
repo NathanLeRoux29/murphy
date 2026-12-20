@@ -661,6 +661,42 @@
       "entrainement",
       "voix"
     ],
+    "apps/mobile/src/components/MailCards.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda"
+    ],
+    "apps/mobile/src/components/MailCardBody.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "voix"
+    ],
+    "apps/mobile/src/format/mailCard.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "entrainement",
+      "voix"
+    ],
     "apps/mobile/src/components/Icon.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/lists.tsx": [
       "discussion",

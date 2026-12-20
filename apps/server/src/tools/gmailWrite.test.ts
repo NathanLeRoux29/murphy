@@ -252,6 +252,30 @@ describe('the writes of Gmail', () => {
       for (const request of gmailRequests()) expect(request.method).toBe('GET');
     });
 
+    it('shows a sender and a thread whose words hide characters, cleaned (#441)', async () => {
+      fake.gmail.receive({
+        id: 'm-cache',
+        from: 'Banque\u200b Exemple <banque@exemple.test>',
+        subject: 'Votre\u2028relevé\u200b',
+        receivedAt: later(),
+      });
+      const card = await cardOf(send, { body: 'Merci.', replyTo: { messageId: 'm-cache' } });
+      expect(card).toMatchObject({
+        to: [{ name: 'Banque Exemple', address: 'banque@exemple.test' }],
+        thread: { subject: 'Votre relevé', count: 1 },
+      });
+    });
+
+    it('refuses a name the model writes with a hidden character', () => {
+      expect(
+        send.parameters.safeParse({
+          to: [{ name: 'Clai\u200bre', address: CLAIRE.address }],
+          subject: 'Objet',
+          body: 'Texte',
+        }).success,
+      ).toBe(false);
+    });
+
     it('answers to everyone of the mail on demand, the owner left out', async () => {
       const card = await cardOf(send, {
         body: 'Merci à vous deux.',
@@ -643,6 +667,27 @@ describe('the writes of Gmail', () => {
       }
       // One change for all of them.
       expect(gmailRequests().filter(({ method }) => method === 'POST')).toHaveLength(1);
+    });
+
+    it('lists mails whose sender and subject hide characters, cleaned (#441)', async () => {
+      fake.gmail.receive({
+        id: 'm-cache',
+        from: '"\u200b" <promo@exemple.test>',
+        subject: 'Pro\u200bmo\u2028du jour',
+        receivedAt: new Date('2026-12-19T10:00:00Z'),
+      });
+      const card = await cardOf(organize, { action: 'archive', messageIds: ['m-cache'] });
+      expect(card).toEqual({
+        kind: 'organize',
+        action: 'archive',
+        mails: [
+          {
+            from: 'promo@exemple.test',
+            date: '2026-12-19T10:00:00.000Z',
+            subject: 'Promo du jour',
+          },
+        ],
+      });
     });
 
     it('marks the mails as read', async () => {

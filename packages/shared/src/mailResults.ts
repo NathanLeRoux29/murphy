@@ -13,8 +13,11 @@ export const MAX_MAIL_SENDER_LENGTH = 200;
 /** The longest subject a card shows. */
 export const MAX_MAIL_SUBJECT_LENGTH = 300;
 
-/** What the links of a card may open: Gmail, on Google's own site, and nothing else. */
-const GMAIL_LINK_PREFIX = 'https://mail.google.com/mail/';
+/**
+ * What the links of the cards of the mails may open: Gmail, on Google's own site, and nothing
+ * else — those of `gmail_show` and the result of a write in Gmail alike.
+ */
+export const GMAIL_LINK_PREFIX = 'https://mail.google.com/mail/';
 
 /** One line of visible text, at most `max` characters; empty when the mail gave none. */
 function visibleLine(max: number) {

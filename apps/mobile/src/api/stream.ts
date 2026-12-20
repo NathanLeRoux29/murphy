@@ -4,6 +4,7 @@ import {
   splitSseBlocks,
   type Action,
   type ListToolResult,
+  type MailCardResult,
   type MemoryEvent,
   type ReminderToolResult,
   type ReplySource,
@@ -61,6 +62,8 @@ export interface StreamHandlers {
     reminder?: ReminderToolResult;
     /** The card of a timer Murphy launched or stopped (#283); absent from the other tools. */
     timer?: TimerToolResult;
+    /** The card of the mails Murphy shows (#441); absent from the other tools. */
+    mail?: MailCardResult;
   }): void;
   /** An action Murphy proposed, waiting for the owner (`pending`): the card under the reply. */
   onActionProposed?(action: Action): void;
@@ -332,6 +335,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
           ...(event.list !== undefined && { list: event.list }),
           ...(event.reminder !== undefined && { reminder: event.reminder }),
           ...(event.timer !== undefined && { timer: event.timer }),
+          ...(event.mail !== undefined && { mail: event.mail }),
         });
         break;
       case 'action-proposed':

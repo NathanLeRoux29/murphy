@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -5,7 +6,7 @@ import type { CardLabel, LabelTone } from '../format/actionCard';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
 import { Icon } from './Icon';
-import { Ban, Check, ChevronRight, CircleDot } from './icons';
+import { Ban, Check, ChevronRight, CircleCheck, CircleDot } from './icons';
 
 /** How many lines of the detail show before « Lire tout ». */
 const FOLDED_LINES = 3;
@@ -100,6 +101,8 @@ export interface CardButton {
   kind: CardButtonKind;
   testID: string;
   onPress: () => void;
+  /** A link out of the app (« Ouvrir dans Gmail »): read as a link, its icon after the label. */
+  link?: { icon: LucideIcon };
 }
 
 /** What the card says of where the action stands: sending, or not confirmed. */
@@ -139,6 +142,8 @@ export interface ActionCardProps {
   danger?: boolean;
   /** A slide of a carousel: no margin of its own, the whole height of the slide. */
   flush?: boolean;
+  /** Done, the card staying whole (a draft saved in Gmail): its heading green, a check. */
+  done?: boolean;
 }
 
 /**
@@ -164,6 +169,7 @@ export function ActionCard({
   extra,
   danger = false,
   flush = false,
+  done = false,
 }: ActionCardProps) {
   return (
     <View
@@ -176,8 +182,12 @@ export function ActionCard({
         accessibilityLabel={headerLabel}
         style={styles.heading}
       >
-        <Icon icon={CircleDot} size={ICON_SIZE} color={danger ? colors.danger : colors.accent} />
-        <Text style={styles.headingText}>{heading}</Text>
+        <Icon
+          icon={done ? CircleCheck : CircleDot}
+          size={ICON_SIZE}
+          color={done ? colors.success : danger ? colors.danger : colors.accent}
+        />
+        <Text style={[styles.headingText, done && styles.headingDone]}>{heading}</Text>
       </View>
       {body ?? (
         <ActionBody
@@ -204,14 +214,22 @@ export function ActionCard({
           <Pressable
             key={button.testID}
             testID={button.testID}
-            accessibilityRole="button"
+            accessibilityRole={button.link === undefined ? 'button' : 'link'}
             accessibilityLabel={button.label}
             accessibilityState={{ disabled }}
             disabled={disabled}
-            style={[styles.button, BUTTON_STYLES[button.kind], disabled && styles.off]}
+            style={[
+              styles.button,
+              BUTTON_STYLES[button.kind],
+              button.link !== undefined && styles.linkButton,
+              disabled && styles.off,
+            ]}
             onPress={button.onPress}
           >
             <Text style={[styles.buttonText, BUTTON_TEXT_STYLES[button.kind]]}>{button.label}</Text>
+            {button.link !== undefined && (
+              <Icon icon={button.link.icon} size={iconSize.small} color={colors.textStrong} />
+            )}
           </Pressable>
         ))}
       </View>
@@ -328,6 +346,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.bold,
     fontSize: fontSize.caption,
   },
+  headingDone: { color: colors.success },
   title: { color: colors.textStrong, fontFamily: fontFamily.bold, fontSize: fontSize.body },
   labels: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[1] + 2 },
   label: {
@@ -367,6 +386,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[3] + 2,
     borderRadius: radii.control,
   },
+  /** A link's label and its icon, on one line. */
+  linkButton: { flexDirection: 'row', gap: spacing[1] + 2 },
   off: { opacity: 0.45 },
   buttonText: { fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   line: {

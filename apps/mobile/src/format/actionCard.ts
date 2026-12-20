@@ -2,6 +2,7 @@ import type { Action, ActionArgs, ActionResult } from '@murphy/shared';
 import { z } from 'zod';
 
 import { calendarCard, calendarContent } from './calendarCard';
+import { mailActionCard, mailContent } from './mailCard';
 import { countedLength } from './textLength';
 import { trainingCard, trainingContent } from './trainingCard';
 
@@ -12,11 +13,18 @@ const REPORT_ISSUE = 'report_issue';
 export const LISTS_DELETE = 'lists_delete';
 
 /**
- * Whether the action deletes something of the owner: a whole list, or an event of the agenda. Said
- * aloud, it asks for a plain « oui » (#415).
+ * Whether the action deletes something of the owner, or cannot be taken back: a whole list, an
+ * event of the agenda, mails put in the Gmail trash, a mail sent (#441). Said aloud, it asks for a
+ * plain « oui » (#415).
  */
 export function deletesSomething(action: Action): boolean {
-  return action.tool === LISTS_DELETE || calendarCard(action)?.operation === 'delete';
+  const mail = mailActionCard(action);
+  return (
+    action.tool === LISTS_DELETE ||
+    calendarCard(action)?.operation === 'delete' ||
+    mail?.kind === 'send' ||
+    (mail?.kind === 'organize' && mail.action === 'trash')
+  );
 }
 
 /** The longest title of an issue, in code points once trimmed, as the server's tool allows. */
@@ -85,6 +93,17 @@ export interface ActionContent {
   lineGrey?: boolean;
   /** What the card says once « Revoir » reread it, when not the agenda's own words. */
   reviewNote?: string;
+  /**
+   * A failure a retry would meet again (Gmail's refusal, a mail gone): no « Réessayer », only
+   * « Annuler ».
+   */
+  final?: boolean;
+  /** A deletion, or the like (the trash of Gmail): the discreet red of the card and its button. */
+  danger?: boolean;
+  /** Done, the card stays whole instead of folding (a draft saved in Gmail): its link below. */
+  staysWhole?: boolean;
+  /** What the detail of a decided card says of the result, when not the line's lead. */
+  doneText?: string;
 }
 
 /** The words of a kind of action: how it is named in each state. */
@@ -188,6 +207,8 @@ export function actionContent(action: Action): ActionContent {
   if (card !== null) return calendarContent(action, card);
   const training = trainingCard(action);
   if (training !== null) return trainingContent(action, training);
+  const mail = mailActionCard(action);
+  if (mail !== null) return mailContent(action, mail);
   const issue = action.tool === REPORT_ISSUE;
   const words = action.tool === LISTS_DELETE ? LISTS_DELETE_WORDS : issue ? ISSUE : GENERIC;
   const { title } = action.proposal;

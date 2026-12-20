@@ -12,6 +12,7 @@ import {
 } from '../../src/format/activity';
 import type { ActivityStep } from '../../src/state/messages';
 import { listCard, reminderCard, timerCard } from '../fakeServer';
+import { mailShowCard } from '../mailFixtures';
 
 function step(state: ActivityStep['state'], label = 'fait une chose', tool?: string): ActivityStep {
   return tool === undefined ? { label, state } : { label, state, tool };
@@ -82,6 +83,13 @@ describe('étape en cours', () => {
     const search = step('running', 'cherche', 'web_search');
 
     expect(currentStep([reminder, timer, search])).toEqual({ step: search, number: 1 });
+  });
+
+  it('ne compte pas non plus la carte des mails (#441)', () => {
+    const mail = { ...step('done', 'a montré les mails', 'gmail_show'), mail: mailShowCard() };
+    const search = step('running', 'cherche', 'web_search');
+
+    expect(currentStep([mail, search])).toEqual({ step: search, number: 1 });
   });
 });
 

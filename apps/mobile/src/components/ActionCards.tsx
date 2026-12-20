@@ -1,4 +1,10 @@
-import type { Action, ActionState, CalendarCard } from '@murphy/shared';
+import {
+  GMAIL_LINK_PREFIX,
+  type Action,
+  type ActionState,
+  type CalendarCard,
+  type MailCard,
+} from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
@@ -18,11 +24,12 @@ import {
   REVIEW_NOTE,
 } from '../format/calendarCard';
 import { openWebLink } from '../format/links';
+import { mailActionCard } from '../format/mailCard';
 import { trainingCard } from '../format/trainingCard';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { ArrowUpRight, Check } from './icons';
+import { ArrowUpRight, Check, ExternalLink } from './icons';
 import {
   ActionBody,
   ActionCard,
@@ -37,6 +44,7 @@ import { Icon } from './Icon';
 import { CalendarCardBody } from './CalendarCardBody';
 import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
+import { MailCardBody } from './MailCardBody';
 import { TrainingCardBody } from './TrainingCardBody';
 import { useReducedMotion } from './useReducedMotion';
 
@@ -109,7 +117,10 @@ export function ActionCards({ actions, handlers, sending = NOT_SENDING }: Action
   const [editing, setEditing] = useState<string | null>(null);
   const edited = actions.find((action) => action.id === editing);
   const target = edited === undefined ? null : editTarget(edited, sending[edited.id]);
-  const open = actions.some((action) => actionContent(action).line === null);
+  // A card that stays whole once done (a draft saved in Gmail) no longer waits.
+  const open = actions.some(
+    (action) => actionContent(action).line === null && action.state !== 'done',
+  );
   const cards =
     actions.length > 1 && open ? (
       <ActionCarousel
@@ -394,6 +405,7 @@ function ProposedAction({
       : `Proposition ${String(position.number)} sur ${String(position.count)}`;
   const calendar = calendarCard(action);
   const training = calendar === null ? trainingCard(action) : null;
+  const mail = calendar === null && training === null ? mailActionCard(action) : null;
   const [failure, setFailure] = useState<CardFailure | null>(null);
   const error =
     failure !== null &&
@@ -521,10 +533,46 @@ function ProposedAction({
     );
   }
 
+  const url = action.result?.url;
+  if (action.state === 'done' && content.staysWhole === true && mail !== null) {
+    // A draft saved in Gmail (maquette, « Brouillon enregistré »): the card stays whole, its
+    // heading green, and « Ouvrir dans Gmail » takes the place of the buttons.
+    return (
+      <ActionCard
+        testID="action-card"
+        heading={place === null ? content.heading : `${place} · ${content.heading}`}
+        headerLabel={place === null ? content.headerLabel : `${place}, ${content.headerLabel}`}
+        flush={position !== undefined}
+        done
+        body={<MailCardBody testID="action-card" card={mail} title={action.proposal.title} saved />}
+        notice={null}
+        status={null}
+        error={error}
+        buttons={
+          url !== undefined && opensResult(url, mail)
+            ? [
+                {
+                  label: content.linkLabel,
+                  kind: 'secondary',
+                  testID: 'action-card-open',
+                  link: { icon: ExternalLink },
+                  onPress: () => {
+                    openWebLink(url);
+                  },
+                },
+              ]
+            : []
+        }
+        disabled={false}
+      />
+    );
+  }
+
   const running = shown === 'running';
   // A deletion: a discreet red, on the card and on its main button. The lists' deletion deletes
-  // for good: it reads like the agenda's.
-  const deletion = calendar?.operation === 'delete' || action.tool === LISTS_DELETE;
+  // for good: it reads like the agenda's; the trash of Gmail takes the same red.
+  const deletion =
+    calendar?.operation === 'delete' || action.tool === LISTS_DELETE || content.danger === true;
   const status: CardStatus | null = running
     ? { text: content.runningText, tone: 'busy' }
     : action.state === 'failed'
@@ -539,20 +587,23 @@ function ProposedAction({
   // « L'événement a changé depuis la proposition. » is not retried: « Revoir » rereads the
   // service, and the card comes back to wait, with what Google holds now as the « before ».
   const changed = action.state === 'failed' && action.failure === 'changed';
+  // A failure a retry would meet again (Gmail refused, a mail gone): « Annuler » alone.
+  const final = action.state === 'failed' && content.final === true;
+  const confirm: CardButton = changed
+    ? {
+        label: 'Revoir',
+        kind: 'primary',
+        testID: 'action-card-review',
+        onPress: () => void send('review'),
+      }
+    : {
+        label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
+        kind: deletion ? 'danger' : 'primary',
+        testID: 'action-card-confirm',
+        onPress: () => void send('confirm'),
+      };
   const buttons: CardButton[] = [
-    changed
-      ? {
-          label: 'Revoir',
-          kind: 'primary',
-          testID: 'action-card-review',
-          onPress: () => void send('review'),
-        }
-      : {
-          label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
-          kind: deletion ? 'danger' : 'primary',
-          testID: 'action-card-confirm',
-          onPress: () => void send('confirm'),
-        },
+    ...(final ? [] : [confirm]),
     ...((calendarFormOrNull !== null || issueFormOrNull !== null) && content.editable
       ? [
           {
@@ -582,13 +633,19 @@ function ProposedAction({
         headerLabel={place === null ? content.headerLabel : `${place}, ${content.headerLabel}`}
         flush={position !== undefined}
         {...(calendar === null
-          ? training === null
-            ? {
-                title: action.proposal.title,
-                labels: content.labels,
-                detail: action.proposal.detail,
-              }
-            : { body: <TrainingCardBody testID="action-card" card={training} titleHidden /> }
+          ? training !== null
+            ? { body: <TrainingCardBody testID="action-card" card={training} titleHidden /> }
+            : mail !== null
+              ? {
+                  body: (
+                    <MailCardBody testID="action-card" card={mail} title={action.proposal.title} />
+                  ),
+                }
+              : {
+                  title: action.proposal.title,
+                  labels: content.labels,
+                  detail: action.proposal.detail,
+                }
           : {
               body: (
                 <CalendarCardBody
@@ -625,6 +682,14 @@ function ProposedAction({
       />
     </>
   );
+}
+
+/**
+ * Whether the link of a result opens: `https` only, and for a write in Gmail, Gmail itself
+ * (`GMAIL_LINK_PREFIX`), like the cards of the mails Murphy shows.
+ */
+function opensResult(url: string, mail: MailCard | null): boolean {
+  return url.startsWith(mail === null ? 'https://' : GMAIL_LINK_PREFIX);
 }
 
 /** The title a card of the agenda shows: the event's, or the question a deletion asks. */
@@ -702,12 +767,15 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
   const cancelled = action.state === 'cancelled';
   const card = calendarCard(action);
   const training = card === null ? trainingCard(action) : null;
+  const mail = card === null && training === null ? mailActionCard(action) : null;
   const gone = action.state === 'failed' && action.failure === 'gone';
   const url = action.result?.url;
   return (
     <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
       {training !== null ? (
         <TrainingCardBody testID="action-detail" card={training} struck={cancelled || gone} />
+      ) : mail !== null ? (
+        <MailCardBody testID="action-detail" card={mail} title={action.proposal.title} />
       ) : card === null ? (
         <ActionBody
           testID="action-detail"
@@ -732,11 +800,11 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
         <View style={styles.doneRow}>
           <Icon icon={Check} size={iconSize.step} color={colors.success} />
           <Text testID="action-detail-done" style={styles.done}>
-            {card === null ? (content.line?.lead ?? '') : doneText(card)}
+            {card === null ? (content.doneText ?? content.line?.lead ?? '') : doneText(card)}
           </Text>
         </View>
       )}
-      {url?.startsWith('https://') === true && (
+      {url !== undefined && opensResult(url, mail) && (
         <Pressable
           testID="action-detail-link"
           accessibilityRole="link"

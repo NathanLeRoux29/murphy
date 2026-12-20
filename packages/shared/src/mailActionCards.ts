@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isVisibleText } from './text';
 
 /*
  * The cards of Murphy's writes in the owner's Gmail: the part of an action's card
@@ -6,7 +7,8 @@ import { z } from 'zod';
  * mails tidied — in the form of the maquette. The server builds it from the arguments the action
  * runs with: what it shows is exactly what confirming does. The detail of the card stays complete
  * for an app that does not know it. Names, addresses, subjects and texts come from the owner's
- * mails or from the model: plain text, never markup nor instructions.
+ * mails or from the model: plain text, never markup nor instructions, and never a hidden
+ * character (`isVisibleText`), like the cards of `gmail_show`: the server cleans what it reads.
  */
 
 /** The longest text of a mail Murphy writes, in characters. */
@@ -35,7 +37,7 @@ const MAX_MAIL_ADDRESS_LENGTH = 254;
 
 /** A person of a mail: an address, and the name shown with it when there is one. */
 export const mailPersonSchema = z.object({
-  name: z.string().trim().min(1).max(MAX_MAIL_NAME_LENGTH).optional(),
+  name: z.string().trim().min(1).max(MAX_MAIL_NAME_LENGTH).refine(isVisibleText).optional(),
   address: z
     .string()
     .trim()
@@ -46,7 +48,7 @@ export const mailPersonSchema = z.object({
 
 /** The thread a reply goes into: its subject, and how many mails it holds before the reply. */
 const mailThreadSchema = z.object({
-  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH),
+  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH).refine(isVisibleText),
   count: z.int().min(1),
 });
 
@@ -67,9 +69,9 @@ export const mailOrganizeActionSchema = z.enum(['read', 'archive', 'label', 'tra
 
 /** A mail a card of the tidying lists: who sent it, when Gmail received it (ISO), its subject. */
 const listedMailSchema = z.object({
-  from: z.string().trim().min(1).max(MAX_MAIL_NAME_LENGTH),
+  from: z.string().trim().min(1).max(MAX_MAIL_NAME_LENGTH).refine(isVisibleText),
   date: z.iso.datetime().optional(),
-  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH),
+  subject: z.string().max(MAX_OUTGOING_SUBJECT_LENGTH).refine(isVisibleText),
 });
 
 /**

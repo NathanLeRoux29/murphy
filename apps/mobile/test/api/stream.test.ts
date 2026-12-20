@@ -21,6 +21,7 @@ import {
   type StreamHandlers,
 } from '../../src/api/stream';
 import { reminderCard, timerCard } from '../fakeServer';
+import { mailShowCard } from '../mailFixtures';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -761,6 +762,27 @@ describe('découpage du flux', () => {
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['tool-result', { toolCallId: ID, tool: 'reminders', label: 'a créé', reminder }],
       ['tool-result', { toolCallId: SECOND, tool: 'timers', label: 'a lancé', timer }],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet la carte des mails avec son résultat (#441)', async () => {
+    const mail = mailShowCard();
+    const text = sse(
+      start,
+      { type: 'tool-result', toolCallId: ID, tool: 'gmail_show', label: 'a montré', mail },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['tool-result', { toolCallId: ID, tool: 'gmail_show', label: 'a montré', mail }],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);

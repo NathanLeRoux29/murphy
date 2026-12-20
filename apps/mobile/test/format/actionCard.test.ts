@@ -14,6 +14,7 @@ import {
   issueAction,
   listDeleteAction,
 } from '../fakeServer';
+import { draftCard, mailAction, organizeCard, sendCard } from '../mailFixtures';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -219,4 +220,22 @@ describe('carte qui supprime, pour la confirmation à la voix (#415)', () => {
     expect(deletesSomething(calendarAction())).toBe(false);
     expect(deletesSomething(calendarUpdateAction())).toBe(false);
   });
+
+  it('Gmail : la corbeille et l’envoi, irréversible, demandent le « oui » strict (#441)', () => {
+    expect(deletesSomething(mailAction(organizeCard({ action: 'trash' })))).toBe(true);
+    expect(deletesSomething(mailAction(sendCard()))).toBe(true);
+  });
+
+  it.each(['archive', 'read'] as const)(
+    'Gmail : un brouillon, ou un rangement « %s », ne demandent pas le « oui » strict',
+    (action) => {
+      expect(deletesSomething(mailAction(draftCard()))).toBe(false);
+      expect(deletesSomething(mailAction(organizeCard({ action })))).toBe(false);
+      expect(
+        deletesSomething(
+          mailAction(organizeCard({ action: 'label', label: { name: 'Maison', create: true } })),
+        ),
+      ).toBe(false);
+    },
+  );
 });

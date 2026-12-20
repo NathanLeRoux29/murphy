@@ -4,6 +4,7 @@ import {
   type Conversation,
   type ConversationSource,
   type ListToolResult,
+  type MailCardResult,
   type Message,
   type ReminderRepeat,
   type ReminderToolResult,
@@ -138,6 +139,7 @@ export function toolResult(
     list?: ListToolResult;
     reminder?: ReminderToolResult;
     timer?: TimerToolResult;
+    mail?: MailCardResult;
   } = {},
 ): StreamEvent {
   return { type: 'tool-result', toolCallId: toolCallId(n), label, ...more };
