@@ -7,8 +7,11 @@ export type ApiFailure =
   | { kind: 'unauthorized' }
   /** 404 on a conversation route. */
   | { kind: 'not_found' }
-  /** Any other error envelope sent by the server, with its French message. */
-  | { kind: 'server'; status: number; code: ApiErrorCode; message: string }
+  /**
+   * Any other error envelope sent by the server, with its French message, and its `reason` when it
+   * gives one (`mcpFailureReasonSchema`, say): a fixed word, for the screen to choose where to say it.
+   */
+  | { kind: 'server'; status: number; code: ApiErrorCode; message: string; reason?: string }
   /** A response that does not match the contract (status, content type or schema). */
   | { kind: 'invalid-response' };
 
@@ -93,11 +96,12 @@ export function failureFromErrorResponse(
   const envelope = apiErrorSchema.safeParse(body);
   if (!envelope.success) return status >= 500 ? { kind: 'offline' } : { kind: 'invalid-response' };
   if (status === 404 && conversationRoute) return { kind: 'not_found' };
-  const { code, message } = envelope.data.error;
+  const { code, message, reason } = envelope.data.error;
   return {
     kind: 'server',
     status,
     code,
     message: secret === '' ? message : message.replaceAll(secret, MASK),
+    ...(reason === undefined ? {} : { reason }),
   };
 }
