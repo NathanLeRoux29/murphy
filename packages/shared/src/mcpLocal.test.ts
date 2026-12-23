@@ -83,6 +83,11 @@ describe('isMcpArgvAllowed', () => {
     [['uvx', 'mcp-server-fetch==1.2.0']],
     [['uvx', '--from', 'git+https://exemple.test/outil', 'outil']],
     [['npx', 'paquet', '--api-key', 'abc']],
+    // Past the package, the options are the server's own, `-c` included.
+    [['npx', '-y', 'srv', '-c', 'conf.json']],
+    [['npx', '--yes', '--', 'srv', '--shell', 'zsh']],
+    [['npx', '--package=@a/b', 'b-cli', '--call', 'x']],
+    [['npx', '-q', '-p', '@a/b', 'b-cli', '-c', 'x']],
   ])('takes %j', (argv) => {
     expect(isMcpArgvAllowed(argv)).toBe(true);
   });
@@ -102,6 +107,11 @@ describe('isMcpArgvAllowed', () => {
     [['npx', '--shell=/bin/sh', 'paquet']],
     [['npx', '--script-shell=/bin/sh', 'paquet']],
     [['npx', '--package', 'x', '-c', 'id']],
+    [['npx', '-y']],
+    [['npx', '-p']],
+    [['npx', '-p', '-c', 'id']],
+    [['npx', '--registry=https://exemple.test', 'paquet']],
+    [['npx', '--prefix', '/tmp', 'paquet']],
     [['uvx', '--with-requirements', 'req.txt', 'outil']],
     [['uvx', '--with-requirements=req.txt', 'outil']],
     [['npx', 'paquet', 'ligne\nautre']],

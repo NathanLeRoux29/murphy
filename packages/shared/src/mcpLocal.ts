@@ -49,11 +49,33 @@ const RESERVED_ENV = new Set([
 ]);
 
 /**
- * The options of `npx` that run a command through a shell: `-c` (alone or among short options),
- * `--call`, `--shell`, `--script-shell`. Refused anywhere in the command: an option taking a value
- * (`--package x`) would otherwise hide one past what looks like the package.
+ * The options of `npx` itself, before its package: only these. Any other (`-c`, `--call`,
+ * `--shell`, `--registry`, `--prefix`…) is refused there. Past the package, or past `--`, the
+ * options are the server's own: npx hands them on (`npx srv -c conf.json`).
  */
-const NPX_SHELL_OPTION = /^(?:-[A-Za-z]*c|--(?:call|shell|script-shell)(?:=|$))/;
+const NPX_FLAGS = new Set(['-y', '--yes', '-q', '--quiet', '--no']);
+
+/** `-p <package>` and `--package <package>`: the package npx installs, its command after. */
+const NPX_PACKAGE_OPTIONS = new Set(['-p', '--package']);
+
+/** Whether the options of npx before its package are among those allowed, a package after them. */
+function npxAllowed(rest: readonly string[]): boolean {
+  /** The argument is the value of the option before it (`-p <package>`). */
+  let value = false;
+  for (const [index, arg] of rest.entries()) {
+    if (value) {
+      value = false;
+      continue;
+    }
+    if (arg === '--') return index + 1 < rest.length;
+    if (!arg.startsWith('-')) return true;
+    if (NPX_FLAGS.has(arg) || /^--package=[^-]/.test(arg)) continue;
+    const next = rest[index + 1];
+    if (!NPX_PACKAGE_OPTIONS.has(arg) || next === undefined || next.startsWith('-')) return false;
+    value = true;
+  }
+  return false;
+}
 
 /** `uvx --with-requirements <file>`: the packages of a file. */
 const UVX_FILE_OPTION = /^--with-requirements(?:=|$)/;
@@ -113,8 +135,9 @@ export function formatMcpCommand(argv: readonly string[]): string {
 
 /**
  * Whether the arguments may start a local server: `npx` or `uvx` first, a package after, 20
- * arguments at most of 1 to 512 characters, no control character, none of the options that run a
- * shell (`npx -c`, `--call`, `--shell`) nor read packages from a file (`uvx --with-requirements`).
+ * arguments at most of 1 to 512 characters, no control character. Before its package, npx takes
+ * only `-y`, `-q`, `--no` and `-p`/`--package` (never `-c`, `--call`, `--shell`); uvx never reads
+ * packages from a file (`--with-requirements`).
  */
 export function isMcpArgvAllowed(argv: unknown): argv is string[] {
   if (!Array.isArray(argv) || argv.length < 2 || argv.length > MAX_MCP_ARGS) return false;
@@ -132,8 +155,8 @@ export function isMcpArgvAllowed(argv: unknown): argv is string[] {
   }
   const [command, ...rest] = args;
   if (command === undefined || !COMMANDS.has(command)) return false;
-  const refused = command === 'npx' ? NPX_SHELL_OPTION : UVX_FILE_OPTION;
-  return !rest.some((arg) => refused.test(arg));
+  if (command === 'npx') return npxAllowed(rest);
+  return !rest.some((arg) => UVX_FILE_OPTION.test(arg));
 }
 
 /** Whether a name may be a variable of a local server: the pattern, and none the runner keeps. */
