@@ -28,6 +28,7 @@ import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
 import type { ActionWatchers } from '../actions/watchers.js';
+import type { McpTools } from '../mcp/tools.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
@@ -203,6 +204,11 @@ export interface ReplySettings {
    * it, so a model going silent between that and the end of its response is not caught by it.
    */
   tools: readonly ToolDefinition[];
+  /**
+   * The tools of the services the owner plugged in (MCP), read from the catalog at each reply and
+   * added to `tools`; none by default.
+   */
+  mcp?: McpTools | undefined;
 }
 
 export interface ReplyContext extends ReplySettings {
@@ -537,10 +543,17 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       // tools of Gmail, only while the connection holds its right: read at each reply, so that a
       // connection made again on the PC opens them at the next one.
       const gmail = gmailOffered(db);
-      const tools = context.tools.filter(
-        ({ name }) =>
-          (holdsDocuments || name !== DOCUMENTS_TOOL_NAME) && (gmail || !isGmailTool(name)),
-      );
+      // The tools of the services, read at each reply: one switched on, paused or whose server
+      // came back counts from the next reply on.
+      const external = context.mcp?.offered() ?? [];
+      const services = context.mcp?.services() ?? [];
+      const tools = [
+        ...context.tools.filter(
+          ({ name }) =>
+            (holdsDocuments || name !== DOCUMENTS_TOOL_NAME) && (gmail || !isGmailTool(name)),
+        ),
+        ...external,
+      ];
       const offered = (name: string): boolean => tools.some((tool) => tool.name === name);
       // The card as the reply starts, under refs that hold for this reply only.
       const memory = new ReplyMemory({
@@ -575,6 +588,11 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           photos: holdsPhotos,
           documents: offered(DOCUMENTS_TOOL_NAME),
           training: offered(TRAINING_READ_TOOL_NAME),
+          // Their rules once a tool of a service is offered, or a service cannot be reached.
+          mcp:
+            external.length > 0 || services.some(({ state }) => state !== 'connected')
+              ? { services }
+              : undefined,
           spoken: context.spoken,
         }),
         messages,
@@ -595,12 +613,20 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           stream.send({ type: 'delta', text: chunk.text });
         } else if (chunk.type === 'tool-start') {
           const { toolCallId, tool } = chunk;
-          const label = activity.start(toolCallId, tool, chunk.label);
+          const label = activity.start(toolCallId, tool, chunk.label, chunk.detail);
           if (label !== undefined) {
             // Saved before it is sent: a reading during the reply already sees the bubble.
             activitySaved = true;
-            db.messages.setActivity(assistantMessageId, activity.entries());
-            stream.send({ type: 'tool-start', toolCallId, tool, label });
+            const entries = activity.entries();
+            db.messages.setActivity(assistantMessageId, entries);
+            const detail = entries.at(-1)?.detail;
+            stream.send({
+              type: 'tool-start',
+              toolCallId,
+              tool,
+              label,
+              ...(detail === undefined ? {} : { detail }),
+            });
           }
         } else if (chunk.type === 'tool-result') {
           const { toolCallId, tool, state } = chunk;
@@ -610,6 +636,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             ...(chunk.timer === undefined ? {} : { timer: chunk.timer }),
             ...(chunk.mail === undefined ? {} : { mail: chunk.mail }),
           };
+          const detail = activity.detailOf(toolCallId);
           const label = activity.finish(toolCallId, chunk.label, state, cards);
           if (label !== undefined) {
             activitySaved = true;
@@ -621,6 +648,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
               label,
               state,
               ...cards,
+              ...(detail === undefined ? {} : { detail }),
             });
           }
         }

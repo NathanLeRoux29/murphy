@@ -31,8 +31,14 @@ export const CHANGE_DELAY_MS = 5_000;
 /** The shortest time between two readings asked by `list_changed`. */
 const CHANGE_INTERVAL_MS = 60_000;
 
-/** How long one call of a tool may take. */
+/** How long one call of a tool may take during a reply. */
 export const CALL_TIMEOUT_MS = 30_000;
+
+/**
+ * How long the call of a card confirmed may take: under the 30 s the app waits for
+ * `POST /actions/:id/decision`.
+ */
+export const CONFIRM_CALL_TIMEOUT_MS = 25_000;
 
 /** The most calls running at once on one server; the next ones wait. */
 const MAX_CALLS_PER_SERVER = 4;
@@ -92,14 +98,18 @@ export interface McpHub {
   replaceKey(id: string, input: { key: string; header?: string | undefined }): Promise<void>;
   /** Reaches the server again, now. */
   retry(id: string): Promise<void>;
-  /** Removes a server: its connection closed, its key and tools gone. */
+  /**
+   * Removes a server: its connection closed, its key and tools gone, the cards of its tools still
+   * to answer (`pending`, `failed`) cancelled.
+   */
   remove(id: string): Promise<boolean>;
-  /** Calls a tool, 30 s at most, 4 calls at once per server. */
+  /** Calls a tool, `timeoutMs` at most (30 s by default), 4 calls at once per server. */
   callTool(
     id: string,
     name: string,
     args: Record<string, unknown>,
     signal: AbortSignal,
+    timeoutMs?: number,
   ): Promise<CallToolResult>;
 }
 
@@ -480,19 +490,23 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
         await drop(entry);
         entries.delete(id);
       }
-      const removed = db.mcp.remove(id);
+      const server = db.mcp.server(id);
+      const removed = db.transaction(() => {
+        if (server !== undefined) db.actions.cancelOfService(server.prefix);
+        return db.mcp.remove(id);
+      });
       if (removed) log.info({ serverId: id }, 'mcp server removed');
       return removed;
     },
 
-    async callTool(id, name, args, signal) {
+    async callTool(id, name, args, signal, timeoutMs = CALL_TIMEOUT_MS) {
       const entry = entries.get(id);
       if (entry === undefined || entry.connection === null) throw new McpCallError('gone');
       await acquire(entry);
       const limit = new AbortController();
       const timer = timers.setTimeout(() => {
         limit.abort();
-      }, CALL_TIMEOUT_MS);
+      }, timeoutMs);
       try {
         const connection = connectionOf(entry);
         if (connection === null) throw new McpCallError('gone');

@@ -1765,6 +1765,25 @@ describe('streamChat with tools: the wording of the bubbles', () => {
     expect(wordings.map((wording) => wording.mock.calls.length)).toEqual([0, 1, 1]);
   });
 
+  it('carries the line of a wording under the bubble, from its start to its result', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [call('call_a', 'un')] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+    const tool = lookupTool(found('vert'), {
+      labels: [
+        () => ({ running: 'cherche', done: 'a cherché', failed: 'n’a pas pu', detail: 'key : un' }),
+      ],
+    });
+
+    const { chunks } = await streamWithTools([tool]);
+
+    expect(chunks.slice(0, 2)).toMatchObject([
+      { type: 'tool-start', label: 'cherche', detail: 'key : un' },
+      { type: 'tool-result', label: 'a cherché', detail: 'key : un' },
+    ]);
+  });
+
   it('draws with Math.random by default', async () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.99);
     fake.enqueueStream(

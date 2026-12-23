@@ -70,6 +70,7 @@ export function shownAction({
   failure,
   refusal,
   halfDone,
+  serviceError,
 }: StoredAction): Action {
   return {
     id,
@@ -82,6 +83,7 @@ export function shownAction({
     ...(failure === 'refused' && refusal !== undefined ? { refusal } : {}),
     // The flag says what a retry will find: it means something on a failed action alone.
     ...(state === 'failed' && halfDone === true ? { halfDone } : {}),
+    ...(state === 'failed' && serviceError !== undefined ? { serviceError } : {}),
   };
 }
 
@@ -89,7 +91,8 @@ export function shownAction({
  * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
  * service broke down or the run was cut short, after writing or not), with the reason the tool
  * gave, when it knows one, and whether part of the writes went through before (`halfDone`). A
- * failure of the reason `refused` says why the service refused (`refusal`), when it said.
+ * failure of the reason `refused` says why the service refused (`refusal`), when it said. A failure
+ * of a tool of a service may keep what the service answered (`serviceError`), already bounded.
  */
 export type ActionOutcome =
   | { state: 'done'; result?: ActionResult }
@@ -98,6 +101,7 @@ export type ActionOutcome =
       failure?: ActionFailure;
       halfDone?: boolean;
       refusal?: ActionRefusalReason;
+      serviceError?: string;
     };
 
 export interface ActionStore {
@@ -158,6 +162,11 @@ export interface ActionStore {
    * conversation must stay until the action ends.
    */
   runningIn(conversationId: string): boolean;
+  /**
+   * Cancels the actions of the tools of a service (`<prefix>__…`) still to answer, `pending` or
+   * `failed`, when the service is removed: their identifiers, oldest first. Running ones finish.
+   */
+  cancelOfService(prefix: string): string[];
   /** The actions of the replies of a conversation, by message, as the app reads them. */
   byMessage(conversationId: string): Map<string, Action[]>;
   /**
@@ -247,6 +256,7 @@ function toAction(row: Row): Action | undefined {
     ...(row.failure === null ? {} : { failure: row.failure }),
     ...(row.refusal === null ? {} : { refusal: row.refusal }),
     ...(row.halfDone === null ? {} : { halfDone: row.halfDone }),
+    ...(row.serviceError === null ? {} : { serviceError: row.serviceError }),
   });
   return parsed.success ? parsed.data : undefined;
 }
@@ -394,7 +404,13 @@ export function createActionStore(
       // refusal of the service for good is never tried again.
       const [row] = db
         .update(actions)
-        .set({ state: 'running', failure: null, refusal: null, updatedAt: version() })
+        .set({
+          state: 'running',
+          failure: null,
+          refusal: null,
+          serviceError: null,
+          updatedAt: version(),
+        })
         .where(
           and(
             eq(actions.id, id),
@@ -414,6 +430,7 @@ export function createActionStore(
       // Why the service refused stands with the reason `refused` alone.
       const refusal =
         outcome.state === 'failed' && failure === 'refused' ? outcome.refusal : undefined;
+      const serviceError = outcome.state === 'failed' ? outcome.serviceError : undefined;
       // On a failure, the flag of an earlier attempt stands until the action ends: this attempt
       // may have stopped before the cut it tells of, which is still there all the same.
       const previous = rowOf(id);
@@ -431,6 +448,7 @@ export function createActionStore(
           failure: failure ?? null,
           refusal: refusal ?? null,
           halfDone,
+          serviceError: serviceError ?? null,
           updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))
@@ -445,6 +463,7 @@ export function createActionStore(
         failure: null,
         refusal: null,
         halfDone: null,
+        serviceError: null,
       });
     },
     failRunning() {
@@ -459,6 +478,7 @@ export function createActionStore(
           proposal: JSON.stringify(change.proposal),
           failure: null,
           halfDone: null,
+          serviceError: null,
           updatedAt: version(),
         })
         .where(
@@ -499,6 +519,33 @@ export function createActionStore(
         .where(and(eq(messages.conversationId, conversationId), eq(actions.state, 'running')))
         .get();
       return running !== undefined;
+    },
+    cancelOfService(prefix) {
+      const marker = `${prefix}__`;
+      return db.transaction(() => {
+        const open = db
+          .select({ id: actions.id, tool: actions.tool })
+          .from(actions)
+          .where(inArray(actions.state, OPEN))
+          .orderBy(asc(actions.createdAt))
+          .all()
+          .filter(({ tool }) => tool.startsWith(marker))
+          .map(({ id }) => id);
+        if (open.length > 0) {
+          db.update(actions)
+            .set({
+              state: 'cancelled',
+              failure: null,
+              refusal: null,
+              halfDone: null,
+              serviceError: null,
+              updatedAt: version(),
+            })
+            .where(inArray(actions.id, open))
+            .run();
+        }
+        return open;
+      });
     },
     byMessage(conversationId) {
       const rows = db

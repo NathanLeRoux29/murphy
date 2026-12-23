@@ -1,4 +1,9 @@
-import { type CallToolResult, McpServer, type Tool } from '@modelcontextprotocol/server';
+import {
+  type CallToolResult,
+  McpServer,
+  ProtocolError,
+  type Tool,
+} from '@modelcontextprotocol/server';
 
 /** The name the server gives itself at `initialize`. */
 export const SERVER_NAME = 'Notes de test';
@@ -18,6 +23,16 @@ export const SLOW_CALL_MS = 120_000;
 
 /** The tag `note_create` does not know: the call answers an error (`isError`). */
 export const UNKNOWN_TAG = 'entretien';
+
+/**
+ * The word of `notes_search` that answers the refusal of a mismatched header of the modern
+ * protocol (`HEADER_MISMATCH_CODE`): a client that answers it by reading the tools again, then
+ * calling once more, would escape the bounds of Murphy.
+ */
+export const HEADER_MISMATCH_WORD = 'en-tête';
+
+/** The JSON-RPC code of a mismatched header (SEP-2243). */
+export const HEADER_MISMATCH_CODE = -32020;
 
 /** A smallest PNG (one transparent pixel), for the result with an image. */
 const PIXEL =
@@ -45,6 +60,8 @@ export interface NotesState {
   nextId: number;
   /** How many tool calls the server answered, every session together. */
   calls: number;
+  /** How many pages of `tools/list` the server answered, every session together. */
+  listings: number;
 }
 
 export function createNotesState(): NotesState {
@@ -75,6 +92,7 @@ export function createNotesState(): NotesState {
     scenarios: new Set(),
     nextId: 4,
     calls: 0,
+    listings: 0,
   };
 }
 
@@ -182,6 +200,9 @@ function stringArg(args: Record<string, unknown>, key: string): string {
 async function search(state: NotesState, query: string, signal: AbortSignal) {
   const word = query.toLowerCase();
   if (word === 'lent') await wait(SLOW_CALL_MS, signal);
+  if (word === HEADER_MISMATCH_WORD) {
+    throw new ProtocolError(HEADER_MISMATCH_CODE, 'En-tête Mcp-Param différent des arguments');
+  }
   if (word === 'énorme') return textResult('Une très longue note. '.repeat(BIG_RESULT_LENGTH / 20));
   if (word === 'démesuré') return textResult('x'.repeat(OVERSIZED_RESULT_BYTES + 1024));
   if (word === 'image') {
@@ -258,7 +279,10 @@ export function createNotesServer(state: NotesState, onCalled?: () => void): Mcp
   // The handlers of the protocol itself, not `registerTool`: the tools go out as raw JSON, an
   // invalid name or a too big schema included, as a third-party server could list them.
   const { server } = mcp;
-  server.setRequestHandler('tools/list', () => ({ tools: listedTools(state) }));
+  server.setRequestHandler('tools/list', () => {
+    state.listings += 1;
+    return { tools: listedTools(state) };
+  });
   server.setRequestHandler('tools/call', async (request, ctx) => {
     const result = await callNotesTool(
       state,

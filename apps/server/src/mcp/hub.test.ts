@@ -8,6 +8,7 @@ import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { createDb, type Db } from '../db/client.js';
 import {
   CALL_TIMEOUT_MS,
+  CONFIRM_CALL_TIMEOUT_MS,
   CHANGE_DELAY_MS,
   createMcpHub,
   type McpHub,
@@ -333,6 +334,34 @@ describe('McpHub in the background', () => {
     });
   });
 
+  it('cancels the cards of a server removed, pending or failed, never those of another', async () => {
+    const { db, hub } = await setup();
+    const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    const { id: conversationId } = db.conversations.create();
+    const { id: messageId } = db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: 'Une carte.',
+      status: 'complete',
+    });
+    const propose = (tool: string) =>
+      db.actions.propose({
+        messageId,
+        tool,
+        args: { title: 'Vélo' },
+        proposal: { title: 'Utiliser un outil de Notes', detail: 'note_create' },
+      });
+    const pending = propose('notes__note_create');
+    const failed = propose('notes__note_delete');
+    db.actions.start(failed.id);
+    db.actions.finish(failed.id, { state: 'failed', failure: 'outage' });
+    const other = propose('autre__note_create');
+    expect(await hub.remove(id)).toBe(true);
+    expect(db.actions.get(pending.id)?.state).toBe('cancelled');
+    expect(db.actions.get(failed.id)?.state).toBe('cancelled');
+    expect(db.actions.get(other.id)?.state).toBe('pending');
+  });
+
   it('stops every timer on close', async () => {
     const { hub, timers } = await setup();
     await hub.addRemote({ name: 'Notes', url: NOTES_URL });
@@ -368,6 +397,24 @@ describe('McpHub.callTool', () => {
       expect(server.state.calls).toBe(1);
     });
     timers.advance(CALL_TIMEOUT_MS);
+    await expect(call).rejects.toMatchObject({ reason: 'outage' });
+  });
+
+  it('gives up after the delay it is given: 25 s at the confirmation of a card', async () => {
+    const { hub, server, timers } = await setup();
+    const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    const call = hub.callTool(
+      id,
+      'notes_search',
+      { query: 'lent' },
+      new AbortController().signal,
+      CONFIRM_CALL_TIMEOUT_MS,
+    );
+    await vi.waitFor(() => {
+      expect(server.state.calls).toBe(1);
+    });
+    expect(CONFIRM_CALL_TIMEOUT_MS).toBe(25_000);
+    timers.advance(CONFIRM_CALL_TIMEOUT_MS);
     await expect(call).rejects.toMatchObject({ reason: 'outage' });
   });
 

@@ -8,6 +8,7 @@ import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
+import { activityDetailSchema } from './mcp';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -44,6 +45,11 @@ export const activityEntrySchema = z.object({
   reminder: reminderToolResultSchema.optional().catch(undefined),
   timer: timerToolResultSchema.optional().catch(undefined),
   mail: mailCardResultSchema.optional().catch(undefined),
+  /**
+   * A short line under the bubble: the arguments of a tool of a service, in one line (« query :
+   * vélo »). Read with tolerance: one this version cannot read reads as none.
+   */
+  detail: activityDetailSchema.optional().catch(undefined),
 });
 /**
  * The most tool calls the server runs for one reply, every tool counted, those without a bubble

@@ -198,6 +198,40 @@ describe('actionProposalSchema', () => {
   });
 });
 
+describe('the card of a tool of a service (mcp)', () => {
+  const mcp = {
+    service: 'Notes de test',
+    tool: 'note_create',
+    description: 'Crée une note.',
+    args: { title: 'Révision du vélo' },
+    titles: {},
+    summary: 'Révision du vélo',
+  };
+
+  it('takes the card of a tool of a service as a facultative field', () => {
+    const withCard = { title: 'Utiliser un outil de Notes de test', detail: 'note_create', mcp };
+    expect(actionProposalSchema.parse(withCard)).toEqual(withCard);
+  });
+
+  it('reads an action whose card of a service it cannot read without it, the detail kept', () => {
+    const parsed = actionSchema.parse({
+      ...pending,
+      proposal: { title: 'T', detail: 'a', mcp: { service: 'Notes de test' } },
+    });
+    expect(parsed.proposal).toEqual({ title: 'T', detail: 'a' });
+  });
+
+  it('reads the error of the service of a failed action, 300 characters at most, with tolerance', () => {
+    const failed = { ...pending, state: 'failed', failure: 'refused' };
+    const error = 'Étiquette inconnue : entretien';
+    expect(actionSchema.parse({ ...failed, serviceError: error }).serviceError).toBe(error);
+    expect(
+      actionSchema.parse({ ...failed, serviceError: 'a'.repeat(301) }).serviceError,
+    ).toBeUndefined();
+    expect(actionSchema.parse({ ...failed, serviceError: 12 }).serviceError).toBeUndefined();
+  });
+});
+
 describe('actionResultSchema', () => {
   it('takes a label alone, or with an https address', () => {
     expect(actionResultSchema.parse({ label: 'Fait' })).toEqual({ label: 'Fait' });

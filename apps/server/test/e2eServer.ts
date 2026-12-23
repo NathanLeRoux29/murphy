@@ -9,6 +9,7 @@ import {
   type GreetingPeriod,
   type TrainingExercise,
 } from '@murphy/shared';
+import { type McpTestServer, startMcpTestServer } from '@murphy/mcp-test-server';
 import type { LogStream } from '../src/app.js';
 import { createDb } from '../src/db/client.js';
 import { DRAWINGS_FOLDER } from '../src/exercises/images.js';
@@ -62,6 +63,8 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
+import { E2E_MCP_HOST, e2eMcpRoutes, mcpScenario } from './e2eMcp.js';
+import { mcpLocalNetwork } from './mcpLocalNetwork.js';
 import {
   e2eMailRoutes,
   e2eTriageAnswer,
@@ -1128,6 +1131,9 @@ function e2eReply(body: unknown): StreamScenario {
   // The writes of Gmail (#444): the card of an answer to the quote, or of a draft for Claire.
   const mailWrite = gmailWriteScenario(body, { endingResultOf, userTextOf, asksFor });
   if (mailWrite !== undefined) return mailWrite;
+  // The tools of « Notes de test » (#477), once the flows added it: a search, a card.
+  const notes = mcpScenario(body, { endingResultOf, userTextOf, asksFor });
+  if (notes !== undefined) return notes;
   const agenda = endingResultOf(body, CALENDAR_EVENTS_TOOL_NAME);
   if (agenda !== undefined) {
     const write = calendarWriteCall(userTextOf(body), agenda);
@@ -1473,9 +1479,16 @@ export async function startE2eServer({
   const dataDir = mkdtempSync(join(tmpdir(), 'murphy-e2e-'));
   let github: FakeGithub | undefined;
   let voice: FakeVoiceService | undefined;
+  let notes: McpTestServer | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
-      await Promise.all([fake.close(), github?.close(), google?.close(), voice?.close()]);
+      await Promise.all([
+        fake.close(),
+        github?.close(),
+        google?.close(),
+        voice?.close(),
+        notes?.close(),
+      ]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }
@@ -1487,6 +1500,10 @@ export async function startE2eServer({
     // One fake for both voice services: the recognition hears `FAKE_TRANSCRIPT` in any sound, the
     // voice reads any text as a short silence, in a WAV streamed as the real one.
     voice = await startFakeVoiceService({ models: [E2E_STT_MODEL, E2E_TTS_MODEL] });
+    // « Notes de test » online, in memory: its address of the tests leads to it alone.
+    notes = await startMcpTestServer();
+    const mailRoutes = e2eMailRoutes(google, join(dataDir, 'murphy.sqlite'));
+    const notesRoutes = e2eMcpRoutes(notes);
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1557,9 +1574,15 @@ export async function startE2eServer({
             }),
         },
         extraTools: [createTestWriteTool()],
-        // The test routes that drop an important mail, then read the inbox at once, and that
-        // give the batch last claimed.
-        extraRoutes: e2eMailRoutes(google, join(dataDir, 'murphy.sqlite')),
+        // The test routes that drop an important mail, then read the inbox at once, that give
+        // the batch last claimed, and that play a scenario of « Notes de test ».
+        extraRoutes: (app, options, done) => {
+          void app.register(mailRoutes, options);
+          void app.register(notesRoutes);
+          done();
+        },
+        // The online MCP servers: only the address of « Notes de test » leads anywhere.
+        mcpNetwork: mcpLocalNetwork({ [E2E_MCP_HOST]: { port: notes.port } }),
         ...(loggerStream === undefined ? {} : { loggerStream }),
       },
     );

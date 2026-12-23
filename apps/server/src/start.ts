@@ -59,6 +59,11 @@ export interface StartOptions {
   extraTools?: readonly ToolDefinition[];
   /** Routes of the tests registered last (the end-to-end server's); none in production. */
   extraRoutes?: AppDeps['extraRoutes'];
+  /**
+   * Where the online MCP servers are reached: the real network by default; the end-to-end server
+   * leads its address of « Notes de test » to the local test server.
+   */
+  mcpNetwork?: AppDeps['mcpNetwork'];
   options?: Partial<AppOptions>;
 }
 
@@ -148,6 +153,7 @@ export async function startServer(
       ...(calendar === undefined ? {} : { calendar }),
       ...(gmail === undefined ? {} : { gmail: { client: gmail.client, account: gmail.account } }),
       ...(options.extraRoutes === undefined ? {} : { extraRoutes: options.extraRoutes }),
+      ...(options.mcpNetwork === undefined ? {} : { mcpNetwork: options.mcpNetwork }),
       onShutdownDeadline: () => {
         deadlineReached = true;
       },

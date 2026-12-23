@@ -1,0 +1,1 @@
+ALTER TABLE `actions` ADD `service_error` text;

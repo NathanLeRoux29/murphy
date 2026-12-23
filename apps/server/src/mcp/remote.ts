@@ -335,8 +335,12 @@ export async function connectRemote(
         const own = new AbortController();
         calls.set(call, own);
         try {
-          return await client.callTool(
-            { name, arguments: args },
+          // The request itself, never the SDK's `callTool`: that one may read the tools on its
+          // own (its output validators, a mismatched header of the modern protocol), past the
+          // pages and the 100 tools of the catalog, mirror arguments into headers, and call a
+          // second time. The result is read by its schema all the same.
+          return await client.request(
+            { method: 'tools/call', params: { name, arguments: args } },
             { signal: AbortSignal.any([signal, own.signal]), headers: { [CALL_HEADER]: call } },
           );
         } catch (error) {

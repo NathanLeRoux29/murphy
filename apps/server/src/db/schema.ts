@@ -236,6 +236,11 @@ export const actions = sqliteTable(
      * action is started again, cancelled, or reviewed.
      */
     halfDone: integer('half_done', { mode: 'boolean' }),
+    /**
+     * What the service answered to a `failed` action of a tool of a service (MCP): its error, 300
+     * characters at most, control characters taken out; null otherwise. Cleared with the reason.
+     */
+    serviceError: text('service_error'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

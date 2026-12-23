@@ -604,6 +604,66 @@ describe('ActionStore', () => {
     });
   });
 
+  describe('the error of a service', () => {
+    function proposeTool(messageId: string, tool: string) {
+      return db.actions.propose({ messageId, tool, args: ARGS, proposal: PROPOSAL });
+    }
+
+    it('keeps what the service answered to a failed action, cleared at the cancel', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const failed = db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'refused',
+        serviceError: 'Étiquette inconnue : entretien',
+      });
+      expect(failed).toMatchObject({
+        failure: 'refused',
+        serviceError: 'Étiquette inconnue : entretien',
+      });
+      if (failed === undefined) throw new Error('The action should have failed.');
+      expect(shownAction(failed)).toMatchObject({
+        serviceError: 'Étiquette inconnue : entretien',
+      });
+      expect(db.actions.cancel(action.id)).not.toHaveProperty('serviceError');
+    });
+
+    it('keeps it with a failed action only', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const done = db.actions.finish(action.id, { state: 'done', serviceError: 'ignoré' } as never);
+      expect(done).not.toHaveProperty('serviceError');
+    });
+
+    it('cancels the pending and failed actions of the tools of a service, nothing else', () => {
+      const { messageId } = seedReply();
+      const pending = proposeTool(messageId, 'notes__note_create');
+      const failed = proposeTool(messageId, 'notes__note_delete');
+      db.actions.start(failed.id);
+      db.actions.finish(failed.id, { state: 'failed', failure: 'refused', serviceError: 'Non.' });
+      const done = proposeTool(messageId, 'notes__notes_search');
+      db.actions.start(done.id);
+      db.actions.finish(done.id, { state: 'done' });
+      const other = proposeTool(messageId, 'notes_2__note_create');
+      const ours = proposeTool(reply2(), 'shopping');
+
+      expect(db.actions.cancelOfService('notes')).toEqual([pending.id, failed.id]);
+      expect(db.actions.get(pending.id)?.state).toBe('cancelled');
+      expect(db.actions.get(failed.id)).toMatchObject({ state: 'cancelled' });
+      expect(db.actions.get(failed.id)).not.toHaveProperty('serviceError');
+      expect(db.actions.get(done.id)?.state).toBe('done');
+      expect(db.actions.get(other.id)?.state).toBe('pending');
+      expect(db.actions.get(ours.id)?.state).toBe('pending');
+    });
+
+    /** Another reply, for a sixth action. */
+    function reply2(): string {
+      return seedReply().messageId;
+    }
+  });
+
   describe('runningIn', () => {
     it('tells whether an action of the conversation is running, and only while it is', () => {
       const first = seedReply();

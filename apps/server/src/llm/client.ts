@@ -86,13 +86,15 @@ export type ChatMessage =
 export type LlmChunk =
   | { type: 'text'; text: string }
   | { type: 'activity' }
-  | { type: 'tool-start'; toolCallId: string; tool: string; label: string }
+  | { type: 'tool-start'; toolCallId: string; tool: string; label: string; detail?: string }
   | {
       type: 'tool-result';
       toolCallId: string;
       tool: string;
       label: string;
       state: ToolResultState;
+      /** The line under the bubble, the same as at its start (`ToolLabels.detail`). */
+      detail?: string;
       /** The structured result of a tool whose result is a card for the app, when it holds together:
        * the lists under `list`, the reminders under `reminder`, the timers under `timer`, the
        * mails Murphy shows under `mail`. */
@@ -332,7 +334,13 @@ function toolBubbles(tools: ChatTools, random: () => number) {
       };
       runs.set(part.toolCallId, run);
       const { toolCallId, tool } = run;
-      return { type: 'tool-start', toolCallId, tool, label: labels.running };
+      return {
+        type: 'tool-start',
+        toolCallId,
+        tool,
+        label: labels.running,
+        ...(labels.detail === undefined ? {} : { detail: labels.detail }),
+      };
     },
     end(part: StreamPart<'tool-result' | 'tool-error'>): LlmChunk | undefined {
       const run = runs.get(part.toolCallId);
@@ -358,6 +366,7 @@ function toolBubbles(tools: ChatTools, random: () => number) {
         tool,
         label: run.labels[state],
         state,
+        ...(run.labels.detail === undefined ? {} : { detail: run.labels.detail }),
       };
       return card === undefined ? base : { ...base, ...card };
     },

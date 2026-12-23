@@ -1,4 +1,5 @@
 import {
+  MAX_ACTIVITY_DETAIL_LENGTH,
   MAX_DISPLAY_TEXT_LENGTH,
   type ActivityEntry,
   type ListToolResult,
@@ -51,16 +52,18 @@ export class ReplyActivity {
   }
 
   /**
-   * Adds a running call of the tool named `tool`; returns its label as shown, or `undefined` for a
-   * call already started.
+   * Adds a running call of the tool named `tool`, with the line under its bubble if any; returns
+   * its label as shown, or `undefined` for a call already started.
    */
-  start(toolCallId: string, tool: string, label: string): string | undefined {
+  start(toolCallId: string, tool: string, label: string, detail?: string): string | undefined {
     if (this.#started.has(toolCallId)) return undefined;
     this.#started.add(toolCallId);
+    const line = detail?.trim() ?? '';
     const entry: ActivityEntry = {
       tool,
       label: displayLabel(label, FALLBACK_LABEL),
       state: 'running',
+      ...(line === '' ? {} : { detail: shortened(line, MAX_ACTIVITY_DETAIL_LENGTH) }),
     };
     this.#entries.push(entry);
     this.#running.set(toolCallId, entry);
@@ -92,6 +95,11 @@ export class ReplyActivity {
     if (cards?.timer !== undefined) entry.timer = cards.timer;
     if (cards?.mail !== undefined) entry.mail = cards.mail;
     return entry.label;
+  }
+
+  /** The line under the bubble of a call still running, as kept (`start`); none otherwise. */
+  detailOf(toolCallId: string): string | undefined {
+    return this.#running.get(toolCallId)?.detail;
   }
 
   /** The reply ends: every call still running is cancelled. */

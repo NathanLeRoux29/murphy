@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { callNotesTool, createNotesState, listedTools } from './notes.ts';
+import { ProtocolError } from '@modelcontextprotocol/server';
+
+import {
+  callNotesTool,
+  createNotesState,
+  HEADER_MISMATCH_CODE,
+  HEADER_MISMATCH_WORD,
+  listedTools,
+} from './notes.ts';
 
 const SIGNAL = new AbortController().signal;
 
@@ -25,5 +33,17 @@ describe('callNotesTool', () => {
     const none = await callNotesTool(state, 'notes_search', { query: 'introuvable' }, SIGNAL);
     expect(none.content).toEqual([{ type: 'text', text: 'Aucune note trouvée.' }]);
     expect(state.calls).toBe(2);
+  });
+
+  it('answers the refusal of a mismatched header on its word, as a modern server would', async () => {
+    const state = createNotesState();
+    const call = callNotesTool(state, 'notes_search', { query: HEADER_MISMATCH_WORD }, SIGNAL);
+    await expect(call).rejects.toBeInstanceOf(ProtocolError);
+    await expect(call).rejects.toMatchObject({ code: HEADER_MISMATCH_CODE });
+    expect(state.calls).toBe(1);
+  });
+
+  it('starts without any listing of the tools counted', () => {
+    expect(createNotesState().listings).toBe(0);
   });
 });

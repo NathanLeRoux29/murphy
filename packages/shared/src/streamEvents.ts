@@ -6,6 +6,7 @@ import { isVisibleText } from './text';
 import { listToolResultSchema } from './lists';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
+import { activityDetailSchema } from './mcp';
 
 const streamErrorCodeSchema = z.enum([
   'llm_error',
@@ -50,6 +51,8 @@ const toolStartEventSchema = z.object({
   toolCallId: z.uuid(),
   tool: toolNameSchema.optional(),
   label: displayTextSchema,
+  /** The line under the bubble (`activityEntrySchema`), read with tolerance. */
+  detail: activityDetailSchema.optional().catch(undefined),
 });
 
 /**
@@ -76,6 +79,8 @@ const toolResultEventSchema = z.object({
   reminder: reminderToolResultSchema.optional().catch(undefined),
   timer: timerToolResultSchema.optional().catch(undefined),
   mail: mailCardResultSchema.optional().catch(undefined),
+  /** The line under the bubble (`activityEntrySchema`), read with tolerance. */
+  detail: activityDetailSchema.optional().catch(undefined),
 });
 
 /** Murphy proposed an action: the card, waiting for the owner (`pending`). */

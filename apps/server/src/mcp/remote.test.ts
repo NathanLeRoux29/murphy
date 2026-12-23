@@ -1,5 +1,6 @@
-import { startMcpTestServer } from '@murphy/mcp-test-server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/client';
+import { HEADER_MISMATCH_WORD, startMcpTestServer } from '@murphy/mcp-test-server';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { mcpTestNetwork, type McpTestNetwork } from '../../test/mcpNetwork.js';
 import { type LocalHttpServer, type Route, startLocalHttpServer } from '../../test/httpServer.js';
@@ -254,6 +255,31 @@ describe('connectRemote', () => {
     });
     const tools = await connection.listTools(AbortSignal.timeout(5_000));
     expect(tools.map((tool) => tool.name)).toContain('note_export');
+  });
+
+  it('calls a tool with one request: never a reading of the tools, nor a second call', async () => {
+    const server = await testServer();
+    const { connection } = await connect(target(), { network: networkTo(server) });
+    // The SDK's own `callTool` may read the tools itself (its output validators, a mismatched
+    // header of the modern protocol), past the pages and the 100 tools of the catalog, then call
+    // a second time: never used.
+    const sdkCallTool = vi.spyOn(Client.prototype, 'callTool');
+    onTestFinished(() => {
+      sdkCallTool.mockRestore();
+    });
+    const listed = server.state.listings;
+    await expect(
+      connection.callTool(
+        'notes_search',
+        { query: HEADER_MISMATCH_WORD },
+        AbortSignal.timeout(5_000),
+      ),
+    ).rejects.toBeInstanceOf(Error);
+    await connection.callTool('notes_search', { query: 'vélo' }, AbortSignal.timeout(5_000));
+    // The tools are read by the catalog alone, its pages and its 100 tools bounded.
+    expect(server.state.listings).toBe(listed);
+    expect(server.state.calls).toBe(2);
+    expect(sdkCallTool).not.toHaveBeenCalled();
   });
 
   it('fails a call whose answer passes 2 MB, the connection still usable', async () => {

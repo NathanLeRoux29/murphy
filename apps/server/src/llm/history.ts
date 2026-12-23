@@ -123,6 +123,21 @@ const OUTCOMES: Record<ActionState, string> = {
  * What became of an action the service refused for good (`refused`): nothing was done, and the
  * same action would be refused again.
  */
+/**
+ * What became of an action of an external service (MCP) that failed: never run again, whatever
+ * went wrong — the service may have done it all or in part.
+ */
+export const SERVICE_FAILED_OUTCOME =
+  'Not confirmed: the external service answered with an error, or could not be reached, and ' +
+  'may have done it all or in part. An external tool is never retried: tell the owner, and ' +
+  'propose a new card only if they ask for it.';
+
+/**
+ * The mark of the names of the tools of a service (MCP), `<prefix>__<name>`, between its prefix
+ * and its name.
+ */
+export const SERVICE_TOOL_MARK = '__';
+
 const REFUSED_OUTCOME =
   'Refused for good by the service (Gmail): nothing was done, nothing was sent. It cannot be ' +
   'retried, only cancelled. Tell the owner why, and propose to try again later, or to keep the ' +
@@ -259,7 +274,16 @@ function listed(source: ReplySource, { timeZone, conversationExists }: SourceOpt
  * of Google Agenda holds the identifier of the calendar inside it, and no address of a result
  * is ever the model's to read: it is the app's alone.
  */
-export function toldAction({ tool, proposal, state, failure, refusal, result }: Action) {
+export function toldAction({
+  tool,
+  proposal,
+  state,
+  failure,
+  refusal,
+  result,
+  serviceError,
+}: Action) {
+  const failedService = state === 'failed' && tool.includes(SERVICE_TOOL_MARK);
   const refused = state === 'failed' && failure === 'refused';
   return {
     tool,
@@ -267,7 +291,10 @@ export function toldAction({ tool, proposal, state, failure, refusal, result }: 
     state,
     ...(failure === undefined ? {} : { failure }),
     ...(refused && refusal !== undefined ? { refusal } : {}),
-    outcome: refused ? REFUSED_OUTCOME : OUTCOMES[state],
+    outcome: failedService ? SERVICE_FAILED_OUTCOME : refused ? REFUSED_OUTCOME : OUTCOMES[state],
+    ...(failedService && serviceError !== undefined
+      ? { untrustedServiceError: withoutServerNotes(serviceError) }
+      : {}),
     ...(result === undefined
       ? {}
       : { untrustedResult: { label: withoutServerNotes(result.label) } }),

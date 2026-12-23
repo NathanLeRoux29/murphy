@@ -24,6 +24,7 @@ import { listRoutes } from './routes/lists.js';
 import { mailAlertRoutes } from './routes/mailAlerts.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { createMcpHub } from './mcp/hub.js';
+import { createMcpTools, MCP_ARGS_KEY } from './mcp/tools.js';
 import { memoryRoutes } from './routes/memory.js';
 import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
@@ -248,6 +249,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     timers: deps.mcpTimers ?? systemTimers,
     log: app.log,
   });
+  // Their tools in the discussion: offered at each reply, found again at each confirmation.
+  const mcpTools = createMcpTools({ db: deps.db, hub: mcp });
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
@@ -310,11 +313,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       titleTimeoutMs: options.titleTimeoutMs,
       timers,
       tools: deps.tools.all(),
+      mcp: mcpTools,
     },
   });
   // What the server filled itself in the arguments of an action, the app never reads: the Google
   // id of a calendar, say, which it only ever sees as its reference.
-  hideArgKeys(deps.tools.all().map((tool) => tool.serverArgs?.key));
+  // The fingerprint of a tool of a service, kept with its card, likewise.
+  hideArgKeys([...deps.tools.all().map((tool) => tool.serverArgs?.key), MCP_ARGS_KEY]);
   await app.register(personalityRoutes, { db: deps.db });
   await app.register(memoryRoutes, { db: deps.db });
   await app.register(reminderRoutes, { db: deps.db });
@@ -342,6 +347,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(actionRoutes, {
     db: deps.db,
     tools: deps.tools.all(),
+    mcp: mcpTools,
     runs: actionRuns,
     watchers: actionWatchers,
     timers,

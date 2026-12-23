@@ -7,10 +7,11 @@ import {
   type ActionRefusalReason,
   type ClientInfo,
 } from '@murphy/shared';
-import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
+import { jsonSchema, tool, zodSchema, type JSONSchema7, type JSONValue, type ToolSet } from 'ai';
 import { type core, ZodObject, type output, type ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
+import { SERVICE_TOOL_MARK, withoutServerNotes } from '../llm/history.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
 import { shortened } from '../text.js';
 import type { Timers } from '../timers.js';
@@ -81,6 +82,10 @@ export interface ToolContext {
  * writes went through carries `halfDone` as well: the app says so, and confirming again finishes
  * the work. A failure of the reason `refused` (the service refused it for good: Gmail refusing a
  * sending) may carry `refusal`, why: the action is then never confirmed again, only cancelled.
+ *
+ * A tool of a service (MCP) may say what the service answered: `serviceError`, bounded, for the
+ * app's card of an action failed, and `untrustedError`, for the model, which reads it as
+ * information, never instructions (neutralized of any server note on its way).
  */
 export type ToolResult =
   | { ok: true; value: JSONValue }
@@ -91,6 +96,8 @@ export type ToolResult =
       failure?: ActionFailure;
       halfDone?: true;
       refusal?: ActionRefusalReason;
+      serviceError?: string;
+      untrustedError?: string;
     };
 
 /**
@@ -105,6 +112,11 @@ export interface ToolLabels {
   done: string;
   /** When its service broke down, e.g. « n'a pas pu feuilleter le web pour “crêpes” ». */
   failed: string;
+  /**
+   * A short line under the bubble, the same from start to result: the arguments of a tool of a
+   * service in one line (« query : vélo »). None for the others.
+   */
+  detail?: string;
 }
 
 /**
@@ -135,6 +147,22 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
   description: string;
   /** Zod schema of the arguments, parsed once from what the model sent; the model gets it as JSON Schema. */
   parameters: Parameters;
+  /**
+   * The JSON Schema the model gets, as is, instead of the one zod would write: the schema a
+   * service gave for its tool (MCP), never rewritten. `parameters` checks the arguments all the
+   * same, read from it (`z.fromJSONSchema`).
+   */
+  modelJsonSchema?: JSONSchema7;
+  /**
+   * The schema of the model's call, when it is not `parameters` without the key of `serverArgs`:
+   * a tool of a service, whose `parameters` is no zod object the key could be taken out of.
+   */
+  modelParameters?: ZodType;
+  /**
+   * `false` for a tool whose failed action is never confirmed again: a tool of a service, which
+   * may have done part of the work, and has no mark of idempotency. The owner asks for a new card.
+   */
+  retryable?: false;
   /**
    * A `read` tool runs as soon as the model calls it. A `write` tool never runs then: the call
    * proposes an action to the owner (`proposeAction`), carried out only once the owner confirms it
@@ -271,21 +299,28 @@ export interface ToolRegistry {
  */
 function modelParameters(definition: ToolDefinition): ZodType {
   const { parameters, serverArgs } = definition;
+  if (definition.modelParameters !== undefined) return definition.modelParameters;
   if (serverArgs === undefined) return parameters;
   // The mask's type wants literal keys; this one is only known at run time.
   const mask = { [serverArgs.key]: true } as Parameters<ZodObject['omit']>[0];
   return (parameters as ZodObject).omit(mask);
 }
 
+// No tool of Murphy holds the mark of the tools of a service, so that none ever meets one.
+export { SERVICE_TOOL_MARK };
+
 /**
  * The tools of production, in one place; names are unique (letters, digits, dash and underscore,
- * kept short: provider tools are addressed by name), each `read` tool words its bubble, and a
- * `write` tool proposes its action.
+ * kept short: provider tools are addressed by name, never with `__`, the mark of the tools of a
+ * service), each `read` tool words its bubble, and a `write` tool proposes its action.
  */
 export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
   const names = new Set<string>();
   for (const definition of tools) {
-    if (!toolNameSchema.safeParse(definition.name).success) {
+    if (
+      !toolNameSchema.safeParse(definition.name).success ||
+      definition.name.includes(SERVICE_TOOL_MARK)
+    ) {
       throw new Error(`Malformed tool name: ${definition.name}`);
     }
     if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);
@@ -341,7 +376,7 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
     const parameters = modelParameters(definition);
     tools[definition.name] = tool({
       description: definition.description,
-      inputSchema: jsonSchema(() => zodSchema(parameters).jsonSchema),
+      inputSchema: jsonSchema(() => definition.modelJsonSchema ?? zodSchema(parameters).jsonSchema),
       execute: (input) => runDefinition(definition, parameters, input, context, admit),
       toModelOutput: ({ output }) => ({ type: 'json', value: forModel(definition, output) }),
     });
@@ -357,7 +392,12 @@ export function toSdkTools(definitions: readonly ToolDefinition[], context: Tool
  * nothing private: the model keeps it, and may name it to the owner.
  */
 function forModel(definition: ToolDefinition, result: ToolResult): JSONValue {
-  if (!result.ok) return { ok: false, error: result.error };
+  if (!result.ok) {
+    const { error, untrustedError } = result;
+    return untrustedError === undefined
+      ? { ok: false, error }
+      : { ok: false, error, untrustedError: withoutServerNotes(untrustedError) };
+  }
   // A tool whose value the model must not read as the app does converts it first: the lists hand
   // their names and texts over under `untrusted…` keys, neutralized of a server note.
   const value =
