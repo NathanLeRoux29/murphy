@@ -3,11 +3,12 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { briefingApi, googleApi, memoryApi } from '../api';
+import { briefingApi, googleApi, mcpApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
 import { GoogleRow } from '../components/GoogleRow';
+import { ServicesRow } from '../components/ServicesRow';
 import { useFocusRead } from '../components/useFocusRead';
 import { factsOutOf, fillRatio } from '../format/memory';
 import { formatClock } from '../format/training';
@@ -49,9 +50,11 @@ export default function SettingsScreen() {
   const readMemory = useCallback(() => memoryApi.listFacts(), []);
   const readGoogle = useCallback(() => googleApi.status(), []);
   const readBriefing = useCallback(() => briefingApi.getSettings(), []);
+  const readServices = useCallback(async () => (await mcpApi.list()).servers, []);
   const memoryCount = useFocusRead(readMemory)?.length ?? null;
   const googleStatus = useFocusRead(readGoogle);
   const briefing = useFocusRead(readBriefing);
+  const services = useFocusRead(readServices);
   // L'heure du briefing, ou « Désactivé » ; rien tant que les réglages n'ont pas été lus.
   const briefingState =
     briefing === null ? null : briefing.enabled ? formatClock(briefing.time) : 'Désactivé';
@@ -265,6 +268,18 @@ export default function SettingsScreen() {
             ? undefined
             : () => {
                 router.push('/google-settings');
+              }
+        }
+      />
+
+      {/* Les serveurs MCP (#479) : leur nombre, ou ce qui demande l'attention ; la ligne ouvre la liste. */}
+      <ServicesRow
+        servers={services}
+        onPress={
+          services === null
+            ? undefined
+            : () => {
+                router.push('/services');
               }
         }
       />

@@ -268,3 +268,15 @@ export const exerciseColors = Object.freeze({
   ink: colors.text,
   tipBorder: '#4A3A0A',
 } as const);
+
+/**
+ * Réglages › Services (#479, maquette MCP, parties 3 et 6): the borders of the badges of a tool
+ * (green « Lecture seule annoncée », yellow « Description changée », violet « Nouvel outil »), the
+ * yellow wash under the new description of « Avant / Maintenant ».
+ */
+export const serviceColors = Object.freeze({
+  readOnlyBorder: '#14532D',
+  changedBorder: '#4A3B0A',
+  newBorder: trainingColors.goalLine,
+  inserted: '#4A3B0A55',
+} as const);

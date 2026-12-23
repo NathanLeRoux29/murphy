@@ -1319,3 +1319,125 @@ describe('ligne Briefing du matin (#385)', () => {
     ).toBeOnTheScreen();
   });
 });
+
+describe('ligne Services (#479)', () => {
+  const SERVER = {
+    id: '00000000-0000-4000-8000-000000000001',
+    name: 'Notes de test',
+    kind: 'remote',
+    state: 'connected',
+    stateSince: '2026-12-23T09:12:00.000Z',
+    address: 'notes.exemple.test/mcp',
+    hasKey: true,
+    env: [],
+    toolsActive: 2,
+    toolsTotal: 3,
+    toReview: 0,
+  };
+
+  function servers(...list: object[]) {
+    return {
+      servers: list.map((server) => ({ ...SERVER, ...server })),
+      localAvailable: false,
+      activeTools: 2,
+      maxActiveTools: 20,
+    };
+  }
+
+  /** Le serveur : la liste des serveurs MCP donnée, Google connecté, la fiche mémoire vide. */
+  function serveServices(list: unknown): void {
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/mcp/servers')) return Promise.resolve(json(list));
+      if (url.endsWith('/google/status')) {
+        return Promise.resolve(
+          json({
+            state: 'connected',
+            connectedAt: '2026-12-20T09:30:00.000Z',
+            calendar: true,
+            gmail: true,
+            mailAlerts: false,
+          }),
+        );
+      }
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+  }
+
+  it('montre « 3 serveurs » en gris, sous « Google »', async () => {
+    serveServices(servers({}, {}, {}));
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', { name: 'Services, 3 serveurs' });
+    expect(within(row).getByText('Services')).toHaveStyle({ color: colors.accent });
+    expect(within(row).getByText('3 serveurs')).toHaveStyle({ color: colors.textSecondary });
+    expect(flatStyle(row).minHeight).toBeGreaterThanOrEqual(MIN_TOUCH);
+    const names = screen
+      .getAllByRole('button')
+      .map((element) => element.props['accessibilityLabel'] as string);
+    expect(names.indexOf('Services, 3 serveurs')).toBe(names.indexOf('Google, connecté') + 1);
+  });
+
+  it('montre « Aucun » en gris sans serveur', async () => {
+    serveServices(servers());
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', { name: 'Services, aucun' });
+    expect(within(row).getByText('Aucun')).toHaveStyle({ color: colors.textSecondary });
+  });
+
+  it('montre « 1 injoignable » en jaune', async () => {
+    serveServices(servers({}, { state: 'unreachable' }));
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', { name: 'Services, 1 injoignable' });
+    expect(within(row).getByText('1 injoignable')).toHaveStyle({ color: colors.warning });
+  });
+
+  it('montre « 1 à revoir » en jaune, qui l’emporte sur « injoignable »', async () => {
+    serveServices(servers({ state: 'unreachable' }, { toReview: 1 }));
+    seedSettings();
+    await openSettings();
+
+    const row = await screen.findByRole('button', { name: 'Services, 1 à revoir' });
+    expect(within(row).getByText('1 à revoir')).toHaveStyle({ color: colors.warning });
+  });
+
+  it('montre « Services » seul, non touchable, quand la liste n’a pas pu être lue', async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = input as string;
+      if (url.endsWith('/mcp/servers')) {
+        return Promise.reject(new TypeError('Network request failed'));
+      }
+      if (url.endsWith('/memory')) return Promise.resolve(json({ facts: [] }));
+      return Promise.resolve(json({ status: 'ok', model: 'glm-5' }));
+    });
+    seedSettings();
+    await openSettings();
+
+    expect(await screen.findByText('Services')).toBeOnTheScreen();
+    expect(screen.getByText('Services')).toHaveStyle({ color: colors.textSecondary });
+    expect(screen.queryByRole('button', { name: /^Services/ })).toBeNull();
+  });
+
+  it('ouvre l’écran Services, et relit la liste au retour', async () => {
+    serveServices(servers());
+    seedSettings();
+    await openSettings();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Services, aucun' }));
+    expect(await screen.findByTestId('services-screen')).toBeOnTheScreen();
+    expect(screen).toHavePathname('/services');
+
+    serveServices(servers({}));
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole('button', { name: 'Services, 1 serveur' })).toBeOnTheScreen();
+  });
+});

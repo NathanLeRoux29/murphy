@@ -90,6 +90,23 @@ describe('failureFromErrorResponse', () => {
     });
   });
 
+  it('garde le motif de l’enveloppe, pour que l’écran choisisse où dire l’erreur', () => {
+    const body = {
+      error: {
+        code: 'unavailable',
+        message: 'Notes de test ne répond pas.',
+        reason: 'unreachable',
+      },
+    };
+    expect(failureFromErrorResponse(502, body, options)).toEqual({
+      kind: 'server',
+      status: 502,
+      code: 'unavailable',
+      message: 'Notes de test ne répond pas.',
+      reason: 'unreachable',
+    });
+  });
+
   it('donne offline pour une 5xx sans enveloppe (503 de Fastify pendant l’arrêt, proxy)', () => {
     const fastify503 = {
       error: 'Service Unavailable',
