@@ -346,7 +346,8 @@ export default function AddServiceScreen() {
               <FieldHelp>
                 Seulement <Text style={styles.code}>npx</Text> ou{' '}
                 <Text style={styles.code}>uvx</Text>. Lancée dans un conteneur à part, sans accès
-                aux données de Murphy.
+                aux données de Murphy. Mets les secrets dans les variables, jamais dans la commande
+                : les autres serveurs locaux la voient.
               </FieldHelp>
               <EnvFields
                 vars={vars}

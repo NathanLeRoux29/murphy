@@ -324,7 +324,7 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
     await press('Local');
     expect(
       screen.getByText(
-        'Seulement npx ou uvx. Lancée dans un conteneur à part, sans accès aux données de Murphy.',
+        'Seulement npx ou uvx. Lancée dans un conteneur à part, sans accès aux données de Murphy. Mets les secrets dans les variables, jamais dans la commande : les autres serveurs locaux la voient.',
       ),
     ).toBeOnTheScreen();
     await type('Nom', 'Dictionnaire de test');
