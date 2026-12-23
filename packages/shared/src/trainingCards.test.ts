@@ -171,6 +171,16 @@ describe('trainingCardSchema · program', () => {
     refuses(program({ sessions: [planned({ day: '2026-12-21' })] }));
   });
 
+  it('reads its first week from Monday to Sunday: to the Sunday, or the Sunday after from a Friday', () => {
+    // From a Thursday: the first week ends on the Sunday 20th.
+    accepts(program({ startDay: '2026-12-17', sessions: [planned({ day: '2026-12-20' })] }));
+    refuses(program({ startDay: '2026-12-17', sessions: [planned({ day: '2026-12-21' })] }));
+    // From a Saturday: it runs to the Sunday after, the 27th — nine days.
+    accepts(program({ startDay: '2026-12-19', sessions: [planned({ day: '2026-12-27' })] }));
+    refuses(program({ startDay: '2026-12-19', sessions: [planned({ day: '2026-12-28' })] }));
+    refuses(program({ startDay: '2026-12-19', sessions: [planned({ day: '2026-12-18' })] }));
+  });
+
   it('holds two sessions a day at most', () => {
     accepts(program({ sessions: [planned(), planned()] }));
     refuses(program({ sessions: [planned(), planned(), planned()] }));
@@ -277,10 +287,12 @@ describe('trainingCardSchema · week', () => {
     expect(parsed.kind === 'week' && parsed.changes[0]?.text).toBe('Gainage ajouté');
   });
 
-  it('spans seven days at most, never backwards', () => {
+  it('spans ten days at most — a long first week —, never backwards', () => {
     refuses(week({ endDay: '2026-12-20' }));
-    refuses(week({ endDay: '2026-12-28' }));
     accepts(week({ endDay: '2026-12-23' }));
+    accepts(week({ endDay: '2026-12-28' }));
+    accepts(week({ endDay: '2026-12-30', sessions: [planned({ day: '2026-12-30' })] }));
+    refuses(week({ endDay: '2026-12-31' }));
   });
 
   it('holds its sessions within its days, 14 at most, none at all allowed', () => {
@@ -362,6 +374,21 @@ describe('trainingCardSchema · a session changed', () => {
       kind: 'session_postpone',
       session: { ...session, day: '2026-12-28' },
       to: { weekNumber: 4, day: '2027-01-04' },
+      calendarFollows: false,
+    });
+  });
+
+  it('shows a session postponed from a long first week: the same day of the week, 14 days later', () => {
+    accepts({
+      kind: 'session_postpone',
+      session: { ...session, weekNumber: 1, day: '2026-12-19' },
+      to: { weekNumber: 2, day: '2027-01-02' },
+      calendarFollows: false,
+    });
+    refuses({
+      kind: 'session_postpone',
+      session: { ...session, weekNumber: 1, day: '2026-12-19' },
+      to: { weekNumber: 2, day: '2027-01-09' },
       calendarFollows: false,
     });
   });

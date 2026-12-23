@@ -16,7 +16,7 @@ interface TrainingSessionMenuProps {
   session: TrainingSessionDetail;
   /** The server's day. */
   today: string;
-  /** The seven days of the session's week; none when its program is no longer active. */
+  /** The days of the session's week (4 to 10); none when its program is no longer active. */
   days: readonly string[];
   /** The sessions of that week, to grey out the days already taken. */
   week: readonly TrainingSessionDetail[];

@@ -1,8 +1,6 @@
 import {
-  addDays,
   listNameKey,
   MAX_TRAINING_CHANGE_LENGTH,
-  DAYS_IN_A_WEEK,
   programWeekDays,
   calendarDaySchema,
   MAX_SESSIONS_PER_WEEK,
@@ -28,7 +26,7 @@ import { z } from 'zod';
 
 import type { Db } from '../db/client.js';
 import { shortened } from '../text.js';
-import { SESSION_IN_PAST, WEEK_NOT_FOUND } from '../db/trainingError.js';
+import { frenchDaySpan, SESSION_IN_PAST, WEEK_NOT_FOUND } from '../db/trainingError.js';
 import { ProposalGone } from './proposeAction.js';
 import type { ToolDefinition } from './registry.js';
 import {
@@ -119,7 +117,9 @@ const programParameters = z.object({
   ),
   goal: trainingGoalSchema.describe('The goal of the program, in a sentence.'),
   startDay: calendarDaySchema.describe(
-    'The first day of the program, YYYY-MM-DD: week 1 runs from it for seven days.',
+    'The first day of the program, YYYY-MM-DD. The weeks run from Monday to Sunday: week 1 ' +
+      'runs from it to the Sunday of the same week (4 to 7 days), or to the Sunday after when it ' +
+      'is a Friday, a Saturday or a Sunday (8 to 10 days); every other week from Monday to Sunday.',
   ),
   weeks: trainingWeekNumberSchema.describe('How many weeks the program lasts, 52 at most.'),
   phases: z
@@ -165,7 +165,7 @@ function programInput(args: ProgramArgs) {
 
 /** Why the program no longer fits the days, its first week or a session past; none when it does. */
 function programPast(args: ProgramArgs, today: string): string | undefined {
-  if (addDays(args.startDay, DAYS_IN_A_WEEK - 1) < today) return FIRST_WEEK_PAST;
+  if (programWeekDays(args.startDay, 1).last < today) return FIRST_WEEK_PAST;
   if (args.sessions.some((session) => session.day < today)) return SESSION_IN_PAST;
   return undefined;
 }
@@ -199,7 +199,7 @@ function programDetail(args: ProgramArgs, preview: ProgramPreview): string {
     `« ${args.title} »`,
     `Objectif : ${args.goal}`,
     `${counted(args.weeks, 'semaine')} à partir du ${frenchDay(args.startDay)} · ${counted(args.phases.length, 'phase')} : ${phases}`,
-    `Semaine 1 : ${counted(args.sessions.length, 'séance')}`,
+    `Semaine 1, du ${frenchDaySpan(args.startDay, programWeekDays(args.startDay, 1).last)} : ${counted(args.sessions.length, 'séance')}`,
     ...sessionLines(args.sessions),
     ...(args.painZones.length === 0 ? [] : [`Renfo ciblé : ${args.painZones.join(', ')}`]),
     ...(preview.createdPains.length === 0
@@ -235,7 +235,10 @@ export function createTrainingProgramTool(): ToolDefinition<typeof programParame
       '(goal, level, equipment, availability, pains) and the research done: its title, goal, ' +
       'phases (a gentle restart first), the profile gathered, the sessions of the first week ' +
       'and the zones of the pains it works on. Nothing is written: the owner reads it on a card ' +
-      '« Créer le programme » and creates it. Never say it is done.',
+      '« Créer le programme » and creates it. Never say it is done. A short week 1 (from a ' +
+      'Tuesday to a Thursday) may hold no review day of the profile: week 2 then gets no ' +
+      'sessions from a review. Tell the owner, and propose either a start that leaves a review ' +
+      'day in week 1, or to prepare week 2 together.',
     parameters: programParameters,
     kind: 'write',
     labels: [],

@@ -35,11 +35,72 @@ export function daysBetween(from: string, to: string): number {
 
 export type CalendarDay = z.infer<typeof calendarDaySchema>;
 
-/** The days of the week `weekNumber` of a program starting on `startDay`: its first and its last. */
+/** The longest week of a program: a first week from a Friday to the Sunday after. */
+export const MAX_PROGRAM_WEEK_DAYS = 10;
+
+/** The day of the week of `day`: `0` is Sunday, as `reviewWeekday` counts it. */
+function weekdayOf(day: string): number {
+  return new Date(utcMidnight(day)).getUTCDay();
+}
+
+/**
+ * The last day of the first week of a program starting on `startDay`: the Sunday of the same
+ * week, or the Sunday after when it starts on a Friday, a Saturday or a Sunday (8 to 10 days).
+ */
+function firstWeekLastDay(startDay: string): string {
+  const toSunday = (DAYS_IN_A_WEEK - weekdayOf(startDay)) % DAYS_IN_A_WEEK;
+  return addDays(startDay, toSunday < 3 ? toSunday + DAYS_IN_A_WEEK : toSunday);
+}
+
+/**
+ * The days of the week `weekNumber` of a program starting on `startDay`: its first and its last.
+ * The weeks run from Monday to Sunday: the first from the start to the Sunday (the Sunday after
+ * from a Friday on), each of the others from Monday to Sunday.
+ */
 export function programWeekDays(
   startDay: string,
   weekNumber: number,
 ): { first: string; last: string } {
-  const first = addDays(startDay, (weekNumber - 1) * DAYS_IN_A_WEEK);
+  const firstLast = firstWeekLastDay(startDay);
+  if (weekNumber <= 1) return { first: startDay, last: firstLast };
+  const first = addDays(firstLast, 1 + (weekNumber - 2) * DAYS_IN_A_WEEK);
   return { first, last: addDays(first, DAYS_IN_A_WEEK - 1) };
+}
+
+/** The last day of a program of `weeks` weeks: the Sunday of its last week. */
+export function programLastDay(startDay: string, weeks: number): string {
+  return programWeekDays(startDay, weeks).last;
+}
+
+/** The week of a program `day` falls in: the first before the start, the last after the end. */
+export function programWeekOf(startDay: string, weeks: number, day: string): number {
+  const firstLast = firstWeekLastDay(startDay);
+  if (day <= firstLast) return 1;
+  const week = 2 + Math.floor((daysBetween(firstLast, day) - 1) / DAYS_IN_A_WEEK);
+  return Math.min(weeks, week);
+}
+
+/**
+ * The day a session of the week `weekNumber` on `day` is postponed to: the same day of the week,
+ * in the week after, which runs from Monday to Sunday — 7 days later, or 14 from the first days
+ * of a long first week.
+ */
+export function postponedDay(startDay: string, weekNumber: number, day: string): string {
+  const { first } = programWeekDays(startDay, weekNumber + 1);
+  return addDays(first, (weekdayOf(day) + DAYS_IN_A_WEEK - 1) % DAYS_IN_A_WEEK);
+}
+
+/**
+ * The day of the review of the week `weekNumber`: its last day falling on `reviewWeekday` (`0` is
+ * Sunday) — its last day with the review on Sunday. `null` for a short first week that day falls
+ * before.
+ */
+export function programReviewDay(
+  startDay: string,
+  weekNumber: number,
+  reviewWeekday: number,
+): string | null {
+  const { first, last } = programWeekDays(startDay, weekNumber);
+  const day = addDays(last, -((weekdayOf(last) - reviewWeekday + DAYS_IN_A_WEEK) % DAYS_IN_A_WEEK));
+  return day >= first ? day : null;
 }

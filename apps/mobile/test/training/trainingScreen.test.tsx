@@ -31,6 +31,7 @@ import {
   kneeHistory,
   noProgram,
   profile,
+  program,
   resolvedPain,
   squatProgress,
   wednesdayGym,
@@ -472,6 +473,32 @@ describe('onglet Semaine', () => {
     ]);
     expect(within(nth(rows, 0)).getByText('LUN')).toBeOnTheScreen();
     expect(within(nth(rows, 0)).getByText('28')).toBeOnTheScreen();
+  });
+
+  it('montre les 9 jours d’une semaine 1 commencée un samedi, le bilan au second dimanche seulement', async () => {
+    await openScreen({
+      ...defaultServer(),
+      program: {
+        ...activeProgram,
+        program: { ...program, startDay: '2026-12-19' },
+        currentWeek: 1,
+        sessions: [],
+        today: '2026-12-20',
+      },
+    });
+
+    const rows = screen.getAllByTestId('training-day');
+    expect(rows.map((row) => row.props['accessibilityLabel'] as unknown)).toEqual([
+      'samedi 19, Repos',
+      'dimanche 20, aujourd’hui, Repos',
+      'lundi 21, Repos',
+      'mardi 22, Repos',
+      'mercredi 23, Repos',
+      'jeudi 24, Repos',
+      'vendredi 25, Repos',
+      'samedi 26, Repos',
+      'dimanche 27, Repos, Bilan de la semaine à 19 h',
+    ]);
   });
 
   it('pose une icône Lucide par type de séance, la lune pour le repos', async () => {

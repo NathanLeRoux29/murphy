@@ -447,6 +447,57 @@ describe('TrainingStore', () => {
       expect(db.training.currentWeek('2027-06-01')).toBe(4);
     });
 
+    it('reads the weeks from Monday to Sunday: a first week from a Saturday runs nine days', () => {
+      db.training.createProgram(
+        programInput({ startDay: '2026-12-19', weeks: 6, sessions: [gym({ day: '2026-12-19' })] }),
+      );
+      expect(db.training.currentWeek('2026-12-19')).toBe(1);
+      expect(db.training.currentWeek('2026-12-27')).toBe(1);
+      expect(db.training.currentWeek('2026-12-28')).toBe(2);
+      expect(db.training.currentWeek('2027-01-04')).toBe(3);
+      expect(db.training.currentWeek('2027-01-31')).toBe(6);
+      expect(db.training.currentWeek('2027-02-01')).toBe(6);
+    });
+
+    it('plans each week within its days, from Monday to Sunday after a long first week', () => {
+      // From a Saturday, week 1 runs to the Sunday after: the 27th is in it, the 28th is not.
+      expect(
+        refusal(() =>
+          db.training.createProgram(
+            programInput({ startDay: '2026-12-19', sessions: [gym({ day: '2026-12-28' })] }),
+          ),
+        ),
+      ).toBe('invalid');
+      const { program } = seedProgram({
+        startDay: '2026-12-19',
+        weeks: 6,
+        sessions: [gym({ day: '2026-12-19' }), gym({ day: '2026-12-27' })],
+      });
+      // Week 2: Monday 28th to Sunday 3rd.
+      expect(
+        refusal(() => db.training.planSessions(program.id, 2, [gym({ day: '2026-12-27' })])),
+      ).toBe('invalid');
+      expect(
+        refusal(() => db.training.planSessions(program.id, 2, [gym({ day: '2027-01-04' })])),
+      ).toBe('invalid');
+      expect(
+        db.training.planSessions(program.id, 2, [
+          gym({ day: '2026-12-28' }),
+          gym({ day: '2027-01-03' }),
+        ]),
+      ).toHaveLength(2);
+      expect(
+        refusal(() =>
+          db.training.replaceWeek(program.id, 3, [gym({ day: '2027-01-03' })], '2026-12-20'),
+        ),
+      ).toBe('invalid');
+      expect(
+        db.training
+          .replaceWeek(program.id, 3, [gym({ day: '2027-01-10' })], '2026-12-20')
+          .map((read) => read.day),
+      ).toEqual(['2027-01-10']);
+    });
+
     it('reads no current week without a program', () => {
       expect(db.training.currentWeek('2026-12-14')).toBeUndefined();
     });
@@ -746,6 +797,42 @@ describe('TrainingStore', () => {
       expect(db.training.week(planned.programId, 1).map((read) => read.id)).not.toContain(
         planned.id,
       );
+    });
+
+    it('moves a session of a long first week onto its ninth day', () => {
+      const { gym: planned } = seedProgram({
+        startDay: '2026-12-19',
+        weeks: 6,
+        sessions: [gym({ day: '2026-12-19' }), run({ day: '2026-12-23' })],
+      });
+      expect(
+        db.training.reschedule(planned.id, { action: 'move', day: '2026-12-27', time: null }),
+      ).toMatchObject({ weekNumber: 1, day: '2026-12-27', originalDay: '2026-12-19' });
+      expect(
+        refused(() =>
+          db.training.reschedule(planned.id, { action: 'move', day: '2026-12-28', time: null }),
+        ),
+      ).toEqual({
+        reason: 'invalid',
+        message: 'Une séance se déplace dans sa semaine, du samedi 19 au dimanche 27 décembre.',
+      });
+    });
+
+    it('postpones a session of a long first week to the same day of the week 2, 7 or 14 days later', () => {
+      const { gym: saturday, run: monday } = seedProgram({
+        startDay: '2026-12-19',
+        weeks: 6,
+        sessions: [gym({ day: '2026-12-19' }), run({ day: '2026-12-21' })],
+      });
+      expect(db.training.reschedule(saturday.id, { action: 'postpone' })).toMatchObject({
+        weekNumber: 2,
+        day: '2027-01-02',
+        originalDay: '2026-12-19',
+      });
+      expect(db.training.reschedule(monday.id, { action: 'postpone' })).toMatchObject({
+        weekNumber: 2,
+        day: '2026-12-28',
+      });
     });
 
     it('keeps the day first planned on after two postponements', () => {

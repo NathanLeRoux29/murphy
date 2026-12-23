@@ -77,6 +77,24 @@ describe('le compteur de l’entrée « Entraînement »', () => {
     expect(trainingCountLabel(sundayAt('19:30'), null)).toBe('repos');
   });
 
+  it('ne dit « bilan prêt » qu’au jour du bilan de la semaine : le second dimanche d’une semaine 1 allongée', () => {
+    // Un programme du samedi 19 décembre : la semaine 1 va jusqu’au dimanche 27.
+    const fromSaturday = {
+      ...activeProgram,
+      program: { ...program, startDay: '2026-12-19', weeks: 6 },
+      currentWeek: 1,
+      sessions: [],
+      time: '19:30',
+    };
+    expect(trainingCountLabel({ ...fromSaturday, today: '2026-12-20' }, profile)).toBe('repos');
+    expect(trainingCountLabel({ ...fromSaturday, today: '2026-12-27' }, profile)).toBe(
+      'bilan prêt',
+    );
+    expect(trainingCountLabel({ ...fromSaturday, today: '2027-01-03' }, profile)).toBe(
+      'bilan prêt',
+    );
+  });
+
   it('préfère la séance du jour au bilan', () => {
     const sunday = session(9, { day: '2027-01-03', title: 'Gainage' });
     expect(trainingCountLabel({ ...sundayAt('19:30'), sessions: [sunday] }, profile)).toBe(
@@ -99,6 +117,17 @@ describe('le moment du programme', () => {
     expect(programStage(program, '2027-03-08')).toBe('finished');
   });
 
+  it('finit le dimanche de la dernière semaine, les semaines allant du lundi au dimanche', () => {
+    // Six semaines du samedi 19 décembre : la semaine 1 finit le dimanche 27, la 6e le 31 janvier.
+    const fromSaturday = { ...program, startDay: '2026-12-19', weeks: 6 };
+    expect(programStage(fromSaturday, '2027-01-31')).toBe('running');
+    expect(programStage(fromSaturday, '2027-02-01')).toBe('finished');
+    // Du jeudi 17 décembre : la semaine 1 finit le dimanche 20, la 6e le 24 janvier.
+    const fromThursday = { ...program, startDay: '2026-12-17', weeks: 6 };
+    expect(programStage(fromThursday, '2027-01-24')).toBe('running');
+    expect(programStage(fromThursday, '2027-01-25')).toBe('finished');
+  });
+
   it('écrit le jour du début en toutes lettres', () => {
     expect(longDate('2026-12-14')).toBe('lundi 14 décembre');
     expect(longDate('2027-01-01')).toBe('vendredi 1er janvier');
@@ -115,6 +144,30 @@ describe('les jours de la semaine', () => {
       '2027-01-01',
       '2027-01-02',
       '2027-01-03',
+    ]);
+  });
+
+  it('rend les 9 jours de la semaine 1 d’un programme commencé un samedi, puis du lundi au dimanche', () => {
+    const fromSaturday = { ...program, startDay: '2026-12-19', weeks: 6 };
+    expect(weekDays(fromSaturday, 1)).toEqual([
+      '2026-12-19',
+      '2026-12-20',
+      '2026-12-21',
+      '2026-12-22',
+      '2026-12-23',
+      '2026-12-24',
+      '2026-12-25',
+      '2026-12-26',
+      '2026-12-27',
+    ]);
+    expect(weekDays(fromSaturday, 2)[0]).toBe('2026-12-28');
+    expect(weekDays(fromSaturday, 2)).toHaveLength(7);
+    // Du jeudi 17 : 4 jours.
+    expect(weekDays({ ...program, startDay: '2026-12-17' }, 1)).toEqual([
+      '2026-12-17',
+      '2026-12-18',
+      '2026-12-19',
+      '2026-12-20',
     ]);
   });
 

@@ -1,16 +1,22 @@
 import {
+  DEFAULT_TRAINING_REVIEW_WEEKDAY,
   MAX_ACTIONS_PER_REPLY,
+  programReviewDay,
+  programWeekDays,
+  programWeekOf,
+  type TrainingProgram,
   type TrainingTurnConversationResponse,
   type TrainingTurnRequest,
 } from '@murphy/shared';
 import type { Db } from '../db/client.js';
-import { SESSION_NOT_FOUND } from '../db/trainingError.js';
+import { frenchLongDay, SESSION_NOT_FOUND } from '../db/trainingError.js';
 import { conflict, invalidRequest, notFound } from '../errors.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { CALENDAR_CREATE_TOOL_NAME, CALENDAR_UPDATE_TOOL_NAME } from '../tools/calendarWrite.js';
 import { TRAINING_WEEK_TOOL_NAME } from '../tools/trainingPlan.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
 import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
+import { trainingToday } from '../tools/trainingCommon.js';
 
 /*
  * The turns the app launches (#333): the review of the week and the turn after a session. The
@@ -30,9 +36,28 @@ const NOT_THE_SESSION_CONVERSATION = "Cette discussion n'est pas celle de cette 
 const NOT_A_VALIDATED_WEEK = "Cette carte n'est pas une semaine validée de cette discussion.";
 export const INVALID_TURN = 'Demande de tour invalide.';
 
+/** The day of the week of the review, as the profile has it: Sunday without a profile. */
+function reviewWeekday(db: Db): number {
+  return db.training.getProfile()?.reviewWeekday ?? DEFAULT_TRAINING_REVIEW_WEEKDAY;
+}
+
+/**
+ * The week a review opened on `today` speaks of: the last one whose review day has come — on
+ * Monday morning still the week that just ended, not the one starting, empty yet. The first week
+ * before its review day: the review is then a checkpoint (`checkpointPrompt`).
+ */
+function reviewedWeek(program: TrainingProgram, weekday: number, today: string): number {
+  for (let week = programWeekOf(program.startDay, program.weeks, today); week > 1; week--) {
+    const day = programReviewDay(program.startDay, week, weekday);
+    if (day !== null && day <= today) return week;
+  }
+  return 1;
+}
+
 /**
  * The conversation of a turn, in the active program, and its week: for the review, the
- * conversation « Entraînement · semaine N » of the current week (`today`, the server's day); for
+ * conversation « Entraînement · semaine N » of the week it speaks of (`reviewedWeek`, `today` the
+ * server's day); for
  * the turn after a session, the conversation of that session (#449), « Séance du jeudi 17
  * décembre », in its week. Created or found again. A French 404 without an active program, or for
  * a session that is not one of its sessions.
@@ -54,8 +79,7 @@ export function trainingTurnConversation(
       weekNumber: session.weekNumber,
     };
   }
-  const weekNumber = db.training.currentWeek(today);
-  if (weekNumber === undefined) throw notFound(NO_ACTIVE_PROGRAM);
+  const weekNumber = reviewedWeek(program, reviewWeekday(db), today);
   return {
     conversationId: db.training.weekConversation({ programId: program.id, weekNumber }),
     weekNumber,
@@ -119,6 +143,30 @@ function sessionDonePrompt(db: Db, conversationId: string, sessionId: string): s
 }
 
 /**
+ * The instruction of a review opened in the first week before its review day — the first Sunday of
+ * a long first week (a program started on a Friday, a Saturday or a Sunday), or a short first week
+ * that holds no review day: a checkpoint on these first days, without proposing a week, so that
+ * week 2 is not proposed twice. `undefined` for a review of a week whose review day has come, or
+ * that is over.
+ */
+function checkpointPrompt(db: Db, weekNumber: number): string | undefined {
+  const program = db.training.activeProgram();
+  if (weekNumber !== 1 || program === undefined) return undefined;
+  const today = trainingToday(db);
+  const { last } = programWeekDays(program.startDay, 1);
+  const reviewDay = programReviewDay(program.startDay, 1, reviewWeekday(db));
+  if (reviewDay === null ? today > last : today >= reviewDay) return undefined;
+  const next =
+    reviewDay === null
+      ? 'la semaine 2 se prépare en discutant avec lui, la semaine 1 finie'
+      : `la semaine 2 viendra au bilan du ${frenchLongDay(reviewDay)}`;
+  return [
+    `Le propriétaire ouvre le bilan de la semaine 1 de son programme avant son jour : c'est un point d'étape.`,
+    `La semaine 1 continue jusqu'au ${frenchLongDay(last)} : lis-la avec ${TRAINING_READ_TOOL_NAME} (part week, semaine 1), puis fais un point rapide sur ces premiers jours, sans proposer de semaine ; ${next}.`,
+  ].join(' ');
+}
+
+/**
  * The instruction of a turn in the conversation `conversationId`: for the review, the one of a
  * week of the active program (French 409 otherwise); for the turn after a session, the one of
  * that session; for the turn after a week validated, the conversation of its card.
@@ -140,6 +188,8 @@ export function trainingTurnPrompt(
   if (db.training.activeProgram()?.id !== week.programId) {
     throw conflict(PROGRAM_NO_LONGER_ACTIVE);
   }
+  const checkpoint = checkpointPrompt(db, week.weekNumber);
+  if (checkpoint !== undefined) return checkpoint;
   const n = String(week.weekNumber);
   return [
     `Le propriétaire ouvre le bilan de la semaine ${n} de son programme : fais le bilan de la semaine ${n}.`,

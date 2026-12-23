@@ -56,7 +56,7 @@ const FLUSH_MS = 30_000;
 interface SessionRead {
   session: TrainingSessionDetail;
   today: string;
-  /** The seven days of the session's week; none when the program is no longer active. */
+  /** The days of the session's week (4 to 10); none when the program is no longer active. */
   days: string[];
   week: readonly TrainingSessionDetail[];
 }
