@@ -364,32 +364,32 @@ Les parcours existants (`entrainement-*.yaml`) restent valables avec la nouvelle
 
 Chaque issue se livre seule, dans cet ordre :
 
-1. `feat(serveur,mobile)` : **semaines du lundi au dimanche et migration**.
+1. #469 `feat(serveur,mobile)` : **semaines du lundi au dimanche et migration**.
    - fonctions partagées ;
    - semaine en cours, contrôles des semaines, déplacement, report et leurs cartes ;
    - semaine du bilan et point d'étape ;
    - migration et ses tests ;
    - côté appli : jours de la semaine, fin du programme, ligne du bilan, « bilan prêt », jours du déplacement.
-2. `feat(serveur,mobile)` : **la phrase de chaque phase**.
+2. #470 `feat(serveur,mobile)` : **la phrase de chaque phase**.
    - schémas ;
    - `training_program_propose` (obligatoire, consigne, carte « Créer le programme » sur le serveur et dans l'appli) ;
    - `training_read` (phases, dates, `planningReview`, consigne sur les semaines à venir) ;
    - faux modèle e2e.
-3. `feat(serveur,mobile)` : **carte « Compléter le programme » et proposition au bilan**.
+3. #471 `feat(serveur,mobile)` : **carte « Compléter le programme » et proposition au bilan**.
    - `training_phases_describe` ;
    - `describePhases` ;
    - carte `phases` (partagée et appli) ;
    - colonne `phases_offered_at` et sa migration ;
    - consigne du bilan ;
    - déclencheur du faux modèle.
-4. `feat(mobile)` : **le programme dans la carte de l'objectif**.
+4. #472 `feat(mobile)` : **le programme dans la carte de l'objectif**.
    - `TrainingProgramCard`, frise, phases dépliables, état gardé ;
    - `TrainingWeekSheet` ;
    - « Voir dans l’Historique » ;
    - bouton « Faire décrire les phases par Murphy » ;
    - parcours Maestro `entrainement-programme.yaml`.
 
-Ordre : 1 et 2 peuvent avancer en parallèle ; 3 après 2 ; 4 après 1, 2 et 3. Les issues 1 et 3 ajoutent chacune une migration : la seconde fusionnée prend le numéro suivant.
+Ordre : 1 → 2 → 3 → 4. La 2 ne dépend de la 1 que par `programReviewDay`, pour `planningReview`. Les issues 1 et 3 ajoutent chacune une migration : la seconde fusionnée prend le numéro suivant.
 
 ## Hors périmètre
 
