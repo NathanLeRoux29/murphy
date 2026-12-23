@@ -10,14 +10,6 @@ export function mcpActionCard(action: Action): McpCard | null {
   return action.proposal.mcp ?? null;
 }
 
-/** What separates the service from the tool in the name the server gives a tool of a service. */
-const SERVICE_TOOL_MARK = '__';
-
-/** Whether an action's tool is a tool of a service (MCP): never retried after a failure. */
-export function isServiceTool(tool: string): boolean {
-  return tool.includes(SERVICE_TOOL_MARK);
-}
-
 /**
  * Characters that turn text around or hide it (bidirectional controls), and control characters
  * but the tab, the line feed and the carriage return: what a service could use to make a text

@@ -3,7 +3,8 @@ import { z } from 'zod';
 
 import { calendarCard, calendarContent } from './calendarCard';
 import { mailActionCard, mailContent } from './mailCard';
-import { isServiceTool, mcpActionCard, mcpContent } from './mcpCard';
+import { isServiceTool } from './mcp';
+import { mcpActionCard, mcpContent } from './mcpCard';
 import { countedLength } from './textLength';
 import { trainingCard, trainingContent } from './trainingCard';
 

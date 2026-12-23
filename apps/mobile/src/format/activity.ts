@@ -1,5 +1,5 @@
 import type { ActivityStep } from '../state/messages';
-import { isServiceTool } from './mcpCard';
+import { isServiceTool } from './mcp';
 
 /**
  * What a tool does, for the accessory of the mascot. `service`: a tool of a service the owner
