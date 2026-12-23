@@ -117,12 +117,14 @@ export function toolStart(
   n: number,
   label = `fait l’étape ${String(n)}`,
   tool?: string,
+  detail?: string,
 ): StreamEvent {
   return {
     type: 'tool-start',
     toolCallId: toolCallId(n),
     ...(tool !== undefined && { tool }),
     label,
+    ...(detail !== undefined && { detail }),
   };
 }
 
@@ -140,6 +142,7 @@ export function toolResult(
     reminder?: ReminderToolResult;
     timer?: TimerToolResult;
     mail?: MailCardResult;
+    detail?: string;
   } = {},
 ): StreamEvent {
   return { type: 'tool-result', toolCallId: toolCallId(n), label, ...more };

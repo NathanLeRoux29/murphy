@@ -98,3 +98,14 @@ export function toolHint(
         tone: 'warning',
       };
 }
+
+/** What separates the service from the tool in the name the server gives a tool of a service. */
+const SERVICE_TOOL_MARK = '__';
+
+/**
+ * Whether a tool is a tool of a service (MCP), by the name the server gives it
+ * (`notes_de_test__note_create`): its card is never retried, its step has the wrench.
+ */
+export function isServiceTool(tool: string): boolean {
+  return tool.includes(SERVICE_TOOL_MARK);
+}

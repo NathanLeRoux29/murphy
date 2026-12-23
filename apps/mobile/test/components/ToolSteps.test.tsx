@@ -157,4 +157,38 @@ describe('liste « Ce que Murphy a fait »', () => {
 
     expect(screen.getByTestId('step-label').props).toMatchObject({ numberOfLines: 2 });
   });
+
+  it('montre en petit, sous l’étape d’un outil d’un service, ses arguments en une ligne (#480)', async () => {
+    await render(
+      <StepList
+        steps={[
+          searched,
+          {
+            label: 'a utilisé notes_search · Notes de test',
+            state: 'done',
+            tool: 'notes_de_test__notes_search',
+            detail: 'query : vélo',
+          },
+        ]}
+      />,
+    );
+
+    const details = screen.getAllByTestId('step-detail');
+    expect(details).toHaveLength(1);
+    expect(details[0]).toHaveTextContent('query : vélo');
+    expect(details[0]?.props).toMatchObject({ numberOfLines: 1 });
+    expect(flatStyle(details[0] ?? screen.getByText('query : vélo')).fontSize).toBeLessThan(
+      fontSize.caption,
+    );
+    expect(screen.getByText('A utilisé notes_search · Notes de test')).toBeOnTheScreen();
+  });
+
+  it('écrit la ligne des arguments telle quelle : ni markdown ni lien', async () => {
+    const detail = 'q : **gras** [lien](https://exemple.test)';
+    await render(<StepList steps={[{ label: 'a utilisé x · S', state: 'done', detail }]} />);
+
+    const line = screen.getByTestId('step-detail');
+    expect(line).toHaveTextContent(detail);
+    expect(screen.queryByRole('link')).toBeNull();
+  });
 });

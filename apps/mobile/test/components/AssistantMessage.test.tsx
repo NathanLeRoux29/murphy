@@ -1516,6 +1516,23 @@ describe('bulles d’outils (option B)', () => {
       ).toBeOnTheScreen();
     });
 
+    it.each([0, 0.3, 0.6, 0.99])(
+      'pour un outil d’un service (nom avec « __ »), toujours la clé, tirage %d (#480)',
+      async (draw) => {
+        await renderSteps({
+          activity: [
+            running('utilise notes_search (Notes de test)', 'notes_de_test__notes_search'),
+          ],
+          draw,
+        });
+
+        expect(
+          screen.getByTestId('murphy-accessory-wrench', { includeHiddenElements: true }),
+        ).toBeOnTheScreen();
+        expect(screen.getByText('Murphy utilise notes_search (Notes de test)…')).toBeOnTheScreen();
+      },
+    );
+
     it.each([
       [0, 'binoculars'],
       [0.6, 'magnifier'],

@@ -218,7 +218,8 @@ describe('mascotte Murphy', () => {
 });
 
 describe('mascotte au travail', () => {
-  const ALL_ACCESSORIES: MurphyAccessory[] = Object.values(ACCESSORIES).flat();
+  // Chaque accessoire une fois : la clé sert aussi aux outils d'un service (#480).
+  const ALL_ACCESSORIES: MurphyAccessory[] = [...new Set(Object.values(ACCESSORIES).flat())];
   const isReduceMotionEnabled = jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled');
   const loop = jest.spyOn(Animated, 'loop');
 

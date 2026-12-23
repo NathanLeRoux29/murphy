@@ -27,6 +27,8 @@ describe('genre d’un outil', () => {
     ['weather', 'weather'],
     ['datetime', 'time'],
     ['un_outil_futur', 'other'],
+    // Un outil d'un service branché (MCP) : son nom est préfixé par le service (#480).
+    ['notes_de_test__notes_search', 'service'],
     [undefined, 'other'],
   ] as const)('%s est un outil « %s »', (tool, kind) => {
     expect(toolKindOf(step('running', 'x', tool))).toBe(kind);
@@ -174,6 +176,13 @@ describe('accessoire de la mascotte', () => {
     for (const accessory of drawn) expect(options).toContain(accessory);
     // Les tirages couvrent toute la liste, du premier au dernier.
     expect(new Set(drawn)).toEqual(new Set(options));
+  });
+
+  it('un outil d’un service tient toujours la clé des outils « autres » (#480)', () => {
+    expect(ACCESSORIES.service).toEqual(['wrench']);
+    for (const draw of [0, 0.5, 0.999]) {
+      for (const rank of [1, 2, 3]) expect(pickAccessory('service', draw, rank)).toBe('wrench');
+    }
   });
 
   it('un tirage de 0 donne le premier, un tirage proche de 1 le dernier', () => {

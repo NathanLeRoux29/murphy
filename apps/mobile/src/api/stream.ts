@@ -49,7 +49,13 @@ export interface StreamHandlers {
    * Tool events: the store turns them into the steps of the reply (status line, « N étapes »).
    * Optional: a consumer that does not need them keeps working, the events are just dropped.
    */
-  onToolStart?(event: { toolCallId: string; tool?: string; label: string }): void;
+  onToolStart?(event: {
+    toolCallId: string;
+    tool?: string;
+    label: string;
+    /** The arguments of a tool of a service, in one line (« query : vélo », #480). */
+    detail?: string;
+  }): void;
   /** `state` absent: an older server, the tool is taken to have succeeded. */
   onToolResult?(event: {
     toolCallId: string;
@@ -64,6 +70,8 @@ export interface StreamHandlers {
     timer?: TimerToolResult;
     /** The card of the mails Murphy shows (#441); absent from the other tools. */
     mail?: MailCardResult;
+    /** The arguments of a tool of a service, in one line (« query : vélo », #480). */
+    detail?: string;
   }): void;
   /** An action Murphy proposed, waiting for the owner (`pending`): the card under the reply. */
   onActionProposed?(action: Action): void;
@@ -332,6 +340,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
           toolCallId: event.toolCallId,
           ...(event.tool !== undefined && { tool: event.tool }),
           label: event.label,
+          ...(event.detail !== undefined && { detail: event.detail }),
         });
         break;
       case 'tool-result':
@@ -344,6 +353,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
           ...(event.reminder !== undefined && { reminder: event.reminder }),
           ...(event.timer !== undefined && { timer: event.timer }),
           ...(event.mail !== undefined && { mail: event.mail }),
+          ...(event.detail !== undefined && { detail: event.detail }),
         });
         break;
       case 'action-proposed':

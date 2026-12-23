@@ -3,6 +3,8 @@ import { z } from 'zod';
 
 import { calendarCard, calendarContent } from './calendarCard';
 import { mailActionCard, mailContent } from './mailCard';
+import { isServiceTool } from './mcp';
+import { mcpActionCard, mcpContent } from './mcpCard';
 import { countedLength } from './textLength';
 import { trainingCard, trainingContent } from './trainingCard';
 
@@ -14,13 +16,14 @@ export const LISTS_DELETE = 'lists_delete';
 
 /**
  * Whether the action deletes something of the owner, or cannot be taken back: a whole list, an
- * event of the agenda, mails put in the Gmail trash, a mail sent (#441). Said aloud, it asks for a
- * plain « oui » (#415).
+ * event of the agenda, mails put in the Gmail trash, a mail sent (#441), a call to a tool of a
+ * service, whose effects nobody knows (#480). Said aloud, it asks for a plain « oui » (#415).
  */
 export function deletesSomething(action: Action): boolean {
   const mail = mailActionCard(action);
   return (
     action.tool === LISTS_DELETE ||
+    isServiceTool(action.tool) ||
     calendarCard(action)?.operation === 'delete' ||
     mail?.kind === 'send' ||
     (mail?.kind === 'organize' && mail.action === 'trash')
@@ -40,8 +43,11 @@ export interface CardLabel {
 
 /** The line a decided action folds into: « Issue #182 créée · titre », its check for the eye. */
 export interface FoldedLine {
-  /** For the eye only: a check when done, a « banned » circle when cancelled. */
-  mark: 'done' | 'cancelled';
+  /**
+   * For the eye only: a check when done, a « banned » circle when cancelled, a red cross when it
+   * failed (a card of a tool of a service, which folds then too).
+   */
+  mark: 'done' | 'cancelled' | 'failed';
   lead: string;
   /** What screen readers say of the line, a button. */
   label: string;
@@ -209,6 +215,8 @@ export function actionContent(action: Action): ActionContent {
   if (training !== null) return trainingContent(action, training);
   const mail = mailActionCard(action);
   if (mail !== null) return mailContent(action, mail);
+  const mcp = mcpActionCard(action);
+  if (mcp !== null) return mcpContent(action, mcp);
   const issue = action.tool === REPORT_ISSUE;
   const words = action.tool === LISTS_DELETE ? LISTS_DELETE_WORDS : issue ? ISSUE : GENERIC;
   const { title } = action.proposal;
@@ -238,6 +246,8 @@ export function actionContent(action: Action): ActionContent {
     line,
     announcement,
     editable: issueForm(action) !== null,
+    // A tool of a service whose card this version cannot read: never run twice all the same.
+    ...(isServiceTool(action.tool) && { final: true }),
   };
 }
 

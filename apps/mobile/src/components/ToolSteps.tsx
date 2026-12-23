@@ -15,6 +15,9 @@ const FAILURE_DOT = 7;
 const LIST_LINE = 20;
 /** The icons sit on a 14 px box, their line at 1.6 px on screen, like the drawings they replace. */
 const STEP_STROKE = 1.6;
+/** The line of the arguments of a tool of a service, under its step: the maquette's code size. */
+const DETAIL_SIZE = 12;
+const DETAIL_LINE = 18;
 
 /** The Lucide icon of each state (issue #273); the running one is still a plain dot. */
 const ICONS: Record<
@@ -101,13 +104,21 @@ export const StepList = memo(function StepList({ steps }: { steps: readonly Acti
           <View style={styles.icon}>
             <StepIcon state={step.state} />
           </View>
-          <Text
-            testID="step-label"
-            numberOfLines={2}
-            style={[styles.label, step.state === 'failed' && styles.failedLabel]}
-          >
-            {stepText(step)}
-          </Text>
+          <View style={styles.texts}>
+            <Text
+              testID="step-label"
+              numberOfLines={2}
+              style={[styles.label, step.state === 'failed' && styles.failedLabel]}
+            >
+              {stepText(step)}
+            </Text>
+            {step.detail !== undefined && (
+              // The arguments of a tool of a service (« query : vélo »): plain text, one line.
+              <Text testID="step-detail" numberOfLines={1} style={styles.detail}>
+                {step.detail}
+              </Text>
+            )}
+          </View>
         </View>
       ))}
     </View>
@@ -157,12 +168,19 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', gap: spacing[2] },
   icon: { width: iconSize.step, alignItems: 'center', marginTop: (LIST_LINE - iconSize.step) / 2 },
+  texts: { flex: 1 },
   label: {
-    flex: 1,
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
     fontSize: fontSize.caption,
     lineHeight: LIST_LINE,
   },
   failedLabel: { color: colors.danger },
+  /** The arguments under the step, smaller (spec MCP, « Dans la discussion »). */
+  detail: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.mono,
+    fontSize: DETAIL_SIZE,
+    lineHeight: DETAIL_LINE,
+  },
 });

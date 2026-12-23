@@ -3076,6 +3076,46 @@ describe('bulles d’outils', () => {
     ]);
   });
 
+  it('garde la ligne des arguments d’un outil d’un service, au départ puis au résultat (#480)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    const tool = 'notes_de_test__notes_search';
+
+    await push(
+      stream,
+      start,
+      toolStart(1, 'utilise notes_search (Notes de test)', tool, 'query : vélo'),
+    );
+    expect(lastActivity(harness)).toEqual([
+      {
+        toolCallId: toolCallId(1),
+        tool,
+        label: 'utilise notes_search (Notes de test)',
+        state: 'running',
+        detail: 'query : vélo',
+      },
+    ]);
+
+    await push(
+      stream,
+      toolResult(1, 'a utilisé notes_search · Notes de test', {
+        tool,
+        state: 'done',
+        detail: 'query : vélo, tags : entretien',
+      }),
+    );
+    expect(lastActivity(harness)).toEqual([
+      {
+        toolCallId: toolCallId(1),
+        tool,
+        label: 'a utilisé notes_search · Notes de test',
+        state: 'done',
+        detail: 'query : vélo, tags : entretien',
+      },
+    ]);
+  });
+
   it('un résultat sans issue (serveur plus ancien) termine la bulle, sans changer son outil', async () => {
     const harness = setup();
     await openConversation(harness);

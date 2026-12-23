@@ -1,8 +1,9 @@
-import type { McpServer, McpTool } from '@murphy/shared';
+import type { Action, McpCard, McpServer, McpTool } from '@murphy/shared';
 
 const SERVER_ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
 const THIRD_ID = '00000000-0000-4000-8000-000000000003';
+const MCP_ACTION_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f00000480';
 
 /** « Notes de test », en ligne, connecté, avec une clé : 2 outils allumés sur 3. */
 export const NOTES: McpServer = {
@@ -135,4 +136,59 @@ export function serveMcp(
       : Promise.resolve(answer);
   });
   return calls;
+}
+
+/** The body of the card of the maquette (section 5): a note about the bike's service. */
+export const NOTE_BODY =
+  'À faire avant mars. Pièces à changer : chaîne (11 vitesses), plaquettes de frein avant et ' +
+  'arrière, pneu arrière 700 × 28. Vérifier aussi le jeu de direction et la tension des rayons. ' +
+  'Atelier conseillé : celui du port, sans rendez-vous le samedi matin.';
+
+/** The card of `note_create` of « Notes de test », as the server builds it (maquette, section 5). */
+export function mcpCard(more: Partial<McpCard> = {}): McpCard {
+  return {
+    service: 'Notes de test',
+    tool: 'note_create',
+    description: 'Crée une note avec un titre, un texte et des étiquettes.',
+    args: {
+      title: 'Révision du vélo',
+      body: NOTE_BODY,
+      tags: ['vélo', 'entretien'],
+      pinned: false,
+    },
+    titles: {},
+    summary: 'Révision du vélo',
+    ...more,
+  };
+}
+
+/** The richer card of the maquette: `task_update` of « Tâches de test ». */
+export function taskUpdateCard(): McpCard {
+  return mcpCard({
+    service: 'Tâches de test',
+    tool: 'task_update',
+    description: 'Modifie une tâche existante.',
+    args: {
+      id: 't-4821',
+      changes: { due: '2027-02-28', checklist: ['chaîne', 'plaquettes', 'pneu arrière'] },
+      notify: true,
+    },
+    summary: 't-4821',
+  });
+}
+
+/** An action of a tool of a service, waiting for the owner unless said otherwise. */
+export function mcpAction(card: McpCard = mcpCard(), more: Partial<Action> = {}): Action {
+  return {
+    id: MCP_ACTION_ID,
+    tool: `${card.service === 'Notes de test' ? 'notes_de_test' : 'taches_de_test'}__${card.tool}`,
+    state: 'pending',
+    proposal: {
+      title: `Utiliser un outil de ${card.service}`,
+      detail: `${card.tool}\n${card.description}\n\n${JSON.stringify(card.args, null, 2)}`,
+      mcp: card,
+    },
+    args: { ...card.args },
+    ...more,
+  };
 }

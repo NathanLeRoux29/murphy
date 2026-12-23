@@ -744,7 +744,34 @@
       "gmail",
       "voix"
     ],
+    "apps/mobile/src/components/McpCardBody.tsx": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "gmail",
+      "voix"
+    ],
     "apps/mobile/src/format/mailCard.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "gmail",
+      "entrainement",
+      "voix"
+    ],
+    "apps/mobile/src/format/mcpCard.ts": [
       "discussion",
       "sources",
       "recherche",

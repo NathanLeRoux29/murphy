@@ -15,6 +15,7 @@ import {
   listDeleteAction,
 } from '../fakeServer';
 import { draftCard, mailAction, organizeCard, sendCard } from '../mailFixtures';
+import { mcpAction } from '../mcpFixtures';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -219,6 +220,10 @@ describe('carte qui supprime, pour la confirmation à la voix (#415)', () => {
     expect(deletesSomething(issueAction())).toBe(false);
     expect(deletesSomething(calendarAction())).toBe(false);
     expect(deletesSomething(calendarUpdateAction())).toBe(false);
+  });
+
+  it('un outil d’un service, dont on ne sait pas ce qu’il fait, demande le « oui » strict (#480)', () => {
+    expect(deletesSomething(mcpAction())).toBe(true);
   });
 
   it('Gmail : la corbeille et l’envoi, irréversible, demandent le « oui » strict (#441)', () => {
