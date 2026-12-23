@@ -21,17 +21,21 @@ import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
 import CircleCheck from 'lucide-react-native/icons/circle-check';
 import CircleDot from 'lucide-react-native/icons/circle-dot';
+import CircleX from 'lucide-react-native/icons/circle-x';
 import Clock from 'lucide-react-native/icons/clock';
 import Dot from 'lucide-react-native/icons/dot';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import ExternalLink from 'lucide-react-native/icons/external-link';
+import Eye from 'lucide-react-native/icons/eye';
 import FileSpreadsheet from 'lucide-react-native/icons/file-spreadsheet';
 import FileText from 'lucide-react-native/icons/file-text';
 import Flag from 'lucide-react-native/icons/flag';
 import Footprints from 'lucide-react-native/icons/footprints';
+import Globe from 'lucide-react-native/icons/globe';
 import House from 'lucide-react-native/icons/house';
 import ImageIcon from 'lucide-react-native/icons/image';
+import Info from 'lucide-react-native/icons/info';
 import LayoutGrid from 'lucide-react-native/icons/layout-grid';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import MapPin from 'lucide-react-native/icons/map-pin';
@@ -43,7 +47,9 @@ import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import Play from 'lucide-react-native/icons/play';
+import Plug from 'lucide-react-native/icons/plug';
 import Plus from 'lucide-react-native/icons/plus';
+import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
 import Reply from 'lucide-react-native/icons/reply';
@@ -55,7 +61,9 @@ import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
 import Sunrise from 'lucide-react-native/icons/sunrise';
 import Target from 'lucide-react-native/icons/target';
+import Terminal from 'lucide-react-native/icons/terminal';
 import Timer from 'lucide-react-native/icons/timer';
+import Trash2 from 'lucide-react-native/icons/trash-2';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import Volume2 from 'lucide-react-native/icons/volume-2';
 import X from 'lucide-react-native/icons/x';
@@ -78,17 +86,21 @@ export {
   ChevronRight,
   CircleCheck,
   CircleDot,
+  CircleX,
   Clock,
   Dot,
   Dumbbell,
   EllipsisVertical,
   ExternalLink,
+  Eye,
   FileSpreadsheet,
   FileText,
   Flag,
   Footprints,
+  Globe,
   House,
   ImageIcon,
+  Info,
   LayoutGrid,
   ListChecks,
   MapPin,
@@ -100,8 +112,10 @@ export {
   Mountain,
   Paperclip,
   Play,
+  Plug,
   Plus,
   Redo2,
+  RefreshCw,
   Repeat,
   Reply,
   ScanText,
@@ -112,7 +126,9 @@ export {
   SquarePen,
   Sunrise,
   Target,
+  Terminal,
   Timer,
+  Trash2,
   TriangleAlert,
   Volume2,
   X,

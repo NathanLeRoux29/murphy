@@ -656,6 +656,13 @@
       "voix"
     ],
     "apps/mobile/src/components/GoogleRow.tsx": ["*"],
+    "apps/mobile/src/components/ServicesRow.tsx": ["*"],
+    "apps/mobile/src/format/mcp.ts": ["*"],
+    "apps/mobile/src/app/services.tsx": ["reglages"],
+    "apps/mobile/src/app/services/": ["reglages"],
+    "apps/mobile/src/components/McpParts.tsx": ["reglages"],
+    "apps/mobile/src/components/McpForm.tsx": ["reglages"],
+    "apps/mobile/src/components/McpToolRow.tsx": ["reglages"],
     "apps/mobile/src/components/CalendarPanel.tsx": ["*"],
     "apps/mobile/src/components/CalendarEditPanel.tsx": [
       "discussion",

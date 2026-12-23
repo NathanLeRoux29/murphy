@@ -244,6 +244,31 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="services"
+            options={{
+              title: 'Services',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="services/add"
+            options={{
+              title: 'Ajouter un serveur',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
+            name="services/[id]"
+            options={{
+              // Le titre est le nom du serveur, posé par l'écran une fois lu.
+              title: '',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
+          />
+          <Stack.Screen
             name="voice-settings"
             options={{
               title: 'Voix',

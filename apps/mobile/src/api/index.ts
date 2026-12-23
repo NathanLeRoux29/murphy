@@ -13,6 +13,7 @@ import { createGoogleClient } from './google';
 import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createListsClient } from './lists';
 import { createMailAlertsClient } from './mailAlerts';
+import { createMcpClient } from './mcp';
 import { createMemoryClient } from './memory';
 import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
@@ -106,6 +107,12 @@ export const briefingApi = createBriefingClient({ getSettings: currentSettings, 
  * dictation of the input bar, and the voice chosen in Réglages › Voix.
  */
 export const voiceApi = createVoiceClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the MCP servers' routes (`/mcp/servers`, #479): the line « Services » of the
+ * Réglages and its screens.
+ */
+export const mcpApi = createMcpClient({ getSettings: currentSettings, fetch });
 
 /**
  * The client of the server check (`/health`): the « Réessayer » buttons use it. The check must
