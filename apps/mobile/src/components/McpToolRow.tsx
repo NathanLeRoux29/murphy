@@ -21,7 +21,7 @@ interface Badge {
  * The badges of a tool (maquette MCP, parties 3 and 6): what the server announces, what changed,
  * a new tool, a tool Murphy cannot use or the server no longer lists.
  */
-export function badgesOf(tool: McpTool): Badge[] {
+function badgesOf(tool: McpTool): Badge[] {
   const badges: Badge[] = [];
   const readOnlyChanged = tool.changes.includes('readOnly');
   if (tool.readOnly) badges.push({ text: 'Lecture seule annoncée', tone: 'success', icon: Eye });

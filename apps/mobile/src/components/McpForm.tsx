@@ -85,7 +85,7 @@ export function McpField({
 }
 
 /** A refusal under a field, said politely by screen readers. */
-export function FieldError({ text }: { text: string }) {
+function FieldError({ text }: { text: string }) {
   return (
     <Text accessibilityLiveRegion="polite" style={styles.error}>
       {text}

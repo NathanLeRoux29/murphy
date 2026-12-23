@@ -1,8 +1,8 @@
 import type { McpServer, McpTool } from '@murphy/shared';
 
-export const SERVER_ID = '00000000-0000-4000-8000-000000000001';
-export const OTHER_ID = '00000000-0000-4000-8000-000000000002';
-export const THIRD_ID = '00000000-0000-4000-8000-000000000003';
+const SERVER_ID = '00000000-0000-4000-8000-000000000001';
+const OTHER_ID = '00000000-0000-4000-8000-000000000002';
+const THIRD_ID = '00000000-0000-4000-8000-000000000003';
 
 /** « Notes de test », en ligne, connecté, avec une clé : 2 outils allumés sur 3. */
 export const NOTES: McpServer = {

@@ -27,7 +27,7 @@ export const MCP_CONNECT_TIMEOUT_MS = 30_000;
 export const MCP_LOCAL_TIMEOUT_MS = 150_000;
 
 /** `PATCH /mcp/servers/:id/local`: a variable without `value` keeps the one it has. */
-export interface McpLocalUpdate {
+interface McpLocalUpdate {
   command?: string;
   env?: { name: string; value?: string }[];
 }
