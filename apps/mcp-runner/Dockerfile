@@ -65,4 +65,8 @@ EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8090)+'/health',{headers:{authorization:'Bearer '+process.env.MCP_RUNNER_TOKEN},signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
 
+# Le runner reste root : il lui faut SETUID et SETGID pour lancer chaque serveur sous l'utilisateur
+# de son emplacement, et KILL pour les arrêter ; compose lui retire toute autre capacité. Le code des
+# serveurs, lui, ne tourne jamais en root.
+# nosemgrep: dockerfile.security.missing-user.missing-user
 CMD ["node", "runner.mjs"]
