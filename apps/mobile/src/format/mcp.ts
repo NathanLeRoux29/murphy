@@ -51,6 +51,16 @@ export function serverStateLabel(state: McpServerState): string {
   return STATE_LABELS[state];
 }
 
+/**
+ * Why a local server is in error after stopping as it started (maquette MCP, partie 6): « Le
+ * serveur s’est arrêté au démarrage (code 1). », with its exit code when it exited by itself.
+ */
+export function crashedText(exitCode?: number): string {
+  return exitCode === undefined
+    ? 'Le serveur s’est arrêté au démarrage.'
+    : `Le serveur s’est arrêté au démarrage (code ${String(exitCode)}).`;
+}
+
 /** Since when a server is in its state: « depuis 10 h 12 » the same day, else « depuis le 20 déc. ». */
 export function sinceLabel(stateSince: string, now: number): string {
   const since = new Date(stateSince);

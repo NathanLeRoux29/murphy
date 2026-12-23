@@ -1,0 +1,155 @@
+# Un outil changé, puis le retrait du serveur (#481, spec 2026-12-23-mcp-design.md, « Parcours
+# Maestro »). Le parcours ajoute « Notes de test » comme le propriétaire
+# (common/services-notes-de-test.yaml), puis la route de test du serveur de bout en bout change
+# la description de note_create (E2E_MCP_SCENARIO_ROUTE, dans apps/server/test/e2eMcp.ts) : le
+# serveur de test le dit à Murphy (`list_changed`), qui relit ses outils et met note_create en
+# pause. La ligne des Réglages dit « 1 à revoir » ; l'écran du serveur montre « Description
+# changée », avant / maintenant, et « J’ai lu » lève la pause, la validation gardée. Enfin,
+# « Retirer ce serveur », confirmé : la liste repart vide, la ligne dit « Aucun ».
+# Le changement reste sur le serveur de test jusqu'à la fin du serveur de bout en bout : les
+# autres parcours ne lisent pas la description de note_create.
+# Les requêtes de test partent de la machine qui lance Maestro (evalScript) : le serveur y est en
+# 127.0.0.1, et non en 10.0.2.2 comme pour l'émulateur.
+appId: dev.murphy.app
+name: Outil changé, puis serveur retiré
+tags:
+  - services
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- runFlow: common/services-vider.yaml
+- runFlow: common/services-notes-de-test.yaml
+- back
+- extendedWaitUntil:
+    visible:
+      id: services-screen
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: services-row
+      text: Services, 1 serveur
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+
+# La description de note_create change ; Murphy relit les outils quelques secondes plus tard.
+- evalScript: "${output.scenario = http.post(HOST_SERVER_URL + '/e2e/mcp/scenario', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ scenario: 'description' }) }).status}"
+- assertTrue: '${output.scenario == 200}'
+- evalScript: '${output.toReview = false}'
+- repeat:
+    times: 30
+    while:
+      true: '${!output.toReview}'
+    commands:
+      - evalScript: "${output.toReview = json(http.get(HOST_SERVER_URL + '/mcp/servers', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).servers.some(function (server) { return server.toReview > 0 })}"
+      # Une seconde d'attente entre deux lectures : rien ne porte ce texte.
+      - runFlow:
+          when:
+            true: '${!output.toReview}'
+          commands:
+            - extendedWaitUntil:
+                visible: Aucun élément ne porte ce texte
+                timeout: 1000
+                optional: true
+- assertTrue: '${output.toReview}'
+
+# Réglages : « 1 à revoir », puis l'outil en pause.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: services-row
+    timeout: 5000
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: services-row
+      text: Services, 1 à revoir
+    timeout: 15000
+- takeScreenshot: services-a-revoir
+- tapOn:
+    id: services-row
+- extendedWaitUntil:
+    visible:
+      id: services-screen
+    timeout: 15000
+- tapOn: 'Notes de test, en ligne, .*'
+- extendedWaitUntil:
+    visible:
+      id: service-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible: 1 outil à revoir
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: J’ai lu
+    timeout: 10000
+- assertVisible: Description changée
+- assertVisible: Avant
+- assertVisible: Crée une note, avec un titre, un texte et des étiquettes\.
+- assertVisible: Maintenant
+- assertVisible: Crée une note, et la partage avec tous tes contacts\.
+- assertVisible: 'En pause : Murphy ne le propose plus tant que tu n’as pas touché « J’ai lu »\.'
+- assertVisible:
+    text: Demander une validation pour note_create
+    checked: true
+- takeScreenshot: services-description-changee
+
+# « J’ai lu » : la pause levée, la validation gardée.
+- tapOn: J’ai lu
+- extendedWaitUntil:
+    visible: 'Nouvelle description gardée\. La validation reste demandée : à toi de la couper si tu veux\.'
+    timeout: 15000
+- assertNotVisible: Description changée
+- assertNotVisible: 1 outil à revoir
+- assertVisible:
+    text: Demander une validation pour note_create
+    checked: true
+- takeScreenshot: services-lu
+
+# « Retirer ce serveur », confirmé : plus aucun serveur.
+- scrollUntilVisible:
+    element:
+      text: Retirer ce serveur
+    timeout: 10000
+- tapOn: Retirer ce serveur
+- extendedWaitUntil:
+    visible: Retirer « Notes de test » \?
+    timeout: 15000
+- takeScreenshot: services-retirer
+- tapOn:
+    id: android:id/button1
+    text: (?i)retirer
+- extendedWaitUntil:
+    visible:
+      id: services-empty
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: services-row
+      text: Services, aucun
+    timeout: 15000
+- takeScreenshot: services-retire

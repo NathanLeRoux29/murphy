@@ -107,6 +107,27 @@ describe('failureFromErrorResponse', () => {
     });
   });
 
+  it('garde la dernière ligne et le code de sortie d’un serveur local arrêté au démarrage', () => {
+    const body = {
+      error: {
+        code: 'unavailable',
+        message: 'Le serveur s’est arrêté au démarrage.',
+        reason: 'crashed',
+        lastLine: 'DICO_CLE manquante',
+        exitCode: 1,
+      },
+    };
+    expect(failureFromErrorResponse(502, body, options)).toEqual({
+      kind: 'server',
+      status: 502,
+      code: 'unavailable',
+      message: 'Le serveur s’est arrêté au démarrage.',
+      reason: 'crashed',
+      lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
+    });
+  });
+
   it('donne offline pour une 5xx sans enveloppe (503 de Fastify pendant l’arrêt, proxy)', () => {
     const fastify503 = {
       error: 'Service Unavailable',
@@ -152,6 +173,21 @@ describe('failureFromErrorResponse', () => {
       status: 400,
       code: 'invalid_request',
       message: 'Code •••• refusé, ••••.',
+    });
+  });
+
+  it('masque aussi le code d’accès dans la dernière ligne d’un serveur local', () => {
+    const body = {
+      error: {
+        code: 'unavailable',
+        message: 'Le serveur s’est arrêté au démarrage.',
+        reason: 'crashed',
+        lastLine: `jeton ${SECRET} refusé`,
+        exitCode: 1,
+      },
+    };
+    expect(failureFromErrorResponse(502, body, options)).toMatchObject({
+      lastLine: 'jeton •••• refusé',
     });
   });
 

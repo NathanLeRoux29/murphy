@@ -16,7 +16,8 @@
     "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type », « Compléter le programme »), page Entraînement (carte du programme repliée puis dépliée, feuille d’une semaine à venir), séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
     "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
     "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai), mode mains libres ouvert depuis l’accueil puis une discussion (« Je t’écoute… », Pause, Reprendre, Terminer et retour à l’écran d’avant)",
-    "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier"
+    "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier",
+    "services": "Serveurs MCP : Réglages › Services (ligne, liste vide, ajout refusé en http://, « Notes de test » en ligne, ses outils et badges, « Demander une validation » coupée, serveur local arrêté au démarrage avec sa dernière ligne puis connecté), outils d’un service dans la discussion (étape sans validation et ses arguments, carte, « Voir tel quel », « Fait », « Annulé », « Échec » sans « Réessayer »), description changée, « J’ai lu », retrait du serveur"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -166,7 +167,8 @@
       "agenda",
       "gmail",
       "entrainement",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/components/announcePolitely.ts": [
       "discussion",
@@ -640,7 +642,8 @@
       "gmail",
       "listes",
       "entrainement",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/components/CalendarCardBody.tsx": [
       "discussion",
@@ -658,11 +661,11 @@
     "apps/mobile/src/components/GoogleRow.tsx": ["*"],
     "apps/mobile/src/components/ServicesRow.tsx": ["*"],
     "apps/mobile/src/format/mcp.ts": ["*"],
-    "apps/mobile/src/app/services.tsx": ["reglages"],
-    "apps/mobile/src/app/services/": ["reglages"],
-    "apps/mobile/src/components/McpParts.tsx": ["reglages"],
-    "apps/mobile/src/components/McpForm.tsx": ["reglages"],
-    "apps/mobile/src/components/McpToolRow.tsx": ["reglages"],
+    "apps/mobile/src/app/services.tsx": ["reglages", "services"],
+    "apps/mobile/src/app/services/": ["reglages", "services"],
+    "apps/mobile/src/components/McpParts.tsx": ["reglages", "services"],
+    "apps/mobile/src/components/McpForm.tsx": ["reglages", "services"],
+    "apps/mobile/src/components/McpToolRow.tsx": ["reglages", "services"],
     "apps/mobile/src/components/CalendarPanel.tsx": ["*"],
     "apps/mobile/src/components/CalendarEditPanel.tsx": [
       "discussion",
@@ -689,7 +692,8 @@
       "agenda",
       "gmail",
       "entrainement",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/components/TrainingCardBody.tsx": [
       "discussion",
@@ -717,7 +721,8 @@
       "agenda",
       "gmail",
       "entrainement",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/components/MailCards.tsx": [
       "discussion",
@@ -755,7 +760,8 @@
       "documents",
       "agenda",
       "gmail",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/format/mailCard.ts": [
       "discussion",
@@ -769,7 +775,8 @@
       "agenda",
       "gmail",
       "entrainement",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/format/mcpCard.ts": [
       "discussion",
@@ -783,7 +790,8 @@
       "agenda",
       "gmail",
       "entrainement",
-      "voix"
+      "voix",
+      "services"
     ],
     "apps/mobile/src/components/Icon.tsx": ["*"],
     "apps/mobile/src/app/(drawer)/lists.tsx": [
@@ -909,7 +917,8 @@
       "entrainement",
       "reglages",
       "agenda",
-      "gmail"
+      "gmail",
+      "services"
     ],
     "apps/mobile/src/format/reminders.ts": [
       "discussion",
@@ -985,6 +994,9 @@
     "rappels-page.yaml": 70,
     "recherche-discussions.yaml": 100,
     "reglages.yaml": 33,
+    "services-ajouter.yaml": 180,
+    "services-changements.yaml": 110,
+    "services-discussion.yaml": 150,
     "signaler-bug.yaml": 90,
     "signaler-github-injoignable.yaml": 65,
     "signaler-idee-annulee.yaml": 60,

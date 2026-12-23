@@ -15,7 +15,8 @@ export const E2E_MCP_HOST = 'notes.exemple.test';
 
 /**
  * The address of the test route that plays a scenario of « Notes de test » (`{ scenario }`):
- * `description` changes the description of `note_create`.
+ * `description` changes the description of `note_create`. `DELETE` puts the tools back as they
+ * started.
  */
 export const E2E_MCP_SCENARIO_ROUTE = '/e2e/mcp/scenario';
 
@@ -132,6 +133,12 @@ export function e2eMcpRoutes(notes: McpTestServer): FastifyPluginCallback {
         return reply.code(400).send({ error: { message: 'Scénario inconnu.' } });
       }
       notes.scenario(parsed.data.scenario);
+      return { ok: true };
+    });
+    // Puts the tools back as they started, for a flow played again on the same e2e server: the
+    // flows remove their services first, so no open session is left to tell.
+    app.delete(E2E_MCP_SCENARIO_ROUTE, () => {
+      notes.state.scenarios.clear();
       return { ok: true };
     });
     done();

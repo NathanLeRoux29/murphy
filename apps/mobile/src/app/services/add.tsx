@@ -23,7 +23,7 @@ import {
   newEnvDraft,
   type EnvDraft,
 } from '../../components/McpForm';
-import { McpBox, McpButton, McpTrying } from '../../components/McpParts';
+import { McpBox, McpButton, McpCrash, McpTrying } from '../../components/McpParts';
 import { useFocusRead } from '../../components/useFocusRead';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
@@ -38,6 +38,8 @@ interface Errors {
   command?: string;
   env?: string;
   box?: string;
+  /** A local server that stopped as it started: its exit code and last line, said in the box. */
+  crash?: { exitCode?: number | undefined; lastLine?: string | undefined };
 }
 
 const NO_NAME = 'Donne un nom au serveur.';
@@ -70,6 +72,12 @@ const FIELD_OF_REASON: ReadonlyMap<string, keyof Errors> = new Map([
 function errorsOf(failure: ApiFailure): Errors {
   const reason = failure.kind === 'server' ? failure.reason : undefined;
   const field = reason === undefined ? undefined : FIELD_OF_REASON.get(reason);
+  if (failure.kind === 'server' && reason === 'crashed') {
+    return {
+      box: failureMessage(failure),
+      crash: { exitCode: failure.exitCode, lastLine: failure.lastLine },
+    };
+  }
   return { [field ?? 'box']: failureMessage(failure) };
 }
 
@@ -296,6 +304,7 @@ export default function AddServiceScreen() {
           {editing === null && (
             <McpField
               label="Nom"
+              testID="service-name"
               value={name}
               onChangeText={(value) => {
                 // Counted in characters, as the server does: an emoji is never cut in two.
@@ -309,6 +318,7 @@ export default function AddServiceScreen() {
             <>
               <McpField
                 label="Adresse"
+                testID="service-url"
                 value={url}
                 onChangeText={setUrl}
                 mono
@@ -336,6 +346,7 @@ export default function AddServiceScreen() {
             <>
               <McpField
                 label="Commande"
+                testID="service-command"
                 value={command}
                 onChangeText={setCommand}
                 mono
@@ -373,13 +384,14 @@ export default function AddServiceScreen() {
       )}
       {errors.box !== undefined && (
         <McpBox tone="danger" testID="add-error">
-          {errors.box}
+          {errors.crash === undefined ? errors.box : <McpCrash {...errors.crash} />}
         </McpBox>
       )}
 
       <View style={styles.bottom}>
         <McpButton
           label={editing === null ? 'Ajouter' : 'Enregistrer'}
+          testID="service-submit"
           kind="primary"
           disabled={blocked}
           busy={trying}

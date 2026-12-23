@@ -1,0 +1,221 @@
+# Réglages › Services (#481, spec 2026-12-23-mcp-design.md, « Parcours Maestro »). La ligne
+# « Services » dit « Aucun », la liste montre son état vide. « Ajouter un serveur » : une adresse en
+# http:// est refusée tout de suite ; à l'adresse https://notes.exemple.test/mcp, « Notes de test »
+# (le serveur MCP de test, en mémoire, derrière le faux réseau du serveur de bout en bout) est
+# ajouté : son écran dit « Connecté », ses 3 outils, la lecture seule annoncée de notes_search.
+# « Demander une validation » de notes_search se coupe ; la liste et la ligne des Réglages
+# disent « 1 serveur ».
+# Puis un serveur local, « Dictionnaire de test » : `npx -y murphy-mcp-test --fail-without
+# DICO_CLE`, que le faux runner du serveur de bout en bout lance sans isolement. Sans sa variable,
+# il s'arrête au démarrage : le code de sortie et sa dernière ligne, « DICO_CLE manquante ». Avec
+# DICO_CLE, il est ajouté, « Connecté ».
+# Le parcours part sans serveur MCP et n'en laisse aucun (common/services-vider.yaml) : les autres
+# parcours des services tournent sur le même serveur de bout en bout.
+appId: dev.murphy.app
+name: Réglages › Services, un serveur en ligne puis un serveur local
+tags:
+  - services
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+# Le briefing activé demande les notifications : si l'appli l'explique d'abord, plus tard.
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- runFlow: common/services-vider.yaml
+
+# Réglages : « Services · Aucun », puis l'état vide de la liste.
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: services-row
+    timeout: 5000
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: services-row
+      text: Services, aucun
+    timeout: 15000
+- tapOn:
+    id: services-row
+- extendedWaitUntil:
+    visible:
+      id: services-empty
+    timeout: 15000
+- assertVisible: Aucun serveur branché
+- takeScreenshot: services-vide
+
+# « Ajouter un serveur » : une adresse en http:// est refusée sous le champ, sans rien envoyer.
+- tapOn: Ajouter un serveur
+- extendedWaitUntil:
+    visible:
+      id: services-add-screen
+    timeout: 15000
+- tapOn:
+    id: service-name
+- inputText: Notes de test
+- tapOn:
+    id: service-url
+- inputText: http://notes.exemple.test/mcp
+- hideKeyboard
+- tapOn:
+    id: service-submit
+- extendedWaitUntil:
+    visible: 'L’adresse doit commencer par https://\.'
+    timeout: 15000
+- takeScreenshot: services-http-refuse
+
+# La bonne adresse, dans un formulaire neuf (rien n'a été enregistré) : l'écran du serveur,
+# connecté, ses 3 outils allumés avec validation.
+- back
+- extendedWaitUntil:
+    visible:
+      id: services-empty
+    timeout: 15000
+- tapOn: Ajouter un serveur
+- extendedWaitUntil:
+    visible:
+      id: services-add-screen
+    timeout: 15000
+- tapOn:
+    id: service-name
+- inputText: Notes de test
+- tapOn:
+    id: service-url
+- inputText: https://notes.exemple.test/mcp
+- hideKeyboard
+- tapOn:
+    id: service-submit
+- extendedWaitUntil:
+    visible:
+      id: service-screen
+    timeout: 30000
+- extendedWaitUntil:
+    visible: Outils \(3\)
+    timeout: 15000
+- assertVisible: '.*Connecté.*'
+- assertVisible: notes\.exemple\.test/mcp
+- assertVisible: notes_search
+- assertVisible: Cherche dans les notes par mot\.
+- assertVisible: Lecture seule annoncée
+
+# « Demander une validation » de notes_search : allumée, puis coupée.
+- scrollUntilVisible:
+    element:
+      text: Demander une validation pour notes_search
+    timeout: 10000
+- assertVisible:
+    text: Demander une validation pour notes_search
+    checked: true
+- tapOn:
+    text: Demander une validation pour notes_search
+- extendedWaitUntil:
+    visible:
+      text: Demander une validation pour notes_search
+      checked: false
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: note_delete
+    timeout: 10000
+- assertVisible:
+    text: Demander une validation pour note_create
+    checked: true
+- takeScreenshot: services-notes-de-test
+
+# Retour : la liste puis la ligne des Réglages disent le serveur.
+- back
+- extendedWaitUntil:
+    visible: Notes de test, en ligne, 3 outils sur 3, connecté
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: services-row
+      text: Services, 1 serveur
+    timeout: 15000
+- takeScreenshot: services-un-serveur
+
+# Un serveur local, sans sa variable : arrêté au démarrage, sa dernière ligne dans l'encadré.
+- tapOn:
+    id: services-row
+- extendedWaitUntil:
+    visible:
+      id: services-screen
+    timeout: 15000
+- tapOn: Ajouter un serveur
+- extendedWaitUntil:
+    visible:
+      id: services-add-screen
+    timeout: 15000
+- tapOn: Local
+- tapOn:
+    id: service-name
+- inputText: Dictionnaire de test
+- tapOn:
+    id: service-command
+- inputText: npx -y murphy-mcp-test --fail-without DICO_CLE
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: service-submit
+    timeout: 5000
+    optional: true
+- tapOn:
+    id: service-submit
+- extendedWaitUntil:
+    visible: 'Le serveur s’est arrêté au démarrage \(code 1\)\. Dernière ligne : DICO_CLE manquante'
+    timeout: 60000
+- takeScreenshot: services-local-arrete
+
+# Avec DICO_CLE : ajouté, connecté.
+- scrollUntilVisible:
+    element:
+      text: Ajouter une variable
+    direction: UP
+    timeout: 5000
+    optional: true
+- tapOn: Ajouter une variable
+- tapOn:
+    id: env-name-1
+- inputText: DICO_CLE
+- tapOn:
+    id: env-value-1
+- inputText: valeur-de-test
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: service-submit
+    timeout: 5000
+    optional: true
+- tapOn:
+    id: service-submit
+- extendedWaitUntil:
+    visible:
+      id: service-screen
+    timeout: 60000
+- extendedWaitUntil:
+    visible: '.*Connecté.*'
+    timeout: 15000
+- assertVisible: npx -y murphy-mcp-test --fail-without DICO_CLE
+- assertVisible: DICO_CLE
+- takeScreenshot: services-local-connecte
+- back
+- extendedWaitUntil:
+    visible: Dictionnaire de test, local, 3 outils sur 3, connecté
+    timeout: 15000
+
+- runFlow: common/services-vider.yaml

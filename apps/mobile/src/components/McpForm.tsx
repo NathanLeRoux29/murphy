@@ -35,6 +35,8 @@ export interface McpFieldProps {
   bare?: boolean;
   /** Typed in capitals: the name of a variable. */
   capitals?: boolean;
+  /** The field's test id, for the Maestro flows. */
+  testID?: string;
 }
 
 export function McpField({
@@ -49,9 +51,11 @@ export function McpField({
   editable = true,
   bare = false,
   capitals = false,
+  testID,
 }: McpFieldProps) {
   const input = (
     <TextInput
+      testID={testID}
       accessibilityLabel={label}
       value={value}
       onChangeText={onChangeText}
@@ -235,6 +239,7 @@ export function EnvFields({
                 capitals
                 editable={!disabled}
                 label={`Nom de la variable ${number}`}
+                testID={`env-name-${number}`}
                 value={draft.name}
                 placeholder="NOM"
                 onChangeText={(value) => {
@@ -249,6 +254,7 @@ export function EnvFields({
                 secure
                 editable={!disabled}
                 label={valueLabel}
+                testID={`env-value-${number}`}
                 value={draft.value}
                 placeholder={savedNames?.has(draft.name.trim()) === true ? 'Inchangée' : 'Valeur'}
                 onChangeText={(value) => {
