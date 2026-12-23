@@ -8,10 +8,11 @@ import {
   type ClientInfo,
 } from '@murphy/shared';
 import { jsonSchema, tool, zodSchema, type JSONValue, type ToolSet } from 'ai';
-import { ZodObject, type output, type ZodType } from 'zod';
+import { type core, ZodObject, type output, type ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
+import { shortened } from '../text.js';
 import type { Timers } from '../timers.js';
 import { proposeAction } from './proposeAction.js';
 import type { ReplySources } from './sources.js';
@@ -387,6 +388,26 @@ const OVER_LIMIT: ToolResult = Object.freeze({
   error: `Tool call limit reached: ${String(MAX_TOOL_CALLS_PER_REPLY)} calls per reply. Answer with the results you have.`,
 });
 
+/** The longest reason of a refused argument the model is given. */
+const MAX_RULE_REASON_LENGTH = 200;
+/** What zod says of a rule written without a reason: nothing the path does not already say. */
+const DEFAULT_RULE_REASON = 'Invalid input';
+
+/**
+ * The reason of a rule of the schema (a refinement) the arguments break, which the schema the
+ * model sees cannot show (#460): « : A block has a duration or a distance, one of the two. ».
+ * Every rule of the tools gives a fixed text, never a value of the arguments. Nothing for any
+ * other refusal, which the path and the schema explain, nor for a reason the path already says:
+ * none written, or the field an action requires (« text is required »).
+ */
+function ruleReason(issue: core.$ZodIssue | undefined): string {
+  if (issue?.code !== 'custom') return '';
+  const field = issue.path.at(-1);
+  const required = field === undefined ? undefined : `${String(field)} is required`;
+  if (issue.message === DEFAULT_RULE_REASON || issue.message === required) return '';
+  return `: ${shortened(issue.message, MAX_RULE_REASON_LENGTH)}`;
+}
+
 /**
  * Validation by the model's schema (`modelParameters`), the cap of the reply, then the run:
  * whatever throws in any becomes a failure without its message.
@@ -405,7 +426,7 @@ async function runDefinition(
       // adapt; a rejected root has no path at all, so `input` stands in for it.
       const issue = parsed.error.issues[0];
       const path = issue !== undefined && issue.path.length > 0 ? issue.path.join('.') : 'input';
-      return { ok: false, error: `Invalid arguments: ${path}` };
+      return { ok: false, error: `Invalid arguments: ${path}${ruleReason(issue)}` };
     }
     // A write tool never runs on the model's call: the owner decides on the action first.
     // Awaited: its proposal reads a service, and its refusal must not escape the catch.

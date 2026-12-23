@@ -407,7 +407,13 @@ export const trainingRunBlockSchema = z
   })
   .refine((block) => block.paceMinSecondsPerKm <= block.paceMaxSecondsPerKm, {
     error: 'A minimum pace above the maximum.',
-  });
+  })
+  // For the model: its schema shows no refinement (#460).
+  .describe(
+    'A block of a run: durationSeconds or distanceMeters, never both: the one given, the other ' +
+      'null. repetitions null for once. Paces in seconds per km, paceMinSecondsPerKm at most ' +
+      'paceMaxSecondsPerKm.',
+  );
 
 /** The blocks of a session: none unless it is a run (`isTrainingRunType`). */
 export const TRAINING_RUN_BLOCKS_RULE = {

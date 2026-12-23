@@ -163,6 +163,58 @@ describe('toSdkTools', () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it('gives the reason of a rule of the schema with its path, a fixed text cut short (#460)', async () => {
+    const execute = vi.fn();
+    const lowerCase = (reason: string): ToolDefinition => ({
+      ...dictionaryTool(execute),
+      parameters: object({
+        word: string().refine((word) => word === word.toLowerCase(), { error: reason }),
+      }),
+    });
+    const ruled = toSdkTools([lowerCase('A word in lower case.')], CONTEXT);
+    expect(await ruled['dictionary']?.execute?.({ word: 'Galette' }, NO_OPTIONS)).toEqual({
+      ok: false,
+      error: 'Invalid arguments: word: A word in lower case.',
+    });
+    const long = toSdkTools([lowerCase('x'.repeat(500))], CONTEXT);
+    const { error } = (await long['dictionary']?.execute?.({ word: 'Galette' }, NO_OPTIONS)) as {
+      error: string;
+    };
+    expect(error).toBe(`Invalid arguments: word: ${'x'.repeat(199)}…`);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('keeps to the path for a rule without a reason of its own', async () => {
+    const execute = vi.fn();
+    const silent: ToolDefinition = {
+      ...dictionaryTool(execute),
+      parameters: object({ word: string().refine((word) => word === word.toLowerCase()) }),
+    };
+    const tools = toSdkTools([silent], CONTEXT);
+    expect(await tools['dictionary']?.execute?.({ word: 'Galette' }, NO_OPTIONS)).toEqual({
+      ok: false,
+      error: 'Invalid arguments: word',
+    });
+  });
+
+  it('keeps to the path for a field required by an action, which the path already says', async () => {
+    const execute = vi.fn();
+    const required: ToolDefinition = {
+      ...dictionaryTool(execute),
+      parameters: object({ word: string().optional() }).transform((args, context) => {
+        if (args.word === undefined) {
+          context.addIssue({ code: 'custom', message: 'word is required', path: ['word'] });
+        }
+        return args;
+      }),
+    };
+    const tools = toSdkTools([required], CONTEXT);
+    expect(await tools['dictionary']?.execute?.({}, NO_OPTIONS)).toEqual({
+      ok: false,
+      error: 'Invalid arguments: word',
+    });
+  });
+
   it('passes a failed tool result through unchanged', async () => {
     const execute = vi.fn().mockResolvedValue({ ok: false, error: 'Service indisponible.' });
     const tools = toSdkTools([dictionaryTool(execute)], CONTEXT);
