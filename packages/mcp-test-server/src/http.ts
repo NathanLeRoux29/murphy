@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web';
 
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/server';
 
@@ -84,11 +86,11 @@ async function send(response: Response, res: ServerResponse): Promise<void> {
     return;
   }
   try {
-    for await (const chunk of response.body) res.write(chunk);
+    await pipeline(Readable.fromWeb(response.body as NodeReadableStream), res);
   } catch {
     // The client went away: the stream was cancelled.
+    res.end();
   }
-  res.end();
 }
 
 /**
