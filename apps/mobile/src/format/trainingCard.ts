@@ -33,14 +33,24 @@ export function trainingCard(action: Action): TrainingCard | null {
 }
 
 /**
- * How a line of a card reads: `plain`; the tones of a change, `up` (green), `down` (yellow),
+ * How a line of a card reads: `plain`; a thing the card adds, `added` (a phase's sentence); the
+ * tones of a change, `up` (green), `down` (yellow),
  * `same` (neither more nor less: an exercise swapped, a rest changed, a tip revised) and `kept`
  * (a change `same` that keeps a session as it is, « … : gardée »); a session `postponed` or
  * `removed` (yellow), a session kept and `revised`; a pain `high`, above 5 out of 10 (red). The
  * color only adds to the words.
  */
 export type TrainingLineTone =
-  'plain' | 'up' | 'down' | 'same' | 'kept' | 'postponed' | 'removed' | 'revised' | 'high';
+  | 'plain'
+  | 'added'
+  | 'up'
+  | 'down'
+  | 'same'
+  | 'kept'
+  | 'postponed'
+  | 'removed'
+  | 'revised'
+  | 'high';
 
 export interface TrainingLine {
   tone: TrainingLineTone;
@@ -342,6 +352,34 @@ function programBody(card: Extract<TrainingCard, { kind: 'program' }>): Training
   };
 }
 
+type PhasesCard = Extract<TrainingCard, { kind: 'phases' }>;
+
+/** What « Compléter le programme » writes, and nothing else (#471). */
+const ONLY_SENTENCES =
+  'Seules ces phrases s’ajoutent : les noms, les semaines et les séances ne changent pas.';
+
+/** The body of « Compléter le programme »: each phase, its weeks, what it will work on. */
+function phasesBody(card: PhasesCard): TrainingBody {
+  return {
+    title: card.title,
+    lines: card.phases.map((phase) => ({
+      tone: 'added',
+      text: `${phase.name} · ${phaseWeeks(phase)}`,
+      sub: phase.focus,
+      label: `${phase.name}, ${phaseWeeks(phase)} : ${phase.focus}`,
+    })),
+    warning: null,
+    note: ONLY_SENTENCES,
+    plan: null,
+  };
+}
+
+/** The phases a card describes: « 3 phases décrites ». */
+const described = (card: PhasesCard) => {
+  const count = card.phases.length;
+  return `${counted(count, 'phase')} décrite${count > 1 ? 's' : ''}`;
+};
+
 /** A session of the week the card postpones or removes: « Renfo maison (mar. 22 déc.) ». */
 type CardSession = Extract<TrainingCard, { kind: 'week' }>['postponed'][number];
 
@@ -473,6 +511,8 @@ export function trainingBody(card: TrainingCard): TrainingBody {
   switch (card.kind) {
     case 'program':
       return programBody(card);
+    case 'phases':
+      return phasesBody(card);
     case 'week':
       return weekBody(card);
     case 'session_adjust':
@@ -545,6 +585,11 @@ function subject(card: TrainingCard): { short: string; long: string } {
   switch (card.kind) {
     case 'program':
       return { short: card.title, long: card.title };
+    case 'phases':
+      return {
+        short: `${card.title} · ${described(card)}`,
+        long: `${card.title}, ${described(card)}`,
+      };
     case 'week': {
       const week = `Semaine ${String(card.weekNumber)}`;
       return {
@@ -591,6 +636,15 @@ function wordsOf(card: TrainingCard): Words {
         runningText: 'Création du programme…',
         doneLead: 'Programme créé',
         cancelledText: 'Tu as annulé. Aucun programme n’a été créé.',
+        about: 'program',
+      };
+    case 'phases':
+      return {
+        heading: 'Compléter le programme',
+        confirmLabel: 'Valider',
+        runningText: 'Enregistrement des phrases…',
+        doneLead: 'Programme complété',
+        cancelledText: 'Tu as annulé. Les phases restent comme elles étaient.',
         about: 'program',
       };
     case 'week': {

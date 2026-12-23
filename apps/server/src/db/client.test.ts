@@ -1087,7 +1087,12 @@ describe('the upgrade to the weeks from Monday to Sunday (#469)', { timeout: 20_
     expect(
       read.prepare("SELECT week_number FROM training_sessions WHERE id = 's26'").get(),
     ).toEqual({ week_number: 1 });
-    expect(dump(read)).toEqual(kept);
+    // The programs gain, by a later upgrade (#471), when the review offered their sentences: never.
+    const [programs = [], ...others] = kept;
+    expect(dump(read)).toEqual([
+      programs.map((row) => ({ ...(row as object), phases_offered_at: null })),
+      ...others,
+    ]);
     read.close();
   });
 

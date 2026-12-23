@@ -4,6 +4,7 @@ import {
   MAX_SESSIONS_PER_DAY,
   MAX_SESSIONS_PER_WEEK,
   MAX_TRAINING_PAINS,
+  MAX_TRAINING_PHASE_FOCUS_LENGTH,
 } from '@murphy/shared';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
 
@@ -40,6 +41,10 @@ export const INVALID_PROGRAM =
 export const PROGRAM_NOT_FOUND = "Programme d'entraînement introuvable.";
 export const PROGRAM_ARCHIVED = 'Ce programme est archivé : ses séances ne changent plus.';
 export const WEEK_NOT_FOUND = 'Semaine introuvable dans ce programme.';
+export const INVALID_PHASES = `Phrases des phases invalides : une phrase de ${String(MAX_TRAINING_PHASE_FOCUS_LENGTH)} caractères au plus est attendue pour chacune.`;
+export const PHASE_UNKNOWN = "Une phase décrite n'est pas une phase du programme.";
+export const PHASE_TWICE = 'Une phase du programme est décrite deux fois.';
+export const PHASE_MISSING = "Une phase du programme n'est pas décrite : chacune a sa phrase.";
 export const INVALID_SESSIONS =
   'Séances invalides : chacune doit tomber dans sa semaine, avec des exercices valides.';
 export const WEEK_FULL = `Une semaine compte ${String(MAX_SESSIONS_PER_WEEK)} séances au plus.`;
