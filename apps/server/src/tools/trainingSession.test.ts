@@ -1,5 +1,5 @@
 import { asSchema } from 'ai';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toolContext } from '../../test/toolContext.js';
 import {
@@ -347,6 +347,17 @@ describe('the session tools of the training', () => {
       const still = await bench.call({ sessionId: gymId, action: 'postpone' });
       expect(await bench.confirm(withoutDay(still.action))).toMatchObject({ ok: true });
       expect(bench.db.training.getSession(gymId)).toMatchObject({ day: '2026-12-24' });
+    });
+
+    it('fails cleanly when the program of the session cannot be read, never guessing its weeks', async () => {
+      const { action } = await bench.call({ sessionId: gymId, action: 'postpone' });
+      const unread = vi.spyOn(bench.db.training, 'getProgram').mockReturnValue(undefined);
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'gone' });
+      expect((await bench.call({ sessionId: gymId, action: 'postpone' })).result).toMatchObject({
+        ok: false,
+      });
+      unread.mockRestore();
+      expect(bench.db.training.getSession(gymId)).toMatchObject({ weekNumber: 1 });
     });
 
     it('never postpones twice: confirmed again after a stop, then reviewed, it is done', async () => {

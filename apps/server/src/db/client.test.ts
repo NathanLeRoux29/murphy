@@ -3,11 +3,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  addDays,
   conversationSchema,
   listNameKey,
   listSchema,
   MAX_LISTS,
   messageSchema,
+  programLastDay,
+  programWeekOf,
+  trainingWeekResponseSchema,
 } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -948,7 +952,7 @@ describe('the upgrade to the weeks from Monday to Sunday (#469)', { timeout: 20_
           'INSERT INTO training_sessions (id, program_id, week_number, day, time, type, title, planned_minutes, why, status, original_day, calendar_event_id, run_blocks, created_at, updated_at) ' +
             "VALUES (?, ?, ?, ?, '18:30', 'gym', 'Salle', 60, NULL, 'planned', ?, ?, '[]', 5, 7)",
         )
-        .run(id, programId, week, day, `${day}-avant`, `evt-${id}`);
+        .run(id, programId, week, day, addDays(day, -1), `evt-${id}`);
     }
     sqlite.close();
     const before = Date.now();
@@ -985,7 +989,7 @@ describe('the upgrade to the weeks from Monday to Sunday (#469)', { timeout: 20_
       day: '2026-12-26',
       time: '18:30',
       status: 'planned',
-      original_day: '2026-12-26-avant',
+      original_day: '2026-12-25',
       calendar_event_id: 'evt-s26',
       created_at: 5,
     });
@@ -1085,6 +1089,98 @@ describe('the upgrade to the weeks from Monday to Sunday (#469)', { timeout: 20_
     ).toEqual({ week_number: 1 });
     expect(dump(read)).toEqual(kept);
     read.close();
+  });
+
+  it('numbers every day as programWeekOf, from each day of the week and across a year; run again, changes nothing', () => {
+    // The migrations before, then the SQL of the upgrade run by hand, twice, in memory.
+    const sqlite = new Database(':memory:');
+    for (const name of fs
+      .readdirSync(migrationsFolder)
+      .filter((name) => name.endsWith('.sql') && name < '0029')
+      .sort()) {
+      sqlite.exec(fs.readFileSync(path.join(migrationsFolder, name), 'utf8'));
+    }
+    const upgradeSql = fs.readFileSync(
+      path.join(
+        migrationsFolder,
+        fs.readdirSync(migrationsFolder).find((name) => name.startsWith('0029_')) ?? '',
+      ),
+      'utf8',
+    );
+    // From Friday 25 December 2026 to Thursday 31: each day of the week, the weeks across the
+    // year; of 1, 3 and 6 weeks. A session each day, from 3 days before the start to 10 after
+    // the end, numbered by the rule of then: seven days from the start, the last week at most.
+    const programs: { id: string; startDay: string; weeks: number }[] = [];
+    for (let offset = 0; offset < 7; offset++) {
+      for (const weeks of [1, 3, 6]) {
+        programs.push({
+          id: `p${String(offset)}-${String(weeks)}`,
+          startDay: addDays('2026-12-25', offset),
+          weeks,
+        });
+      }
+    }
+    const insertProgram = sqlite.prepare(
+      'INSERT INTO training_programs (id, title, goal, start_day, weeks, phases, status, created_at, updated_at) ' +
+        "VALUES (?, 'Remise en forme', 'Un trail', ?, ?, '[]', 'archived', 3, 4)",
+    );
+    const insertSession = sqlite.prepare(
+      'INSERT INTO training_sessions (id, program_id, week_number, day, type, title, planned_minutes, status, run_blocks, created_at, updated_at) ' +
+        "VALUES (?, ?, ?, ?, 'gym', 'Salle', 60, 'planned', '[]', 5, 7)",
+    );
+    const expected = new Map<string, number>();
+    for (const { id, startDay, weeks } of programs) {
+      insertProgram.run(id, startDay, weeks);
+      const last = addDays(programLastDay(startDay, weeks), 10);
+      for (let day = addDays(startDay, -3); day <= last; day = addDays(day, 1)) {
+        const elapsed = Math.max(
+          0,
+          Math.round((Date.parse(day) - Date.parse(startDay)) / 86_400_000),
+        );
+        const before = Math.min(weeks, Math.floor(elapsed / 7) + 1);
+        insertSession.run(`${id}-${day}`, id, before, day);
+        expected.set(`${id}-${day}`, programWeekOf(startDay, weeks, day));
+      }
+    }
+    const read = () =>
+      sqlite
+        .prepare('SELECT id, week_number, updated_at FROM training_sessions ORDER BY id')
+        .all() as { id: string; week_number: number; updated_at: number }[];
+
+    sqlite.exec(upgradeSql);
+    const once = read();
+    expect(once).toHaveLength(expected.size);
+    expect(Object.fromEntries(once.map((row) => [row.id, row.week_number]))).toEqual(
+      Object.fromEntries(expected),
+    );
+    // Some changed (Friday to Sunday starts, Tuesday to Thursday ones), not all.
+    expect(once.some((row) => row.updated_at !== 7)).toBe(true);
+    expect(once.some((row) => row.updated_at === 7)).toBe(true);
+
+    sqlite.exec(upgradeSql);
+    expect(read()).toEqual(once);
+    sqlite.close();
+  });
+
+  it('keeps readable a long first week holding more than 14 sessions once renumbered', () => {
+    // Saturday 19 December: 14 sessions from the 19th to the 25th (week 1 then), 4 on the 26th
+    // and the 27th (week 2 then); 18 in the new week 1, two a day at most.
+    const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const sessions: Session[] = [];
+    for (let n = 0; n < 18; n++) {
+      const day = addDays('2026-12-19', Math.floor(n / 2));
+      sessions.push([id(100 + n), id(1), day <= '2026-12-25' ? 1 : 2, day]);
+    }
+    const { rows, file } = upgrade([[id(1), '2026-12-19', 6, 'active']], sessions);
+    expect([...rows.values()].every((row) => row.week_number === 1)).toBe(true);
+    const db = createDb(file, { migrationsFolder });
+    const program = db.training.activeProgram();
+    const week = db.training.week(id(1), 1);
+    db.close();
+    expect(week).toHaveLength(18);
+    expect(
+      trainingWeekResponseSchema.safeParse({ program, weekNumber: 1, sessions: week }).success,
+    ).toBe(true);
   });
 
   it('runs once: opened again, the base changes no more', () => {

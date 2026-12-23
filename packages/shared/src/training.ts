@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { calendarDaySchema } from './days';
+import { calendarDaySchema, MAX_PROGRAM_WEEK_DAYS } from './days';
 import { readEach } from './readEach';
 import { timeOfDaySchema, weekdaySchema } from './reminders';
 import { cleanLine, cleanLineSchema } from './text';
@@ -25,6 +25,13 @@ export const MAX_SESSIONS_PER_WEEK = 14;
 
 /** The sessions of one day: the cap of a week rests on it. */
 export const MAX_SESSIONS_PER_DAY = 2;
+
+/**
+ * The sessions of one week as they are read: two a day on the ten days of a long first week. A
+ * week takes 14 sessions at most when written; the weeks from Monday to Sunday (#469) may have
+ * lengthened a first week planned before them, which then holds more and is still read.
+ */
+export const MAX_SESSIONS_READ_PER_WEEK = MAX_SESSIONS_PER_DAY * MAX_PROGRAM_WEEK_DAYS;
 
 /** The exercises of one session. */
 export const MAX_EXERCISES_PER_SESSION = 20;
@@ -695,7 +702,7 @@ export const trainingPainHistoryResponseSchema = z.object({
   logs: readEach(trainingPainLogSchema),
 });
 
-const weekSessionsSchema = z.array(trainingSessionDetailSchema).max(MAX_SESSIONS_PER_WEEK);
+const weekSessionsSchema = z.array(trainingSessionDetailSchema).max(MAX_SESSIONS_READ_PER_WEEK);
 
 /**
  * Whether a week fits its program: none without a program; with one, a week of the program, its
@@ -773,7 +780,7 @@ const historySessionSchema = trainingSessionDetailSchema.refine(
 const historyWeekSchema = z
   .object({
     weekNumber: trainingWeekNumberSchema,
-    plannedSessions: z.int().min(0).max(MAX_SESSIONS_PER_WEEK),
+    plannedSessions: z.int().min(0).max(MAX_SESSIONS_READ_PER_WEEK),
     sessions: readEach(historySessionSchema),
   })
   .transform((week) => ({

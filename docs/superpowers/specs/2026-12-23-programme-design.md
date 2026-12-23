@@ -106,6 +106,8 @@ Le serveur et l'appli calculent les semaines par les mêmes fonctions, testées 
   - la règle de la carte (`programCardSchema`) contrôle les séances avec `programWeekDays(startDay, 1)`, et non plus avec `startDay + 6`.
 - **Carte « Semaine N »** (`weekCardSchema`) : une semaine peut couvrir 10 jours (`MAX_PROGRAM_WEEK_DAYS`). La règle d'au plus 7 jours devient d'au plus 10 jours.
 - **Plafonds** : 14 séances par semaine, même pour une semaine 1 de 10 jours, et toujours 2 par jour.
+  - Ce plafond s'applique à l'écriture : création, ajout, remplacement de semaine et report.
+  - À la lecture, une semaine peut compter jusqu'à 20 séances (`MAX_SESSIONS_READ_PER_WEEK` : 2 par jour sur 10 jours). Cela couvre une semaine 1 allongée par la migration, qui peut garder plus de 14 séances (voir plus bas).
 - **Fin du programme** :
   - `programStage` (appli) passe par `programLastDay` ;
   - la notification du bilan (`weekReviewOf`) cesse donc le dimanche de la dernière semaine.
@@ -158,6 +160,10 @@ WITH w AS (
 - **Programme commencé un mardi, un mercredi ou un jeudi**, dont la fin recule de 1 à 3 jours.
   - Une séance prévue après le nouveau dernier dimanche reste dans la dernière semaine (le `MIN(weeks, …)`), hors de ses jours. L'Historique la montre ; l'onglet Semaine, qui suit les jours, ne la montre plus.
   - Cela ne concerne qu'un programme dans sa dernière semaine au moment de la migration, ou un programme archivé. Un test couvre ce cas : programme commencé le jeudi 2026-12-17, de 6 semaines, avec une séance le mardi 2027-01-26.
+
+- **Une semaine 1 allongée qui dépasse 14 séances.** La migration réunit l'ancienne semaine 1 et les premiers jours de l'ancienne semaine 2 : un programme du samedi peut avoir jusqu'à 18 séances dans sa nouvelle semaine 1 (14, plus 2 par jour le samedi et le dimanche suivants). La migration ne refuse rien et ne déplace aucune séance : une migration qui échoue empêcherait le serveur de démarrer, et une séance déplacée changerait le programme sans l'accord du propriétaire. Ce qui en découle :
+  - la lecture accepte jusqu'à 20 séances par semaine (`MAX_SESSIONS_READ_PER_WEEK`) : la page, l'Historique, `training_read` et la carte « Semaine N » (séances reportées ou retirées, empreinte de la semaine) restent lisibles ;
+  - l'écriture garde le plafond de 14 : tant que la semaine dépasse, on ne peut plus y ajouter de séance, ni y en reporter. On peut toujours en déplacer, en sauter, en reporter vers la semaine 2, ou la remplacer par une carte « Semaine N » qui revient à 14 séances au plus.
 
 ### Ce qui est rangé par numéro de semaine
 

@@ -4,6 +4,7 @@ import {
   programWeekDays,
   calendarDaySchema,
   MAX_SESSIONS_PER_WEEK,
+  MAX_SESSIONS_READ_PER_WEEK,
   MAX_TRAINING_CARD_CHANGES,
   MAX_TRAINING_PAINS,
   MAX_TRAINING_PHASES,
@@ -314,7 +315,7 @@ const weekParameters = z.object({
     .object({
       programId: z.uuid(),
       from: calendarDaySchema,
-      week: z.array(weekPrintSchema).max(MAX_SESSIONS_PER_WEEK),
+      week: z.array(weekPrintSchema).max(MAX_SESSIONS_READ_PER_WEEK),
     })
     .optional(),
   weekNumber: trainingWeekNumberSchema.describe('The week of the active program.'),

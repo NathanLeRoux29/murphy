@@ -55,9 +55,10 @@ function cycleOf(
 }
 
 /**
- * The tab « Semaine » (#328, mockup section 1): the goal and where the cycle stands, then the
- * days of the week (from Monday to Sunday, 4 to 10 for the first), each session with its kind, what it holds and its state; a day without
- * any session is a day of rest. A day of two sessions has two rows.
+ * The tab « Semaine » (#328, mockup section 1): the goal and where the cycle stands, then the days
+ * of the week (from Monday to Sunday, 4 to 10 for the first), each session with its kind, what it
+ * holds and its state; a day without any session is a day of rest. A day of two sessions has two
+ * rows.
  */
 export function TrainingWeek({ program, weekNumber, sessions, profile, today }: TrainingWeekProps) {
   const progress = cycleOf(program, weekNumber, today);

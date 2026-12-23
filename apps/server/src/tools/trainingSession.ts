@@ -133,10 +133,22 @@ const sessionTarget = {
     }),
 };
 
-/** The day a session is postponed to: the same day of the week, in the week after. */
-function postponedTo(db: Db, session: TrainingSessionDetail): string {
-  const startDay = db.training.getProgram(session.programId)?.startDay ?? session.day;
-  return postponedDay(startDay, session.weekNumber, session.day);
+/**
+ * The day a session is postponed to: the same day of the week, in the week after; `undefined`
+ * when its program cannot be read, whose weeks are then never guessed.
+ */
+function postponedTo(db: Db, session: TrainingSessionDetail): string | undefined {
+  const program = db.training.getProgram(session.programId);
+  return program === undefined
+    ? undefined
+    : postponedDay(program.startDay, session.weekNumber, session.day);
+}
+
+/** `postponedTo` at the proposal: without its program, the session is gone for the card. */
+function requirePostponedTo(db: Db, session: TrainingSessionDetail): string {
+  const day = postponedTo(db, session);
+  if (day === undefined) throw new ProposalGone(SESSION_UNKNOWN, SESSION_UNKNOWN_FOR_OWNER);
+  return day;
 }
 
 /**
@@ -155,7 +167,7 @@ const changeTarget = {
       const session = sessionOf(db, sessionId);
       return {
         updatedAt: session.updatedAt,
-        ...(action === 'postpone' ? { postponedTo: postponedTo(db, session) } : {}),
+        ...(action === 'postpone' ? { postponedTo: requirePostponedTo(db, session) } : {}),
       };
     }),
 };
@@ -375,7 +387,7 @@ function changeProposal(db: Db, args: ChangeArgs) {
     }
     case 'postpone': {
       requireWritable(db, () => db.training.reschedule(session.id, { action: 'postpone' }));
-      const to = { weekNumber: session.weekNumber + 1, day: postponedTo(db, session) };
+      const to = { weekNumber: session.weekNumber + 1, day: requirePostponedTo(db, session) };
       return {
         title: 'Déplacer une séance',
         detail: [
@@ -439,12 +451,12 @@ export function createTrainingSessionChangeTool(): ToolDefinition<typeof changeP
         const exerciseIds = (args.exercises ?? []).map((exercise) => exercise.exerciseId ?? null);
         if (!catalogHolds(db, exerciseIds)) return changedSince();
         // The day the card named, which the weeks from Monday to Sunday may have changed since.
-        if (
-          args.action === 'postpone' &&
-          (args.target?.postponedTo ?? addDays(session.day, DAYS_IN_A_WEEK)) !==
-            postponedTo(db, session)
-        ) {
-          return changedSince();
+        if (args.action === 'postpone') {
+          const day = postponedTo(db, session);
+          if (day === undefined) return goneSince();
+          if ((args.target?.postponedTo ?? addDays(session.day, DAYS_IN_A_WEEK)) !== day) {
+            return changedSince();
+          }
         }
         return trainingWrite(CHANGE_LABELS[args.action], () => {
           switch (args.action) {

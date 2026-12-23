@@ -88,9 +88,8 @@ export function longDate(day: string): string {
 /**
  * The count of the entry « Entraînement » of the tools menu: « séance du jour » while a session
  * stays planned today, « bilan prêt » on the day of the review of the current week from its hour
- * (`isReviewDay`), « repos »
- * otherwise; nothing without a program, nor before its start or after its end. Today and the hour
- * are the server's, as `GET /training/program` gives them.
+ * (`isReviewDay`), « repos » otherwise; nothing without a program, nor before its start or after
+ * its end. Today and the hour are the server's, as `GET /training/program` gives them.
  */
 export function trainingCountLabel(
   active: TrainingActiveProgramResponse,

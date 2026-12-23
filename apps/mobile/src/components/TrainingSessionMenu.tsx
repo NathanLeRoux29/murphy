@@ -32,7 +32,6 @@ interface TrainingSessionMenuProps {
   onClose: () => void;
 }
 
-/** What a target day says to screen readers: « jeudi 31 », « lundi 28, passé »… */
 /** The most days a row of the choice of the day holds: a week from Monday to Sunday. */
 const DAYS_PER_ROW = 7;
 
@@ -48,6 +47,7 @@ function weekRows(targets: readonly MoveTarget[]): MoveTarget[][] {
   return rows;
 }
 
+/** What a target day says to screen readers: « jeudi 31 », « lundi 28, passé »… */
 function targetLabel(target: MoveTarget): string {
   const { name } = dayParts(target.day);
   if (target.state === 'past') return `${name}, passé`;

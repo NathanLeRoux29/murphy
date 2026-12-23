@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_PROGRAM_WEEK_DAYS } from './days';
 import {
   MAX_EXERCISES_PER_SESSION,
+  MAX_SESSIONS_PER_DAY,
   MAX_SESSIONS_PER_WEEK,
+  MAX_SESSIONS_READ_PER_WEEK,
   MAX_SETS_PER_EXERCISE,
   MAX_TRAINING_EQUIPMENT,
   MAX_TRAINING_EXERCISE_STEP_LENGTH,
@@ -767,14 +770,27 @@ describe('trainingSessionDetailSchema', () => {
 describe('trainingWeekResponseSchema', () => {
   const sessionOfWeek = (n: number) => ({ ...detail(), id: uuid(n), exercises: [] });
 
-  it('reads the program and a week of 14 sessions at most', () => {
-    const sessions = Array.from({ length: MAX_SESSIONS_PER_WEEK }, (_, i) => sessionOfWeek(i + 10));
+  it('reads up to 20 sessions: a long first week a former program held more than 14 in (#469)', () => {
+    expect(MAX_SESSIONS_READ_PER_WEEK).toBe(MAX_SESSIONS_PER_DAY * MAX_PROGRAM_WEEK_DAYS);
+    const sessions = Array.from({ length: MAX_SESSIONS_READ_PER_WEEK }, (_, i) =>
+      sessionOfWeek(i + 10),
+    );
     accepts(trainingWeekResponseSchema, { program: program({ id: ID2 }), weekNumber: 3, sessions });
     refuses(trainingWeekResponseSchema, {
       program: program({ id: ID2 }),
       weekNumber: 3,
       sessions: [...sessions, sessionOfWeek(99)],
     });
+    accepts(trainingActiveProgramResponseSchema, {
+      program: program({ id: ID2 }),
+      currentWeek: 3,
+      sessions,
+      ...SERVER_NOW,
+    });
+    const history = trainingHistoryResponseSchema.parse({
+      weeks: [{ weekNumber: 1, plannedSessions: MAX_SESSIONS_READ_PER_WEEK, sessions: [] }],
+    });
+    expect(history.weeks[0]?.plannedSessions).toBe(MAX_SESSIONS_READ_PER_WEEK);
   });
 
   it('reads no program, its week empty', () => {
@@ -939,7 +955,7 @@ describe('trainingHistoryResponseSchema', () => {
       weeks: [{ weekNumber: 3, plannedSessions: -1, sessions: [] }],
     });
     refuses(trainingHistoryResponseSchema, {
-      weeks: [{ weekNumber: 3, plannedSessions: MAX_SESSIONS_PER_WEEK + 1, sessions: [] }],
+      weeks: [{ weekNumber: 3, plannedSessions: MAX_SESSIONS_READ_PER_WEEK + 1, sessions: [] }],
     });
   });
 });

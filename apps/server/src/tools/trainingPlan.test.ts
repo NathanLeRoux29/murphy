@@ -1,4 +1,4 @@
-import { MAX_TRAINING_PAINS } from '@murphy/shared';
+import { MAX_SESSIONS_READ_PER_WEEK, MAX_TRAINING_PAINS } from '@murphy/shared';
 import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -411,6 +411,24 @@ describe('the planning tools of the training', () => {
       title: 'Footing',
       day: '2026-12-19',
       time: null,
+    });
+
+    it('freezes a week of up to 20 sessions: a long first week a former program held more than 14 in', () => {
+      const print = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          id: `00000000-0000-4000-8000-${String(100 + i).padStart(12, '0')}`,
+          updatedAt: '2026-12-16T12:00:00.000Z',
+          status: 'planned',
+        }));
+      const args = (count: number) => ({
+        target: { programId: UNKNOWN_ID, from: '2026-12-21', week: print(count) },
+        weekNumber: 1,
+        sessions: [],
+        changes: [],
+      });
+      const { parameters } = createTrainingWeekTool();
+      expect(parameters.safeParse(args(MAX_SESSIONS_READ_PER_WEEK)).success).toBe(true);
+      expect(parameters.safeParse(args(MAX_SESSIONS_READ_PER_WEEK + 1)).success).toBe(false);
     });
 
     it('never lets the model name the program, which the server freezes', async () => {

@@ -14,6 +14,7 @@ import {
   MAX_EXERCISES_PER_SESSION,
   MAX_RUN_BLOCKS_PER_SESSION,
   MAX_SESSIONS_PER_WEEK,
+  MAX_SESSIONS_READ_PER_WEEK,
   MAX_SETS_PER_EXERCISE,
   MAX_TRAINING_PAINS,
   MAX_TRAINING_PHASES,
@@ -158,10 +159,9 @@ function ofTheWeek(
 
 /**
  * « Semaine N »: the week proposed, from its first day to its last (ten days at most: a long first
- * week), its
- * sessions within those days, two a day at most, what changes, the sessions planned it postpones
- * to the week after or removes, and what changes in those it keeps — the last three listed by the
- * server; one line at least in all.
+ * week), its sessions within those days, two a day at most, what changes, the sessions planned it
+ * postpones to the week after or removes (as many as a week may be read with), and what changes
+ * in those it keeps — the last three listed by the server; one line at least in all.
  */
 const weekCardSchema = z
   .object({
@@ -171,8 +171,8 @@ const weekCardSchema = z
     endDay: calendarDaySchema,
     sessions: z.array(trainingPlannedSessionSchema).max(MAX_SESSIONS_PER_WEEK),
     changes: z.array(trainingChangeSchema).max(MAX_TRAINING_CARD_CHANGES),
-    postponed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
-    removed: z.array(cardSessionSchema).max(MAX_SESSIONS_PER_WEEK),
+    postponed: z.array(cardSessionSchema).max(MAX_SESSIONS_READ_PER_WEEK),
+    removed: z.array(cardSessionSchema).max(MAX_SESSIONS_READ_PER_WEEK),
     /** What changes in the sessions it keeps (same day, same title), one line each. */
     revised: z.array(cleanLineSchema(MAX_TRAINING_CHANGE_LENGTH)).max(MAX_TRAINING_CARD_CHANGES),
   })
@@ -225,8 +225,8 @@ const sessionMoveCardSchema = z
 
 /**
  * « Déplacer une séance », postponed: to the same day of the week, the week after (from Monday to
- * Sunday), at the same hour — 7 days later, or 14 from the first days of a long first week. The
- * server refuses it past the last week of the program.
+ * Sunday), at the same hour — 7 days later, or 14 from the first days of a long first week (week 1
+ * only). The server refuses it past the last week of the program.
  */
 const sessionPostponeCardSchema = z
   .object({
@@ -239,7 +239,8 @@ const sessionPostponeCardSchema = z
     (card) =>
       card.to.weekNumber === card.session.weekNumber + 1 &&
       (card.to.day === addDays(card.session.day, DAYS_IN_A_WEEK) ||
-        card.to.day === addDays(card.session.day, 2 * DAYS_IN_A_WEEK)),
+        (card.session.weekNumber === 1 &&
+          card.to.day === addDays(card.session.day, 2 * DAYS_IN_A_WEEK))),
     { error: 'A postponement elsewhere than the same day of the week after.' },
   );
 

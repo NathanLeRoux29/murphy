@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_SESSIONS_PER_WEEK, MAX_TRAINING_PAINS } from './training';
+import { MAX_SESSIONS_PER_WEEK, MAX_SESSIONS_READ_PER_WEEK, MAX_TRAINING_PAINS } from './training';
 import {
   MAX_TRAINING_CARD_CHANGES,
   MAX_TRAINING_CHANGE_LENGTH,
@@ -252,6 +252,15 @@ describe('trainingCardSchema · week', () => {
     refuses(week({ postponed: [planned4(), planned4()] }));
   });
 
+  it('removes up to 20 sessions: a long first week a former program held more than 14 in', () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, i) =>
+        planned4({ id: `00000000-0000-4000-8000-${String(100 + i).padStart(12, '0')}` }),
+      );
+    accepts(week({ removed: many(MAX_SESSIONS_READ_PER_WEEK) }));
+    refuses(week({ removed: many(MAX_SESSIONS_READ_PER_WEEK + 1) }));
+  });
+
   it('shows what changes in the sessions it keeps, as the server writes it', () => {
     const revised = ['Squat : 3 × 10 à 16 kg → 8 × 10 à 40 kg'];
     expect(trainingCardSchema.parse(week({ changes: [], revised }))).toEqual(
@@ -389,6 +398,13 @@ describe('trainingCardSchema · a session changed', () => {
       kind: 'session_postpone',
       session: { ...session, weekNumber: 1, day: '2026-12-19' },
       to: { weekNumber: 2, day: '2027-01-09' },
+      calendarFollows: false,
+    });
+    // Only a first week runs past seven days: from week 2 on, 7 days later only.
+    refuses({
+      kind: 'session_postpone',
+      session: { ...session, weekNumber: 2, day: '2026-12-19' },
+      to: { weekNumber: 3, day: '2027-01-02' },
       calendarFollows: false,
     });
   });
