@@ -37,9 +37,9 @@ export const program: TrainingProgram = {
   startDay: '2026-12-14',
   weeks: 12,
   phases: [
-    { name: 'reprise', startWeek: 1, endWeek: 4 },
-    { name: 'développement', startWeek: 5, endWeek: 10 },
-    { name: 'affûtage', startWeek: 11, endWeek: 12 },
+    { name: 'reprise', startWeek: 1, endWeek: 4, focus: null },
+    { name: 'développement', startWeek: 5, endWeek: 10, focus: null },
+    { name: 'affûtage', startWeek: 11, endWeek: 12, focus: null },
   ],
   status: 'active',
 };

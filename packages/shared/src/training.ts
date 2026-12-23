@@ -45,6 +45,9 @@ export const MAX_TRAINING_PROGRAM_WEEKS = 52;
 /** The phases of one program. */
 export const MAX_TRAINING_PHASES = 12;
 
+/** The longest sentence of what a phase works on, in code points once cleaned. */
+export const MAX_TRAINING_PHASE_FOCUS_LENGTH = 160;
+
 /** The blocks of one run: warm-up, intervals, cool-down and a few more. */
 export const MAX_RUN_BLOCKS_PER_SESSION = 20;
 
@@ -338,19 +341,55 @@ export const trainingPainLogSchema = z.discriminatedUnion('moment', [
   }),
 ]);
 
-/** A phase of a program: its name and the weeks it spans, both included. */
+/** What a phase works on, in one sentence, the volume in it when it counts (#470). */
+const trainingPhaseFocusSchema = cleanLineSchema(MAX_TRAINING_PHASE_FOCUS_LENGTH);
+
+const phaseFields = {
+  name: shortTextSchema,
+  startWeek: trainingWeekNumberSchema,
+  endWeek: trainingWeekNumberSchema,
+};
+
+const PHASE_ORDER_RULE = {
+  error: 'A phase that ends before it starts.',
+} as const;
+
+/**
+ * A phase of a program: its name, the weeks it spans, both included, and what it works on — `null`
+ * for a phase not described yet, as every phase of a program created before #470, whose JSON
+ * holds no `focus`: it reads without any migration.
+ */
 export const trainingPhaseSchema = z
+  .object({ ...phaseFields, focus: trainingPhaseFocusSchema.nullable().default(null) })
+  .refine((phase) => phase.startWeek <= phase.endWeek, PHASE_ORDER_RULE);
+
+/**
+ * The rule of what a new phase works on, which the schema the model sees cannot show (#460): a
+ * fixed reason, never the text refused.
+ */
+const NEW_PHASE_FOCUS_RULE = {
+  error: `What the phase works on: one sentence of ${String(MAX_TRAINING_PHASE_FOCUS_LENGTH)} characters at most, never empty.`,
+} as const;
+
+/**
+ * A phase of a new program, as the model proposes it: what it works on, always — cleaned as
+ * `trainingPhaseFocusSchema`, refused with its reason when empty or too long.
+ */
+export const trainingNewPhaseSchema = z
   .object({
-    name: shortTextSchema,
-    startWeek: trainingWeekNumberSchema,
-    endWeek: trainingWeekNumberSchema,
+    ...phaseFields,
+    focus: z
+      .string()
+      .refine((focus) => trainingPhaseFocusSchema.safeParse(focus).success, NEW_PHASE_FOCUS_RULE)
+      .transform(cleanLine),
   })
-  .refine((phase) => phase.startWeek <= phase.endWeek, {
-    error: 'A phase that ends before it starts.',
-  });
+  .refine((phase) => phase.startWeek <= phase.endWeek, PHASE_ORDER_RULE);
 
 /** Whether phases come in order, none overlapping another, none past the week `weeks`. */
-export function trainingPhasesFitWeeks(phases: readonly TrainingPhase[], weeks: number): boolean {
+export function trainingPhasesFitWeeks(
+  phases: readonly Pick<TrainingPhase, 'startWeek' | 'endWeek'>[],
+  weeks: number,
+): boolean {
   let lastWeek = 0;
   for (const phase of phases) {
     if (phase.startWeek <= lastWeek || phase.endWeek > weeks) return false;

@@ -297,7 +297,10 @@ describe('l’objectif', () => {
   });
 
   it('tait la phase quand aucune ne couvre la semaine', () => {
-    const noPhase = { ...program, phases: [{ name: 'reprise', startWeek: 1, endWeek: 2 }] };
+    const noPhase = {
+      ...program,
+      phases: [{ name: 'reprise', startWeek: 1, endWeek: 2, focus: null }],
+    };
     expect(programProgress(noPhase, 3).label).toBe('Semaine 3 sur 12');
   });
 });

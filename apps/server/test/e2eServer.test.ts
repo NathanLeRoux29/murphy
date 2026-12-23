@@ -111,6 +111,7 @@ import {
   E2E_SQUAT_EXERCISE_ID,
   E2E_TIMER_REPLY,
   E2E_TIMER_TRIGGER,
+  E2E_TRAINING_PHASE_FOCUS,
   E2E_TRAINING_PROGRAM_REPLY,
   E2E_TRAINING_PROGRAM_TRIGGER,
   E2E_UPDATE_TRIGGER,
@@ -1732,6 +1733,12 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
         training: {
           kind: 'program',
           title: 'Remise en forme → trail 25 km',
+          // What each phase works on: a program proposed always says it (#470).
+          phases: [
+            { name: 'Reprise', focus: E2E_TRAINING_PHASE_FOCUS.reprise },
+            { name: 'Développement', focus: E2E_TRAINING_PHASE_FOCUS.developpement },
+            { name: 'Affûtage', focus: E2E_TRAINING_PHASE_FOCUS.affutage },
+          ],
           addedPainZones: ['Genou droit'],
           profileReplaced: false,
           sessions: [

@@ -8,10 +8,11 @@ import {
   MAX_TRAINING_CARD_CHANGES,
   MAX_TRAINING_PAINS,
   MAX_TRAINING_PHASES,
+  MAX_TRAINING_PHASE_FOCUS_LENGTH,
   trainingChangeSchema,
   trainingGoalSchema,
   trainingPainZoneSchema,
-  trainingPhaseSchema,
+  trainingNewPhaseSchema,
   trainingPlannedSessionSchema,
   trainingProfileRequestSchema,
   trainingTitleSchema,
@@ -107,6 +108,13 @@ function requireNotPast(sessions: readonly TrainingPlannedSession[], today: stri
 /** The key the server arguments live under: the model never sends it. */
 const TARGET_KEY = 'target';
 
+/** What the model writes of the phases, in French (#470): what each works on, always. */
+const PHASES_RULE =
+  "Les phases dans l'ordre, sans chevauchement, une reprise en douceur d'abord. Pour chacune, " +
+  `focus : ce que la phase travaille, en une phrase de ${String(MAX_TRAINING_PHASE_FOCUS_LENGTH)} ` +
+  "caractères au plus ; le volume y figure s'il compte (« on monte le volume de course " +
+  "d'environ 10 % par semaine ») ; ni séance, ni date.";
+
 const programParameters = z.object({
   /**
    * The program active when the card was shown (null: none), frozen at the proposal: another one
@@ -123,11 +131,7 @@ const programParameters = z.object({
       'is a Friday, a Saturday or a Sunday (8 to 10 days); every other week from Monday to Sunday.',
   ),
   weeks: trainingWeekNumberSchema.describe('How many weeks the program lasts, 52 at most.'),
-  phases: z
-    .array(trainingPhaseSchema)
-    .min(1)
-    .max(MAX_TRAINING_PHASES)
-    .describe('The phases in order, none overlapping another, a gentle start first.'),
+  phases: z.array(trainingNewPhaseSchema).min(1).max(MAX_TRAINING_PHASES).describe(PHASES_RULE),
   profile: trainingProfileRequestSchema.describe(
     'The profile gathered with the owner: goal, level, equipment, availability, review day.',
   ),
@@ -194,12 +198,16 @@ const phaseWeeks = (phase: { startWeek: number; endWeek: number }) =>
 function programDetail(args: ProgramArgs, preview: ProgramPreview): string {
   const { profile } = args;
   const { availability } = profile;
-  const phases = args.phases.map((phase) => `${phase.name} (${phaseWeeks(phase)})`).join(', ');
+  const phases = args.phases.map(
+    (phase) => `- ${phase.name} (${phaseWeeks(phase)}) : ${phase.focus}`,
+  );
   const excluded = availability.excludedWeekdays.map((weekday) => WEEKDAYS[weekday] ?? '');
   return [
     `« ${args.title} »`,
     `Objectif : ${args.goal}`,
-    `${counted(args.weeks, 'semaine')} à partir du ${frenchDay(args.startDay)} · ${counted(args.phases.length, 'phase')} : ${phases}`,
+    `${counted(args.weeks, 'semaine')} à partir du ${frenchDay(args.startDay)} · ${counted(args.phases.length, 'phase')} :`,
+    // What each phase works on, under it.
+    ...phases,
     `Semaine 1, du ${frenchDaySpan(args.startDay, programWeekDays(args.startDay, 1).last)} : ${counted(args.sessions.length, 'séance')}`,
     ...sessionLines(args.sessions),
     ...(args.painZones.length === 0 ? [] : [`Renfo ciblé : ${args.painZones.join(', ')}`]),

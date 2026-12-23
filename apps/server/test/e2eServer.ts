@@ -358,6 +358,16 @@ export const E2E_TRAINING_PROGRAM_TRIGGER = 'construis mon programme';
 /** Murphy's reply once the program was proposed: the card says the rest. */
 export const E2E_TRAINING_PROGRAM_REPLY =
   'Voici ce que je te propose. On commence doucement : 3 semaines de reprise avant d’augmenter.';
+/**
+ * What each phase of the program of the fake model works on (#470): a program proposed always
+ * says it; the app shows it under each phase.
+ */
+export const E2E_TRAINING_PHASE_FOCUS = {
+  reprise: 'Courir sans douleur trois fois par semaine et renforcer le genou.',
+  developpement:
+    'On monte le volume de course d’environ 10 % par semaine, une semaine plus légère sur quatre.',
+  affutage: 'On baisse le volume avant le trail, en gardant un peu d’intensité.',
+} as const;
 /** Murphy's reply when the program was refused. */
 const E2E_TRAINING_REFUSED_REPLY = 'Je n’ai pas pu te proposer de programme.';
 
@@ -413,9 +423,14 @@ function trainingProgramArguments(today: string): string {
     startDay: today,
     weeks: 12,
     phases: [
-      { name: 'Reprise', startWeek: 1, endWeek: 3 },
-      { name: 'Développement', startWeek: 4, endWeek: 10 },
-      { name: 'Affûtage', startWeek: 11, endWeek: 12 },
+      { name: 'Reprise', startWeek: 1, endWeek: 3, focus: E2E_TRAINING_PHASE_FOCUS.reprise },
+      {
+        name: 'Développement',
+        startWeek: 4,
+        endWeek: 10,
+        focus: E2E_TRAINING_PHASE_FOCUS.developpement,
+      },
+      { name: 'Affûtage', startWeek: 11, endWeek: 12, focus: E2E_TRAINING_PHASE_FOCUS.affutage },
     ],
     profile: {
       goal: 'Courir un trail de 25 km',

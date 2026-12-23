@@ -36,7 +36,9 @@ describe('trainingBody · Créer le programme', () => {
     expect(texts(body.lines)).toEqual([
       'Objectif : Courir un trail de 25 km',
       '12 semaines à partir du lun. 21 déc.',
-      '3 phases : Reprise (semaines 1 à 3), Développement (semaines 4 à 10), Affûtage (semaines 11 à 12)',
+      'Phase « Reprise » · semaines 1 à 3',
+      'Phase « Développement » · semaines 4 à 10',
+      'Phase « Affûtage » · semaines 11 à 12',
       'Semaine 1 : 2 séances · 2 h 20',
       'Renfo ciblé : Genou droit, Bas du dos',
       'Douleurs suivies ajoutées : Bas du dos',
@@ -58,7 +60,8 @@ describe('trainingBody · Créer le programme', () => {
       addedPainZones: [],
       profileReplaced: false,
       weeks: 1,
-      phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1 }],
+      // A card before #470: its phase not described, the phases on one line as before.
+      phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1, focus: null }],
       painZones: [],
       profile: {
         ...(programCard() as Extract<TrainingCard, { kind: 'program' }>).profile,
@@ -85,6 +88,44 @@ describe('trainingBody · Créer le programme', () => {
       'Bilan chaque dimanche à 19 h',
       'Niveau débutant · 1 séance par semaine · 45 min au plus en semaine, 45 min le week-end',
       'Matériel : aucun',
+    ]);
+  });
+
+  it('writes what each phase works on under it, read with it by screen readers (#470)', () => {
+    const [reprise, developpement] = trainingBody(programCard()).lines.slice(2, 4);
+
+    expect(reprise).toEqual({
+      tone: 'plain',
+      text: 'Phase « Reprise » · semaines 1 à 3',
+      sub: 'Courir sans douleur, 3 fois par semaine.',
+      label: 'Phase « Reprise », semaines 1 à 3 : Courir sans douleur, 3 fois par semaine.',
+    });
+    expect(developpement?.sub).toBe('On monte le volume de course d’environ 10 % par semaine.');
+  });
+
+  it('keeps a phase not described without anything under it, beside one described', () => {
+    const lines = trainingBody(
+      programCard({
+        weeks: 2,
+        phases: [
+          { name: 'Reprise', startWeek: 1, endWeek: 1, focus: null },
+          { name: 'Suite', startWeek: 2, endWeek: 2, focus: 'Courir plus longtemps.' },
+        ],
+      }),
+    ).lines.slice(2, 4);
+
+    expect(lines).toEqual([
+      {
+        tone: 'plain',
+        text: 'Phase « Reprise » · semaine 1',
+        label: 'Phase « Reprise », semaine 1',
+      },
+      {
+        tone: 'plain',
+        text: 'Phase « Suite » · semaine 2',
+        sub: 'Courir plus longtemps.',
+        label: 'Phase « Suite », semaine 2 : Courir plus longtemps.',
+      },
     ]);
   });
 

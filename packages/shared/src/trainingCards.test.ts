@@ -95,9 +95,14 @@ describe('trainingCardSchema · program', () => {
     startDay: '2026-12-14',
     weeks: 12,
     phases: [
-      { name: 'Reprise', startWeek: 1, endWeek: 3 },
-      { name: 'Développement', startWeek: 4, endWeek: 10 },
-      { name: 'Affûtage', startWeek: 11, endWeek: 12 },
+      { name: 'Reprise', startWeek: 1, endWeek: 3, focus: 'Courir sans douleur.' },
+      {
+        name: 'Développement',
+        startWeek: 4,
+        endWeek: 10,
+        focus: 'Monter le volume de course d’environ 10 % par semaine.',
+      },
+      { name: 'Affûtage', startWeek: 11, endWeek: 12, focus: 'Baisser le volume avant le trail.' },
     ],
     profile,
     sessions: [
@@ -116,6 +121,15 @@ describe('trainingCardSchema · program', () => {
 
   it('shows the program to create, with the profile it writes and its first week', () => {
     expect(trainingCardSchema.parse(program())).toEqual(program());
+  });
+
+  it('reads a card before #470, its phases without what they work on, with focus null', () => {
+    const parsed = trainingCardSchema.parse(
+      program({ phases: [{ name: 'Reprise', startWeek: 1, endWeek: 12 }] }),
+    );
+    expect(parsed.kind === 'program' && parsed.phases).toEqual([
+      { name: 'Reprise', startWeek: 1, endWeek: 12, focus: null },
+    ]);
   });
 
   it('says the program it archives, the pains it adds and the profile it replaces, as the trial found them', () => {

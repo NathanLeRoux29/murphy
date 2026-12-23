@@ -140,9 +140,24 @@ export function programCard(
     startDay: '2026-12-21',
     weeks: 12,
     phases: [
-      { name: 'Reprise', startWeek: 1, endWeek: 3 },
-      { name: 'Développement', startWeek: 4, endWeek: 10 },
-      { name: 'Affûtage', startWeek: 11, endWeek: 12 },
+      {
+        name: 'Reprise',
+        startWeek: 1,
+        endWeek: 3,
+        focus: 'Courir sans douleur, 3 fois par semaine.',
+      },
+      {
+        name: 'Développement',
+        startWeek: 4,
+        endWeek: 10,
+        focus: 'On monte le volume de course d’environ 10 % par semaine.',
+      },
+      {
+        name: 'Affûtage',
+        startWeek: 11,
+        endWeek: 12,
+        focus: 'On baisse le volume avant le trail.',
+      },
     ],
     profile: {
       goal: 'Remise en forme, puis un trail de 25 km',

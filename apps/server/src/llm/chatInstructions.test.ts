@@ -1129,6 +1129,19 @@ describe('the training instructions', () => {
     expect(trainingInstructions(false)).not.toContain(WEB_SEARCH_TOOL_NAME);
   });
 
+  it('speak of a week to come by its phase, never by sessions invented (#470)', () => {
+    const text = trainingInstructions(false);
+    expect(text).toContain(
+      "- Une semaine à venir n'a pas encore de séances : elles se préparent au bilan de la " +
+        "semaine d'avant (planningReview de training_read). N'en invente jamais : dis ce que sa " +
+        'phase travaille (untrustedFocus) et quand ses séances arriveront.',
+    );
+    expect(text).toContain(
+      `retiens-la avec ${MEMORY_TOOL_NAME} et tiens-en compte au bilan qui prépare cette semaine`,
+    );
+    expect(text).toContain('untrustedFocus');
+  });
+
   it('build a program question by question, from research cited, starting gently', () => {
     const text = trainingInstructions(true);
     expect(text).toContain('une à une');

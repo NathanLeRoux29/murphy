@@ -1687,6 +1687,27 @@ describe('the training stores, once text has left the base', () => {
     expect(plan.map((step) => step.detail).join(' ')).toContain('training_pain_logs_session_idx');
   });
 
+  it('reads a program before #470, its phases JSON without focus, with focus null (no migration)', () => {
+    const program = programs.createProgram(
+      programInput({
+        phases: [
+          { name: 'Reprise', startWeek: 1, endWeek: 2, focus: 'Courir sans douleur.' },
+          { name: 'Développement', startWeek: 3, endWeek: 4 },
+        ],
+      }),
+    );
+    expect(programs.activeProgram()?.phases.map((phase) => phase.focus)).toEqual([
+      'Courir sans douleur.',
+      null,
+    ]);
+    sqlite
+      .prepare('UPDATE training_programs SET phases = ? WHERE id = ?')
+      .run('[{"name":"Reprise","startWeek":1,"endWeek":4}]', program.id);
+    expect(programs.activeProgram()?.phases).toEqual([
+      { name: 'Reprise', startWeek: 1, endWeek: 4, focus: null },
+    ]);
+  });
+
   it('keeps one active program in the base itself', () => {
     programs.createProgram(programInput());
     expect(() =>

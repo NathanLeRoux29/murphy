@@ -27,7 +27,7 @@ import {
   type TrainingFeedback,
   type TrainingHistoryResponse,
   type TrainingPainLog,
-  type TrainingPhase,
+  trainingPhaseSchema,
   type TrainingPlannedSession,
   type TrainingProgram,
   type TrainingSessionDetail,
@@ -152,7 +152,8 @@ interface TrainingProgramInput {
   goal: string;
   startDay: string;
   weeks: number;
-  phases: TrainingPhase[];
+  /** What each works on may be left out: `null` then, as a program before #470 reads. */
+  phases: z.input<typeof trainingPhaseSchema>[];
   sessions: z.input<typeof plannedSessionsSchema>;
 }
 
