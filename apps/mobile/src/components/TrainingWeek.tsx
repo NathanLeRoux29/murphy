@@ -1,31 +1,22 @@
 import type { TrainingProfile, TrainingProgram, TrainingSessionDetail } from '@murphy/shared';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
+  currentWeekLine,
   dayParts,
   formatClock,
   isReviewDay,
-  longDate,
-  programProgress,
-  programStage,
   sessionBadge,
+  sessionsDoneLabel,
   weekDays,
   weekSessionMeta,
   type SessionBadge,
 } from '../format/training';
 import { todaysSession } from '../format/trainingSession';
-import { colors, fontFamily, fontSize, iconSize, radii, spacing, trainingColors } from '../theme';
-import { HIDDEN } from './common';
-import { Icon } from './Icon';
-import { Target } from './icons';
-import { StartDiscussionButton } from './StartDiscussionButton';
+import { colors, fontFamily, fontSize, radii, spacing, trainingColors } from '../theme';
 import { SessionTypeIcon, trainingStyles } from './TrainingParts';
-
-/** The first message of the discussion that prepares what comes after a program ended. */
-const PREPARE_NEXT_MESSAGE =
-  'Mon programme d’entraînement est terminé : aide-moi à préparer la suite.';
+import { TrainingProgramCard } from './TrainingProgramCard';
 
 export interface TrainingWeekProps {
   program: TrainingProgram;
@@ -35,58 +26,39 @@ export interface TrainingWeekProps {
   profile: TrainingProfile | null;
   /** The server's day, `YYYY-MM-DD`. */
   today: string;
+  /** The server's hour, `HH:mm`: the sheet of the next week says whether its review is ready. */
+  time: string;
+  /** « Voir dans l’Historique », from the sheet of a week done. */
+  onShowHistory: (weekNumber: number) => void;
 }
 
 /**
- * What the goal card says of the cycle: the week and the phase while the program runs, the day
- * it starts before, « Programme terminé » after its last week.
+ * The tab « Semaine » (#328, mockup section 1): the card of the program (#472), the week and its
+ * sessions done, then the days of the week (from Monday to Sunday, 4 to 10 for the first), each
+ * session with its kind, what it holds and its state; a day without any session is a day of rest.
+ * A day of two sessions has two rows.
  */
-function cycleOf(
-  program: TrainingProgram,
-  weekNumber: number,
-  today: string,
-): { label: string; ratio: number; finished: boolean } {
-  const stage = programStage(program, today);
-  if (stage === 'upcoming') {
-    return { label: `Commence le ${longDate(program.startDay)}`, ratio: 0, finished: false };
-  }
-  if (stage === 'finished') return { label: 'Programme terminé', ratio: 1, finished: true };
-  return { ...programProgress(program, weekNumber), finished: false };
-}
-
-/**
- * The tab « Semaine » (#328, mockup section 1): the goal and where the cycle stands, then the days
- * of the week (from Monday to Sunday, 4 to 10 for the first), each session with its kind, what it
- * holds and its state; a day without any session is a day of rest. A day of two sessions has two
- * rows.
- */
-export function TrainingWeek({ program, weekNumber, sessions, profile, today }: TrainingWeekProps) {
-  const progress = cycleOf(program, weekNumber, today);
+export function TrainingWeek({
+  program,
+  weekNumber,
+  sessions,
+  profile,
+  today,
+  time,
+  onShowHistory,
+}: TrainingWeekProps) {
   const todays = todaysSession(sessions, today);
+  const done = sessions.filter((session) => session.status === 'done').length;
   return (
     <View style={trainingStyles.tab}>
-      <View testID="training-goal" style={styles.goal}>
-        <GoalGradient />
-        <View style={styles.goalKey}>
-          <Icon icon={Target} size={iconSize.step} color={colors.accent} />
-          <Text style={styles.goalKeyText}>Objectif</Text>
-        </View>
-        <Text style={styles.goalValue}>{program.goal}</Text>
-        <Text style={styles.goalMeta}>{progress.label}</Text>
-        <View style={styles.bar}>
-          <View
-            testID="training-goal-bar"
-            style={[styles.barFill, { width: `${String(Math.round(progress.ratio * 100))}%` }]}
-          />
-        </View>
-        {progress.finished && (
-          <View style={styles.next}>
-            <StartDiscussionButton
-              label="Préparer la suite avec Murphy"
-              message={PREPARE_NEXT_MESSAGE}
-            />
-          </View>
-        )}
+      <TrainingProgramCard
+        position={{ program, currentWeek: weekNumber, today, time }}
+        profile={profile}
+        onShowHistory={onShowHistory}
+      />
+      <View testID="training-week-line" style={styles.weekLine}>
+        <Text style={styles.weekLineText}>{currentWeekLine(program, weekNumber)}</Text>
+        <Text style={styles.weekLineText}>{sessionsDoneLabel(done, sessions.length)}</Text>
       </View>
       <View style={trainingStyles.card}>
         {weekDays(program, weekNumber).map((day) => {
@@ -124,24 +96,6 @@ export function TrainingWeek({ program, weekNumber, sessions, profile, today }: 
 /** Opens the screen of a session (#331). */
 function openSession(id: string): void {
   router.push({ pathname: '/sessions/[id]', params: { id } });
-}
-
-/**
- * The background of the goal card, as the mockup paints it: a diagonal gradient from the dark
- * violet to the background of the cards. Drawn by react-native-svg, behind the texts.
- */
-function GoalGradient() {
-  return (
-    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" {...HIDDEN}>
-      <Defs>
-        <LinearGradient id="training-goal-gradient" x1="0" y1="0" x2="1" y2="1">
-          <Stop offset={0} stopColor={trainingColors.goalBackground} />
-          <Stop offset={1} stopColor={trainingColors.goalGradientEnd} />
-        </LinearGradient>
-      </Defs>
-      <Rect width="100%" height="100%" fill="url(#training-goal-gradient)" />
-    </Svg>
-  );
 }
 
 /** The day at the left of a row: « LUN » over « 28 ». */
@@ -222,38 +176,18 @@ function Badge({ badge }: { badge: SessionBadge }) {
 }
 
 const styles = StyleSheet.create({
-  goal: {
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: trainingColors.goalLine,
-    borderRadius: radii.card,
-    paddingHorizontal: spacing[3],
-    paddingVertical: spacing[3],
-    gap: 2,
+  weekLine: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: spacing[2],
+    paddingHorizontal: 6,
+    paddingTop: spacing[1],
   },
-  goalKey: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  goalKeyText: {
-    color: colors.accent,
-    fontFamily: fontFamily.bold,
-    fontSize: 12,
-    letterSpacing: 0.5,
-    textTransform: 'uppercase',
-  },
-  goalValue: { color: colors.textStrong, fontFamily: fontFamily.bold, fontSize: fontSize.body },
-  goalMeta: {
+  weekLineText: {
     color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
+    fontFamily: fontFamily.semiBold,
     fontSize: fontSize.caption,
   },
-  bar: {
-    height: 6,
-    marginTop: spacing[2],
-    borderRadius: 9,
-    overflow: 'hidden',
-    backgroundColor: trainingColors.goalLine,
-  },
-  barFill: { height: '100%', backgroundColor: colors.accent },
-  next: { marginTop: spacing[3] },
   todayRow: { backgroundColor: trainingColors.todayRow },
   start: {
     minHeight: 48,

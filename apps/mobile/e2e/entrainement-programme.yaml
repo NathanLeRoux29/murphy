@@ -1,0 +1,99 @@
+# Le programme et ses semaines à venir (#472, spec 2026-12-23-programme-design.md, « Parcours
+# Maestro ») : le programme du faux modèle créé depuis la discussion (chaque phase a sa phrase),
+# la carte du programme repliée, puis dépliée par « Voir le programme » ; la case « Semaine 2, à
+# venir » ouvre sa feuille (phase, rang, phrase, et quand ses séances arrivent : la date dépend du
+# jour du serveur, vérifiée par expression régulière), « Fermer » la ferme. Puis « Compléter le
+# programme » dans une discussion neuve (E2E_TRAINING_PHASES_TRIGGER, dans
+# apps/server/test/e2eServer.ts) : « Valider » écrit d'autres phrases, et la page Entraînement,
+# restée dépliée d'une visite à l'autre, montre la nouvelle phrase de la Reprise.
+# « Pas encore décrite. » et « Faire décrire les phases par Murphy » demandent un ancien programme,
+# sans phrases : couverts par les tests Jest (trainingProgram.test.tsx).
+appId: dev.murphy.app
+name: Programme et semaines à venir
+tags:
+  - entrainement
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- runFlow: common/programme-entrainement.yaml
+
+# La carte est repliée : « Voir le programme », sans les phrases des phases.
+- assertVisible:
+    id: training-program-toggle
+    text: Voir le programme
+- assertNotVisible: 'Courir sans douleur trois fois par semaine et renforcer le genou\.'
+- takeScreenshot: entrainement-programme-replie
+
+# « Voir le programme » : les phases, leurs phrases et leurs semaines.
+- tapOn:
+    id: training-program-toggle
+- extendedWaitUntil:
+    visible: 'Courir sans douleur trois fois par semaine et renforcer le genou\.'
+    timeout: 10000
+- assertVisible:
+    id: training-program-toggle
+    text: Masquer le programme
+- takeScreenshot: entrainement-programme-deplie
+
+# La feuille de la semaine 2, la prochaine : sa phase, son rang, sa phrase, quand ses séances
+# arrivent.
+- scrollUntilVisible:
+    element: 'Semaine 2, à venir, .*'
+    direction: DOWN
+    timeout: 10000
+- tapOn: 'Semaine 2, à venir, .*'
+- extendedWaitUntil:
+    visible:
+      id: training-week-sheet-sheet
+    timeout: 10000
+- assertVisible: Semaine 2
+- assertVisible: 'Reprise · 2e semaine sur 3'
+- assertVisible:
+    id: training-week-coming
+    text: 'Les séances arrivent .*'
+- assertVisible: En parler avec Murphy
+- takeScreenshot: entrainement-programme-semaine-2
+- tapOn:
+    id: training-week-sheet-close
+- extendedWaitUntil:
+    notVisible:
+      id: training-week-sheet-sheet
+    timeout: 10000
+
+# « Compléter le programme », dans une discussion neuve : d'autres phrases.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: decris les phases
+- tapOn: Envoyer
+- extendedWaitUntil:
+    visible:
+      id: action-card-confirm
+      text: Valider
+    timeout: 30000
+- takeScreenshot: entrainement-programme-completer
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Programme complété : Remise en forme → trail 25 km, 3 phases décrites\. Ouvrir le détail'
+    timeout: 20000
+
+# La page Entraînement, restée dépliée : la nouvelle phrase de la Reprise.
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-training-icon
+- extendedWaitUntil:
+    visible:
+      id: training-content
+    timeout: 15000
+- extendedWaitUntil:
+    visible: 'On réhabitue le corps : course facile avec un peu de marche, renfo léger du genou\.'
+    timeout: 10000
+- assertVisible:
+    id: training-program-toggle
+    text: Masquer le programme
+- takeScreenshot: entrainement-programme-complete

@@ -10,6 +10,8 @@ export interface BottomSheetProps {
   testID: string;
   /** Read first, as a header. */
   title: string;
+  /** Beside the title, in grey: the dates of a week of the program (#472). */
+  subtitle?: string;
   /** How many lines the title may take before it is cut. */
   titleLines?: number;
   /**
@@ -29,6 +31,7 @@ export interface BottomSheetProps {
 export function BottomSheet({
   testID,
   title,
+  subtitle,
   titleLines = 2,
   atTop = false,
   onClose,
@@ -72,9 +75,18 @@ export function BottomSheet({
                 ],
           ]}
         >
-          <Text accessibilityRole="header" numberOfLines={titleLines} style={styles.title}>
-            {title}
-          </Text>
+          {subtitle === undefined ? (
+            <Text accessibilityRole="header" numberOfLines={titleLines} style={styles.title}>
+              {title}
+            </Text>
+          ) : (
+            <View style={styles.titleRow}>
+              <Text accessibilityRole="header" numberOfLines={titleLines} style={styles.bigTitle}>
+                {title}
+              </Text>
+              <Text style={styles.subtitle}>{subtitle}</Text>
+            </View>
+          )}
           {children}
         </View>
         <Pressable
@@ -180,6 +192,18 @@ const styles = StyleSheet.create({
     color: colors.textStrong,
     fontFamily: fontFamily.bold,
     fontSize: fontSize.body,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    columnGap: spacing[2],
+  },
+  bigTitle: { color: colors.textStrong, fontFamily: fontFamily.extraBold, fontSize: 19 },
+  subtitle: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption + 1,
   },
   error: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   action: {

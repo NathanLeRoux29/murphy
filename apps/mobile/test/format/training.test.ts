@@ -14,17 +14,30 @@ import {
   painDetails,
   painReadings,
   painTone,
+  PHASE_STATE_LABELS,
+  phaseRankLabel,
+  phaseState,
+  phaseWeeksLabel,
   programProgress,
   programStage,
+  programWeekState,
   progressExerciseOf,
   relativeDay,
   sessionBadge,
   sessionsDoneLabel,
+  currentWeekLine,
   shortDate,
+  shortDayLabel,
+  timelineGroups,
+  timelineLabel,
   trainingCountLabel,
+  weekCellLabel,
   weekDays,
   weekdayOf,
   weekSessionMeta,
+  weekSheetComing,
+  weekSheetDays,
+  weekSpanLabel,
 } from '../../src/format/training';
 import type { TrainingPainLog } from '@murphy/shared';
 
@@ -289,11 +302,8 @@ describe('l’historique', () => {
 });
 
 describe('l’objectif', () => {
-  it('dit la semaine, la phase, et l’avancée du cycle', () => {
-    expect(programProgress(program, 3)).toEqual({
-      label: 'Semaine 3 sur 12 · phase « reprise »',
-      ratio: 0.25,
-    });
+  it('dit la semaine et la phase', () => {
+    expect(programProgress(program, 3)).toBe('Semaine 3 sur 12 · phase « reprise »');
   });
 
   it('tait la phase quand aucune ne couvre la semaine', () => {
@@ -301,7 +311,230 @@ describe('l’objectif', () => {
       ...program,
       phases: [{ name: 'reprise', startWeek: 1, endWeek: 2, focus: null }],
     };
-    expect(programProgress(noPhase, 3).label).toBe('Semaine 3 sur 12');
+    expect(programProgress(noPhase, 3)).toBe('Semaine 3 sur 12');
+  });
+});
+
+/** The program of the fixtures in its third week, on Wednesday 30 December at noon. */
+const running = { program, currentWeek: 3, today: '2026-12-30', time: '12:00' };
+/** The same program before its start (Sunday 13 December) and after its end (8 March). */
+const notYet = { program, currentWeek: 1, today: '2026-12-13', time: '12:00' };
+const over = { program, currentWeek: 12, today: '2027-03-08', time: '12:00' };
+
+/** The text of a sheet's line, its parts put together. */
+function textOf(parts: readonly { text: string }[] | null): string | null {
+  return parts === null ? null : parts.map((part) => part.text).join('');
+}
+
+describe('le programme et ses semaines', () => {
+  it('dit chaque semaine faite, en cours ou à venir, selon le moment du programme', () => {
+    expect([1, 2, 3, 4, 12].map((week) => programWeekState(running, week))).toEqual([
+      'done',
+      'done',
+      'current',
+      'upcoming',
+      'upcoming',
+    ]);
+    expect([1, 2, 12].map((week) => programWeekState(notYet, week))).toEqual([
+      'upcoming',
+      'upcoming',
+      'upcoming',
+    ]);
+    expect([1, 11, 12].map((week) => programWeekState(over, week))).toEqual([
+      'done',
+      'done',
+      'done',
+    ]);
+  });
+
+  it('dit chaque phase faite, en cours ou à venir', () => {
+    const [reprise, developpement] = program.phases;
+    if (reprise === undefined || developpement === undefined) throw new Error('phases');
+    expect(phaseState(running, reprise)).toBe('current');
+    expect(phaseState(running, developpement)).toBe('upcoming');
+    expect(phaseState({ ...running, currentWeek: 5, today: '2027-01-13' }, reprise)).toBe('done');
+    expect(phaseState(notYet, reprise)).toBe('upcoming');
+    expect(phaseState(over, developpement)).toBe('done');
+    expect(PHASE_STATE_LABELS).toEqual({ done: 'Faite', current: 'En cours', upcoming: 'À venir' });
+  });
+
+  it('écrit les semaines d’une phase', () => {
+    expect(phaseWeeksLabel({ startWeek: 5, endWeek: 10 })).toBe('semaines 5 à 10');
+    expect(phaseWeeksLabel({ startWeek: 11, endWeek: 12 })).toBe('semaines 11 et 12');
+    expect(phaseWeeksLabel({ startWeek: 3, endWeek: 3 })).toBe('semaine 3');
+  });
+
+  it('écrit les dates courtes d’une semaine, d’un mois à l’autre, le 1er comme tel', () => {
+    expect(weekSpanLabel(program, 4)).toBe('4 au 10 janv.');
+    expect(weekSpanLabel(program, 3)).toBe('28 déc. au 3 janv.');
+    expect(weekSpanLabel(program, 12)).toBe('1er au 7 mars');
+    // La semaine 1 d'un programme commencé un samedi : 9 jours.
+    expect(weekSpanLabel({ ...program, startDay: '2026-12-19' }, 1)).toBe('19 au 27 déc.');
+    expect(weekSpanLabel({ ...program, startDay: '2027-01-30' }, 1)).toBe('30 janv. au 7 févr.');
+  });
+
+  it('dit la ligne de la semaine en cours, sous la carte', () => {
+    expect(currentWeekLine(program, 3)).toBe('Semaine 3 · 28 déc. au 3 janv.');
+  });
+
+  it('dit le rang d’une semaine dans sa phase, « 1re » pour la première', () => {
+    expect(phaseRankLabel(program, 1)).toBe('reprise · 1re semaine sur 4');
+    expect(phaseRankLabel(program, 7)).toBe('développement · 3e semaine sur 6');
+    expect(phaseRankLabel(program, 12)).toBe('affûtage · 2e semaine sur 2');
+    const gap = {
+      ...program,
+      phases: [{ name: 'reprise', startWeek: 1, endWeek: 2, focus: null }],
+    };
+    expect(phaseRankLabel(gap, 3)).toBeNull();
+  });
+
+  it('nomme une case de semaine pour les lecteurs d’écran : numéro, état, dates, phase', () => {
+    expect(weekCellLabel(running, 4)).toBe('Semaine 4, à venir, 4 au 10 janv., phase « reprise »');
+    expect(weekCellLabel(running, 3)).toBe(
+      'Semaine 3, en cours, 28 déc. au 3 janv., phase « reprise »',
+    );
+    expect(weekCellLabel(running, 1)).toBe('Semaine 1, faite, 14 au 20 déc., phase « reprise »');
+  });
+
+  it('découpe la frise par phase, une semaine hors de toute phase à part, sans nom', () => {
+    const gap = {
+      ...program,
+      weeks: 6,
+      phases: [
+        { name: 'reprise', startWeek: 1, endWeek: 2, focus: null },
+        { name: 'affûtage', startWeek: 5, endWeek: 6, focus: null },
+      ],
+    };
+    expect(timelineGroups(gap)).toEqual([
+      { name: 'reprise', weeks: [1, 2] },
+      { name: null, weeks: [3, 4] },
+      { name: 'affûtage', weeks: [5, 6] },
+    ]);
+    // Une première semaine hors de toute phase.
+    const lateStart = {
+      ...program,
+      weeks: 3,
+      phases: [{ name: 'reprise', startWeek: 2, endWeek: 3, focus: null }],
+    };
+    expect(timelineGroups(lateStart)).toEqual([
+      { name: null, weeks: [1] },
+      { name: 'reprise', weeks: [2, 3] },
+    ]);
+  });
+
+  it('dit la frise d’un bloc aux lecteurs d’écran', () => {
+    expect(timelineLabel(running)).toBe(
+      'Semaines 1 et 2 faites, semaine 3 en cours, 9 semaines à venir',
+    );
+    expect(timelineLabel({ ...running, currentWeek: 5, today: '2027-01-13' })).toBe(
+      'Semaines 1 à 4 faites, semaine 5 en cours, 7 semaines à venir',
+    );
+    expect(timelineLabel({ ...running, currentWeek: 2, today: '2026-12-23' })).toBe(
+      'Semaine 1 faite, semaine 2 en cours, 10 semaines à venir',
+    );
+    expect(timelineLabel({ ...running, currentWeek: 1, today: '2026-12-14' })).toBe(
+      'Semaine 1 en cours, 11 semaines à venir',
+    );
+    expect(timelineLabel({ ...running, currentWeek: 12, today: '2027-03-03' })).toBe(
+      'Semaines 1 à 11 faites, semaine 12 en cours',
+    );
+    expect(timelineLabel({ ...running, currentWeek: 11, today: '2027-02-24' })).toBe(
+      'Semaines 1 à 10 faites, semaine 11 en cours, 1 semaine à venir',
+    );
+    expect(timelineLabel(notYet)).toBe('12 semaines à venir');
+    expect(timelineLabel(over)).toBe('12 semaines faites');
+  });
+
+  it('écrit un jour en court : « dimanche 27 déc. »', () => {
+    expect(shortDayLabel('2026-12-27')).toBe('dimanche 27 déc.');
+    expect(shortDayLabel('2027-02-01')).toBe('lundi 1er févr.');
+  });
+});
+
+describe('la feuille d’une semaine', () => {
+  it('la prochaine : les séances arrivent au bilan de cette semaine, à son heure', () => {
+    const line = weekSheetComing(running, profile, 4);
+    expect(textOf(line)).toBe(
+      'Les séances arrivent dimanche 3 janv. à 19 h, au bilan de cette semaine. Murphy les prépare d’après ce que tu auras fait d’ici là.',
+    );
+    expect(line?.filter((part) => part.strong).map((part) => part.text)).toEqual([
+      'dimanche 3 janv. à 19 h',
+    ]);
+  });
+
+  it('plus loin : au bilan de la semaine d’avant, son jour et son heure', () => {
+    const line = weekSheetComing(running, profile, 11);
+    expect(textOf(line)).toBe(
+      'Les séances arrivent au bilan de la semaine 10, dimanche 21 févr. à 19 h. Murphy les prépare d’après ce que tu auras fait d’ici là.',
+    );
+    expect(line?.filter((part) => part.strong).map((part) => part.text)).toEqual([
+      'bilan de la semaine 10',
+    ]);
+  });
+
+  it('suit le jour et l’heure du bilan du profil', () => {
+    const wednesday = { ...profile, reviewWeekday: 3, reviewTime: '20:30' };
+    expect(
+      textOf(weekSheetComing({ ...running, currentWeek: 2, today: '2026-12-21' }, wednesday, 3)),
+    ).toBe(
+      'Les séances arrivent mercredi 23 déc. à 20 h 30, au bilan de cette semaine. Murphy les prépare d’après ce que tu auras fait d’ici là.',
+    );
+  });
+
+  it('sans profil, compte le dimanche à 19 h', () => {
+    expect(textOf(weekSheetComing(running, null, 4))).toBe(
+      'Les séances arrivent dimanche 3 janv. à 19 h, au bilan de cette semaine. Murphy les prépare d’après ce que tu auras fait d’ici là.',
+    );
+  });
+
+  it('le bilan passé, la semaine suivante attend encore : il est prêt', () => {
+    const sunday = { ...running, today: '2027-01-03', time: '19:00' };
+    expect(textOf(weekSheetComing(sunday, profile, 4))).toBe(
+      'Les séances arrivent au bilan de cette semaine : il est prêt.',
+    );
+    const wednesday = { ...profile, reviewWeekday: 3 };
+    const friday = { ...running, today: '2027-01-01' };
+    expect(textOf(weekSheetComing(friday, wednesday, 4))).toBe(
+      'Les séances arrivent au bilan de cette semaine : il est prêt.',
+    );
+    // Le dimanche avant l'heure : pas encore.
+    expect(textOf(weekSheetComing({ ...sunday, time: '18:59' }, profile, 4))).toMatch(
+      /^Les séances arrivent dimanche 3 janv\. à 19 h,/,
+    );
+  });
+
+  it('sans jour de bilan dans la semaine d’avant : les séances se préparent avec Murphy', () => {
+    // Du jeudi 17 décembre, bilan le mardi : la semaine 1 (17 au 20) n'a pas de mardi.
+    const fromThursday = {
+      program: { ...program, startDay: '2026-12-17' },
+      currentWeek: 1,
+      today: '2026-12-18',
+      time: '12:00',
+    };
+    expect(textOf(weekSheetComing(fromThursday, { ...profile, reviewWeekday: 2 }, 2))).toBe(
+      'Les séances se préparent avec Murphy.',
+    );
+  });
+
+  it('avant le début : la semaine 1 arrive avec le programme, la suite au bilan de la semaine d’avant', () => {
+    expect(textOf(weekSheetComing(notYet, profile, 1))).toBe(
+      'Les séances arrivent avec le programme : elles sont déjà prêtes.',
+    );
+    expect(textOf(weekSheetComing(notYet, profile, 2))).toBe(
+      'Les séances arrivent au bilan de la semaine 1, dimanche 20 déc. à 19 h. Murphy les prépare d’après ce que tu auras fait d’ici là.',
+    );
+  });
+
+  it('ne dit rien des séances d’une semaine faite ni de la semaine en cours', () => {
+    expect(weekSheetComing(running, profile, 2)).toBeNull();
+    expect(weekSheetComing(running, profile, 3)).toBeNull();
+    expect(weekSheetComing(over, profile, 12)).toBeNull();
+  });
+
+  it('dit les dates de la feuille, et l’état d’une semaine faite ou en cours', () => {
+    expect(weekSheetDays(running, 2)).toBe('21 au 27 déc. · semaine faite');
+    expect(weekSheetDays(running, 3)).toBe('28 déc. au 3 janv. · en cours');
+    expect(weekSheetDays(running, 4)).toBe('4 au 10 janv.');
   });
 });
 

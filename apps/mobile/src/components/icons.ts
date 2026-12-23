@@ -28,6 +28,7 @@ import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import ExternalLink from 'lucide-react-native/icons/external-link';
 import FileSpreadsheet from 'lucide-react-native/icons/file-spreadsheet';
 import FileText from 'lucide-react-native/icons/file-text';
+import Flag from 'lucide-react-native/icons/flag';
 import Footprints from 'lucide-react-native/icons/footprints';
 import House from 'lucide-react-native/icons/house';
 import ImageIcon from 'lucide-react-native/icons/image';
@@ -84,6 +85,7 @@ export {
   ExternalLink,
   FileSpreadsheet,
   FileText,
+  Flag,
   Footprints,
   House,
   ImageIcon,

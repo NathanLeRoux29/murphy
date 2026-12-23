@@ -1,6 +1,13 @@
 import type { TrainingActiveProgramResponse, TrainingProfile as Profile } from '@murphy/shared';
-import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useRef, useState } from 'react';
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type ScrollViewInstance,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../../api';
@@ -61,6 +68,16 @@ export default function TrainingScreen() {
   const insets = useSafeAreaInsets();
   const { load, retry, reread } = useFocusLoad(readPage);
   const [tab, setTab] = useState<Tab>('week');
+  // The week the history opens on, from the sheet of a week done (#472); the scroll brings it in
+  // view once laid out, from where the content stands in the scroll.
+  const [historyWeek, setHistoryWeek] = useState<number | null>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
+  const contentY = useRef(0);
+
+  function changeTab(next: Tab): void {
+    setHistoryWeek(null);
+    setTab(next);
+  }
 
   return (
     <View testID="training-screen" style={styles.screen}>
@@ -79,6 +96,7 @@ export default function TrainingScreen() {
         </Text>
       </View>
       <ScrollView
+        ref={scroll}
         style={styles.body}
         contentContainerStyle={[
           styles.scrollContent,
@@ -103,8 +121,14 @@ export default function TrainingScreen() {
           (load.value.active.program === null || load.value.active.currentWeek === null ? (
             <EmptyState />
           ) : (
-            <View testID="training-content" style={styles.content}>
-              <Tabs tab={tab} onChange={setTab} />
+            <View
+              testID="training-content"
+              style={styles.content}
+              onLayout={(event) => {
+                contentY.current = event.nativeEvent.layout.y;
+              }}
+            >
+              <Tabs tab={tab} onChange={changeTab} />
               {tab === 'week' && (
                 <TrainingWeek
                   program={load.value.active.program}
@@ -112,9 +136,22 @@ export default function TrainingScreen() {
                   sessions={load.value.active.sessions}
                   profile={profileOf(load.value.profile)}
                   today={load.value.active.today}
+                  time={load.value.active.time}
+                  onShowHistory={(week) => {
+                    setHistoryWeek(week);
+                    setTab('history');
+                  }}
                 />
               )}
-              {tab === 'history' && <TrainingHistory currentWeek={load.value.active.currentWeek} />}
+              {tab === 'history' && (
+                <TrainingHistory
+                  currentWeek={load.value.active.currentWeek}
+                  shownWeek={historyWeek}
+                  onShowWeek={(y) => {
+                    scroll.current?.scrollTo({ y: contentY.current + y, animated: true });
+                  }}
+                />
+              )}
               {tab === 'profile' && (
                 <TrainingProfile
                   profile={load.value.profile}
