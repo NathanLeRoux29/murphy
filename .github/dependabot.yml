@@ -70,3 +70,17 @@ updates:
       # L'image suit la version majeure de Node fixée par .nvmrc
       - dependency-name: node
         update-types: ['version-update:semver-major']
+  # Le runner des serveurs MCP locaux (node:24-slim et uv) et son image de test.
+  - package-ecosystem: docker
+    directories: ['/apps/mcp-runner', '/apps/mcp-runner/test']
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: ['dependencies', 'serveur']
+    commit-message:
+      prefix: chore
+      include: scope
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']

@@ -71,7 +71,7 @@ describe('isolatedCommand', () => {
         '1000',
         '--',
         'prlimit',
-        '--data=536870912',
+        '--data=1073741824',
         '--nproc=128',
         '--nofile=1024',
         '--fsize=268435456',

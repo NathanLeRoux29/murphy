@@ -26,13 +26,18 @@ export function slotHome(slot: number): string {
 }
 
 /**
- * The limits of each local server, set by `prlimit` before it runs: 512 MB of data, 128
- * processes (its user's, threads included), 1 024 open files, files of 256 MB at most, no core
- * file. `choom` makes it the first the kernel stops if the container lacks memory, never the
- * runner; `nice` leaves the processor to the runner first.
+ * The limits of each local server, set by `prlimit` before it runs:
+ * - 1 GiB of data (`RLIMIT_DATA`). It counts the memory a process reserves, not only what it
+ *   uses: Node reserves some 560 MB at rest and does not start under 512 MB. At 1 GiB, a server
+ *   of Node holds 300 MB and fails at 450 MB; one of Python may use up to 1 GiB, within the
+ *   1.75 GB of the container;
+ * - 128 processes (its user's, threads included), 1 024 open files, files of 256 MB at most, no
+ *   core file.
+ * `choom` makes it the first the kernel stops if the container lacks memory, never the runner;
+ * `nice` leaves the processor to the runner first.
  */
 const LIMITS = [
-  '--data=536870912',
+  '--data=1073741824',
   '--nproc=128',
   '--nofile=1024',
   '--fsize=268435456',

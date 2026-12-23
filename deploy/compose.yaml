@@ -13,6 +13,12 @@
 #   docker compose -f deploy/compose.yaml --profile voix up -d stt tts
 # Sans carte graphique, la surcharge compose.voix-cpu.yaml (Docker Compose 2.24
 # au moins) ne garde que `stt`, sur le processeur.
+#
+# Serveurs MCP locaux facultatifs (profil `mcp`, jamais lancé sans lui) : le
+# conteneur `mcp-runner` lance les commandes `npx …` et `uvx …` ajoutées dans
+# l'appli, chacune sous son propre utilisateur. Ni lui ni murphy n'ont de socket
+# Docker. Voir « Serveurs MCP locaux » dans le README du serveur :
+#   docker compose -f deploy/compose.yaml --profile mcp up -d --build mcp-runner
 
 name: murphy
 
@@ -45,6 +51,9 @@ services:
     environment:
       TZ: Europe/Paris
       SEARXNG_URL: http://searxng:8080
+    # `mcp-internal` le relie au seul mcp-runner (profil mcp) ; l'adresse et le jeton du runner
+    # vont dans murphy.env.
+    networks: [default, mcp-internal]
     depends_on:
       - searxng
 
@@ -166,3 +175,47 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+
+  # Serveurs MCP locaux : le runner lance chaque serveur `npx …` ou `uvx …` sous l'utilisateur de
+  # son emplacement (3 au plus), sans capacité, sous ses limites, et relaie ses entrées et sorties
+  # en HTTP pour murphy, derrière le jeton de mcp-runner.env (le même que MCP_RUNNER_TOKEN dans
+  # murphy.env). Aucun volume ni fichier de murphy : son seul volume, mcp-work, garde les dossiers
+  # des serveurs. Aucun port sur la machine : murphy le joint par le réseau interne `mcp-internal`,
+  # les serveurs sortent sur internet par `mcp-egress`.
+  mcp-runner:
+    profiles: [mcp]
+    build:
+      context: ..
+      dockerfile: apps/mcp-runner/Dockerfile
+    image: murphy-mcp-runner:latest
+    container_name: murphy-mcp-runner
+    restart: unless-stopped
+    # Il arrête ses serveurs à SIGTERM : 5 s chacun au plus avant SIGKILL.
+    stop_grace_period: 10s
+    # Un init récupère les processus qu'un serveur laisse derrière lui.
+    init: true
+    read_only: true
+    env_file:
+      - ${MURPHY_HOME:-$HOME/murphy}/mcp-runner.env
+    tmpfs:
+      - /tmp:size=64m
+    volumes:
+      - mcp-work:/work
+    # Root, mais seulement pour lancer chaque serveur sous son utilisateur et l'arrêter.
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, KILL]
+    security_opt: ['no-new-privileges:true']
+    # 3 serveurs et le runner ; chaque serveur a en plus ses propres limites (prlimit).
+    mem_limit: 1750m
+    memswap_limit: 1750m
+    cpus: 1
+    pids_limit: 512
+    networks: [mcp-internal, mcp-egress]
+
+volumes:
+  mcp-work:
+
+networks:
+  mcp-internal:
+    internal: true
+  mcp-egress:
