@@ -118,7 +118,7 @@ export interface McpHubDeps {
 }
 
 /** A local server as the app gives it: its command typed in one line, its variables. */
-export interface LocalInput {
+interface LocalInput {
   name: string;
   command: string;
   env: readonly { name: string; value: string }[];

@@ -31,7 +31,7 @@ const statusSchema = z.object({
 });
 
 /** A local server as the runner tells it; `lastLine` never goes to the model nor to a log. */
-export type RunnerStatus = z.infer<typeof statusSchema>;
+type RunnerStatus = z.infer<typeof statusSchema>;
 
 /** The API of the runner of the local MCP servers (`apps/mcp-runner`), behind its token. */
 export interface RunnerClient {

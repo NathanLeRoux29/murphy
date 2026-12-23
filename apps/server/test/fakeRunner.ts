@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { type Launcher, startRunner } from '@murphy/mcp-runner';
 
 /** The token between Murphy and the fake runner: 32 characters at least, as the real one. */
-export const FAKE_RUNNER_TOKEN = 'jeton-du-faux-runner-0123456789abcdef';
+const FAKE_RUNNER_TOKEN = 'jeton-du-faux-runner-0123456789abcdef';
 
 /** The binary stdio of « Notes de test ». */
 const NOTES_CLI = fileURLToPath(

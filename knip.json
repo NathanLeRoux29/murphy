@@ -15,6 +15,11 @@
       // une configuration vide, sans `updates.enabled: false`, et réclamerait expo-updates.
       "expo": { "config": ["app.json"] }
     },
+    "apps/mcp-runner": {
+      // Le serveur MCP de test n'est pas importé : les tests lancent son binaire stdio par son
+      // chemin. La dépendance fait installer ses propres paquets avec ceux du runner.
+      "ignoreDependencies": ["@murphy/mcp-test-server"]
+    },
     "apps/server": {
       // mathjs n'est appelé que depuis la chaîne qui construit le worker de calculate :
       // knip ne voit ni l'un ni l'autre.

@@ -36,9 +36,9 @@ const DRAIN_MS = 1_000;
 const STOPPED = { code: -32000, message: 'Le serveur local s’est arrêté.' };
 
 /** `starting` until the server first writes a message, then `running`; `failed` once given up. */
-export type ServerState = 'starting' | 'running' | 'failed';
+type ServerState = 'starting' | 'running' | 'failed';
 
-export interface ServerStatus {
+interface ServerStatus {
   state: ServerState;
   exitCode?: number;
   /** The last line of its error output, without the values of its variables. */
