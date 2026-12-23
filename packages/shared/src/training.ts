@@ -372,17 +372,32 @@ const NEW_PHASE_FOCUS_RULE = {
 } as const;
 
 /**
- * A phase of a new program, as the model proposes it: what it works on, always — cleaned as
- * `trainingPhaseFocusSchema`, refused with its reason when empty or too long.
+ * What a phase works on, as the model writes it — for a new program, or to describe the phases of
+ * one already there (#471): cleaned as `trainingPhaseFocusSchema`, refused with its reason when
+ * empty or too long.
  */
+const newPhaseFocusSchema = z
+  .string()
+  .refine((focus) => trainingPhaseFocusSchema.safeParse(focus).success, NEW_PHASE_FOCUS_RULE)
+  .transform(cleanLine);
+
+/** A phase of a new program, as the model proposes it: what it works on, always. */
 export const trainingNewPhaseSchema = z
-  .object({
-    ...phaseFields,
-    focus: z
-      .string()
-      .refine((focus) => trainingPhaseFocusSchema.safeParse(focus).success, NEW_PHASE_FOCUS_RULE)
-      .transform(cleanLine),
-  })
+  .object({ ...phaseFields, focus: newPhaseFocusSchema })
+  .refine((phase) => phase.startWeek <= phase.endWeek, PHASE_ORDER_RULE);
+
+/**
+ * What the model writes of a phase already there (#471): the week it starts on, which names it,
+ * and what it works on.
+ */
+export const trainingPhaseDescriptionSchema = z.object({
+  startWeek: trainingWeekNumberSchema,
+  focus: newPhaseFocusSchema,
+});
+
+/** A phase described: what it works on, never `null` — the card « Compléter le programme ». */
+export const trainingDescribedPhaseSchema = z
+  .object({ ...phaseFields, focus: trainingPhaseFocusSchema })
   .refine((phase) => phase.startWeek <= phase.endWeek, PHASE_ORDER_RULE);
 
 /** Whether phases come in order, none overlapping another, none past the week `weeks`. */

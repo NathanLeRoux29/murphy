@@ -655,6 +655,46 @@ describe('trainingCardSchema · pain', () => {
   });
 });
 
+describe('trainingCardSchema · phases', () => {
+  /** « Compléter le programme »: the program's title, each phase with what it works on (#471). */
+  const card = (phases: unknown[]) => ({
+    kind: 'phases',
+    title: 'Reprise course et renfo',
+    phases,
+  });
+  const reprise = {
+    name: 'Reprise',
+    startWeek: 1,
+    endWeek: 4,
+    focus: 'On réhabitue le corps : course facile et renfo léger.',
+  };
+  const affutage = {
+    name: 'Affûtage',
+    startWeek: 11,
+    endWeek: 12,
+    focus: 'On baisse le volume pour arriver frais.',
+  };
+
+  it('shows every phase with what it works on, cleaned', () => {
+    accepts(card([reprise, affutage]));
+    expect(
+      trainingCardSchema.parse(card([{ ...reprise, focus: `  ${reprise.focus}\n` }])),
+    ).toMatchObject({ phases: [{ focus: reprise.focus }] });
+  });
+
+  it('refuses a phase without what it works on, one too long, or none', () => {
+    refuses(card([{ ...reprise, focus: null }]));
+    refuses(card([{ ...reprise, focus: '' }]));
+    refuses(card([{ ...reprise, focus: 'a'.repeat(161) }]));
+    refuses(card([]));
+  });
+
+  it('refuses phases out of order or overlapping', () => {
+    refuses(card([affutage, reprise]));
+    refuses(card([reprise, { ...affutage, startWeek: 4 }]));
+  });
+});
+
 describe('trainingCardSchema', () => {
   it('refuses an unknown kind', () => {
     refuses({ kind: 'nutrition' });

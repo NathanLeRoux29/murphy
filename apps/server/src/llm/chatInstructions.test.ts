@@ -18,6 +18,7 @@ import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { TRAINING_PAIN_TOOL_NAME } from '../tools/trainingPain.js';
+import { TRAINING_PHASES_TOOL_NAME } from '../tools/trainingPhases.js';
 import { TRAINING_PROGRAM_TOOL_NAME, TRAINING_WEEK_TOOL_NAME } from '../tools/trainingPlan.js';
 import { EXERCISE_SEARCH_TOOL_NAME, TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
 import {
@@ -1122,6 +1123,7 @@ describe('the training instructions', () => {
       TRAINING_SESSION_CHANGE_TOOL_NAME,
       TRAINING_LOG_TOOL_NAME,
       TRAINING_PAIN_TOOL_NAME,
+      TRAINING_PHASES_TOOL_NAME,
       WEB_SEARCH_TOOL_NAME,
     ]) {
       expect(text).toContain(name);

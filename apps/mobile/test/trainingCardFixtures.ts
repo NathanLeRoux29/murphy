@@ -15,6 +15,7 @@ export const PAIN_ID = '00000000-0000-4000-8000-0000000000b1';
 /** The tool of each kind of card, as the server names them. */
 const TOOLS: Record<TrainingCard['kind'], string> = {
   program: 'training_program_propose',
+  phases: 'training_phases_describe',
   week: 'training_week_propose',
   session_adjust: 'training_session_change',
   session_move: 'training_session_change',
@@ -27,6 +28,7 @@ const TOOLS: Record<TrainingCard['kind'], string> = {
 /** The server's title of each kind of card. */
 const TITLES: Record<TrainingCard['kind'], string> = {
   program: 'Créer le programme',
+  phases: 'Compléter le programme',
   week: 'Semaine 4',
   session_adjust: 'Ajuster une séance',
   session_move: 'Déplacer une séance',
@@ -178,6 +180,37 @@ export function programCard(
     archivedTitle: 'Remise en forme',
     addedPainZones: ['Bas du dos'],
     profileReplaced: true,
+    ...overrides,
+  };
+}
+
+/** « Compléter le programme » (#471): the three phases of a program created before their sentences. */
+export function phasesCard(
+  overrides: Partial<Extract<TrainingCard, { kind: 'phases' }>> = {},
+): TrainingCard {
+  return {
+    kind: 'phases',
+    title: 'Reprise course et renfo',
+    phases: [
+      {
+        name: 'Reprise',
+        startWeek: 1,
+        endWeek: 4,
+        focus: 'On réhabitue le corps : course facile avec un peu de marche.',
+      },
+      {
+        name: 'Développement',
+        startWeek: 5,
+        endWeek: 10,
+        focus: 'On monte le volume de course d’environ 10 % par semaine.',
+      },
+      {
+        name: 'Affûtage',
+        startWeek: 11,
+        endWeek: 12,
+        focus: 'On baisse le volume pour arriver frais au 10 km.',
+      },
+    ],
     ...overrides,
   };
 }

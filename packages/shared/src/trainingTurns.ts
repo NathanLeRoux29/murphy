@@ -14,6 +14,14 @@ export const trainingTurnRequestSchema = z.discriminatedUnion('reason', [
 ]);
 
 /**
+ * The message the app sends for the owner, from the program of the training page, so that Murphy
+ * describes the phases of a program created before their sentences (« Faire décrire les phases
+ * par Murphy », #472): Murphy answers with the card « Compléter le programme » (#471).
+ */
+export const TRAINING_DESCRIBE_PHASES_MESSAGE =
+  'Décris les phases de mon programme d’entraînement.';
+
+/**
  * The conversation of the turn, created or found again: « Entraînement · semaine N » for the
  * review, the session's own « Séance du jeudi 17 décembre » after it (#449); the week it is in.
  */

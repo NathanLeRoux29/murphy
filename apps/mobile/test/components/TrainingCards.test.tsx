@@ -11,6 +11,7 @@ import { ACTION_ID } from '../fakeServer';
 import {
   CARD_SESSION,
   PAIN_ID,
+  phasesCard,
   programCard,
   trainingAction,
   weekCard,
@@ -198,6 +199,71 @@ describe('la carte « Créer le programme »', () => {
     const panel = screen.getByTestId('action-detail-sheet');
     expect(within(panel).getByText('Objectif : Courir un trail de 25 km')).toBeOnTheScreen();
     expect(within(panel).getByTestId('action-detail-done')).toHaveTextContent('Programme créé');
+  });
+});
+
+describe('la carte « Compléter le programme » (#471)', () => {
+  it('montre chaque phase, ses semaines et sa phrase, puis ce qui ne change pas', async () => {
+    await renderCards([trainingAction(phasesCard())]);
+
+    expect(
+      screen.getByRole('header', {
+        name: 'Compléter le programme : Reprise course et renfo, 3 phases décrites',
+      }),
+    ).toBeOnTheScreen();
+    expect(within(card()).getByText('Compléter le programme')).toBeOnTheScreen();
+    const reprise = line(1);
+    expect(within(reprise).getByText('Reprise · semaines 1 à 4')).toBeOnTheScreen();
+    expect(within(reprise).getByTestId('action-card-line-1-sub').props['children']).toBe(
+      'On réhabitue le corps : course facile avec un peu de marche.',
+    );
+    expect(reprise.props['accessibilityLabel']).toBe(
+      'Reprise, semaines 1 à 4 : On réhabitue le corps : course facile avec un peu de marche.',
+    );
+    expect(iconOf(1)).toBe('plus');
+    expect(lineColor(1)).toBe(colors.textStrong);
+    expect(within(line(3)).getByText('Affûtage · semaines 11 à 12')).toBeOnTheScreen();
+    expect(
+      within(card()).getByText(
+        'Seules ces phrases s’ajoutent : les noms, les semaines et les séances ne changent pas.',
+      ),
+    ).toBeOnTheScreen();
+    expect(within(card()).queryByText('Le détail écrit par le serveur.')).toBeNull();
+  });
+
+  it('se valide par « Valider », puis « Annuler », sans « Modifier »', async () => {
+    const { handlers } = await renderCards([trainingAction(phasesCard())]);
+
+    expect(
+      within(card())
+        .getAllByRole('button')
+        .map((b) => b.props['accessibilityLabel'] as unknown),
+    ).toEqual(['Valider', 'Annuler']);
+    await fireEvent.press(button('Valider'));
+    expect(handlers.confirm).toHaveBeenCalledWith(ACTION_ID);
+  });
+
+  it('se replie en « Programme complété » une fois validée, qui rouvre le détail', async () => {
+    const { update } = await renderCards([trainingAction(phasesCard())]);
+
+    await update([
+      trainingAction(phasesCard(), { state: 'done', result: { label: 'Programme complété' } }),
+    ]);
+
+    const folded = screen.getByTestId('action-line');
+    expect(folded.props['accessibilityLabel']).toBe(
+      'Programme complété : Reprise course et renfo, 3 phases décrites. Ouvrir le détail',
+    );
+    expect(within(folded).getByText('Programme complété')).toBeOnTheScreen();
+    // Its title after the lead, as every folded card: « · Reprise course et renfo · 3 phases… ».
+    expect(
+      within(folded).getByText('· Reprise course et renfo · 3 phases décrites'),
+    ).toBeOnTheScreen();
+    expect(announcePolitely).toHaveBeenCalledWith('Programme complété', { queue: true });
+    await fireEvent.press(folded);
+    const panel = screen.getByTestId('action-detail-sheet');
+    expect(within(panel).getByText('Reprise · semaines 1 à 4')).toBeOnTheScreen();
+    expect(within(panel).getByTestId('action-detail-done')).toHaveTextContent('Programme complété');
   });
 });
 

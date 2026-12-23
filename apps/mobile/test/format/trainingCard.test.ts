@@ -12,6 +12,7 @@ import {
   CARD_SESSION,
   gymSession,
   PAIN_ID,
+  phasesCard,
   programCard,
   runSession,
   trainingAction,
@@ -173,6 +174,48 @@ describe('trainingBody · Créer le programme', () => {
     // Its archive or its profile alone do not make it new: the server always writes the pains.
     expect(trainingCard(trainingAction(programCard({ addedPainZones: undefined })))).toBeNull();
     expect(trainingCard(trainingAction(programCard({ addedPainZones: [] })))).not.toBeNull();
+  });
+});
+
+describe('trainingBody · Compléter le programme (#471)', () => {
+  it('shows each phase, its weeks and what it works on, and that only the sentences are added', () => {
+    const body = trainingBody(phasesCard());
+
+    expect(body.title).toBe('Reprise course et renfo');
+    expect(body.lines).toEqual([
+      {
+        tone: 'added',
+        text: 'Reprise · semaines 1 à 4',
+        sub: 'On réhabitue le corps : course facile avec un peu de marche.',
+        label:
+          'Reprise, semaines 1 à 4 : On réhabitue le corps : course facile avec un peu de marche.',
+      },
+      {
+        tone: 'added',
+        text: 'Développement · semaines 5 à 10',
+        sub: 'On monte le volume de course d’environ 10 % par semaine.',
+        label:
+          'Développement, semaines 5 à 10 : On monte le volume de course d’environ 10 % par semaine.',
+      },
+      {
+        tone: 'added',
+        text: 'Affûtage · semaines 11 à 12',
+        sub: 'On baisse le volume pour arriver frais au 10 km.',
+        label: 'Affûtage, semaines 11 à 12 : On baisse le volume pour arriver frais au 10 km.',
+      },
+    ]);
+    expect(body.note).toBe(
+      'Seules ces phrases s’ajoutent : les noms, les semaines et les séances ne changent pas.',
+    );
+    expect(body.warning).toBeNull();
+    expect(body.plan).toBeNull();
+  });
+
+  it('names a phase of one week by its week', () => {
+    const [reprise] = trainingBody(
+      phasesCard({ phases: [{ name: 'Test', startWeek: 1, endWeek: 1, focus: 'Courir.' }] }),
+    ).lines;
+    expect(reprise?.text).toBe('Test · semaine 1');
   });
 });
 
@@ -524,6 +567,7 @@ describe('trainingContent', () => {
 
     expect(named(programCard())).toEqual(['Créer le programme', 'Créer le programme']);
     expect(named(weekCard())).toEqual(['Semaine 4 · du 21 au 27 déc.', 'Valider la semaine']);
+    expect(named(phasesCard())).toEqual(['Compléter le programme', 'Valider']);
     expect(
       named({
         kind: 'session_adjust',
@@ -612,6 +656,30 @@ describe('trainingContent', () => {
     });
     expect(content.lineTitle).toBe('Remise en forme → trail 25 km');
     expect(content.announcement).toBe('Programme créé');
+  });
+
+  it('folds « Compléter le programme » into « Programme complété », with its phases described', () => {
+    const card = phasesCard();
+    const done = trainingAction(card, { state: 'done', result: { label: 'Programme complété' } });
+    const content = trainingContent(done, card);
+
+    expect(content.line).toEqual({
+      mark: 'done',
+      lead: 'Programme complété',
+      label: 'Programme complété : Reprise course et renfo, 3 phases décrites. Ouvrir le détail',
+    });
+    expect(content.lineTitle).toBe('Reprise course et renfo · 3 phases décrites');
+    const one = phasesCard({ phases: [{ name: 'Test', startWeek: 1, endWeek: 1, focus: 'a' }] });
+    expect(trainingContent(trainingAction(one), one).lineTitle).toBe(
+      'Reprise course et renfo · 1 phase décrite',
+    );
+    const cancelled = trainingContent(trainingAction(card, { state: 'cancelled' }), card);
+    expect(cancelled.cancelledText).toBe('Tu as annulé. Les phases restent comme elles étaient.');
+    const changed = trainingContent(
+      trainingAction(card, { state: 'failed', failure: 'changed' }),
+      card,
+    );
+    expect(changed.failedText).toBe('Ton entraînement a changé depuis la proposition.');
   });
 
   it('folds a cancelled card into a line « Annulé », its title struck out', () => {

@@ -503,6 +503,93 @@ describe('TrainingStore', () => {
     });
   });
 
+  describe('the sentences of the phases of a program (#471)', () => {
+    const phases = [
+      { name: 'Reprise', startWeek: 1, endWeek: 2 },
+      { name: 'Développement', startWeek: 3, endWeek: 4, focus: 'Monter le volume.' },
+    ];
+
+    it('writes what each phase works on, cleaned, and nothing else', () => {
+      const { program, gym: first } = seedProgram({ phases });
+      const described = db.training.describePhases(program.id, [
+        { startWeek: 3, focus: ' On monte le volume d’environ 10 %. ' },
+        { startWeek: 1, focus: 'On réhabitue le corps.' },
+      ]);
+      // A phase already described is written again: the owner changes a sentence this way.
+      expect(described.phases).toEqual([
+        { name: 'Reprise', startWeek: 1, endWeek: 2, focus: 'On réhabitue le corps.' },
+        {
+          name: 'Développement',
+          startWeek: 3,
+          endWeek: 4,
+          focus: 'On monte le volume d’environ 10 %.',
+        },
+      ]);
+      expect(db.training.activeProgram()).toEqual(described);
+      expect(described).toMatchObject({ title: program.title, weeks: 4, status: 'active' });
+      expect(db.training.week(program.id, 1)[0]).toEqual(first);
+    });
+
+    it('refuses a phase the program does not have, one described twice, or one left out', () => {
+      const { program } = seedProgram({ phases });
+      const refusedWith = (described: { startWeek: number; focus: string }[]) =>
+        refused(() => db.training.describePhases(program.id, described));
+      expect(
+        refusedWith([
+          { startWeek: 1, focus: 'Reprise.' },
+          { startWeek: 2, focus: 'Inconnue.' },
+          { startWeek: 3, focus: 'Développement.' },
+        ]),
+      ).toEqual({
+        reason: 'invalid',
+        message: "Une phase décrite n'est pas une phase du programme.",
+      });
+      expect(
+        refusedWith([
+          { startWeek: 1, focus: 'Reprise.' },
+          { startWeek: 1, focus: 'Reprise encore.' },
+          { startWeek: 3, focus: 'Développement.' },
+        ]),
+      ).toEqual({ reason: 'invalid', message: 'Une phase du programme est décrite deux fois.' });
+      expect(refusedWith([{ startWeek: 1, focus: 'Reprise.' }])).toEqual({
+        reason: 'invalid',
+        message: "Une phase du programme n'est pas décrite : chacune a sa phrase.",
+      });
+      const blank = refusedWith([
+        { startWeek: 1, focus: ' ' },
+        { startWeek: 3, focus: 'Développement.' },
+      ]);
+      expect(blank.reason).toBe('invalid');
+      expect(db.training.activeProgram()?.phases.map((phase) => phase.focus)).toEqual([
+        null,
+        'Monter le volume.',
+      ]);
+    });
+
+    it('refuses a program archived or unknown', () => {
+      const { program } = seedProgram({ phases });
+      db.training.createProgram(programInput({ title: 'Trail' }));
+      const described = [
+        { startWeek: 1, focus: 'Reprise.' },
+        { startWeek: 3, focus: 'Développement.' },
+      ];
+      expect(refusal(() => db.training.describePhases(program.id, described))).toBe('conflict');
+      expect(refusal(() => db.training.describePhases(UNKNOWN_ID, described))).toBe('not_found');
+    });
+
+    it('offers to describe them once, only while a phase has no sentence', () => {
+      const { program } = seedProgram({ phases });
+      expect(db.training.offerPhasesOnce(program.id)).toBe(true);
+      expect(db.training.offerPhasesOnce(program.id)).toBe(false);
+      // Another program, all its phases described: nothing to offer.
+      const described = db.training.createProgram(
+        programInput({ phases: [{ name: 'Reprise', startWeek: 1, endWeek: 4, focus: 'Courir.' }] }),
+      );
+      expect(db.training.offerPhasesOnce(described.id)).toBe(false);
+      expect(db.training.offerPhasesOnce(UNKNOWN_ID)).toBe(false);
+    });
+  });
+
   describe('a session done', () => {
     it('logs a set, and replaces it when the same set comes again', () => {
       const { gym: planned } = seedProgram();

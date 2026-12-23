@@ -28,6 +28,9 @@ import {
   type TrainingHistoryResponse,
   type TrainingPainLog,
   trainingPhaseSchema,
+  trainingPhaseDescriptionSchema,
+  MAX_TRAINING_PHASES,
+  type TrainingPhase,
   type TrainingPlannedSession,
   type TrainingProgram,
   type TrainingSessionDetail,
@@ -55,6 +58,7 @@ import {
   INVALID_ADJUST,
   INVALID_FEEDBACK,
   INVALID_NEXT_MORNING,
+  INVALID_PHASES,
   INVALID_PROGRAM,
   INVALID_RESCHEDULE,
   INVALID_RUN,
@@ -65,6 +69,9 @@ import {
   NO_PAIN_DURING,
   NOT_A_RUN,
   PAIN_NOT_FOUND,
+  PHASE_MISSING,
+  PHASE_TWICE,
+  PHASE_UNKNOWN,
   PROGRAM_ARCHIVED,
   PROGRAM_NOT_FOUND,
   SAME_EXERCISE_TWICE,
@@ -168,6 +175,35 @@ function toProgram(row: ProgramRow): TrainingProgram | undefined {
     status: row.status,
   });
   return parsed.success ? parsed.data : undefined;
+}
+
+/** The sentences of the phases, as the store takes them: one at least, as many as a program has. */
+const phaseDescriptionsSchema = z
+  .array(trainingPhaseDescriptionSchema)
+  .min(1)
+  .max(MAX_TRAINING_PHASES);
+
+/**
+ * The phases of a program, each with the sentence written for it (#471), named by the week it
+ * starts on: refused when one names no phase, names one twice, or one is left out.
+ */
+function describedPhases(
+  phases: readonly TrainingPhase[],
+  sentences: readonly { startWeek: number; focus: string }[],
+): TrainingPhase[] {
+  const byStart = new Map<number, string>();
+  for (const { startWeek, focus } of sentences) {
+    if (!phases.some((phase) => phase.startWeek === startWeek)) {
+      throw new TrainingError('invalid', PHASE_UNKNOWN);
+    }
+    if (byStart.has(startWeek)) throw new TrainingError('invalid', PHASE_TWICE);
+    byStart.set(startWeek, focus);
+  }
+  return phases.map((phase) => {
+    const focus = byStart.get(phase.startWeek);
+    if (focus === undefined) throw new TrainingError('invalid', PHASE_MISSING);
+    return { ...phase, focus };
+  });
 }
 
 function sessionFields(row: SessionRow) {
@@ -301,6 +337,22 @@ export interface TrainingProgramStore {
   createProgram(input: TrainingProgramInput): TrainingProgram;
   getProgram(id: string): TrainingProgram | undefined;
   activeProgram(): TrainingProgram | undefined;
+  /**
+   * Writes what each phase of a program still active works on (#471), a phase already described
+   * written again: one sentence for each of its phases, named by the week it starts on, none left
+   * out, none twice, none unknown. Only the sentences change: the names, the weeks and the
+   * sessions stay. The program afterwards.
+   */
+  describePhases(
+    programId: string,
+    phases: readonly z.input<typeof trainingPhaseDescriptionSchema>[],
+  ): TrainingProgram;
+  /**
+   * Whether the review offers to describe the phases of a program (#471): one of them has no
+   * sentence, and it was never offered. Offered, it is noted at once (`phases_offered_at`): never
+   * again, whatever came of it.
+   */
+  offerPhasesOnce(programId: string): boolean;
   /**
    * The week of the active program `today` falls in: the first before the program starts, the
    * last once it is over; `undefined` without a program.
@@ -711,6 +763,36 @@ export function createTrainingProgramStore(
     activeProgram() {
       const row = activeRow();
       return row === undefined ? undefined : toProgram(row);
+    },
+    describePhases(programId, input) {
+      const sentences = checked(phaseDescriptionsSchema, input, INVALID_PHASES);
+      return db.transaction(() => {
+        const row = requireProgram(programId);
+        if (row.status !== 'active') throw new TrainingError('conflict', PROGRAM_ARCHIVED);
+        const phases = describedPhases(readable(toProgram(row)).phases, sentences);
+        const written = db
+          .update(trainingPrograms)
+          .set({ phases: JSON.stringify(phases), updatedAt: now() })
+          .where(eq(trainingPrograms.id, programId))
+          .returning()
+          .get();
+        return readable(toProgram(written));
+      });
+    },
+    offerPhasesOnce(programId) {
+      return db.transaction(() => {
+        const row = programRow(programId);
+        if (row?.phasesOfferedAt !== null) return false;
+        const program = toProgram(row);
+        if (program === undefined || program.phases.every((phase) => phase.focus !== null)) {
+          return false;
+        }
+        db.update(trainingPrograms)
+          .set({ phasesOfferedAt: now() })
+          .where(eq(trainingPrograms.id, programId))
+          .run();
+        return true;
+      });
     },
     currentWeek(today) {
       const row = activeRow();
