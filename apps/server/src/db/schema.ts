@@ -898,3 +898,87 @@ export const mailAlerts = sqliteTable(
   },
   (table) => [index('mail_alerts_batch_id_idx').on(table.batchId)],
 );
+
+/** The states of an MCP server (`mcpServerStateSchema`). */
+export const MCP_SERVER_STATES = ['connected', 'unreachable', 'error'] as const;
+
+/** Why an MCP server is in `error` (`mcpServerErrorSchema`): a fixed reason. */
+export const MCP_SERVER_ERRORS = [
+  'refused_key',
+  'oauth_required',
+  'crashed',
+  'local_unavailable',
+] as const;
+
+/**
+ * The MCP servers the owner added (step 8c). The name is unique without its case (`name_key`);
+ * `prefix`, drawn from it at the adding and never changed, starts the names the model sees of its
+ * tools (`<prefix>__<tool>`). An online server (`remote`) has its `url`, and its key in `secret`
+ * with the header it goes in (`auth_header`, `null` for `Authorization: Bearer`); a local one its
+ * `argv` and `env` (JSON). The key and the values of the variables never leave the server: no
+ * route, no log, no message to the model holds them; replaced or removed, they go through
+ * `afterErase`. `state_since`: when the server came into its state.
+ */
+export const mcpServers = sqliteTable(
+  'mcp_servers',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    /** The name lowercased: the uniqueness of the names is this one. */
+    nameKey: text('name_key').notNull(),
+    prefix: text('prefix').notNull(),
+    kind: text('kind', { enum: ['remote', 'local'] }).notNull(),
+    url: text('url'),
+    authHeader: text('auth_header'),
+    secret: text('secret'),
+    argv: text('argv'),
+    env: text('env'),
+    state: text('state', { enum: MCP_SERVER_STATES }).notNull(),
+    stateSince: integer('state_since').notNull(),
+    error: text('error', { enum: MCP_SERVER_ERRORS }),
+    /** The last line of a local server that stopped: for the app only. */
+    errorLine: text('error_line'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('mcp_servers_name_key_unique').on(table.nameKey),
+    uniqueIndex('mcp_servers_prefix_unique').on(table.prefix),
+    check('mcp_servers_kind_check', sql`${table.kind} IN ('remote', 'local')`),
+    check('mcp_servers_state_check', sql`${table.state} IN ('connected', 'unreachable', 'error')`),
+  ],
+);
+
+/**
+ * The tools of an MCP server, by their original name, in the order of the server (`position`).
+ * `exposed_name` is the name the model sees, kept once given. `description` is cut, `input_schema`
+ * the JSON schema as the server gives it (`null` for a tool refused: `refused`). `fingerprint`
+ * hashes the whole description, the schema and the read-only hint: a change pauses the tool
+ * (`review = 'changed'`, with its `changes` in JSON) until the owner read it. A tool the server no
+ * longer lists stays, `present` false.
+ */
+export const mcpTools = sqliteTable(
+  'mcp_tools',
+  {
+    serverId: text('server_id')
+      .notNull()
+      .references(() => mcpServers.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    exposedName: text('exposed_name').notNull().unique(),
+    description: text('description').notNull(),
+    inputSchema: text('input_schema'),
+    readOnly: integer('read_only', { mode: 'boolean' }).notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+    confirm: integer('confirm', { mode: 'boolean' }).notNull().default(true),
+    /** The validation was put back on by a change, after the owner had switched it off. */
+    confirmRestored: integer('confirm_restored', { mode: 'boolean' }).notNull().default(false),
+    review: text('review', { enum: ['changed', 'new'] }),
+    changes: text('changes').notNull().default('[]'),
+    previousDescription: text('previous_description'),
+    refused: text('refused', { enum: ['too_big', 'bad_schema', 'bad_name'] }),
+    present: integer('present', { mode: 'boolean' }).notNull().default(true),
+    position: integer('position').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.serverId, table.name] })],
+);

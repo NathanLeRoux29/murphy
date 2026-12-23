@@ -22,6 +22,8 @@ import { greetingRoutes } from './routes/greetings.js';
 import { healthRoutes } from './routes/health.js';
 import { listRoutes } from './routes/lists.js';
 import { mailAlertRoutes } from './routes/mailAlerts.js';
+import { mcpRoutes } from './routes/mcp.js';
+import { createMcpHub } from './mcp/hub.js';
 import { memoryRoutes } from './routes/memory.js';
 import { messageRoutes } from './routes/messages.js';
 import { personalityRoutes } from './routes/personality.js';
@@ -46,6 +48,7 @@ import { serverVersion } from './version.js';
 import type { GmailAccount } from './tools/gmailCommon.js';
 import type { ToolRegistry } from './tools/registry.js';
 import { createVoiceAvailability } from './voice/availability.js';
+import { type Network, systemNetwork } from './web/network.js';
 
 /** Where log lines go; satisfied by a pino destination stream. */
 export interface LogStream {
@@ -136,6 +139,17 @@ export interface AppDeps {
    * generation has ended.
    */
   onShutdownDeadline?: () => void;
+  /**
+   * Where the online MCP servers are reached: the real network by default. Only the tests replace
+   * it, from code (`mcpTestNetwork`); no setting does. Whatever it is, every address is checked
+   * public by the guarded connector.
+   */
+  mcpNetwork?: Network;
+  /**
+   * The timers of the MCP servers (delays, tries again, readings); the global ones by default,
+   * apart for the same reason as `photoTimers`.
+   */
+  mcpTimers?: Timers;
 }
 
 /**
@@ -227,6 +241,13 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     log: app.log,
     replies: activeReplies,
   });
+  // The MCP servers, each kept connected; reached once the routes are in place (step 8c).
+  const mcp = createMcpHub({
+    db: deps.db,
+    network: deps.mcpNetwork ?? systemNetwork,
+    timers: deps.mcpTimers ?? systemTimers,
+    log: app.log,
+  });
   // Each reply then saves what it received, ends its own stream and frees its lock; an abandoned
   // title is not saved. Once this resolves, the caller may close the database.
   app.addHook('onClose', async () => {
@@ -239,11 +260,18 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     documents.close();
     // The reading in progress is aborted at once; waited for below, with the replies.
     const mailWatchClosed = mailWatch.close();
+    const mcpClosed = mcp.close();
     const replies = Promise.all([activeReplies.abortAll(), titles.abortAll()]);
     // A run cut short may have written all the same: it gets a while to end on its own first.
     await settlesWithin(actionRuns.close(), options.actionGraceMs, timers);
     // One deadline for all: the greetings are not waited for after the replies.
-    const ended = Promise.all([replies, actionRuns.abortAll(), greetingsClosed, mailWatchClosed]);
+    const ended = Promise.all([
+      replies,
+      actionRuns.abortAll(),
+      greetingsClosed,
+      mailWatchClosed,
+      mcpClosed,
+    ]);
     if (!(await settlesWithin(ended, options.shutdownTimeoutMs, timers))) {
       // A reply still generating its title counts in both.
       const pending = activeReplies.inFlight;
@@ -304,6 +332,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       void mailWatch.poll();
     },
   });
+  await app.register(mcpRoutes, { db: deps.db, hub: mcp });
   // The voice services of `config.voice`, asked with a short delay; none when they are unset.
   await app.register(voiceRoutes, {
     availability: createVoiceAvailability(deps.config.voice),
@@ -324,5 +353,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await documents.start();
   if (deps.extraRoutes !== undefined) await app.register(deps.extraRoutes, { mailWatch });
   mailWatch.start();
+  mcp.start();
   return app;
 }

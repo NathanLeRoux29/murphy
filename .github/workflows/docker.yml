@@ -11,6 +11,7 @@ on:
     paths:
       - 'apps/server/**'
       - 'packages/shared/**'
+      - 'packages/mcp-test-server/package.json'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'

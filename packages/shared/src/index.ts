@@ -14,6 +14,7 @@ export * from './lists';
 export * from './mailActionCards';
 export * from './mailAlerts';
 export * from './mailResults';
+export * from './mcp';
 export * from './memory';
 export * from './occurrences';
 export * from './personality';

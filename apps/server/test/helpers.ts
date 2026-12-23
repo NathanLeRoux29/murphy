@@ -15,6 +15,7 @@ import type { Timers } from '../src/timers.js';
 import { createProductionTools } from '../src/tools/production.js';
 import { createToolRegistry, type ToolDefinition } from '../src/tools/registry.js';
 import type { WebSearchServices } from '../src/tools/webSearch.js';
+import type { Network } from '../src/web/network.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
@@ -56,6 +57,10 @@ export interface TestAppOverrides {
   onShutdownDeadline?: () => void;
   /** The version `/health` gives; that of the environment by default. */
   version?: string;
+  /** Where the online MCP servers are reached (`mcpTestNetwork`); the real network by default. */
+  mcpNetwork?: Network;
+  /** The timers of the MCP servers: their delays, their tries again, their readings. */
+  mcpTimers?: Timers;
 }
 
 export interface TestApp {
@@ -159,6 +164,8 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     ...(overrides.onShutdownDeadline === undefined
       ? {}
       : { onShutdownDeadline: overrides.onShutdownDeadline }),
+    ...(overrides.mcpNetwork === undefined ? {} : { mcpNetwork: overrides.mcpNetwork }),
+    ...(overrides.mcpTimers === undefined ? {} : { mcpTimers: overrides.mcpTimers }),
   });
   built.app = app;
   // Cleanups run in reverse order: the app closes before the database.

@@ -63,6 +63,19 @@ describe('error handler', () => {
     expect(envelope(res.body, 'conflict').message).toBe('Déjà là.');
   });
 
+  it('gives the reason of an AppError beside its code, when it has one', async () => {
+    app = Fastify();
+    registerErrorHandler(app);
+    app.get('/x', () => {
+      throw new AppError(502, 'unavailable', 'Ne répond pas.', 'unreachable');
+    });
+    const res = await app.inject({ method: 'GET', url: '/x' });
+    expect(res.statusCode).toBe(502);
+    expect(res.json()).toEqual({
+      error: { code: 'unavailable', message: 'Ne répond pas.', reason: 'unreachable' },
+    });
+  });
+
   it('hides unexpected errors and logs the original', async () => {
     const lines: string[] = [];
     const res = await internalError('/boom', lines);

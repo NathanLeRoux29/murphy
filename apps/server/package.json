@@ -26,6 +26,7 @@
   "dependencies": {
     "@ai-sdk/openai-compatible": "^3.0.100",
     "@fastify/rate-limit": "^11.3.0",
+    "@modelcontextprotocol/client": "catalog:",
     "ai": "^7.1.1",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
@@ -38,6 +39,7 @@
   },
   "devDependencies": {
     "@mozilla/readability": "^0.6.0",
+    "@murphy/mcp-test-server": "workspace:*",
     "@murphy/shared": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "catalog:",

@@ -218,6 +218,13 @@
       "when": 1798041461464,
       "tag": "0030_training_phases_offered",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798044112620,
+      "tag": "0031_mcp_servers",
+      "breakpoints": true
     }
   ]
 }

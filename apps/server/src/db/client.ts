@@ -13,6 +13,7 @@ import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createListStore, type ListStore } from './lists';
 import { createMailAlertStore, type MailAlertStore } from './mailAlerts';
+import { createMcpStore, type McpStore } from './mcp';
 import { createMemoryStore, type MemoryStore } from './memory';
 import {
   createReminderStore,
@@ -63,6 +64,8 @@ export interface Db {
    * with the batches the phone took (#440).
    */
   mailAlerts: MailAlertStore;
+  /** The MCP servers the owner added, and the catalog of their tools (step 8c). */
+  mcp: McpStore;
   /**
    * The training: the profile, the pains followed, the programs and their sessions, and what was
    * done of them. The pains and the feelings are health data: never in a journal nor an error.
@@ -210,6 +213,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     exercises: createExerciseStore(db),
     briefing: createBriefingStore(db, now, newId),
     mailAlerts: createMailAlertStore(db, now, newId, afterErase),
+    mcp: createMcpStore(db, now, newId, afterErase),
     training: {
       ...trainingProfile,
       ...trainingPains,
