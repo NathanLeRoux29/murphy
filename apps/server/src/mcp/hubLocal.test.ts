@@ -112,6 +112,7 @@ describe('McpHub.addLocal', () => {
     [[{ name: 'dico_cle', value: 'x' }]],
     [[{ name: 'PATH', value: '/tmp' }]],
     [[{ name: 'LD_PRELOAD', value: '/tmp/x.so' }]],
+    [[{ name: '__proto__', value: 'x' }]],
     [
       [
         { name: 'DICO_CLE', value: 'a' },

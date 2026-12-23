@@ -4,6 +4,7 @@ import { type CallToolResult, ProtocolError } from '@modelcontextprotocol/client
 import {
   isMcpArgvAllowed,
   isMcpEnvAllowed,
+  isMcpEnvNameAllowed,
   MAX_LOCAL_MCP_SERVERS,
   MAX_MCP_SERVERS,
   type McpFailureReason,
@@ -213,6 +214,8 @@ function envOf(
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const { name, value } of vars) {
+    // The name checked first: `__proto__` would change the object rather than add a variable.
+    if (!isMcpEnvNameAllowed(name)) throw new McpHubError('invalid_env');
     const kept = value ?? (Object.hasOwn(current, name) ? current[name] : undefined);
     if (Object.hasOwn(env, name) || kept === undefined) throw new McpHubError('invalid_env');
     env[name] = kept;
