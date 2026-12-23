@@ -148,8 +148,16 @@ export const apiErrorCodeSchema = z.enum([
   'unavailable',
   'internal',
 ]);
+/**
+ * The body of every error. `reason`: why, more precisely than `code`, for the app to choose its
+ * text (`mcpFailureReasonSchema`, say); absent from most errors.
+ */
 export const apiErrorSchema = z.object({
-  error: z.object({ code: apiErrorCodeSchema, message: z.string().min(1) }),
+  error: z.object({
+    code: apiErrorCodeSchema,
+    message: z.string().min(1),
+    reason: z.string().min(1).optional(),
+  }),
 });
 
 export type Conversation = z.infer<typeof conversationSchema>;

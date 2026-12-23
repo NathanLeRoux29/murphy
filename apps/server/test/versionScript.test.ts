@@ -134,6 +134,7 @@ describe('les numéros des paquets', () => {
       'apps/mobile/package.json',
       'apps/server/package.json',
       'packages/shared/package.json',
+      'packages/mcp-test-server/package.json',
     ]) {
       const { version } = JSON.parse(readFileSync(join(repoRoot, manifest), 'utf8')) as {
         version?: unknown;

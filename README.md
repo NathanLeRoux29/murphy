@@ -10,6 +10,7 @@ Appli personnelle pour discuter avec Murphy, un agent IA, depuis son téléphone
 apps/mobile      → appli Expo (React Native)   — plan 3 (voir apps/mobile/README.md)
 apps/server      → serveur Node.js             — plan 2 (voir apps/server/README.md)
 packages/shared  → schémas et types partagés
+packages/mcp-test-server → serveur MCP de test « Notes de test » (tests seulement)
 docs/            → specs et plans
 ```
 

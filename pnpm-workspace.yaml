@@ -31,6 +31,10 @@ catalog:
   html-entities: 2.6.0
   # Calculs de l'outil calculate (#271), évalués dans un espace restreint.
   mathjs: ^15.3.0
+  # SDK officiel de MCP, v2 (Apache-2.0) : le client pour le serveur (serveurs MCP, étape 8c),
+  # le serveur pour le serveur MCP de test du dépôt. Épinglés ensemble : ils partagent leur cœur.
+  '@modelcontextprotocol/client': 2.5.0
+  '@modelcontextprotocol/server': 2.5.0
 overrides:
   # GHSA-3924-r96c-gp9w (minimatch 11.0.6 à 11.0.9, via ESLint) : correctif dans la même version mineure.
   'minimatch@>=11.0.6 <11.0.10': 11.0.10

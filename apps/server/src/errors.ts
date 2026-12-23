@@ -3,10 +3,15 @@ import type { ApiErrorCode } from '@murphy/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 export class AppError extends Error {
+  /**
+   * `reason`: why, more precisely than `code`, for the app to choose its text (a fixed word,
+   * `mcpFailureReasonSchema` say); absent from most errors.
+   */
   constructor(
     readonly statusCode: number,
     readonly code: ApiErrorCode,
     message: string,
+    readonly reason?: string,
   ) {
     super(message);
     this.name = 'AppError';
@@ -56,8 +61,9 @@ function fastifyClientErrorStatus(error: unknown): number | undefined {
 function envelope(
   code: ApiErrorCode,
   message: string,
-): { error: { code: ApiErrorCode; message: string } } {
-  return { error: { code, message } };
+  reason?: string,
+): { error: { code: ApiErrorCode; message: string; reason?: string } } {
+  return { error: { code, message, ...(reason === undefined ? {} : { reason }) } };
 }
 
 /**
@@ -68,7 +74,7 @@ function envelope(
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((error: unknown, request, reply) => {
     if (error instanceof AppError) {
-      return reply.code(error.statusCode).send(envelope(error.code, error.message));
+      return reply.code(error.statusCode).send(envelope(error.code, error.message, error.reason));
     }
     const status = fastifyClientErrorStatus(error);
     if (status !== undefined) {

@@ -211,6 +211,13 @@
       "when": 1798036100054,
       "tag": "0029_training_weeks_monday",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1798042556418,
+      "tag": "0030_mcp_servers",
+      "breakpoints": true
     }
   ]
 }
