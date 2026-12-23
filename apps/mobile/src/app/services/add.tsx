@@ -5,9 +5,9 @@ import {
   mcpKeySchema,
   parseMcpUrl,
 } from '@murphy/shared';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { mcpApi } from '../../api';
 import { failureMessage, failureOf, type ApiFailure } from '../../api/errors';
@@ -16,12 +16,14 @@ import { Globe, Terminal } from '../../components/icons';
 import {
   EnvFields,
   FieldHelp,
+  INVALID_HEADER,
+  INVALID_KEY,
   KeyFields,
   McpField,
   newEnvDraft,
   type EnvDraft,
 } from '../../components/McpForm';
-import { McpBox, McpButton } from '../../components/McpParts';
+import { McpBox, McpButton, McpTrying } from '../../components/McpParts';
 import { useFocusRead } from '../../components/useFocusRead';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
@@ -40,10 +42,9 @@ interface Errors {
 
 const NO_NAME = 'Donne un nom au serveur.';
 const INVALID_URL = 'L’adresse doit commencer par https://.';
-const INVALID_KEY = 'Clé invalide.';
-const INVALID_HEADER = 'Cet en-tête ne peut pas porter la clé.';
 const INVALID_COMMAND = 'La commande doit commencer par npx ou uvx.';
 const INVALID_ENV_NAME = 'Nom de variable invalide : majuscules, chiffres et _ (DICO_CLE).';
+const NO_ENV_VALUE = 'Donne une valeur à chaque nouvelle variable.';
 const NOT_INSTALLED =
   'Les serveurs locaux ne sont pas installés sur le serveur de Murphy : voir le guide d’installation, sur le PC.';
 
@@ -105,6 +106,18 @@ export default function AddServiceScreen() {
   const [trying, setTrying] = useState(false);
   // A 409 `local_unavailable` says it even when the list could not be read.
   const [localRefused, setLocalRefused] = useState(false);
+  // « Modifier »: the names of the saved variables, whose value left empty is kept.
+  const [savedNames, setSavedNames] = useState<ReadonlySet<string>>(() => new Set());
+  // The answer of a try navigates only while the form is shown: left, it stays where it is.
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      return () => {
+        focused.current = false;
+      };
+    }, []),
+  );
   // « Modifier »: the server is read first; `null` once read (or when adding), else its state.
   const [editLoad, setEditLoad] = useState<{ failed: string | null } | null>(
     editing === null ? null : { failed: null },
@@ -120,6 +133,7 @@ export default function AddServiceScreen() {
         setName(server.name);
         setCommand(server.command ?? '');
         setVars(server.env.map((envName) => newEnvDraft(envName)));
+        setSavedNames(new Set(server.env));
         setEditLoad(null);
       },
       (error: unknown) => {
@@ -152,8 +166,14 @@ export default function AddServiceScreen() {
       }
     } else {
       if (!commandOk(command)) found.command = INVALID_COMMAND;
-      if (filledVars(vars).some((draft) => !ENV_NAME.test(draft.name.trim()))) {
+      const filled = filledVars(vars);
+      if (filled.some((draft) => !ENV_NAME.test(draft.name.trim()))) {
         found.env = INVALID_ENV_NAME;
+      } else if (
+        editing !== null &&
+        filled.some((draft) => draft.value === '' && !savedNames.has(draft.name.trim()))
+      ) {
+        found.env = NO_ENV_VALUE;
       }
     }
     return found;
@@ -175,6 +195,7 @@ export default function AddServiceScreen() {
           })),
         });
         clearSecrets();
+        if (!focused.current) return;
         if (router.canGoBack()) router.back();
         else router.replace(`/services/${encodeURIComponent(editing)}`);
         return;
@@ -199,10 +220,11 @@ export default function AddServiceScreen() {
               })),
             });
       clearSecrets();
-      router.replace(`/services/${encodeURIComponent(added.server.id)}`);
+      if (focused.current) router.replace(`/services/${encodeURIComponent(added.server.id)}`);
     } catch (error) {
       const failure = failureOf(error);
-      if (failure.kind === 'server' && failure.reason === 'local_unavailable') {
+      // Adding, « Local » shows the grey box; editing, the refusal goes in the red box.
+      if (failure.kind === 'server' && failure.reason === 'local_unavailable' && editing === null) {
         setLocalRefused(true);
       } else {
         setErrors(errorsOf(failure));
@@ -242,6 +264,7 @@ export default function AddServiceScreen() {
             label="En ligne"
             icon={Globe}
             selected={kind === 'remote'}
+            disabled={trying}
             onPress={() => {
               setKind('remote');
               setErrors({});
@@ -251,6 +274,7 @@ export default function AddServiceScreen() {
             label="Local"
             icon={Terminal}
             selected={kind === 'local'}
+            disabled={trying}
             onPress={() => {
               setKind('local');
               setErrors({});
@@ -272,9 +296,11 @@ export default function AddServiceScreen() {
               label="Nom"
               value={name}
               onChangeText={(value) => {
-                setName(value.slice(0, MAX_MCP_SERVER_NAME_LENGTH));
+                // Counted in characters, as the server does: an emoji is never cut in two.
+                setName(Array.from(value).slice(0, MAX_MCP_SERVER_NAME_LENGTH).join(''));
               }}
               error={errors.name ?? null}
+              editable={!trying}
             />
           )}
           {kind === 'remote' ? (
@@ -287,6 +313,7 @@ export default function AddServiceScreen() {
                 keyboardType="url"
                 placeholder="https://"
                 error={errors.url ?? null}
+                editable={!trying}
               />
               <KeyFields
                 keyLabel="Clé (facultative)"
@@ -300,6 +327,7 @@ export default function AddServiceScreen() {
                 header={header}
                 onHeader={setHeader}
                 headerError={errors.header ?? null}
+                disabled={trying}
               />
             </>
           ) : (
@@ -311,6 +339,7 @@ export default function AddServiceScreen() {
                 mono
                 placeholder="npx -y paquet@1.2.3"
                 error={errors.command ?? null}
+                editable={!trying}
               />
               <FieldHelp>
                 Seulement <Text style={styles.code}>npx</Text> ou{' '}
@@ -321,7 +350,8 @@ export default function AddServiceScreen() {
                 vars={vars}
                 onChange={setVars}
                 error={errors.env ?? null}
-                keepEmpty={editing !== null}
+                {...(editing === null ? {} : { savedNames })}
+                disabled={trying}
               />
             </>
           )}
@@ -330,10 +360,7 @@ export default function AddServiceScreen() {
 
       {trying && (
         <View style={styles.card}>
-          <View accessible accessibilityLiveRegion="polite" style={styles.trying}>
-            <ActivityIndicator color={colors.accent} />
-            <Text style={styles.tryingText}>{`Connexion à ${name.trim()}…`}</Text>
-          </View>
+          <McpTrying name={name.trim()} />
           {kind === 'local' && (
             <Text style={styles.tryingHelp}>
               Un serveur local télécharge son paquet au premier lancement : jusqu’à 2 minutes.
@@ -365,18 +392,21 @@ function Segment({
   label,
   icon,
   selected,
+  disabled,
   onPress,
 }: {
   label: string;
   icon: typeof Globe;
   selected: boolean;
+  disabled: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{ selected }}
+      accessibilityState={{ selected, disabled }}
+      disabled={disabled}
       style={[styles.segment, selected && styles.segmentOn]}
       onPress={onPress}
     >
@@ -425,12 +455,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.card,
     paddingHorizontal: spacing[3],
     paddingVertical: spacing[2],
-  },
-  trying: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], minHeight: MIN_TOUCH },
-  tryingText: {
-    color: colors.textStrong,
-    fontFamily: fontFamily.semiBold,
-    fontSize: fontSize.body,
   },
   tryingHelp: {
     paddingBottom: spacing[1],

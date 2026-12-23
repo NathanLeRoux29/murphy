@@ -119,7 +119,8 @@ export function McpToolRow({
         <McpSwitch
           label={tool.name}
           checked={tool.enabled}
-          disabled={busy || unusable}
+          // A tool Murphy cannot use, or gone, may still be switched off, never on.
+          disabled={busy || (unusable && !tool.enabled)}
           busy={busy}
           onPress={onToggleEnabled}
         />

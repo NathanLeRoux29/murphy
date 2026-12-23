@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 
 import { fetch as appFetch } from '../../src/api/fetch';
@@ -207,6 +208,9 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
     expect(screen.getByRole('button', { name: 'Ajouter' })).toBeDisabled();
     await press('Ajouter');
     expect(posts(calls)).toHaveLength(1);
+    // Rien ne change pendant l'essai : ni les champs ni la sorte de serveur.
+    expect(screen.getByLabelText('Adresse').props['editable']).toBe(false);
+    expect(screen.getByRole('button', { name: 'Local' })).toBeDisabled();
 
     await act(async () => {
       answer(json({ server: NOTES, tools: [] }, 201));
@@ -214,6 +218,37 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
     });
     await settle();
     expect(screen).toHavePathname(`/services/${NOTES.id}`);
+  });
+
+  it('quitté pendant l’essai, l’écran ne navigue plus à la réponse', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    serveForm({
+      localAvailable: true,
+      onAdd: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+    });
+    await renderRouter('./src/app', { initialUrl: '/services' });
+    await fireEvent.press(await screen.findByRole('button', { name: 'Ajouter un serveur' }));
+    await screen.findByTestId('services-add-screen');
+    await settle();
+    await type('Nom', 'Notes de test');
+    await type('Adresse', 'https://notes.exemple.test/mcp');
+    await press('Ajouter');
+    await settle();
+
+    await act(async () => {
+      router.back();
+      await Promise.resolve();
+    });
+    expect(screen).toHavePathname('/services');
+    await act(async () => {
+      answer(json({ server: NOTES, tools: [] }, 201));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(screen).toHavePathname('/services');
   });
 
   it('clé refusée : l’encadré rouge, rien n’est perdu de ce qui est tapé', async () => {
@@ -376,6 +411,29 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
     );
     expect(screen.getByLabelText('Commande').props['value']).toBe('uvx exemple-mcp-dico');
     expect(screen.getByLabelText('Valeur de DICO_CLE').props['value']).toBe(VALUE);
+  });
+
+  it('« Modifier » : une nouvelle variable demande sa valeur ; « non installé » dans l’encadré', async () => {
+    const calls = serveForm({
+      extra: (call) =>
+        call.method === 'PATCH'
+          ? refusal(409, 'conflict', NOT_INSTALLED, 'local_unavailable')
+          : undefined,
+    });
+    await openForm(`/services/add?edit=${DICO.id}`);
+
+    await press('Ajouter une variable');
+    await type('Nom de la variable 3', 'DICO_REGION');
+    expect(screen.getByLabelText('Valeur de DICO_REGION').props['placeholder']).toBe('Valeur');
+    await press('Enregistrer');
+    await settle();
+    expect(screen.getByText('Donne une valeur à chaque nouvelle variable.')).toBeOnTheScreen();
+    expect(calls.filter((call) => call.method === 'PATCH')).toEqual([]);
+
+    await type('Valeur de DICO_REGION', VALUE);
+    await press('Enregistrer');
+    await settle();
+    expect(screen.getByTestId('add-error')).toHaveTextContent(NOT_INSTALLED);
   });
 
   it('« Modifier » un serveur local : la commande et les noms, valeurs vides gardées', async () => {

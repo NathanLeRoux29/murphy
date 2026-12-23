@@ -6,7 +6,7 @@ import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { mcpApi } from '../api';
 import { Icon } from '../components/Icon';
 import { ChevronRight, Globe, Plug, Plus, Terminal } from '../components/icons';
-import { McpBox, McpButton } from '../components/McpParts';
+import { MCP_STATE_COLORS, McpBox, McpButton } from '../components/McpParts';
 import { useFocusLoad } from '../components/useFocusLoad';
 import { serverStateLabel, toolsCountLabel } from '../format/mcp';
 import { listenForeground } from '../state/conversations';
@@ -14,12 +14,6 @@ import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } fro
 
 /** The height of a server's line, as in the maquette. */
 const SERVER_ROW_HEIGHT = 64;
-
-const STATE_COLORS = Object.freeze({
-  connected: colors.success,
-  unreachable: colors.warning,
-  error: colors.danger,
-});
 
 const readServers = () => mcpApi.list();
 
@@ -116,7 +110,7 @@ function ServerLine({ server, first }: { server: McpServer; first: boolean }) {
   const kind = server.kind === 'remote' ? 'En ligne' : 'Local';
   const tools = toolsCountLabel(server);
   const state = serverStateLabel(server.state);
-  const color = STATE_COLORS[server.state];
+  const color = MCP_STATE_COLORS[server.state];
   return (
     <Pressable
       accessibilityRole="button"

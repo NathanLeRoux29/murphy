@@ -1,3 +1,4 @@
+import { MAX_MCP_ENV_VARS } from '@murphy/shared';
 import type { ReactNode } from 'react';
 import {
   Pressable,
@@ -32,6 +33,8 @@ export interface McpFieldProps {
   editable?: boolean;
   /** Without the label above it: a field of a pair, its label said to screen readers alone. */
   bare?: boolean;
+  /** Typed in capitals: the name of a variable. */
+  capitals?: boolean;
 }
 
 export function McpField({
@@ -45,6 +48,7 @@ export function McpField({
   keyboardType,
   editable = true,
   bare = false,
+  capitals = false,
 }: McpFieldProps) {
   const input = (
     <TextInput
@@ -56,7 +60,7 @@ export function McpField({
       placeholder={placeholder}
       placeholderTextColor={colors.textSecondary}
       keyboardType={keyboardType}
-      autoCapitalize="none"
+      autoCapitalize={capitals ? 'characters' : 'none'}
       autoCorrect={false}
       // A key or a value is never offered to the keyboard's suggestions nor to a password manager.
       autoComplete="off"
@@ -81,9 +85,9 @@ export function McpField({
 }
 
 /** A refusal under a field, said politely by screen readers. */
-export function FieldError({ text, testID }: { text: string; testID?: string }) {
+export function FieldError({ text }: { text: string }) {
   return (
-    <Text testID={testID} accessibilityLiveRegion="polite" style={styles.error}>
+    <Text accessibilityLiveRegion="polite" style={styles.error}>
       {text}
     </Text>
   );
@@ -93,6 +97,12 @@ export function FieldError({ text, testID }: { text: string; testID?: string }) 
 export function FieldHelp({ children }: { children: ReactNode }) {
   return <Text style={styles.help}>{children}</Text>;
 }
+
+/** A key the server would refuse: not printable, or with a line break. */
+export const INVALID_KEY = 'Clé invalide.';
+
+/** A header that cannot carry the key (`Host`, `Content-*`…), as the server says it. */
+export const INVALID_HEADER = 'Cet en-tête ne peut pas porter la clé.';
 
 export interface KeyFieldsProps {
   keyLabel: string;
@@ -104,6 +114,8 @@ export interface KeyFieldsProps {
   header: string;
   onHeader: (value: string) => void;
   headerError?: string | null;
+  /** While the server is tried: nothing changes. */
+  disabled?: boolean;
 }
 
 /**
@@ -120,10 +132,18 @@ export function KeyFields({
   header,
   onHeader,
   headerError = null,
+  disabled = false,
 }: KeyFieldsProps) {
   return (
     <>
-      <McpField label={keyLabel} value={keyValue} onChangeText={onKey} secure error={keyError} />
+      <McpField
+        label={keyLabel}
+        value={keyValue}
+        onChangeText={onKey}
+        secure
+        error={keyError}
+        editable={!disabled}
+      />
       <View style={styles.helpRow}>
         <Text style={styles.help}>
           Envoyée dans l’en-tête <Text style={styles.code}>Authorization: Bearer …</Text> ·
@@ -131,7 +151,8 @@ export function KeyFields({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={headerOpen ? 'Bearer par défaut' : 'Autre en-tête'}
-          accessibilityState={{ expanded: headerOpen }}
+          accessibilityState={{ expanded: headerOpen, disabled }}
+          disabled={disabled}
           style={styles.link}
           onPress={onToggleHeader}
         >
@@ -147,6 +168,7 @@ export function KeyFields({
             mono
             placeholder="X-API-Key"
             error={headerError}
+            editable={!disabled}
           />
           <FieldHelp>La clé est alors envoyée seule, sans « Bearer ».</FieldHelp>
         </>
@@ -162,15 +184,17 @@ export interface EnvDraft {
   value: string;
 }
 
-/** The most variables of a local server (`MAX_MCP_ENV_VARS`). */
-const MAX_ENV = 20;
-
 export interface EnvFieldsProps {
   vars: readonly EnvDraft[];
   onChange: (vars: EnvDraft[]) => void;
   error?: string | null;
-  /** Editing a saved server: an empty value keeps the saved one. */
-  keepEmpty?: boolean;
+  /**
+   * Editing a saved server: the names of its variables, whose value left empty keeps the saved
+   * one. A new or renamed variable needs its value.
+   */
+  savedNames?: ReadonlySet<string>;
+  /** While the server is tried: nothing changes. */
+  disabled?: boolean;
 }
 
 let nextEnvId = 1;
@@ -185,7 +209,13 @@ export function newEnvDraft(name = ''): EnvDraft {
  * The variables of a local server: one line per pair, a name and a masked value, « × » to remove
  * it, « Ajouter une variable » under them (20 at most).
  */
-export function EnvFields({ vars, onChange, error = null, keepEmpty = false }: EnvFieldsProps) {
+export function EnvFields({
+  vars,
+  onChange,
+  error = null,
+  savedNames,
+  disabled = false,
+}: EnvFieldsProps) {
   function update(id: number, change: Partial<EnvDraft>) {
     onChange(vars.map((draft) => (draft.id === id ? { ...draft, ...change } : draft)));
   }
@@ -202,6 +232,8 @@ export function EnvFields({ vars, onChange, error = null, keepEmpty = false }: E
               <McpField
                 bare
                 mono
+                capitals
+                editable={!disabled}
                 label={`Nom de la variable ${number}`}
                 value={draft.name}
                 placeholder="NOM"
@@ -215,9 +247,10 @@ export function EnvFields({ vars, onChange, error = null, keepEmpty = false }: E
                 bare
                 mono
                 secure
+                editable={!disabled}
                 label={valueLabel}
                 value={draft.value}
-                placeholder={keepEmpty ? 'Inchangée' : 'Valeur'}
+                placeholder={savedNames?.has(draft.name.trim()) === true ? 'Inchangée' : 'Valeur'}
                 onChangeText={(value) => {
                   update(draft.id, { value });
                 }}
@@ -226,6 +259,8 @@ export function EnvFields({ vars, onChange, error = null, keepEmpty = false }: E
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Retirer la variable"
+              accessibilityState={{ disabled }}
+              disabled={disabled}
               style={styles.remove}
               onPress={() => {
                 onChange(vars.filter((other) => other.id !== draft.id));
@@ -236,14 +271,16 @@ export function EnvFields({ vars, onChange, error = null, keepEmpty = false }: E
           </View>
         );
       })}
-      {keepEmpty && vars.length > 0 && (
+      {savedNames !== undefined && savedNames.size > 0 && (
         <FieldHelp>Une valeur laissée vide garde celle qui est enregistrée.</FieldHelp>
       )}
       {error !== null && <FieldError text={error} />}
-      {vars.length < MAX_ENV && (
+      {vars.length < MAX_MCP_ENV_VARS && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Ajouter une variable"
+          accessibilityState={{ disabled }}
+          disabled={disabled}
           style={styles.addVar}
           onPress={() => {
             onChange([...vars, newEnvDraft()]);

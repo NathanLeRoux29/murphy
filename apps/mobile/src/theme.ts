@@ -272,13 +272,11 @@ export const exerciseColors = Object.freeze({
 /**
  * Réglages › Services (#479, maquette MCP, parties 3 et 6): the borders of the badges of a tool
  * (green « Lecture seule annoncée », yellow « Description changée », violet « Nouvel outil »), the
- * yellow wash under the new description of « Avant / Maintenant », and the track of the spinner
- * of « Connexion à … ».
+ * yellow wash under the new description of « Avant / Maintenant ».
  */
 export const serviceColors = Object.freeze({
   readOnlyBorder: '#14532D',
   changedBorder: '#4A3B0A',
   newBorder: trainingColors.goalLine,
   inserted: '#4A3B0A55',
-  spinnerTrack: '#FFFFFF22',
 } as const);

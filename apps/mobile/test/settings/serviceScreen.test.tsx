@@ -310,6 +310,15 @@ describe('écran d’un serveur MCP (#479)', () => {
     expect(
       within(after).getByRole('switch', { name: 'Demander une validation pour note_create' }),
     ).toBeEnabled();
+
+    // La note de « J'ai lu » part dès que la validation est touchée de nouveau.
+    const confirm = () =>
+      screen.getByRole('switch', { name: 'Demander une validation pour note_create' });
+    await fireEvent.press(confirm());
+    await settle();
+    await fireEvent.press(confirm());
+    await settle();
+    expect(screen.queryByText(/Nouvelle description gardée/)).toBeNull();
   });
 
   it('schéma changé et lecture seule retirée : leurs badges et « J’ai lu », sans avant / maintenant', async () => {
@@ -343,7 +352,8 @@ describe('écran d’un serveur MCP (#479)', () => {
       tools: [
         { ...DELETE, name: 'big', refused: 'too_big' },
         { ...DELETE, name: 'odd', refused: 'bad_schema' },
-        { ...SEARCH, name: 'gone', present: false },
+        { ...SEARCH, name: 'gone', present: false, enabled: false },
+        { ...SEARCH, name: 'left_on', present: false },
       ],
     });
     await openServer();
@@ -353,6 +363,8 @@ describe('écran d’un serveur MCP (#479)', () => {
     expect(within(toolCard('odd')).getByText('Outil illisible pour Murphy')).toBeOnTheScreen();
     expect(within(toolCard('gone')).getByText('Retiré par le serveur')).toBeOnTheScreen();
     expect(within(toolCard('gone')).getByRole('switch', { name: 'gone' })).toBeDisabled();
+    // Encore allumé, un outil retiré se coupe : le serveur l'accepte.
+    expect(within(toolCard('left_on')).getByRole('switch', { name: 'left_on' })).toBeEnabled();
   });
 
   it('injoignable : depuis quand, l’encadré jaune, outils connus grisés, « Réessayer »', async () => {
@@ -504,6 +516,32 @@ describe('écran d’un serveur MCP (#479)', () => {
       path: `/mcp/servers/${NOTES.id}`,
       body: undefined,
     });
+    expect(screen).toHavePathname('/services');
+    alert.mockRestore();
+  });
+
+  it('retirer un serveur déjà retiré revient à la liste, sans second envoi', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const { calls } = serveServer(
+      { server: NOTES, tools: [] },
+      {
+        extra: (call) =>
+          call.method === 'DELETE' ? refusal(404, 'not_found', 'Serveur introuvable.') : undefined,
+      },
+    );
+    await renderRouter('./src/app', { initialUrl: '/services' });
+    await fireEvent.press(await screen.findByRole('button', { name: /^Notes de test, en ligne/ }));
+    await screen.findByTestId('service-screen');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Retirer ce serveur' }));
+    const confirm = (alert.mock.calls[0]?.[2] as AlertButton[])[1];
+    await act(async () => {
+      confirm?.onPress?.();
+      confirm?.onPress?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(calls.filter((call) => call.method === 'DELETE')).toHaveLength(1);
     expect(screen).toHavePathname('/services');
     alert.mockRestore();
   });

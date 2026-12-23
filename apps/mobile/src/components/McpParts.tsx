@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
   colors,
@@ -47,7 +47,11 @@ export function McpBox({
           <Icon icon={icon} size={iconSize.small} color={boxIconColors[tone]} />
         </View>
       )}
-      <Text accessibilityLiveRegion="polite" style={[styles.boxText, boxTextStyles[tone]]}>
+      <Text
+        // A refusal is said as it comes; the other boxes are read with the screen.
+        accessibilityLiveRegion={tone === 'danger' ? 'polite' : 'none'}
+        style={[styles.boxText, boxTextStyles[tone]]}
+      >
         {children}
       </Text>
     </View>
@@ -60,6 +64,23 @@ const boxIconColors: Readonly<Record<BoxTone, string>> = Object.freeze({
   danger: colors.dangerSoft,
   off: colors.text,
 });
+
+/** The color of a server's state: its dot, and its word in the list. */
+export const MCP_STATE_COLORS = Object.freeze({
+  connected: colors.success,
+  unreachable: colors.warning,
+  error: colors.danger,
+});
+
+/** « Connexion à Notes de test… », with its spinner, while a server is tried. */
+export function McpTrying({ name }: { name: string }) {
+  return (
+    <View accessible accessibilityLiveRegion="polite" style={styles.trying}>
+      <ActivityIndicator color={colors.accent} />
+      <Text style={styles.tryingText}>{`Connexion à ${name}…`}</Text>
+    </View>
+  );
+}
 
 /** A button of the maquette: white (`primary`), outlined (`secondary`), red (`danger`). */
 export function McpButton({
@@ -165,6 +186,12 @@ const styles = StyleSheet.create({
   buttonOff: { opacity: 0.45 },
   buttonText: { fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   buttonTextBold: { fontFamily: fontFamily.bold },
+  trying: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], minHeight: MIN_TOUCH },
+  tryingText: {
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
   switchArea: { minHeight: MIN_TOUCH, minWidth: MIN_TOUCH, justifyContent: 'center' },
   track: {
     width: 52,

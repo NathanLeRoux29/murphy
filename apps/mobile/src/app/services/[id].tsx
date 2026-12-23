@@ -7,22 +7,19 @@ import {
 } from '@murphy/shared';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Alert,
-  AppState,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { mcpApi } from '../../api';
 import { failureMessage, failureOf } from '../../api/errors';
 import { RefreshCw, Trash2 } from '../../components/icons';
-import { KeyFields } from '../../components/McpForm';
-import { McpBox, McpButton, McpSwitch } from '../../components/McpParts';
+import { INVALID_HEADER, INVALID_KEY, KeyFields } from '../../components/McpForm';
+import {
+  MCP_STATE_COLORS,
+  McpBox,
+  McpButton,
+  McpSwitch,
+  McpTrying,
+} from '../../components/McpParts';
 import { McpToolRow } from '../../components/McpToolRow';
 import { useFocusLoad } from '../../components/useFocusLoad';
 import { serverStateLabel, sinceLabel } from '../../format/mcp';
@@ -32,14 +29,6 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../t
 /** The height of the state's line, as in the maquette. */
 const STATE_HEIGHT = 52;
 
-const DOT_COLORS = Object.freeze({
-  connected: colors.success,
-  unreachable: colors.warning,
-  error: colors.danger,
-});
-
-const INVALID_KEY = 'Clé invalide.';
-const INVALID_HEADER = 'Cet en-tête ne peut pas porter la clé.';
 const KEEP_CONFIRM = 'La validation reste demandée : à toi de la couper si tu veux.';
 
 /** A read of the server, with the number of the writes finished when it started. */
@@ -120,6 +109,9 @@ export default function ServiceScreen() {
   const [retrying, setRetrying] = useState(false);
   const [retried, setRetried] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  // One removal at a time; and the screen navigates only while it is shown.
+  const removing = useRef(false);
+  const focused = useRef(false);
 
   // The key being replaced: typed masked, forgotten once sent or closed.
   const [keyOpen, setKeyOpen] = useState(false);
@@ -131,15 +123,20 @@ export default function ServiceScreen() {
   const [keyRefusal, setKeyRefusal] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState(false);
 
+  // A new focus or foreground drops « dernier essai à l'instant »: the state is read again.
   useFocusEffect(
-    useCallback(
-      () =>
-        listenForeground(AppState, () => {
-          setRetried(false);
-          reread();
-        }),
-      [reread],
-    ),
+    useCallback(() => {
+      focused.current = true;
+      setRetried(false);
+      const stop = listenForeground(AppState, () => {
+        setRetried(false);
+        reread();
+      });
+      return () => {
+        focused.current = false;
+        stop();
+      };
+    }, [reread]),
   );
 
   if (load.stage === 'loading') {
@@ -199,7 +196,7 @@ export default function ServiceScreen() {
 
   async function saveKey() {
     const sentHeader = headerOpen && header.trim() !== '' ? header.trim() : undefined;
-    const keyOk = mcpKeySchema.safeParse(newKey).success && newKey !== '';
+    const keyOk = mcpKeySchema.safeParse(newKey).success;
     const headerOk = sentHeader === undefined || mcpHeaderNameSchema.safeParse(sentHeader).success;
     setKeyError(keyOk ? null : INVALID_KEY);
     setHeaderError(headerOk ? null : INVALID_HEADER);
@@ -231,6 +228,8 @@ export default function ServiceScreen() {
     const next = !tool[field];
     setToolErrors((current) => without(current, tool.name));
     setPending((current) => ({ ...current, [tool.name]: { [field]: next } }));
+    // What « J'ai lu » said is past once the tool is touched again.
+    setReadNotes((current) => without(current, tool.name));
     try {
       const stored = await mcpApi.updateTool(id, tool.name, { [field]: next });
       writesDone.current += 1;
@@ -280,15 +279,24 @@ export default function ServiceScreen() {
     reread();
   }
 
+  /** Removes the server; one already removed (404) counts as removed. Then back to the list. */
   async function remove() {
+    if (removing.current) return;
+    removing.current = true;
     setActionError(null);
     try {
       await mcpApi.remove(id);
-      if (router.canGoBack()) router.back();
-      else router.replace('/services');
     } catch (error) {
-      setActionError(failureMessage(failureOf(error)));
+      const failure = failureOf(error);
+      if (failure.kind !== 'server' || failure.status !== 404) {
+        removing.current = false;
+        setActionError(failureMessage(failure));
+        return;
+      }
     }
+    if (!focused.current) return;
+    if (router.canGoBack()) router.back();
+    else router.replace('/services');
   }
 
   function confirmRemoval() {
@@ -332,7 +340,7 @@ export default function ServiceScreen() {
       <Stack.Screen options={{ title: server.name }} />
       <View style={styles.card}>
         <View testID="service-state" accessible style={styles.state}>
-          <View style={[styles.dot, { backgroundColor: DOT_COLORS[server.state] }]} />
+          <View style={[styles.dot, { backgroundColor: MCP_STATE_COLORS[server.state] }]} />
           <Text style={styles.stateTitle}>
             {retrying ? 'Connexion…' : serverStateLabel(server.state)}
           </Text>
@@ -388,7 +396,7 @@ export default function ServiceScreen() {
             }}
             headerError={headerError}
           />
-          {savingKey && <Trying name={server.name} />}
+          {savingKey && <McpTrying name={server.name} />}
           {keyRefusal !== null && (
             <McpBox tone="danger" testID="key-error">
               {keyRefusal}
@@ -513,16 +521,6 @@ function noop() {
   // The switches of a server set aside wait for it: they do nothing.
 }
 
-/** « Connexion à Notes de test… », with its spinner. */
-function Trying({ name }: { name: string }) {
-  return (
-    <View accessible accessibilityLiveRegion="polite" style={styles.trying}>
-      <ActivityIndicator color={colors.accent} />
-      <Text style={styles.tryingText}>{`Connexion à ${name}…`}</Text>
-    </View>
-  );
-}
-
 /** A line of the server's card: « Adresse », « Clé »… with, on the right, a link. */
 function Line({
   name,
@@ -639,12 +637,6 @@ const styles = StyleSheet.create({
   },
   buttons: { flexDirection: 'row', gap: spacing[2] },
   flex: { flex: 1 },
-  trying: { flexDirection: 'row', alignItems: 'center', gap: spacing[2], minHeight: MIN_TOUCH },
-  tryingText: {
-    color: colors.textStrong,
-    fontFamily: fontFamily.semiBold,
-    fontSize: fontSize.body,
-  },
   explanation: {
     marginHorizontal: spacing[1],
     color: colors.textSecondary,
