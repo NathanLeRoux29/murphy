@@ -389,18 +389,6 @@ describe('onglet Semaine', () => {
     });
   });
 
-  it('montre l’objectif et l’avancée du cycle', async () => {
-    await openScreen();
-
-    const goal = screen.getByTestId('training-goal');
-    expect(within(goal).getByText('Objectif')).toBeOnTheScreen();
-    expect(
-      within(goal).getByText('Remise en forme, puis trail de 25 km en avril'),
-    ).toBeOnTheScreen();
-    expect(within(goal).getByText('Semaine 3 sur 12 · phase « reprise »')).toBeOnTheScreen();
-    expect(flatStyle(screen.getByTestId('training-goal-bar'))).toMatchObject({ width: '25%' });
-  });
-
   it('peint la carte de l’objectif en dégradé, du violet sombre au fond des cartes', async () => {
     await openScreen();
 
@@ -417,46 +405,8 @@ describe('onglet Semaine', () => {
     });
   });
 
-  it('avant le début du programme, dit le jour où il commence', async () => {
-    await openScreen({
-      ...defaultServer(),
-      program: { ...activeProgram, today: '2026-12-13', currentWeek: 1, sessions: [] },
-    });
-
-    const goal = screen.getByTestId('training-goal');
-    expect(within(goal).getByText('Commence le lundi 14 décembre')).toBeOnTheScreen();
-    expect(flatStyle(screen.getByTestId('training-goal-bar'))).toMatchObject({ width: '0%' });
-  });
-
-  it('après sa fin, dit « Programme terminé » et propose de préparer la suite', async () => {
-    const create = jest
-      .spyOn(useConversationStore.getState(), 'create')
-      .mockClear()
-      .mockResolvedValue({ ok: true, value: conversation(CONVERSATION_ID, null) });
-    const sendFirst = jest
-      .spyOn(useMessageStore.getState(), 'sendFirst')
-      .mockClear()
-      .mockReturnValue(true);
-    await openScreen({
-      ...defaultServer(),
-      program: { ...activeProgram, today: '2027-03-08', currentWeek: 12, sessions: [] },
-    });
-
-    const goal = screen.getByTestId('training-goal');
-    expect(within(goal).getByText('Programme terminé')).toBeOnTheScreen();
-    expect(flatStyle(screen.getByTestId('training-goal-bar'))).toMatchObject({ width: '100%' });
-
-    await press('Préparer la suite avec Murphy');
-
-    await waitFor(() => {
-      expect(screen).toHavePathname(`/c/${CONVERSATION_ID}`);
-    });
-    expect(create).toHaveBeenCalledTimes(1);
-    expect(sendFirst).toHaveBeenCalledWith(
-      CONVERSATION_ID,
-      'Mon programme d’entraînement est terminé : aide-moi à préparer la suite.',
-    );
-  });
+  // La carte du programme (titre, cycle, frise, phases, feuille d'une semaine, programme à venir
+  // ou terminé) : trainingProgram.test.tsx.
 
   it('montre les sept jours, les jours sans séance en repos', async () => {
     await openScreen();

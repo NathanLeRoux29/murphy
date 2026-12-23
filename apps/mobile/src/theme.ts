@@ -110,6 +110,8 @@ export const trainingColors = Object.freeze({
   goalGradientEnd: colors.surface,
   painOrange: '#F59E0B',
   painOrangeBackground: '#2A1C05',
+  /** Une semaine à venir dans la frise du programme (#472) : blanc à 12 %. */
+  timelineUpcoming: '#FFFFFF1F',
 } as const);
 
 /**

@@ -5,6 +5,7 @@ import type {
   TrainingSessionDetail,
 } from '@murphy/shared';
 import { router } from 'expo-router';
+import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { trainingApi } from '../api';
@@ -93,18 +94,52 @@ async function readHistory(): Promise<HistoryData> {
  * of the exercise most recently done with a load. The server sends the weeks the most recent first
  * but the sessions of a week the oldest first: they are turned round here.
  */
-export function TrainingHistory({ currentWeek }: { currentWeek: number }) {
+export function TrainingHistory({
+  currentWeek,
+  shownWeek = null,
+  onShowWeek,
+}: {
+  currentWeek: number;
+  /** The week to bring into view, from the sheet of a week done (#472); `null` for none. */
+  shownWeek?: number | null;
+  /** Called with where that week stands, from the top of the tab's parent, once laid out. */
+  onShowWeek?: (y: number) => void;
+}) {
   const { load, retry } = useFocusLoad(readHistory);
+  // Where the tab and the week to show stand: the week is brought into view once both are known.
+  const tabY = useRef<number | null>(null);
+  const weekY = useRef<number | null>(null);
+  function reveal(): void {
+    if (tabY.current !== null && weekY.current !== null) onShowWeek?.(tabY.current + weekY.current);
+  }
   if (load.stage === 'loading') return <Text style={trainingStyles.hint}>Chargement…</Text>;
   if (load.stage === 'failed') return <TabFailure message={load.message} onRetry={retry} />;
   const { history, pains, progress } = load.value;
   return (
-    <View testID="training-history" style={trainingStyles.tab}>
+    <View
+      testID="training-history"
+      style={trainingStyles.tab}
+      onLayout={(event) => {
+        tabY.current = event.nativeEvent.layout.y;
+        reveal();
+      }}
+    >
       {history.weeks.length === 0 && (
         <Text style={trainingStyles.hint}>Aucune séance faite pour l’instant.</Text>
       )}
       {history.weeks.map((week) => (
-        <View key={week.weekNumber}>
+        <View
+          key={week.weekNumber}
+          testID={`training-history-week-${String(week.weekNumber)}`}
+          onLayout={
+            week.weekNumber === shownWeek
+              ? (event) => {
+                  weekY.current = event.nativeEvent.layout.y;
+                  reveal();
+                }
+              : undefined
+          }
+        >
           <SectionHeader
             title={
               week.weekNumber === currentWeek

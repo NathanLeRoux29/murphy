@@ -9,7 +9,16 @@ import { ChevronDown } from './icons';
  * for the pill of the sources and for « N étapes ». For the eye only: the button itself says
  * whether the list shows.
  */
-export function Chevron({ expanded, testID }: { expanded: boolean; testID: string }) {
+export function Chevron({
+  expanded,
+  testID,
+  color = colors.textSecondary,
+}: {
+  expanded: boolean;
+  testID: string;
+  /** Grey by default; the button of the program's card draws it violet, as its text. */
+  color?: string;
+}) {
   return (
     <View
       testID={testID}
@@ -17,7 +26,7 @@ export function Chevron({ expanded, testID }: { expanded: boolean; testID: strin
       importantForAccessibility="no-hide-descendants"
       style={expanded && styles.expanded}
     >
-      <Icon icon={ChevronDown} size={iconSize.small} color={colors.textSecondary} />
+      <Icon icon={ChevronDown} size={iconSize.small} color={color} />
     </View>
   );
 }

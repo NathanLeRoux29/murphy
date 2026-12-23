@@ -13,7 +13,7 @@
     "documents": "Documents : un document choisi dans le sélecteur de fichiers, envoyé seul, sa carte dans la bulle et la réponse, puis un type de fichier refusé sur le téléphone",
     "agenda": "Agenda Google : lecture, cartes d’écriture et panneau « Modifier », échecs, ligne « Google » des Réglages et son écran",
     "listes": "Listes et rappels : page d’une liste (créer, ajouter, cocher, vider les cochés), cartes des listes dans la discussion (carte d’action, « Voir la liste », suppression confirmée, compteur du menu), cartes des rappels et des minuteurs (« Annuler », « Arrêter », heure demandée), page Rappels (créer, modifier)",
-    "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type »), page Entraînement, séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
+    "entrainement": "Entraînement : cartes dans la discussion (« Créer le programme », « Voir la semaine type », « Compléter le programme »), page Entraînement (carte du programme repliée puis dépliée, feuille d’une semaine à venir), séance (séries cochées, « C’était comment ? »), séance déplacée, fiche d’exercice",
     "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
     "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai), mode mains libres ouvert depuis l’accueil puis une discussion (« Je t’écoute… », Pause, Reprendre, Terminer et retour à l’écran d’avant)",
     "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier"
@@ -249,7 +249,8 @@
       "documents",
       "agenda",
       "gmail",
-      "listes"
+      "listes",
+      "entrainement"
     ],
     "apps/mobile/src/components/CitedSources.tsx": [
       "discussion",
@@ -855,6 +856,10 @@
     "apps/mobile/src/components/TrainingParts.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingProfile.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingWeek.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingProgramCard.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingTimeline.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/TrainingWeekSheet.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/useProgramOpen.ts": ["listes", "entrainement"],
     "apps/mobile/src/app/sessions/": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingSession.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingRun.tsx": ["listes", "entrainement"],
@@ -924,6 +929,7 @@
     "ecouter.yaml": 60,
     "entrainement-cartes.yaml": 90,
     "entrainement-deplacer.yaml": 100,
+    "entrainement-programme.yaml": 130,
     "entrainement-seance.yaml": 150,
     "gmail-envoyer.yaml": 100,
     "gmail-lire.yaml": 90,

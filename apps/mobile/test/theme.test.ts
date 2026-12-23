@@ -134,6 +134,7 @@ describe('couleurs de la page Entraînement (maquette du 2026-12-13)', () => {
       goalGradientEnd: '#0A0A0A',
       painOrange: '#F59E0B',
       painOrangeBackground: '#2A1C05',
+      timelineUpcoming: '#FFFFFF1F',
     });
   });
 
