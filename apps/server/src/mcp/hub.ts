@@ -756,12 +756,15 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
           toolsChanged(entry);
         });
       } catch (error) {
-        // The former configuration comes back, in the background: the app gets the failure now.
-        void reach(entry, true);
+        // Removed meanwhile: its start may have come after its stop, stopped again. Else the
+        // former configuration comes back, in the background: the app gets the failure now.
+        if (entry.removed) await stopLocal(id);
+        else void reach(entry, true);
         throw error;
       }
       if (stopped(entry)) {
         await reached.connection.close();
+        if (entry.removed) await stopLocal(id);
         throw new McpHubError('not_found');
       }
       db.mcp.setLocal(id, { argv, env });

@@ -295,6 +295,16 @@ describe('McpHub with a local server', () => {
     });
   });
 
+  it('leaves nothing running in the runner when it is removed while it starts again', async () => {
+    const { db, hub, client } = await setup();
+    const id = await hub.addLocal({ name: 'Notes', command: NOTES, env: [] });
+    const changing = hub.setLocal(id, { command: 'npx -y murphy-mcp-test@2.0.0' });
+    expect(await hub.remove(id)).toBe(true);
+    await changing.catch(() => undefined);
+    expect(await client.ids()).toEqual([]);
+    expect(db.mcp.server(id)).toBeUndefined();
+  });
+
   it('stops the server in the runner when it is removed', async () => {
     const { db, hub, client } = await setup();
     const id = await hub.addLocal({ name: 'Notes', command: NOTES, env: [] });
