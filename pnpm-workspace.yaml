@@ -51,3 +51,22 @@ overrides:
   # `react-native-svg/css`, que l'appli n'importe pas.
   'css-what@8': ^8.1.0
   'css-what@6': ^8.1.0
+  # GHSA-42h4-gpjh-8xhf, GHSA-5pwf-qwq7-cwxj, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762,
+  # GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w (domutils ≤ 4.0.2, temps de calcul ou pile épuisés
+  # par un document très imbriqué) : correctif en 4.1.0. linkedom les tire (htmlparser2 10 en 3,
+  # css-select 7 en 4) et le processus d'extraction des pages web les embarque : il lit des pages
+  # inconnues, même si linkedom n'en appelle aucune fonction (il ne prend que le Parser
+  # d'htmlparser2, et passe son propre adaptateur à css-select). La 3 vient aussi de
+  # react-native-svg → css-select 5.
+  # La 4 est un module ES seul, que Node 24 charge aussi par `require`, et n'exporte plus
+  # `isTag`… de domhandler : css-select 5 ne s'en sert que comme adaptateur par défaut, et
+  # react-native-svg lui passe toujours le sien.
+  'domutils@<4.1.0': ^4.1.0
+  # GHSA-wp8c-jm64-5g84 (parse5 7, plantage sur une paire de demi-codets mal formée) : correctif
+  # en 8.1.1, la version que le serveur utilise déjà. La 7 vient de jsdom 26 (Jest et Vitest),
+  # qu'aucun test n'utilise comme environnement ; parse5 8 garde son API (parse, serialize…).
+  'parse5@7': ^8.1.1
+  # GHSA-rwwr-mcmf-whxp (plist < 5.0.1, récursion sans limite dans le lecteur de plist binaire) :
+  # correctif en 5.0.1. plist n'arrive que par @expo/config-plugins → xcode → simple-plist, pour
+  # les projets iOS au prebuild ; simple-plist n'en appelle que `parse` et `build`, toujours là.
+  'plist@<5.0.1': ^5.0.1
