@@ -5,13 +5,15 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 export class AppError extends Error {
   /**
    * `reason`: why, more precisely than `code`, for the app to choose its text (a fixed word,
-   * `mcpFailureReasonSchema` say); absent from most errors.
+   * `mcpFailureReasonSchema` say); absent from most errors. `lastLine`: the last line of a local
+   * MCP server that stopped as it started (`crashed`), for the app alone.
    */
   constructor(
     readonly statusCode: number,
     readonly code: ApiErrorCode,
     message: string,
     readonly reason?: string,
+    readonly lastLine?: string,
   ) {
     super(message);
     this.name = 'AppError';
@@ -62,8 +64,16 @@ function envelope(
   code: ApiErrorCode,
   message: string,
   reason?: string,
-): { error: { code: ApiErrorCode; message: string; reason?: string } } {
-  return { error: { code, message, ...(reason === undefined ? {} : { reason }) } };
+  lastLine?: string,
+): { error: { code: ApiErrorCode; message: string; reason?: string; lastLine?: string } } {
+  return {
+    error: {
+      code,
+      message,
+      ...(reason === undefined ? {} : { reason }),
+      ...(lastLine === undefined ? {} : { lastLine }),
+    },
+  };
 }
 
 /**
@@ -74,7 +84,9 @@ function envelope(
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((error: unknown, request, reply) => {
     if (error instanceof AppError) {
-      return reply.code(error.statusCode).send(envelope(error.code, error.message, error.reason));
+      return reply
+        .code(error.statusCode)
+        .send(envelope(error.code, error.message, error.reason, error.lastLine));
     }
     const status = fastifyClientErrorStatus(error);
     if (status !== undefined) {

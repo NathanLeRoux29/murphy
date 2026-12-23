@@ -91,6 +91,25 @@ export function splitMcpCommand(line: string): string[] | null {
 }
 
 /**
+ * The arguments written back in one line, as the owner would type them: `splitMcpCommand` gives
+ * them back. An argument with a space or a quote goes between quotes; one with both kinds of
+ * quotes, in pieces between double quotes, joined by `'"'`.
+ */
+export function formatMcpCommand(argv: readonly string[]): string {
+  return argv
+    .map((arg) => {
+      if (/^[^\s'"]+$/.test(arg)) return arg;
+      if (!arg.includes('"')) return `"${arg}"`;
+      if (!arg.includes("'")) return `'${arg}'`;
+      return arg
+        .split('"')
+        .map((part) => `"${part}"`)
+        .join(`'"'`);
+    })
+    .join(' ');
+}
+
+/**
  * Whether the arguments may start a local server: `npx` or `uvx` first, a package after, 20
  * arguments at most of 1 to 512 characters, no control character, none of the options that run a
  * shell (`npx -c`, `--call`, `--shell`) nor read packages from a file (`uvx --with-requirements`).

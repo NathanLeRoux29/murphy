@@ -8,6 +8,7 @@ import {
   mcpHeaderNameSchema,
   mcpKeyRequestSchema,
   mcpKeySchema,
+  mcpLocalUpdateRequestSchema,
   mcpServerDetailResponseSchema,
   mcpServersResponseSchema,
   mcpToolUpdateRequestSchema,
@@ -145,6 +146,21 @@ describe('the other requests', () => {
     expect(mcpToolUpdateRequestSchema.safeParse({ enabled: 'oui' }).success).toBe(false);
   });
 
+  it('changes the command or the variables of a local server, a value kept when absent', () => {
+    expect(mcpLocalUpdateRequestSchema.parse({ command: 'npx -y paquet@2.0.0' })).toEqual({
+      command: 'npx -y paquet@2.0.0',
+    });
+    expect(
+      mcpLocalUpdateRequestSchema.parse({ env: [{ name: 'CLE', value: 'x' }, { name: 'AUTRE' }] }),
+    ).toEqual({ env: [{ name: 'CLE', value: 'x' }, { name: 'AUTRE' }] });
+    expect(mcpLocalUpdateRequestSchema.safeParse({}).success).toBe(false);
+    expect(mcpLocalUpdateRequestSchema.safeParse({ command: '' }).success).toBe(false);
+    expect(mcpLocalUpdateRequestSchema.safeParse({ env: [{ name: 'cle' }] }).success).toBe(false);
+    expect(mcpLocalUpdateRequestSchema.safeParse({ autre: 1, command: 'npx x' }).success).toBe(
+      false,
+    );
+  });
+
   it('replaces a key, with its header or not', () => {
     expect(mcpKeyRequestSchema.parse({ key: 'cle' })).toEqual({ key: 'cle' });
     expect(mcpKeyRequestSchema.safeParse({ key: 'cle', header: 'Host' }).success).toBe(false);
@@ -208,6 +224,40 @@ describe('the responses', () => {
         tools: [tool, { ...tool, review: null, changes: [], refused: 'too_big' }],
       }).tools,
     ).toHaveLength(2);
+  });
+
+  it('reads a local server: its command, the names of its variables, its last line', () => {
+    const expected = {
+      ...Object.fromEntries(Object.entries(server).filter(([key]) => key !== 'address')),
+      kind: 'local',
+      command: 'npx -y paquet@1.0.0',
+      hasKey: false,
+      env: ['DICO_CLE'],
+      state: 'error',
+      error: 'crashed',
+      lastLine: 'DICO_CLE manquante',
+    };
+    expect(
+      mcpServersResponseSchema.parse({
+        servers: [expected],
+        localAvailable: true,
+        activeTools: 0,
+        maxActiveTools: 20,
+      }).servers[0],
+    ).toEqual(expected);
+  });
+
+  it('gives the last line of a local server that stopped beside the error', () => {
+    expect(
+      apiErrorSchema.parse({
+        error: {
+          code: 'unavailable',
+          message: 'Le serveur s’est arrêté au démarrage.',
+          reason: 'crashed',
+          lastLine: 'DICO_CLE manquante',
+        },
+      }).error.lastLine,
+    ).toBe('DICO_CLE manquante');
   });
 
   it('gives the reason of a refusal beside the code of the error', () => {

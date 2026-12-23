@@ -39,6 +39,7 @@
   },
   "devDependencies": {
     "@mozilla/readability": "^0.6.0",
+    "@murphy/mcp-runner": "workspace:*",
     "@murphy/mcp-test-server": "workspace:*",
     "@murphy/shared": "workspace:*",
     "@types/better-sqlite3": "^9.6.0",

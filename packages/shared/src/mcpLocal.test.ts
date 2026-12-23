@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatMcpCommand,
   isMcpArgvAllowed,
   isMcpEnvAllowed,
   MAX_MCP_ARG_LENGTH,
@@ -60,6 +61,19 @@ describe('splitMcpCommand', () => {
 
   it('gives an empty list for a blank line', () => {
     expect(splitMcpCommand('   ')).toEqual([]);
+  });
+});
+
+describe('formatMcpCommand', () => {
+  it('writes the arguments in one line that splits back into them', () => {
+    const cases = [
+      ['npx', '-y', 'paquet@1.0.0'],
+      ['uvx', 'outil', 'deux mots', "l'apostrophe", 'les "guillemets"', `l'un "et" l'autre`],
+      ['npx', 'paquet', '$HOME', 'a\\b', ';'],
+    ];
+    for (const argv of cases) expect(splitMcpCommand(formatMcpCommand(argv))).toEqual(argv);
+    expect(formatMcpCommand(['npx', '-y', 'paquet@1.0.0'])).toBe('npx -y paquet@1.0.0');
+    expect(formatMcpCommand(['uvx', 'deux mots'])).toBe('uvx "deux mots"');
   });
 });
 

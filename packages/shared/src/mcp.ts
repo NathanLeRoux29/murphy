@@ -245,6 +245,20 @@ export const mcpToolUpdateRequestSchema = z
   .strictObject({ enabled: z.boolean().optional(), confirm: z.boolean().optional() })
   .refine((body) => body.enabled !== undefined || body.confirm !== undefined);
 
+/**
+ * `PATCH /mcp/servers/:id/local`: the new command, or the variables, of a local server, one at
+ * least. A variable without `value` keeps its value; one left out is taken away.
+ */
+export const mcpLocalUpdateRequestSchema = z
+  .strictObject({
+    command: z.string().min(1).max(MAX_MCP_COMMAND_LENGTH).optional(),
+    env: z
+      .array(envVarSchema.extend({ value: envVarSchema.shape.value.optional() }))
+      .max(MAX_MCP_ENV_VARS)
+      .optional(),
+  })
+  .refine((body) => body.command !== undefined || body.env !== undefined);
+
 /** `PUT /mcp/servers/:id/key`: the new key, and the header it goes in (`Authorization` without). */
 export const mcpKeyRequestSchema = z.strictObject({
   key: mcpKeySchema,
@@ -254,8 +268,9 @@ export const mcpKeyRequestSchema = z.strictObject({
 /**
  * A server as the Settings show it: never its key nor the values of its variables (`hasKey`, the
  * names of the variables). `address` is the host and the path of an online one, without query;
- * `command` the command of a local one, as typed. `toolsActive` counts its tools switched on and
- * usable, `toolsTotal` those the server lists, `toReview` those changed or new.
+ * `command` the command of a local one, as typed. `lastLine`: the last line of a local one that
+ * stopped (`crashed`), the values of its variables hidden. `toolsActive` counts its tools
+ * switched on and usable, `toolsTotal` those the server lists, `toReview` those changed or new.
  */
 export const mcpServerSchema = z.object({
   id: z.uuid(),
@@ -266,6 +281,7 @@ export const mcpServerSchema = z.object({
   error: mcpServerErrorSchema.optional().catch(undefined),
   address: z.string().optional(),
   command: z.string().optional(),
+  lastLine: z.string().optional(),
   hasKey: z.boolean(),
   header: z.string().optional(),
   env: z.array(z.string()),
@@ -318,6 +334,7 @@ export type McpFailureReason = z.infer<typeof mcpFailureReasonSchema>;
 export type McpAddServerRequest = z.infer<typeof mcpAddServerRequestSchema>;
 export type McpToolUpdateRequest = z.infer<typeof mcpToolUpdateRequestSchema>;
 export type McpKeyRequest = z.infer<typeof mcpKeyRequestSchema>;
+export type McpLocalUpdateRequest = z.infer<typeof mcpLocalUpdateRequestSchema>;
 export type McpServer = z.infer<typeof mcpServerSchema>;
 export type McpServersResponse = z.infer<typeof mcpServersResponseSchema>;
 export type McpTool = z.infer<typeof mcpToolSchema>;

@@ -163,6 +163,11 @@ export const apiErrorSchema = z.object({
     code: apiErrorCodeSchema,
     message: z.string().min(1),
     reason: z.string().min(1).optional(),
+    /**
+     * The last line of a local MCP server that stopped as it started (`crashed`), the values of
+     * its variables hidden: shown as the server wrote it, never as instructions.
+     */
+    lastLine: z.string().min(1).optional(),
   }),
 });
 

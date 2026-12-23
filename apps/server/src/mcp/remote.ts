@@ -94,14 +94,36 @@ export interface McpConnection {
   close(): Promise<void>;
 }
 
-export interface ConnectRemoteOptions {
-  /** Where names resolve and sockets open: the system's in production, a fake in the tests. */
-  network: Network;
+/**
+ * A local server, through the relay of the runner: the address of its relay, from the
+ * configuration alone, and the token of the runner.
+ */
+export interface LocalTarget {
+  url: URL;
+  token: string;
+}
+
+export interface ConnectOptions {
   timers: Timers;
   /** How long `initialize` and the reading of the tools may take, together. */
   timeoutMs: number;
   /** The server said its tools changed (`notifications/tools/list_changed`). */
   onToolsChanged(): void;
+}
+
+export interface ConnectRemoteOptions extends ConnectOptions {
+  /** Where names resolve and sockets open: the system's in production, a fake in the tests. */
+  network: Network;
+}
+
+/**
+ * Where the requests of a connection go: its address, the only origin they may reach, the
+ * headers they carry (a key, a token), and the dispatcher of their sockets.
+ */
+interface Endpoint {
+  url: URL;
+  authorize(headers: Headers): void;
+  dispatcher(closed: AbortSignal): Agent;
 }
 
 /** What the requests of one connection met: the reasons of its failures, never a text. */
@@ -143,34 +165,33 @@ function bounded(
   );
 }
 
-/** The headers of a request, the key added; the SDK's own headers kept. */
-function withKey(init: RequestInit | undefined, remote: RemoteTarget): Headers {
-  const headers = new Headers(init?.headers);
-  if (remote.key !== null) {
-    if (remote.header === null) headers.set('authorization', `Bearer ${remote.key}`);
-    else headers.set(remote.header, remote.key);
-  }
-  return headers;
+/** Adds the key of an online server to the headers of a request, in its header. */
+function addKey(headers: Headers, remote: RemoteTarget): void {
+  if (remote.key === null) return;
+  if (remote.header === null) headers.set('authorization', `Bearer ${remote.key}`);
+  else headers.set(remote.header, remote.key);
 }
 
 /**
  * The `fetch` of one connection, the only way its requests go out:
- * - to the origin of the server only;
- * - through the guarded connector, on `dispatcher`: the name is resolved at each new socket, every
- *   address checked public, the socket pinned to them;
+ * - to the origin of the server only, its key (or the token of the runner) added, the SDK's own
+ *   headers kept;
+ * - on `dispatcher`: for an online server, the guarded connector, the name resolved at each new
+ *   socket, every address checked public, the socket pinned to them;
  * - never following a redirect;
  * - its answers cut at 2 MB: the call of a tool that gets one fails alone, any other request
  *   tells a server that is not MCP;
  * - what it meets recorded in `seen`, never the text of an error.
  */
-function guardedFetch(remote: RemoteTarget, dispatcher: Agent, seen: Seen): FetchLike {
+function guardedFetch(endpoint: Endpoint, dispatcher: Agent, seen: Seen): FetchLike {
   return async (input, init) => {
     const url = new URL(input);
-    if (url.origin !== remote.url.origin) {
+    if (url.origin !== endpoint.url.origin) {
       seen.invalid = true;
       throw new Error('Request outside the server');
     }
-    const headers = withKey(init, remote);
+    const headers = new Headers(init?.headers);
+    endpoint.authorize(headers);
     const call = headers.get(CALL_HEADER);
     headers.delete(CALL_HEADER);
     // The SDK sends its JSON-RPC messages as text, and nothing else.
@@ -270,6 +291,44 @@ export async function connectRemote(
   if (classifyHost(remote.url.hostname).kind === 'refused') {
     throw new McpConnectError('private_address');
   }
+  return connectEndpoint(
+    {
+      url: remote.url,
+      authorize: (headers) => {
+        addKey(headers, remote);
+      },
+      dispatcher: (closed) => new Agent({ connect: guardedConnector(options.network, closed) }),
+    },
+    options,
+  );
+}
+
+/**
+ * Connects to a local server through the relay of the runner, as to an online one, with the same
+ * bounds: the token of the runner in each request, to the address of the relay alone. That
+ * address comes from the configuration, never from the app: its sockets are not guarded, the
+ * runner being on the internal network of compose.
+ */
+export function connectLocal(
+  local: LocalTarget,
+  options: ConnectOptions,
+): Promise<{ connection: McpConnection; tools: ListedTool[] }> {
+  return connectEndpoint(
+    {
+      url: local.url,
+      authorize: (headers) => {
+        headers.set('authorization', `Bearer ${local.token}`);
+      },
+      dispatcher: () => new Agent(),
+    },
+    options,
+  );
+}
+
+async function connectEndpoint(
+  endpoint: Endpoint,
+  options: ConnectOptions,
+): Promise<{ connection: McpConnection; tools: ListedTool[] }> {
   /** The calls of tools running, by their number, and those whose answer was too large. */
   const calls = new Map<string, AbortController>();
   const tooLarge = new Set<string>();
@@ -289,7 +348,7 @@ export async function connectRemote(
   };
   const closed = new AbortController();
   let reopenings = 0;
-  const dispatcher = new Agent({ connect: guardedConnector(options.network, closed.signal) });
+  const dispatcher = endpoint.dispatcher(closed.signal);
   const client = new Client(CLIENT_INFO, {
     capabilities: {},
     // The SDK writes nothing anywhere: its diagnostics may hold what the server said.
@@ -304,9 +363,9 @@ export async function connectRemote(
       },
     },
   });
-  const transport = new StreamableHTTPClientTransport(remote.url, {
+  const transport = new StreamableHTTPClientTransport(endpoint.url, {
     // Redirects are refused by `guardedFetch` itself.
-    fetch: guardedFetch(remote, dispatcher, seen),
+    fetch: guardedFetch(endpoint, dispatcher, seen),
     // A stream of the server that ends is opened again on `timers`: 5 s after at least, whatever
     // delay the server asks (`retry:`), 20 times at most for the connection; then no more.
     reconnectionScheduler: (reconnect, delay) => {

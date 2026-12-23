@@ -76,6 +76,23 @@ describe('error handler', () => {
     });
   });
 
+  it('gives the last line of a local MCP server beside the reason, when there is one', async () => {
+    app = Fastify();
+    registerErrorHandler(app);
+    app.get('/x', () => {
+      throw new AppError(502, 'unavailable', 'Arrêté.', 'crashed', 'DICO_CLE manquante');
+    });
+    const res = await app.inject({ method: 'GET', url: '/x' });
+    expect(res.json()).toEqual({
+      error: {
+        code: 'unavailable',
+        message: 'Arrêté.',
+        reason: 'crashed',
+        lastLine: 'DICO_CLE manquante',
+      },
+    });
+  });
+
   it('hides unexpected errors and logs the original', async () => {
     const lines: string[] = [];
     const res = await internalError('/boom', lines);

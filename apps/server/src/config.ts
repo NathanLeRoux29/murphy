@@ -3,6 +3,7 @@ import {
   accessTokenProblem,
   type AccessTokenProblem,
   MAX_VOICES,
+  MCP_RUNNER_TOKEN_MIN_LENGTH,
 } from '@murphy/shared';
 import { z } from 'zod';
 
@@ -42,6 +43,11 @@ export interface Config {
   readonly google: { readonly clientId: string; readonly clientSecret: string } | null;
   /** The voice services, each `null` when its address is unset (see `VoiceConfig`). */
   readonly voice: VoiceConfig;
+  /**
+   * The runner of the local MCP servers (Docker profile `mcp`) and its token; `null` without them,
+   * and « Local » is not available. The token goes to the runner only, never to a log nor a reply.
+   */
+  readonly mcpRunner: { readonly url: string; readonly token: string } | null;
 }
 
 /**
@@ -267,6 +273,15 @@ const schema = z
     GOOGLE_CLIENT_ID: secret.optional(),
     GOOGLE_CLIENT_SECRET: secret.optional(),
     ...voiceShape,
+    // Both or neither: the local MCP servers are not available without them.
+    MCP_RUNNER_URL: baseUrl(trimTrailingSlashes).optional(),
+    MCP_RUNNER_TOKEN: secret
+      .regex(/^[\x21-\x7E]+$/, 'doit être en ASCII')
+      .min(
+        MCP_RUNNER_TOKEN_MIN_LENGTH,
+        `doit faire au moins ${String(MCP_RUNNER_TOKEN_MIN_LENGTH)} caractères`,
+      )
+      .optional(),
   })
   .superRefine((values, ctx) => {
     requireWith(values, ctx, [
@@ -274,6 +289,8 @@ const schema = z
       ['GITHUB_REPO', 'GITHUB_TOKEN'],
       ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
       ['GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID'],
+      ['MCP_RUNNER_URL', 'MCP_RUNNER_TOKEN'],
+      ['MCP_RUNNER_TOKEN', 'MCP_RUNNER_URL'],
     ]);
     checkVoice(values, ctx);
   });
@@ -292,6 +309,8 @@ const OPTIONAL_VARIABLES = [
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
   ...Object.keys(voiceShape),
+  'MCP_RUNNER_URL',
+  'MCP_RUNNER_TOKEN',
 ];
 
 /** Names of every environment variable `loadConfig` reads. */
@@ -355,5 +374,9 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
             clientSecret: values.GOOGLE_CLIENT_SECRET,
           }),
     voice: toVoiceConfig(values),
+    mcpRunner:
+      values.MCP_RUNNER_URL === undefined || values.MCP_RUNNER_TOKEN === undefined
+        ? null
+        : Object.freeze({ url: values.MCP_RUNNER_URL, token: values.MCP_RUNNER_TOKEN }),
   });
 }
