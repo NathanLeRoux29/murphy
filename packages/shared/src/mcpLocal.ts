@@ -69,24 +69,26 @@ const CONTROL = /\p{Cc}/u;
  */
 export function splitMcpCommand(line: string): string[] | null {
   const args: string[] = [];
-  let current: string | null = null;
+  let current = '';
+  /** An argument is open: `""` is one, empty. */
+  let open = false;
   let quote: '"' | "'" | null = null;
   for (const char of line) {
     if (quote !== null) {
       if (char === quote) quote = null;
-      else current = (current ?? '') + char;
+      else current += char;
     } else if (char === ' ' || char === '\t') {
-      if (current !== null) args.push(current);
-      current = null;
-    } else if (char === '"' || char === "'") {
-      quote = char;
-      current ??= '';
+      if (open) args.push(current);
+      current = '';
+      open = false;
     } else {
-      current = (current ?? '') + char;
+      if (char === '"' || char === "'") quote = char;
+      else current += char;
+      open = true;
     }
   }
   if (quote !== null) return null;
-  if (current !== null) args.push(current);
+  if (open) args.push(current);
   return args;
 }
 
