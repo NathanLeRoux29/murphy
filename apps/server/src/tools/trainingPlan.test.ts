@@ -30,9 +30,24 @@ function programArgs(overrides: Record<string, unknown> = {}) {
     startDay: '2026-12-14',
     weeks: 12,
     phases: [
-      { name: 'Reprise', startWeek: 1, endWeek: 3 },
-      { name: 'Développement', startWeek: 4, endWeek: 10 },
-      { name: 'Affûtage', startWeek: 11, endWeek: 12 },
+      {
+        name: 'Reprise',
+        startWeek: 1,
+        endWeek: 3,
+        focus: 'Courir sans douleur, 3 fois par semaine.',
+      },
+      {
+        name: 'Développement',
+        startWeek: 4,
+        endWeek: 10,
+        focus: 'On monte le volume de course d’environ 10 % par semaine.',
+      },
+      {
+        name: 'Affûtage',
+        startWeek: 11,
+        endWeek: 12,
+        focus: 'On baisse le volume avant le trail.',
+      },
     ],
     profile: PROFILE,
     sessions: [gym(), run()],
@@ -77,9 +92,11 @@ describe('the planning tools of the training', () => {
       for (const part of [
         'Remise en forme → trail 25 km',
         'Objectif : Courir un trail de 25 km',
-        '12 semaines à partir du lun. 14 déc.',
-        'Reprise (semaines 1 à 3)',
-        'Affûtage (semaines 11 à 12)',
+        '12 semaines à partir du lun. 14 déc. · 3 phases :\n' +
+          '- Reprise (semaines 1 à 3) : Courir sans douleur, 3 fois par semaine.\n' +
+          '- Développement (semaines 4 à 10) : On monte le volume de course d’environ 10 % par ' +
+          'semaine.\n' +
+          '- Affûtage (semaines 11 à 12) : On baisse le volume avant le trail.\n',
         'Semaine 1, du lundi 14 au dimanche 20 décembre : 2 séances',
         'jeu. 17 déc., 18 h 30 · Salle · bas du corps (60 min)',
         'sam. 19 déc. · Footing (45 min)',
@@ -133,17 +150,63 @@ describe('the planning tools of the training', () => {
       const { action } = await bench.call(
         programArgs({
           weeks: 1,
-          phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1 }],
+          phases: [{ name: 'Reprise', startWeek: 1, endWeek: 1, focus: 'Reprendre doucement.' }],
           profile: { ...PROFILE, availability: { ...PROFILE.availability, sessionsPerWeek: 1 } },
           sessions: [gym()],
         }),
       );
       const { detail } = action?.proposal ?? { detail: '' };
       expect(detail).toContain(
-        '1 semaine à partir du lun. 14 déc. · 1 phase : Reprise (semaine 1)',
+        '1 semaine à partir du lun. 14 déc. · 1 phase :\n- Reprise (semaine 1) : Reprendre doucement.',
       );
       expect(detail).toContain('Profil : niveau débutant · 1 séance par semaine ·');
       expect(detail).not.toMatch(/1 semaines|1 séances|semaines 1 à 1/u);
+    });
+
+    it('refuses a phase without what it works on, or one too long, giving the reason (#460)', async () => {
+      const [reprise, ...others] = programArgs().phases;
+      if (reprise === undefined) throw new Error('No phase.');
+      const { name, startWeek, endWeek } = reprise;
+      const refused = async (phase: Record<string, unknown>) =>
+        (await bench.call(programArgs({ phases: [phase, ...others] }))).result;
+
+      // Without it: the path says it, the schema the model sees wants it.
+      expect(await refused({ name, startWeek, endWeek })).toEqual({
+        ok: false,
+        error: 'Invalid arguments: phases.0.focus',
+      });
+      const reason =
+        'Invalid arguments: phases.0.focus: What the phase works on: one sentence of 160 ' +
+        'characters at most, never empty.';
+      expect(await refused({ ...reprise, focus: ' \u200B ' })).toEqual({
+        ok: false,
+        error: reason,
+      });
+      expect(await refused({ ...reprise, focus: 'a'.repeat(161) })).toEqual({
+        ok: false,
+        error: reason,
+      });
+      // 160 characters once cleaned: taken.
+      const { action } = await bench.call(
+        programArgs({ phases: [{ ...reprise, focus: `  ${'a'.repeat(160)}\n` }, ...others] }),
+      );
+      expect(action?.proposal.training).toMatchObject({
+        phases: [{ name: 'Reprise', focus: 'a'.repeat(160) }, {}, {}],
+      });
+    });
+
+    it('tells the model what a phase works on, in French: the volume in it, no session, no date', async () => {
+      const schema = JSON.stringify(
+        await asSchema(
+          toSdkTools([createTrainingProgramTool()], toolContext())[TRAINING_PROGRAM_TOOL_NAME]
+            ?.inputSchema,
+        ).jsonSchema,
+      );
+      expect(schema).toContain(
+        'focus : ce que la phase travaille, en une phrase de 160 caractères au plus',
+      );
+      expect(schema).toContain('environ 10 % par semaine');
+      expect(schema).toContain('ni séance, ni date');
     });
 
     it('archives nothing and adds no pain on its card when there is none to', async () => {

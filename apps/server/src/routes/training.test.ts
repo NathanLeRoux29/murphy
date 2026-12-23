@@ -260,6 +260,27 @@ describe('training routes', () => {
       ]);
     });
 
+    it('gives each phase what it works on, null when not described (#470)', async () => {
+      const test = await withProgram({
+        phases: [
+          { name: 'Reprise', startWeek: 1, endWeek: 2, focus: 'Courir sans douleur.' },
+          { name: 'Développement', startWeek: 3, endWeek: 4 },
+        ],
+      });
+      const active = await inject(test, 'GET', '/training/program');
+      expect(trainingActiveProgramResponseSchema.parse(active.json()).program?.phases).toEqual([
+        { name: 'Reprise', startWeek: 1, endWeek: 2, focus: 'Courir sans douleur.' },
+        { name: 'Développement', startWeek: 3, endWeek: 4, focus: null },
+      ]);
+      // As sent, not only once parsed by the app.
+      expect(active.json<{ program: { phases: unknown[] } }>().program.phases[1]).toEqual({
+        name: 'Développement',
+        startWeek: 3,
+        endWeek: 4,
+        focus: null,
+      });
+    });
+
     it('refuses a week past the program (404) or not a week at all (400)', async () => {
       const test = await withProgram();
       const past = await inject(test, 'GET', '/training/weeks/5');

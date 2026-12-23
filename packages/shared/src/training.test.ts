@@ -13,6 +13,7 @@ import {
   MAX_TRAINING_PAINS,
   MAX_TRAINING_PAIN_ZONE_LENGTH,
   MAX_TRAINING_PHASES,
+  MAX_TRAINING_PHASE_FOCUS_LENGTH,
   MAX_TRAINING_PROGRAM_WEEKS,
   MAX_TRAINING_TITLE_LENGTH,
   MAX_RUN_BLOCKS_PER_SESSION,
@@ -27,6 +28,7 @@ import {
   trainingFeedbackSchema,
   trainingHistoryResponseSchema,
   trainingLoadKgSchema,
+  trainingNewPhaseSchema,
   trainingNextMorningRequestSchema,
   trainingPainCreateRequestSchema,
   trainingPainHistoryResponseSchema,
@@ -34,6 +36,7 @@ import {
   trainingPainSchema,
   trainingPainUpdateRequestSchema,
   trainingPainsResponseSchema,
+  trainingPhaseSchema,
   trainingProfileRequestSchema,
   trainingProfileResponseSchema,
   trainingProfileSchema,
@@ -368,9 +371,74 @@ function program(overrides: Record<string, unknown> = {}): Record<string, unknow
   };
 }
 
+/** The phases of `program()`, each with what it works on. */
+const DESCRIBED_PHASES = [
+  { name: 'Reprise', startWeek: 1, endWeek: 3, focus: 'Courir sans douleur, 3 fois par semaine.' },
+  {
+    name: 'Développement',
+    startWeek: 4,
+    endWeek: 10,
+    focus: 'Monter le volume de 10 % par semaine.',
+  },
+  { name: 'Affûtage', startWeek: 11, endWeek: 12, focus: 'Baisser le volume, garder l’intensité.' },
+];
+
+describe('trainingPhaseSchema', () => {
+  it('reads a phase without what it works on (a program before #470) with focus null', () => {
+    expect(trainingPhaseSchema.parse({ name: 'Reprise', startWeek: 1, endWeek: 3 })).toEqual({
+      name: 'Reprise',
+      startWeek: 1,
+      endWeek: 3,
+      focus: null,
+    });
+  });
+
+  it('keeps what a phase works on, one cleaned line of 160 characters at most', () => {
+    const phase = { name: 'Reprise', startWeek: 1, endWeek: 3 };
+    expect(trainingPhaseSchema.parse({ ...phase, focus: '  Courir\nsans douleur  ' })).toEqual({
+      ...phase,
+      focus: 'Courir sans douleur',
+    });
+    expect(MAX_TRAINING_PHASE_FOCUS_LENGTH).toBe(160);
+    accepts(trainingPhaseSchema, { ...phase, focus: 'a'.repeat(MAX_TRAINING_PHASE_FOCUS_LENGTH) });
+    refuses(trainingPhaseSchema, {
+      ...phase,
+      focus: 'a'.repeat(MAX_TRAINING_PHASE_FOCUS_LENGTH + 1),
+    });
+  });
+});
+
+describe('trainingNewPhaseSchema', () => {
+  const phase = { name: 'Reprise', startWeek: 1, endWeek: 3 };
+
+  it('wants what a new phase works on', () => {
+    expect(trainingNewPhaseSchema.parse({ ...phase, focus: 'Courir sans douleur.' })).toEqual({
+      ...phase,
+      focus: 'Courir sans douleur.',
+    });
+    refuses(trainingNewPhaseSchema, phase);
+    refuses(trainingNewPhaseSchema, { ...phase, focus: null });
+    refuses(trainingNewPhaseSchema, { ...phase, focus: ' \u200B ' });
+    refuses(trainingNewPhaseSchema, {
+      ...phase,
+      focus: 'a'.repeat(MAX_TRAINING_PHASE_FOCUS_LENGTH + 1),
+    });
+  });
+
+  it('still refuses a phase that ends before it starts', () => {
+    refuses(trainingNewPhaseSchema, { ...phase, startWeek: 3, endWeek: 2, focus: 'Courir.' });
+  });
+});
+
 describe('trainingProgramSchema', () => {
   it('accepts a complete program', () => {
-    expect(trainingProgramSchema.parse(program())).toEqual(program());
+    const complete = program({ phases: DESCRIBED_PHASES });
+    expect(trainingProgramSchema.parse(complete)).toEqual(complete);
+  });
+
+  it('reads the phases of a program before #470 with focus null', () => {
+    const parsed = trainingProgramSchema.parse(program());
+    expect(parsed.phases.map((phase) => phase.focus)).toEqual([null, null, null]);
   });
 
   it('bounds the number of weeks', () => {

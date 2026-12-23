@@ -49,6 +49,8 @@ export interface TrainingLine {
   label: string;
   /** The value before, struck out above the text (a session moved, a field of a pain changed). */
   old?: string;
+  /** A discreet sentence under the text: what a phase works on (#470). */
+  sub?: string;
 }
 
 /** A session a card plans, as « Voir la semaine type » lists it. */
@@ -285,17 +287,37 @@ function warningOf(sentences: readonly (string | null)[]): string | null {
   return said.length === 0 ? null : said.join(' ');
 }
 
+type ProgramPhase = Extract<TrainingCard, { kind: 'program' }>['phases'][number];
+
+/**
+ * The phases of « Créer le programme »: each on its line, what it works on under it (#470); on one
+ * line as before for a card whose phases none describes — a card before #470.
+ */
+function phaseLines(phases: readonly ProgramPhase[]): TrainingLine[] {
+  if (phases.every((phase) => phase.focus === null)) {
+    const all = phases.map((phase) => `${phase.name} (${phaseWeeks(phase)})`).join(', ');
+    return [plain(`${counted(phases.length, 'phase')} : ${all}`)];
+  }
+  return phases.map((phase) => {
+    const text = `Phase « ${phase.name} » · ${phaseWeeks(phase)}`;
+    const spoken = `Phase « ${phase.name} », ${phaseWeeks(phase)}`;
+    return phase.focus === null
+      ? { tone: 'plain', text, label: spoken }
+      : { tone: 'plain', text, sub: phase.focus, label: `${spoken} : ${phase.focus}` };
+  });
+}
+
 /** The body of « Créer le programme ». */
 function programBody(card: Extract<TrainingCard, { kind: 'program' }>): TrainingBody {
   const { profile } = card;
   const { availability } = profile;
-  const phases = card.phases.map((phase) => `${phase.name} (${phaseWeeks(phase)})`).join(', ');
   const added = card.addedPainZones ?? [];
   const excluded = availability.excludedWeekdays.map((weekday) => WEEKDAYS[weekday] ?? '');
-  const lines = [
+  const before = [
     `Objectif : ${card.goal}`,
     `${counted(card.weeks, 'semaine')} à partir du ${frenchDateShort(card.startDay)}`,
-    `${counted(card.phases.length, 'phase')} : ${phases}`,
+  ];
+  const after = [
     `Semaine 1 : ${sessionsSummary(card.sessions)}`,
     ...(card.painZones.length === 0 ? [] : [`Renfo ciblé : ${card.painZones.join(', ')}`]),
     ...(added.length === 0 ? [] : [`Douleurs suivies ajoutées : ${added.join(', ')}`]),
@@ -310,7 +332,7 @@ function programBody(card: Extract<TrainingCard, { kind: 'program' }>): Training
   ];
   return {
     title: card.title,
-    lines: lines.map(plain),
+    lines: [...before.map(plain), ...phaseLines(card.phases), ...after.map(plain)],
     warning: warningOf([
       card.profileReplaced === true ? 'Ton profil sera remplacé.' : null,
       card.archivedTitle === undefined ? null : `« ${card.archivedTitle} » sera archivé.`,

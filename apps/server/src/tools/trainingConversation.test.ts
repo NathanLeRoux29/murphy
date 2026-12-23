@@ -63,8 +63,8 @@ const PROGRAM = {
   startDay: '2026-12-14',
   weeks: 12,
   phases: [
-    { name: 'Reprise', startWeek: 1, endWeek: 3 },
-    { name: 'Développement', startWeek: 4, endWeek: 12 },
+    { name: 'Reprise', startWeek: 1, endWeek: 3, focus: 'Courir sans douleur.' },
+    { name: 'Développement', startWeek: 4, endWeek: 12, focus: 'Monter le volume de 10 %.' },
   ],
   profile: PROFILE,
   sessions: [gym(), run()],

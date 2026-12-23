@@ -111,6 +111,24 @@ describe('la carte « Créer le programme »', () => {
     expect(within(card()).queryByText('Le détail écrit par le serveur.')).toBeNull();
   });
 
+  it('écrit sous chaque phase ce qu’elle travaille, en discret, dit avec la phase (#470)', async () => {
+    await renderCards([trainingAction(programCard())]);
+
+    const reprise = line(3);
+    expect(within(reprise).getByText('Phase « Reprise » · semaines 1 à 3')).toBeOnTheScreen();
+    const sub = within(reprise).getByTestId('action-card-line-3-sub');
+    expect(sub.props['children']).toBe('Courir sans douleur, 3 fois par semaine.');
+    expect(flatStyle(sub).color).toBe(colors.textSecondary);
+    expect(sub.props['numberOfLines']).toBeUndefined();
+    expect(reprise.props['accessibilityLabel']).toBe(
+      'Phase « Reprise », semaines 1 à 3 : Courir sans douleur, 3 fois par semaine.',
+    );
+    expect(
+      within(line(4)).getByText('On monte le volume de course d’environ 10 % par semaine.'),
+    ).toBeOnTheScreen();
+    expect(within(line(5)).getByText('On baisse le volume avant le trail.')).toBeOnTheScreen();
+  });
+
   it('écrit en jaune le profil qu’elle remplace et le programme qu’elle archive, en toutes lettres', async () => {
     await renderCards([trainingAction(programCard())]);
 
