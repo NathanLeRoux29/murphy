@@ -1,9 +1,11 @@
 import {
   type McpAddServerRequest,
   type McpKeyRequest,
+  type McpLocalUpdateRequest,
   type McpServer,
   type McpServerDetailResponse,
   mcpServerDetailResponseSchema,
+  type McpServerKind,
   mcpServerSchema,
   type McpServersResponse,
   mcpServersResponseSchema,
@@ -26,12 +28,6 @@ export const MCP_CONNECT_TIMEOUT_MS = 30_000;
  */
 export const MCP_LOCAL_TIMEOUT_MS = 150_000;
 
-/** `PATCH /mcp/servers/:id/local`: a variable without `value` keeps the one it has. */
-interface McpLocalUpdate {
-  command?: string;
-  env?: { name: string; value?: string }[];
-}
-
 /**
  * The client of the MCP servers' routes (`/mcp/servers…`, #479): Réglages › Services and its
  * screens. Same rules as the API client (access code, no redirect, timeout); an error keeps the
@@ -52,9 +48,12 @@ export interface McpClient {
   /** Replaces the key of an online server, tried before it is kept. */
   replaceKey(id: string, body: McpKeyRequest): Promise<McpServerDetailResponse>;
   /** Changes the command or the variables of a local server: the screen reads it again after. */
-  updateLocal(id: string, body: McpLocalUpdate): Promise<void>;
-  /** Connects again at once, or starts a local server again: gives back its state. */
-  retry(id: string): Promise<McpServer>;
+  updateLocal(id: string, body: McpLocalUpdateRequest): Promise<void>;
+  /**
+   * Connects again at once, or starts a local server again: gives back its state. 30 s for an
+   * online server, 2 min 30 for a local one, started again.
+   */
+  retry(id: string, kind: McpServerKind): Promise<McpServer>;
   /** Removes a server: its pending cards are cancelled, its key and variables erased. */
   remove(id: string): Promise<void>;
 }
@@ -140,13 +139,13 @@ export function createMcpClient(deps: ApiClientDeps): McpClient {
         timeoutMs: MCP_LOCAL_TIMEOUT_MS,
       });
     },
-    async retry(id) {
+    async retry(id, kind) {
       const data = await request({
         method: 'POST',
         path: `${serverPath(id)}/retry`,
         status: 200,
         conversationRoute: false,
-        timeoutMs: MCP_LOCAL_TIMEOUT_MS,
+        timeoutMs: kind === 'local' ? MCP_LOCAL_TIMEOUT_MS : MCP_CONNECT_TIMEOUT_MS,
       });
       return validate(mcpServerSchema, data);
     },

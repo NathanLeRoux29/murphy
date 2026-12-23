@@ -170,8 +170,10 @@ export default function AddServiceScreen() {
       if (filled.some((draft) => !ENV_NAME.test(draft.name.trim()))) {
         found.env = INVALID_ENV_NAME;
       } else if (
-        editing !== null &&
-        filled.some((draft) => draft.value === '' && !savedNames.has(draft.name.trim()))
+        // A variable without a value: refused at the adding; when editing, kept if it has one.
+        filled.some(
+          (draft) => draft.value === '' && (editing === null || !savedNames.has(draft.name.trim())),
+        )
       ) {
         found.env = NO_ENV_VALUE;
       }

@@ -344,6 +344,14 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
 
     await type('Commande', 'uvx exemple-mcp-dico');
     await type('Nom de la variable 1', 'DICO_CLE');
+    // Une variable nommée sans valeur est refusée à l'ajout aussi.
+    await type('Valeur de DICO_CLE', '');
+    await press('Ajouter');
+    await settle();
+    expect(screen.getByText('Donne une valeur à chaque nouvelle variable.')).toBeOnTheScreen();
+    expect(posts(calls)).toEqual([]);
+
+    await type('Valeur de DICO_CLE', VALUE);
     await press('Ajouter une variable');
     await press('Ajouter une variable');
     // Une ligne retirée, une ligne laissée vide : ni l'une ni l'autre ne part.

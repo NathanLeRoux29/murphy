@@ -215,9 +215,26 @@ describe('client des serveurs MCP (#479)', () => {
     expect(bodyOf(calls[0])).toEqual(body);
   });
 
+  it('laisse 30 s au nouvel essai d’un serveur en ligne, 2 min 30 à la relance d’un local', async () => {
+    const { client, timers } = setup(hanging);
+    const remote = client.retry(ID, 'remote');
+    let localSettled = false;
+    const local = client.retry(ID, 'local');
+    void local.then(
+      () => (localSettled = true),
+      () => (localSettled = true),
+    );
+    await Promise.resolve();
+    timers.advance(MCP_CONNECT_TIMEOUT_MS);
+    await expectFailure(remote, { kind: 'offline' });
+    expect(localSettled).toBe(false);
+    timers.advance(MCP_LOCAL_TIMEOUT_MS - MCP_CONNECT_TIMEOUT_MS);
+    await expectFailure(local, { kind: 'offline' });
+  });
+
   it('réessaie un serveur et rend son état', async () => {
     const { client, calls } = setup(() => json({ ...SERVER, state: 'unreachable' }));
-    await expect(client.retry(ID)).resolves.toMatchObject({ state: 'unreachable' });
+    await expect(client.retry(ID, 'remote')).resolves.toMatchObject({ state: 'unreachable' });
     expect(calls[0]?.url).toBe(`${BASE}/mcp/servers/${ID}/retry`);
     expect(calls[0]?.init.method).toBe('POST');
   });
