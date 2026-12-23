@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { calendarCardSchema } from './calendar';
 import { displayTextSchema, toolNameSchema } from './display';
 import { mailCardSchema } from './mailActionCards';
+import { mcpCardSchema, mcpServiceErrorSchema } from './mcp';
 import { readEach } from './readEach';
 import { trainingCardSchema } from './trainingCards';
 
@@ -65,16 +66,19 @@ export const actionProposalSchema = z.object({
   calendar: calendarCardSchema.optional(),
   training: trainingCardSchema.optional(),
   mail: mailCardSchema.optional(),
+  /** The card of a tool of a service the owner plugged in (MCP), `mcpCardSchema`. */
+  mcp: mcpCardSchema.optional(),
 });
 
 /**
  * A card as an action is read back (`actionSchema`): its cards of the training and of Gmail read
- * with tolerance — one of a kind this version does not know, or a damaged one, reads as none, the
- * detail standing alone.
+ * with tolerance, like that of a service — one of a kind this version does not know, or a damaged
+ * one, reads as none, the detail standing alone.
  */
 const actionProposalReadSchema = actionProposalSchema.extend({
   training: trainingCardSchema.optional().catch(undefined),
   mail: mailCardSchema.optional().catch(undefined),
+  mcp: mcpCardSchema.optional().catch(undefined),
 });
 
 /** What an action carried out left, for the app: « Issue #182 », and where to see it. */
@@ -119,6 +123,11 @@ export const actionSchema = z.object({
    * that does not know it sends none.
    */
   halfDone: z.boolean().optional().catch(undefined),
+  /**
+   * Once `failed`, what the service answered, as it said it (an action of a tool of a service):
+   * shown between quotes, never as instructions. Read with tolerance.
+   */
+  serviceError: mcpServiceErrorSchema.optional().catch(undefined),
 });
 
 /**

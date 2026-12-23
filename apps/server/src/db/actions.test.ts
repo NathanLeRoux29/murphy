@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { actionSchema, MAX_ACTIONS_PER_REPLY, type ActionProposal } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NOT_RETRIED } from '../mcp/serviceTools.js';
 import { ActionError, shownAction, type ActionRefusal } from './actions';
 import { createDb, type Db } from './client';
 
@@ -602,6 +603,82 @@ describe('ActionStore', () => {
         expect(refusal(() => db.actions.markGone(UNKNOWN_ID))).toBe('not_found');
       });
     });
+  });
+
+  describe('the error of a service', () => {
+    function proposeTool(messageId: string, tool: string) {
+      return db.actions.propose({ messageId, tool, args: ARGS, proposal: PROPOSAL });
+    }
+
+    it('keeps what the service answered to a failed action, cleared at the cancel', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const failed = db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'refused',
+        serviceError: 'Étiquette inconnue : entretien',
+      });
+      expect(failed).toMatchObject({
+        failure: 'refused',
+        serviceError: 'Étiquette inconnue : entretien',
+      });
+      if (failed === undefined) throw new Error('The action should have failed.');
+      expect(shownAction(failed)).toMatchObject({
+        serviceError: 'Étiquette inconnue : entretien',
+      });
+      expect(db.actions.cancel(action.id)).not.toHaveProperty('serviceError');
+    });
+
+    it('never starts again a failed action of a tool of a service, whatever the failure', () => {
+      const { messageId } = seedReply();
+      const action = proposeTool(messageId, 'notes_de_test__note_create');
+      db.actions.start(action.id);
+      db.actions.finish(action.id, { state: 'failed', failure: 'outage' });
+      const error = caught(() => db.actions.start(action.id));
+      expect(error.reason).toBe('conflict');
+      expect(error.message).toBe(NOT_RETRIED);
+      expect(db.actions.get(action.id)?.state).toBe('failed');
+      // A tool of Murphy is tried again, as before.
+      const own = propose(messageId);
+      db.actions.start(own.id);
+      db.actions.finish(own.id, { state: 'failed', failure: 'outage' });
+      expect(db.actions.start(own.id).state).toBe('running');
+    });
+
+    it('keeps it with a failed action only', () => {
+      const { messageId } = seedReply();
+      const action = propose(messageId);
+      db.actions.start(action.id);
+      const done = db.actions.finish(action.id, { state: 'done', serviceError: 'ignoré' } as never);
+      expect(done).not.toHaveProperty('serviceError');
+    });
+
+    it('cancels the pending and failed actions of the tools of a service, nothing else', () => {
+      const { messageId } = seedReply();
+      const pending = proposeTool(messageId, 'notes__note_create');
+      const failed = proposeTool(messageId, 'notes__note_delete');
+      db.actions.start(failed.id);
+      db.actions.finish(failed.id, { state: 'failed', failure: 'refused', serviceError: 'Non.' });
+      const done = proposeTool(messageId, 'notes__notes_search');
+      db.actions.start(done.id);
+      db.actions.finish(done.id, { state: 'done' });
+      const other = proposeTool(messageId, 'notes_2__note_create');
+      const ours = proposeTool(reply2(), 'shopping');
+
+      expect(db.actions.cancelOfService('notes')).toEqual([pending.id, failed.id]);
+      expect(db.actions.get(pending.id)?.state).toBe('cancelled');
+      expect(db.actions.get(failed.id)).toMatchObject({ state: 'cancelled' });
+      expect(db.actions.get(failed.id)).not.toHaveProperty('serviceError');
+      expect(db.actions.get(done.id)?.state).toBe('done');
+      expect(db.actions.get(other.id)?.state).toBe('pending');
+      expect(db.actions.get(ours.id)?.state).toBe('pending');
+    });
+
+    /** Another reply, for a sixth action. */
+    function reply2(): string {
+      return seedReply().messageId;
+    }
   });
 
   describe('runningIn', () => {

@@ -22,11 +22,81 @@ export const MAX_MCP_KEY_LENGTH = 4096;
 /** The longest description of a tool Murphy keeps, in code points, past which it is cut. */
 export const MAX_MCP_TOOL_DESCRIPTION_LENGTH = 1000;
 
+/** The longest arguments of a card of a tool, serialized: past them, no card is proposed. */
+export const MAX_MCP_CARD_ARGS_LENGTH = 8 * 1024;
+
+/**
+ * The longest summary of a card, its line once folded (« Révision du vélo »), and the longest
+ * title of an argument.
+ */
+export const MAX_MCP_CARD_SUMMARY_LENGTH = 60;
+
+/** The longest error of a service an action keeps (`serviceError`), in code points. */
+export const MAX_MCP_SERVICE_ERROR_LENGTH = 300;
+
+/** The longest line of arguments under the step of a tool of a service (`detail`). */
+export const MAX_ACTIVITY_DETAIL_LENGTH = 80;
+
 /** The most environment variables of a local server. */
 export const MAX_MCP_ENV_VARS = 20;
 
+/** The longest original name of a tool, by the naming rule of MCP. */
+const MAX_MCP_TOOL_NAME_LENGTH = 128;
+
 /** The longest command of a local server, as typed in one line. */
 const MAX_MCP_COMMAND_LENGTH = 4096;
+
+/** A text of at most `max` code points, as the server cuts them: emoji count once. */
+function withinCodePoints(max: number) {
+  return (text: string) => Array.from(text).length <= max;
+}
+
+/**
+ * The card of an action of a tool of a service (`mcp` of `actionProposalSchema`), built by the
+ * server from its catalog, never by asking the service: the name the owner gave the service, the
+ * original name of the tool and its description (cut, with « … »), the exact arguments that will
+ * go (8 KB at most, serialized), the titles of their keys the schema gives, and the summary of the
+ * folded line (the first text argument, 60 characters at most). The description and the titles
+ * come from the service: plain text, never markup nor instructions.
+ */
+export const mcpCardSchema = z.object({
+  service: z.string().trim().min(1).max(MAX_MCP_SERVER_NAME_LENGTH),
+  tool: z.string().min(1).max(MAX_MCP_TOOL_NAME_LENGTH),
+  description: z
+    .string()
+    .min(1)
+    .refine(withinCodePoints(MAX_MCP_TOOL_DESCRIPTION_LENGTH + 1)),
+  args: z
+    .record(z.string(), z.json())
+    .refine((args) => JSON.stringify(args).length <= MAX_MCP_CARD_ARGS_LENGTH),
+  titles: z.record(z.string(), z.string().refine(withinCodePoints(MAX_MCP_CARD_SUMMARY_LENGTH))),
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .refine(withinCodePoints(MAX_MCP_CARD_SUMMARY_LENGTH))
+    .optional(),
+});
+
+/**
+ * The error a service answered to an action (`serviceError`): its text, cut at 300 code points,
+ * control characters taken out by the server. Shown between quotes, never as instructions.
+ */
+export const mcpServiceErrorSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(withinCodePoints(MAX_MCP_SERVICE_ERROR_LENGTH));
+
+/**
+ * The line under the step of a tool of a service: its arguments in one line (« query : vélo »),
+ * 80 code points at most.
+ */
+export const activityDetailSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(withinCodePoints(MAX_ACTIVITY_DETAIL_LENGTH));
 
 /** `remote`: an `https://` address (Streamable HTTP). `local`: an `npx` or `uvx` command. */
 export const mcpServerKindSchema = z.enum(['remote', 'local']);
@@ -107,6 +177,8 @@ const FORBIDDEN_HEADERS = [
   'expect',
   'proxy-',
   'last-event-id',
+  // Murphy's own: `x-murphy-call` ties an answer to its call, and is never sent to the server.
+  'x-murphy-',
 ];
 
 function forbiddenHeader(name: string): boolean {
@@ -249,4 +321,5 @@ export type McpKeyRequest = z.infer<typeof mcpKeyRequestSchema>;
 export type McpServer = z.infer<typeof mcpServerSchema>;
 export type McpServersResponse = z.infer<typeof mcpServersResponseSchema>;
 export type McpTool = z.infer<typeof mcpToolSchema>;
+export type McpCard = z.infer<typeof mcpCardSchema>;
 export type McpServerDetailResponse = z.infer<typeof mcpServerDetailResponseSchema>;

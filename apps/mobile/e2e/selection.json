@@ -901,6 +901,7 @@
     "apps/server/test/documents.ts",
     "apps/server/test/e2eGmail.ts",
     "apps/server/test/e2eMailAlerts.ts",
+    "apps/server/test/e2eMcp.ts",
     "apps/server/test/e2eServer.ts",
     "apps/server/test/fakeGithub.ts",
     "apps/server/test/fakeGmail.ts",
@@ -910,6 +911,7 @@
     "apps/server/test/fakeSearxng.ts",
     "apps/server/test/fakeVoice.ts",
     "apps/server/test/httpServer.ts",
+    "apps/server/test/mcpLocalNetwork.ts",
     "apps/server/test/rrule.ts",
     "apps/server/test/testWriteTool.ts"
   ],

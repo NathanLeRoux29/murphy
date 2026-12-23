@@ -393,6 +393,21 @@ describe('decodeStreamEvent', () => {
       label: 'a feuilleté le web pour « crêpes »',
       state: 'done',
     },
+    {
+      type: 'tool-start',
+      toolCallId: TOOL_CALL_ID,
+      tool: 'notes_de_test__notes_search',
+      label: 'utilise notes_search (Notes de test)',
+      detail: 'query : vélo',
+    },
+    {
+      type: 'tool-result',
+      toolCallId: TOOL_CALL_ID,
+      tool: 'notes_de_test__notes_search',
+      label: 'a utilisé notes_search · Notes de test',
+      state: 'done',
+      detail: 'query : vélo',
+    },
     { type: 'action-proposed', action: ACTION },
     {
       type: 'action-decided',
@@ -582,6 +597,23 @@ describe('decodeStreamEvent', () => {
     );
     expect(event).toEqual({ type: 'tool-result', toolCallId: TOOL_CALL_ID, label: 'a fini' });
   });
+
+  it.each(['tool-start', 'tool-result'])(
+    'ignores a %s line it cannot read, the bubble staying',
+    (type) => {
+      const data = JSON.stringify({
+        type,
+        toolCallId: TOOL_CALL_ID,
+        label: 'a fini',
+        detail: 'a'.repeat(81),
+      });
+      expect(decodeStreamEvent(`data: ${data}\n\n`)).toEqual({
+        type,
+        toolCallId: TOOL_CALL_ID,
+        label: 'a fini',
+      });
+    },
+  );
 
   it('ignores the card of a tool-result it cannot read, the bubble staying', () => {
     const data = JSON.stringify({

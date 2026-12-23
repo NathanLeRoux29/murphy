@@ -31,12 +31,19 @@ import {
 import { runUntilAborted, type ToolContext, type ToolDefinition } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { systemTimers, type Timers } from '../timers.js';
+import { isServiceTool, NOT_RETRIED } from '../mcp/serviceTools.js';
+import type { McpTools } from '../mcp/tools.js';
 import { parseId } from './params.js';
 
 interface ActionRoutesOptions {
   db: Db;
   /** The tools offered: an action runs only while its tool still is. */
   tools: readonly ToolDefinition[];
+  /**
+   * The tools of the services (MCP): an action of one runs only while its tool is available and
+   * the same as on its card. None: such an action never runs.
+   */
+  mcp?: McpTools | undefined;
   runs: ActionRuns;
   watchers: ActionWatchers;
   /** The timers of the deadline of a proposal; the global ones by default. */
@@ -49,6 +56,8 @@ const INVALID_DECISION = 'Décision invalide : confirm, cancel ou review.';
 const UNAVAILABLE = "Cette action n'est plus disponible.";
 const NOT_FOUND = 'Action introuvable.';
 const SHUTTING_DOWN = "Le serveur s'arrête. Réessaie dans un instant.";
+const NOT_EDITABLE =
+  'Une carte d’un outil externe ne se modifie pas : demande à Murphy une nouvelle carte.';
 
 /** A refusal of the store as the HTTP error the app shows. */
 function httpError(error: ActionError): AppError {
@@ -147,6 +156,7 @@ async function outcomeOf(
             failure: result.failure,
             ...(result.halfDone === true && { halfDone: true }),
             ...(result.refusal !== undefined && { refusal: result.refusal }),
+            ...(result.serviceError !== undefined && { serviceError: result.serviceError }),
           };
     }
     const shownResult = actionResultSchema.safeParse(result.value);
@@ -160,7 +170,7 @@ async function outcomeOf(
 
 export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
   app,
-  { db, tools, runs, watchers, timers = systemTimers },
+  { db, tools, mcp, runs, watchers, timers = systemTimers },
   done,
 ) => {
   /** The action, or a 404. */
@@ -170,8 +180,17 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     return action;
   }
 
-  /** The tool of the action, or a 409 when it is no longer offered. */
+  /**
+   * The tool of the action, or a 409 when it is no longer offered: for a tool of a service, when
+   * it is no longer available, or no longer the one of the card.
+   */
   function toolOf(action: StoredAction): ToolDefinition {
+    if (isServiceTool(action.tool)) {
+      const found = mcp?.forAction(action.tool, action.args);
+      if (found === undefined) throw conflict(UNAVAILABLE);
+      if ('refusal' in found) throw conflict(found.refusal);
+      return found.definition;
+    }
     const definition = tools.find((tool) => tool.name === action.tool && tool.kind === 'write');
     if (definition === undefined) throw conflict(UNAVAILABLE);
     return definition;
@@ -230,6 +249,8 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     change(() => {
       assertEditable(action);
     });
+    // The card of a tool of a service is what goes, exactly: another one is asked for instead.
+    if (isServiceTool(action.tool)) throw conflict(NOT_EDITABLE);
     const definition = toolOf(action);
     // What the server filled when the action was proposed stays as it was: the owner decided on
     // what it found. Only the card is built again, possibly by reading a service anew.
@@ -301,6 +322,14 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
     if (body.data.decision === 'cancel') return decided(change(() => db.actions.cancel(id)));
     const action = requireAction(id);
     if (body.data.decision === 'review') return review(action, reply);
+    // A tool of a service is never run again once failed (it may have done part of the work), nor
+    // looked at once its action is decided.
+    if (isServiceTool(action.tool)) {
+      if (action.state === 'failed') throw conflict(NOT_RETRIED);
+      change(() => {
+        assertEditable(action);
+      });
+    }
     const finished = await carryOut(action, toolOf(action), request.log);
     // Only `finish` could miss it, and nothing else ends a running action: never, in practice.
     if (finished === undefined) throw notFound(NOT_FOUND);

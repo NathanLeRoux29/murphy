@@ -32,6 +32,23 @@ describe('ReplyActivity', () => {
     expect(activity.running).toBe(0);
   });
 
+  it('keeps the line under a bubble, trimmed and cut at 80 characters, none when blank', () => {
+    const activity = new ReplyActivity();
+    activity.start(A, 'notes__notes_search', 'utilise notes_search', '  query : vélo ');
+    activity.start(B, 'notes__notes_search', 'utilise notes_search', 'x'.repeat(100));
+    activity.start(UNKNOWN, 'notes__notes_search', 'utilise notes_search', ' ');
+    activity.finish(A, 'a utilisé notes_search', 'done');
+    const [first, second, third] = activity.entries();
+    expect(first).toEqual({
+      tool: 'notes__notes_search',
+      label: 'a utilisé notes_search',
+      state: 'done',
+      detail: 'query : vélo',
+    });
+    expect(second?.detail).toBe(`${'x'.repeat(79)}…`);
+    expect(third).not.toHaveProperty('detail');
+  });
+
   it('shows a call whose service broke down as failed, under its failure label', () => {
     const activity = new ReplyActivity();
     activity.start(A, 'web_search', 'feuillette le web pour « crêpes »');

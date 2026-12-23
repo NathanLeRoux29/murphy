@@ -4,6 +4,7 @@ import {
   MAX_ACTIVE_MCP_TOOLS,
   MAX_MCP_SERVERS,
   mcpAddServerRequestSchema,
+  mcpCardSchema,
   mcpHeaderNameSchema,
   mcpKeyRequestSchema,
   mcpKeySchema,
@@ -80,6 +81,8 @@ describe('mcpHeaderNameSchema', () => {
     ['Expect'],
     ['Proxy-Authorization'],
     ['Last-Event-ID'],
+    ['X-Murphy-Call'],
+    ['x-murphy-anything'],
   ])('refuses %j', (name) => {
     expect(mcpHeaderNameSchema.safeParse(name).success).toBe(false);
   });
@@ -213,5 +216,36 @@ describe('the responses', () => {
         error: { code: 'invalid_request', message: 'Adresse refusée.', reason: 'invalid_url' },
       }).error.reason,
     ).toBe('invalid_url');
+  });
+});
+
+describe('mcpCardSchema', () => {
+  const card = {
+    service: 'Notes de test',
+    tool: 'note_create',
+    description: 'Crée une note.',
+    args: { title: 'Révision du vélo', tags: ['vélo'], pinned: true },
+    titles: { title: 'Titre' },
+    summary: 'Révision du vélo',
+  };
+
+  it('takes the card of a tool of a service, its summary optional', () => {
+    expect(mcpCardSchema.parse(card)).toEqual(card);
+    const withoutSummary: Partial<typeof card> = { ...card };
+    delete withoutSummary.summary;
+    expect(mcpCardSchema.parse(withoutSummary)).toEqual(withoutSummary);
+  });
+
+  it('bounds the description in code points, the cut mark included', () => {
+    const long = `${'é'.repeat(1000)}…`;
+    expect(mcpCardSchema.parse({ ...card, description: long }).description).toBe(long);
+    expect(mcpCardSchema.safeParse({ ...card, description: `${long}x` }).success).toBe(false);
+  });
+
+  it('refuses a summary past 60 characters, and arguments past 8 KB', () => {
+    expect(mcpCardSchema.safeParse({ ...card, summary: 'a'.repeat(61) }).success).toBe(false);
+    expect(mcpCardSchema.safeParse({ ...card, args: { text: 'a'.repeat(8 * 1024) } }).success).toBe(
+      false,
+    );
   });
 });

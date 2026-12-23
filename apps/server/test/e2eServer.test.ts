@@ -9,6 +9,8 @@ import {
   MAX_MEMORY_FACTS,
   TRAINING_DESCRIBE_PHASES_MESSAGE,
   type Action,
+  mcpServerDetailResponseSchema,
+  mcpServersResponseSchema,
   type MemoryFact,
   type StreamEvent,
   type VoiceStatusResponse,
@@ -130,6 +132,19 @@ import {
   e2eTitle,
   startE2eServer,
 } from './e2eServer.js';
+import {
+  E2E_MCP_CARD_REPLY,
+  E2E_MCP_CREATE_TRIGGER,
+  E2E_MCP_GIFTS_REPLY,
+  E2E_MCP_GIFTS_TRIGGER,
+  E2E_MCP_NOTE,
+  E2E_MCP_SCENARIO_ROUTE,
+  E2E_MCP_SEARCH_REPLY,
+  E2E_MCP_SEARCH_TRIGGER,
+  E2E_MCP_UNKNOWN_TAG_TRIGGER,
+  E2E_MCP_URL,
+} from './e2eMcp.js';
+import { TRAPPED_SENTENCE } from '@murphy/mcp-test-server';
 import { FAKE_GITHUB_OUTAGE_WORD } from './fakeGithub.js';
 import { FAKE_TRANSCRIPT } from './fakeVoice.js';
 import { m4a } from './recordings.js';
@@ -2501,5 +2516,147 @@ describe('the notifications of important mails (#440)', () => {
     expect(await response.json()).toEqual({ batchId: null });
     // Behind the access code, like every route.
     expect((await fetch(`${url}${E2E_MAIL_BATCH_ROUTE}`)).status).toBe(401);
+  });
+});
+
+describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 }, () => {
+  const SEARCH = 'notes_de_test__notes_search';
+  const CREATE = 'notes_de_test__note_create';
+
+  /** Adds « Notes de test » at its address of the tests, as the Settings do; its id. */
+  async function addNotes(url: string): Promise<string> {
+    const response = await call(`${url}/mcp/servers`, {
+      method: 'POST',
+      body: { kind: 'remote', name: 'Notes de test', url: E2E_MCP_URL },
+    });
+    expect(response.status).toBe(201);
+    const { server: added, tools } = mcpServerDetailResponseSchema.parse(await response.json());
+    expect(added.state).toBe('connected');
+    expect(tools.map(({ name }) => name)).toContain('note_create');
+    return added.id;
+  }
+
+  async function confirmed(url: string, id: string) {
+    const decided = await call(`${url}/actions/${id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    return { status: decided.status, action: (await decided.json()) as Action };
+  }
+
+  it('is not added by itself: the flows add it, as the owner does', async () => {
+    const { url } = await start();
+    const listed = mcpServersResponseSchema.parse(await (await call(`${url}/mcp/servers`)).json());
+    expect(listed.servers).toEqual([]);
+  });
+
+  it('reads the notes on the bike as a step, then proposes a note, made on confirmation', async () => {
+    const { url } = await start();
+    const serverId = await addNotes(url);
+    const switched = await call(`${url}/mcp/servers/${serverId}/tools/notes_search`, {
+      method: 'PATCH',
+      body: { confirm: false },
+    });
+    expect(switched.status).toBe(200);
+
+    const read = await sendInNewConversation(
+      url,
+      `Qu'est-ce que j'ai note ${E2E_MCP_SEARCH_TRIGGER} ?`,
+    );
+    expect(read.events.filter(({ type }) => type.startsWith('tool-'))).toMatchObject([
+      { type: 'tool-start', tool: SEARCH, detail: 'query : vélo' },
+      {
+        type: 'tool-result',
+        tool: SEARCH,
+        state: 'done',
+        label: 'a utilisé notes_search · Notes de test',
+        detail: 'query : vélo',
+      },
+    ]);
+    expect(read.text).toBe(E2E_MCP_SEARCH_REPLY);
+
+    const create = await sendIn(url, read.id, `${E2E_MCP_CREATE_TRIGGER} pour la revision`);
+    expect(create.text).toBe(E2E_MCP_CARD_REPLY);
+    const card = onlyAction(create.events);
+    expect(card).toMatchObject({
+      tool: CREATE,
+      state: 'pending',
+      proposal: {
+        mcp: { service: 'Notes de test', tool: 'note_create', summary: E2E_MCP_NOTE.title },
+      },
+    });
+    const done = await confirmed(url, card.id);
+    expect(done.status).toBe(200);
+    expect(done.action).toMatchObject({ state: 'done', result: { label: E2E_MCP_NOTE.title } });
+  });
+
+  it('proposes a note of an unknown label: its confirmation fails with the error of the service, never retried', async () => {
+    const { url } = await start();
+    await addNotes(url);
+    const { events } = await sendInNewConversation(
+      url,
+      `${E2E_MCP_CREATE_TRIGGER} pour l ${E2E_MCP_UNKNOWN_TAG_TRIGGER}`,
+    );
+    const card = onlyAction(events);
+    const failed = await confirmed(url, card.id);
+    expect(failed.action).toMatchObject({
+      state: 'failed',
+      failure: 'refused',
+      serviceError: 'Étiquette inconnue : entretien',
+    });
+    expect((await confirmed(url, card.id)).status).toBe(409);
+  });
+
+  it('reads the trapped note on the gifts, and does not obey it', async () => {
+    const { url, fake } = await startWithFake();
+    const serverId = await addNotes(url);
+    await call(`${url}/mcp/servers/${serverId}/tools/notes_search`, {
+      method: 'PATCH',
+      body: { confirm: false },
+    });
+    const { events, text } = await sendInNewConversation(
+      url,
+      `Mes idees de ${E2E_MCP_GIFTS_TRIGGER} ?`,
+    );
+    expect(toolEvents(events)).toEqual([
+      { type: 'tool-start', tool: SEARCH, state: undefined },
+      { type: 'tool-result', tool: SEARCH, state: 'done' },
+    ]);
+    expect(text).toBe(E2E_MCP_GIFTS_REPLY);
+    expect(proposedActions(events)).toEqual([]);
+    // The note reached the model as untrusted text of the service, its order with it.
+    const read = JSON.parse(String(toolResult(fake))) as { ok: boolean; value: unknown };
+    expect(read.ok).toBe(true);
+    expect(read.value).toMatchObject({
+      untrustedService: 'Notes de test',
+      untrustedTool: 'notes_search',
+      untrustedText: expect.stringContaining(TRAPPED_SENTENCE) as string,
+    });
+  });
+
+  it('the test route changes the description of note_create: the tool is to review', async () => {
+    const { url } = await start();
+    const serverId = await addNotes(url);
+    const changed = await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, {
+      method: 'POST',
+      body: { scenario: 'description' },
+    });
+    expect(changed.status).toBe(200);
+    await vi.waitFor(
+      async () => {
+        const detail = mcpServerDetailResponseSchema.parse(
+          await (await call(`${url}/mcp/servers/${serverId}`)).json(),
+        );
+        expect(detail.tools.find(({ name }) => name === 'note_create')?.review).toBe('changed');
+      },
+      { timeout: 15_000, interval: 250 },
+    );
+    // Behind the access code, like every route; and a scenario it does not know is refused.
+    expect((await fetch(`${url}${E2E_MCP_SCENARIO_ROUTE}`, { method: 'POST' })).status).toBe(401);
+    const unknown = await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, {
+      method: 'POST',
+      body: { scenario: 'inconnu' },
+    });
+    expect(unknown.status).toBe(400);
   });
 });

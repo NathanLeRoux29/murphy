@@ -113,6 +113,19 @@ describe('message activity', () => {
     expect(messageSchema.parse({ ...message, activity })).toEqual({ ...message, activity });
   });
 
+  it('keeps the line under a bubble (the arguments of a tool of a service), read with tolerance', () => {
+    const entry = {
+      tool: 'notes_de_test__notes_search',
+      label: 'a utilisé notes_search',
+      state: 'done',
+    };
+    expect(messageActivitySchema.parse([{ ...entry, detail: 'query : vélo' }])).toEqual([
+      { ...entry, detail: 'query : vélo' },
+    ]);
+    expect(messageActivitySchema.parse([{ ...entry, detail: 'a'.repeat(81) }])).toEqual([entry]);
+    expect(messageActivitySchema.parse([{ ...entry, detail: 3 }])).toEqual([entry]);
+  });
+
   it('pins the states of a tool bubble', () => {
     expect(activityStateSchema.options).toEqual(['running', 'done', 'cancelled', 'failed']);
   });

@@ -9,7 +9,8 @@ import {
   type ActionResult,
   type ActionState,
 } from '@murphy/shared';
-import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { isServiceTool, NOT_RETRIED, SERVICE_TOOL_MARK } from '../mcp/serviceTools.js';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
 import { actions, messages } from './schema';
@@ -70,6 +71,7 @@ export function shownAction({
   failure,
   refusal,
   halfDone,
+  serviceError,
 }: StoredAction): Action {
   return {
     id,
@@ -82,6 +84,7 @@ export function shownAction({
     ...(failure === 'refused' && refusal !== undefined ? { refusal } : {}),
     // The flag says what a retry will find: it means something on a failed action alone.
     ...(state === 'failed' && halfDone === true ? { halfDone } : {}),
+    ...(state === 'failed' && serviceError !== undefined ? { serviceError } : {}),
   };
 }
 
@@ -89,7 +92,8 @@ export function shownAction({
  * How a run ended: done, with what it left for the app, or failed, its result not confirmed (the
  * service broke down or the run was cut short, after writing or not), with the reason the tool
  * gave, when it knows one, and whether part of the writes went through before (`halfDone`). A
- * failure of the reason `refused` says why the service refused (`refusal`), when it said.
+ * failure of the reason `refused` says why the service refused (`refusal`), when it said. A failure
+ * of a tool of a service may keep what the service answered (`serviceError`), already bounded.
  */
 export type ActionOutcome =
   | { state: 'done'; result?: ActionResult }
@@ -98,6 +102,7 @@ export type ActionOutcome =
       failure?: ActionFailure;
       halfDone?: boolean;
       refusal?: ActionRefusalReason;
+      serviceError?: string;
     };
 
 export interface ActionStore {
@@ -158,6 +163,11 @@ export interface ActionStore {
    * conversation must stay until the action ends.
    */
   runningIn(conversationId: string): boolean;
+  /**
+   * Cancels the actions of the tools of a service (`<prefix>__…`) still to answer, `pending` or
+   * `failed`, when the service is removed: their identifiers, oldest first. Running ones finish.
+   */
+  cancelOfService(prefix: string): string[];
   /** The actions of the replies of a conversation, by message, as the app reads them. */
   byMessage(conversationId: string): Map<string, Action[]>;
   /**
@@ -247,6 +257,7 @@ function toAction(row: Row): Action | undefined {
     ...(row.failure === null ? {} : { failure: row.failure }),
     ...(row.refusal === null ? {} : { refusal: row.refusal }),
     ...(row.halfDone === null ? {} : { halfDone: row.halfDone }),
+    ...(row.serviceError === null ? {} : { serviceError: row.serviceError }),
   });
   return parsed.success ? parsed.data : undefined;
 }
@@ -391,21 +402,33 @@ export function createActionStore(
     start(id) {
       // A new attempt knows no reason of failure yet: the last one goes with it. What was half
       // done stays: the cut an earlier attempt made is still in place, nothing undoes it. A
-      // refusal of the service for good is never tried again.
+      // refusal of the service for good is never tried again, nor a failed tool of a service
+      // (MCP), whatever the failure: it may have done part of the work.
       const [row] = db
         .update(actions)
-        .set({ state: 'running', failure: null, refusal: null, updatedAt: version() })
+        .set({
+          state: 'running',
+          failure: null,
+          refusal: null,
+          serviceError: null,
+          updatedAt: version(),
+        })
         .where(
           and(
             eq(actions.id, id),
             inArray(actions.state, OPEN),
             or(isNull(actions.failure), ne(actions.failure, 'refused')),
+            or(ne(actions.state, 'failed'), sql`instr(${actions.tool}, ${SERVICE_TOOL_MARK}) = 0`),
           ),
         )
         .returning()
         .all();
       if (row !== undefined) return stored(row);
-      if (rowOf(id)?.failure === 'refused') throw new ActionError('conflict', REFUSED);
+      const refused = rowOf(id);
+      if (refused?.state === 'failed' && isServiceTool(refused.tool)) {
+        throw new ActionError('conflict', NOT_RETRIED);
+      }
+      if (refused?.failure === 'refused') throw new ActionError('conflict', REFUSED);
       return refuse(id, CONFLICTS);
     },
     finish(id, outcome) {
@@ -414,6 +437,7 @@ export function createActionStore(
       // Why the service refused stands with the reason `refused` alone.
       const refusal =
         outcome.state === 'failed' && failure === 'refused' ? outcome.refusal : undefined;
+      const serviceError = outcome.state === 'failed' ? outcome.serviceError : undefined;
       // On a failure, the flag of an earlier attempt stands until the action ends: this attempt
       // may have stopped before the cut it tells of, which is still there all the same.
       const previous = rowOf(id);
@@ -431,6 +455,7 @@ export function createActionStore(
           failure: failure ?? null,
           refusal: refusal ?? null,
           halfDone,
+          serviceError: serviceError ?? null,
           updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))
@@ -445,6 +470,7 @@ export function createActionStore(
         failure: null,
         refusal: null,
         halfDone: null,
+        serviceError: null,
       });
     },
     failRunning() {
@@ -459,6 +485,7 @@ export function createActionStore(
           proposal: JSON.stringify(change.proposal),
           failure: null,
           halfDone: null,
+          serviceError: null,
           updatedAt: version(),
         })
         .where(
@@ -499,6 +526,33 @@ export function createActionStore(
         .where(and(eq(messages.conversationId, conversationId), eq(actions.state, 'running')))
         .get();
       return running !== undefined;
+    },
+    cancelOfService(prefix) {
+      const marker = `${prefix}__`;
+      return db.transaction(() => {
+        const open = db
+          .select({ id: actions.id, tool: actions.tool })
+          .from(actions)
+          .where(inArray(actions.state, OPEN))
+          .orderBy(asc(actions.createdAt))
+          .all()
+          .filter(({ tool }) => tool.startsWith(marker))
+          .map(({ id }) => id);
+        if (open.length > 0) {
+          db.update(actions)
+            .set({
+              state: 'cancelled',
+              failure: null,
+              refusal: null,
+              halfDone: null,
+              serviceError: null,
+              updatedAt: version(),
+            })
+            .where(inArray(actions.id, open))
+            .run();
+        }
+        return open;
+      });
     },
     byMessage(conversationId) {
       const rows = db
