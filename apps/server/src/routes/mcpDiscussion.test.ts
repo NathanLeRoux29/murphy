@@ -20,7 +20,8 @@ import { mcpTestNetwork } from '../../test/mcpNetwork.js';
 import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { MCP_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import { CHANGE_DELAY_MS } from '../mcp/hub.js';
-import { CHANGED_TOOL, NOT_RETRIED, UNAVAILABLE_TOOL } from '../mcp/tools.js';
+import { NOT_RETRIED } from '../mcp/serviceTools.js';
+import { CHANGED_TOOL, UNAVAILABLE_TOOL } from '../mcp/tools.js';
 
 const NOTES_URL = 'https://notes.exemple.test/mcp';
 const SEARCH = 'notes_de_test__notes_search';

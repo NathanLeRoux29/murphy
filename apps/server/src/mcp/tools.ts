@@ -17,15 +17,11 @@ import { z, type ZodType } from 'zod';
 import type { Db } from '../db/client.js';
 import type { McpServerRecord } from '../db/mcp.js';
 import { neutralized, withoutServerNotes } from '../llm/history.js';
-import { shortened } from '../text.js';
+import { shortened, withoutControls } from '../text.js';
 import { ProposalRefusal } from '../tools/proposeAction.js';
-import {
-  SERVICE_TOOL_MARK,
-  type ToolDefinition,
-  type ToolLabels,
-  type ToolResult,
-} from '../tools/registry.js';
+import type { ToolDefinition, ToolLabels, ToolResult } from '../tools/registry.js';
 import type { CatalogTool } from './catalog.js';
+import { modelSchema } from './modelSchema.js';
 import { CALL_TIMEOUT_MS, CONFIRM_CALL_TIMEOUT_MS, McpCallError, type McpHub } from './hub.js';
 
 /**
@@ -48,10 +44,6 @@ export const UNAVAILABLE_TOOL =
 /** The confirmation of a card whose tool changed since: 409. */
 export const CHANGED_TOOL =
   'L’outil a changé depuis la carte. Va voir Réglages › Services, puis demande une nouvelle carte.';
-
-/** The confirmation of a failed card of a tool of a service: never tried again, 409. */
-export const NOT_RETRIED =
-  'Un outil externe n’est pas relancé : demande à Murphy une nouvelle carte.';
 
 /** For the model, a failure of the service: its own words follow under `untrustedError`. */
 const SERVICE_ERROR = 'Le service a répondu par une erreur.';
@@ -108,17 +100,6 @@ export interface McpTools {
   services(): McpServiceState[];
 }
 
-/** Whether the name is that of a tool of a service (`<prefix>__<name>`). */
-export function isServiceTool(name: string): boolean {
-  return name.includes(SERVICE_TOOL_MARK);
-}
-
-/** Removes the control characters (line breaks and tabs kept) and the invisible format ones. */
-function withoutControls(text: string): string {
-  // eslint-disable-next-line no-control-regex -- control characters are what is removed
-  return text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}]/gu, '');
-}
-
 /** One line of text: its blanks, line breaks included, as single spaces. */
 function oneLine(text: string): string {
   return withoutControls(text).replace(/\s+/g, ' ').trim();
@@ -160,9 +141,23 @@ function resultText(result: CallToolResult): string {
 }
 
 /** The text of an error of the service, as the action keeps it: 300 characters at most. */
-function serviceErrorOf(result: CallToolResult): string | undefined {
-  const text = withoutControls(resultText(result)).trim();
+function serviceErrorOf(said: string): string | undefined {
+  const text = withoutControls(said).trim();
   return text === '' ? undefined : shortened(text, MAX_MCP_SERVICE_ERROR_LENGTH);
+}
+
+/**
+ * The failure of a call the service refused: `error` fixed, its own words (an error of the tool,
+ * or of the protocol) under `serviceError` and `untrustedError`, bounded.
+ */
+function refusal(said: string | undefined): ToolResult {
+  const text = said === undefined ? undefined : serviceErrorOf(said);
+  return {
+    ok: false,
+    error: SERVICE_ERROR,
+    failure: 'refused',
+    ...(text === undefined ? {} : { serviceError: text, untrustedError: text }),
+  };
 }
 
 /** The cut of a text of a result: 20 000 code points, then the mark. */
@@ -215,11 +210,14 @@ function withFingerprint(args: ZodType): ZodType {
 /** What the model learns of the call that failed, and why for an action. */
 function callFailure(error: unknown, removed: boolean): ToolResult {
   const reason = removed ? 'gone' : error instanceof McpCallError ? error.reason : 'outage';
+  if (reason === 'refused') {
+    return refusal(error instanceof McpCallError ? error.untrustedMessage : undefined);
+  }
   return {
     ok: false,
     error: CALL_FAILURES[reason],
     failure: reason,
-    ...(reason === 'refused' ? {} : { outage: true as const }),
+    outage: true,
   };
 }
 
@@ -228,6 +226,8 @@ interface ServiceTool {
   server: McpServerRecord;
   tool: CatalogTool;
   schema: JSONSchema7;
+  /** The schema as the model reads it (`modelSchema`): no note of the service but neutralized. */
+  forModel: JSONSchema7;
   args: ZodType;
 }
 
@@ -236,7 +236,14 @@ function readable(server: McpServerRecord, tool: CatalogTool): ServiceTool | und
   if (tool.inputSchema === null) return undefined;
   try {
     const schema = JSON.parse(tool.inputSchema) as JSONSchema7;
-    return { server, tool, schema, args: z.fromJSONSchema(schema as never) };
+    const forModel = modelSchema(schema);
+    return {
+      server,
+      tool,
+      schema,
+      forModel: typeof forModel === 'boolean' ? {} : forModel,
+      args: z.fromJSONSchema(schema as never),
+    };
   } catch {
     return undefined;
   }
@@ -272,15 +279,14 @@ export function createMcpTools({ db, hub }: { db: Db; hub: McpHub }): McpTools {
     }
   };
 
-  /** An error the service answered (`isError`): a failure, its text bounded. */
-  const refusedBy = (result: CallToolResult): ToolResult => {
-    const said = serviceErrorOf(result);
-    return {
-      ok: false,
-      error: SERVICE_ERROR,
-      failure: 'refused',
-      ...(said === undefined ? {} : { serviceError: said, untrustedError: said }),
-    };
+  /**
+   * Whether the tool is still, in the catalog, the one offered: usable, of the same fingerprint,
+   * and for a step, still without validation. It may have changed since the reply started, or
+   * since the check of the route: then nothing is called.
+   */
+  const unchanged = (found: ServiceTool, { step }: { step: boolean }): boolean => {
+    const now = db.mcp.tool(found.server.id, found.tool.name);
+    return now?.fingerprint === found.tool.fingerprint && usable(now) && !(step && now.confirm);
   };
 
   const description = ({ server, tool }: ServiceTool): string =>
@@ -305,14 +311,15 @@ export function createMcpTools({ db, hub }: { db: Db; hub: McpHub }): McpTools {
     name: found.tool.exposedName,
     description: description(found),
     parameters: found.args,
-    modelJsonSchema: found.schema,
+    modelJsonSchema: found.forModel,
     kind: 'read',
     labels: [wording(found)],
     async execute(args, context) {
+      if (!unchanged(found, { step: true })) return callFailure(new McpCallError('gone'), false);
       const answered = await call(found, args, context.signal, CALL_TIMEOUT_MS);
       if (!answered.ok) return answered.failure;
-      if (answered.result.isError === true) return refusedBy(answered.result);
-      const { text, cut } = cutText(resultText(answered.result));
+      if (answered.result.isError === true) return refusal(resultText(answered.result));
+      const { text, cut } = cutText(withoutControls(resultText(answered.result)));
       return {
         ok: true,
         value: {
@@ -363,24 +370,19 @@ export function createMcpTools({ db, hub }: { db: Db; hub: McpHub }): McpTools {
     description: description(found),
     parameters: withFingerprint(found.args),
     modelParameters: found.args,
-    modelJsonSchema: found.schema,
+    modelJsonSchema: found.forModel,
     kind: 'write',
     labels: [],
-    retryable: false,
     serverArgs: {
       key: MCP_ARGS_KEY,
       collect: () => ({ fingerprint: found.tool.fingerprint }),
     },
     proposal: (args) => proposal(found, args),
     async execute(args, context) {
-      // The tool may have changed between the check of the route and now: nothing is called.
-      const now = db.mcp.tool(found.server.id, found.tool.name);
-      if (now?.fingerprint !== found.tool.fingerprint || !usable(now)) {
-        return callFailure(new McpCallError('gone'), false);
-      }
+      if (!unchanged(found, { step: false })) return callFailure(new McpCallError('gone'), false);
       const answered = await call(found, args, context.signal, CONFIRM_CALL_TIMEOUT_MS);
       if (!answered.ok) return answered.failure;
-      if (answered.result.isError === true) return refusedBy(answered.result);
+      if (answered.result.isError === true) return refusal(resultText(answered.result));
       return { ok: true, value: { label: summaryOf(sentArgs(args)) ?? found.tool.name } };
     },
   });

@@ -24,3 +24,14 @@ export function shortened(text: string, max: number): string {
   if (kept === 0) kept = room;
   return `${characters.slice(0, kept).join('').trimEnd()}${ELLIPSIS}`;
 }
+
+/**
+ * The text without its control characters, but the line breaks and tabs; without the invisible
+ * format characters either (`\p{Cf}`: bidirectional, zero width, tags…), nor the separators of
+ * lines and paragraphs. For any text of a third party (a service, MCP) kept, shown or given to
+ * the model.
+ */
+export function withoutControls(text: string): string {
+  // eslint-disable-next-line no-control-regex -- control characters are what is removed
+  return text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}]/gu, '');
+}

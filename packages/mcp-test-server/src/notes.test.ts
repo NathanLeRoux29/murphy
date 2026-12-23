@@ -43,6 +43,14 @@ describe('callNotesTool', () => {
     expect(state.calls).toBe(1);
   });
 
+  it('keeps the arguments of every call, as received', async () => {
+    const state = createNotesState();
+    await callNotesTool(state, 'notes_search', { query: 'vélo', extra: { a: 1 } }, SIGNAL);
+    expect(state.received).toEqual([
+      { name: 'notes_search', args: { query: 'vélo', extra: { a: 1 } } },
+    ]);
+  });
+
   it('starts without any listing of the tools counted', () => {
     expect(createNotesState().listings).toBe(0);
   });

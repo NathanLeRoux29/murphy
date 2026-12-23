@@ -9,6 +9,8 @@ import {
 } from '@murphy/shared';
 import { z } from 'zod';
 
+import { withoutControls } from '../text.js';
+
 /** The most tools Murphy reads of one server, in its order; the rest is ignored. */
 export const MAX_LISTED_TOOLS = 100;
 
@@ -115,15 +117,6 @@ export function fingerprint(tool: ListedTool): string {
       readOnly: readOnlyOf(tool),
     }),
   );
-}
-
-/**
- * Removes the control characters, but the line breaks and tabs; the invisible format characters
- * too (`\p{Cf}`: bidirectional, zero width…), and the separators of lines and paragraphs.
- */
-function withoutControls(text: string): string {
-  // eslint-disable-next-line no-control-regex -- control characters are what is removed
-  return text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}]/gu, '');
 }
 
 /** The description Murphy keeps: 1 000 code points at most, followed by « … » once cut. */

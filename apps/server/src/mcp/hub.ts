@@ -61,7 +61,14 @@ export class McpHubError extends Error {
  * `refused` (the server answered an error of the protocol).
  */
 export class McpCallError extends Error {
-  constructor(readonly reason: 'outage' | 'disconnected' | 'gone' | 'refused') {
+  /**
+   * `untrustedMessage`: for `refused`, the words of the error of the protocol the service
+   * answered, as it wrote them; never in the log.
+   */
+  constructor(
+    readonly reason: 'outage' | 'disconnected' | 'gone' | 'refused',
+    readonly untrustedMessage?: string,
+  ) {
     super(`MCP call failed: ${reason}`);
     this.name = 'McpCallError';
   }
@@ -350,16 +357,29 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
   };
 
   /** Waits for one of the 4 places of the server. */
-  const acquire = (entry: Entry): Promise<void> => {
+  /**
+   * A place among the calls of the server, once free; the wait given up (an outage) once `signal`
+   * is cut, its turn then left to the next one.
+   */
+  const acquire = (entry: Entry, signal: AbortSignal): Promise<void> => {
+    if (signal.aborted) return Promise.reject(new McpCallError('outage'));
     if (entry.running < MAX_CALLS_PER_SERVER) {
       entry.running += 1;
       return Promise.resolve();
     }
-    return new Promise((resolve) => {
-      entry.waiting.push(() => {
+    return new Promise((resolve, reject) => {
+      const giveUp = () => {
+        const at = entry.waiting.indexOf(turn);
+        if (at !== -1) entry.waiting.splice(at, 1);
+        reject(new McpCallError('outage'));
+      };
+      const turn = () => {
+        signal.removeEventListener('abort', giveUp);
         entry.running += 1;
         resolve();
-      });
+      };
+      entry.waiting.push(turn);
+      signal.addEventListener('abort', giveUp, { once: true });
     });
   };
 
@@ -502,20 +522,27 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
     async callTool(id, name, args, signal, timeoutMs = CALL_TIMEOUT_MS) {
       const entry = entries.get(id);
       if (entry === undefined || entry.connection === null) throw new McpCallError('gone');
-      await acquire(entry);
+      // The delay runs from the call: the wait for a place among the others counts in it.
       const limit = new AbortController();
       const timer = timers.setTimeout(() => {
         limit.abort();
       }, timeoutMs);
+      const cut = AbortSignal.any([signal, limit.signal]);
+      try {
+        await acquire(entry, cut);
+      } catch (error) {
+        timers.clearTimeout(timer);
+        throw error;
+      }
       try {
         const connection = connectionOf(entry);
         if (connection === null) throw new McpCallError('gone');
         try {
-          return await connection.callTool(name, args, AbortSignal.any([signal, limit.signal]));
+          return await connection.callTool(name, args, cut);
         } catch (error) {
           // An answer past 2 MB: the call fails, the connection stays.
           if (error instanceof McpAnswerTooLargeError) throw new McpCallError('outage');
-          if (error instanceof ProtocolError) throw new McpCallError('refused');
+          if (error instanceof ProtocolError) throw new McpCallError('refused', error.message);
           if (signal.aborted || limit.signal.aborted) throw new McpCallError('outage');
           const reason = connection.failure();
           void lost(entry, connection);

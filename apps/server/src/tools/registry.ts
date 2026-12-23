@@ -11,7 +11,8 @@ import { jsonSchema, tool, zodSchema, type JSONSchema7, type JSONValue, type Too
 import { type core, ZodObject, type output, type ZodType } from 'zod';
 
 import type { Db } from '../db/client.js';
-import { SERVICE_TOOL_MARK, withoutServerNotes } from '../llm/history.js';
+import { withoutServerNotes } from '../llm/history.js';
+import { isServiceTool } from '../mcp/serviceTools.js';
 import type { ReplyMemory } from '../memory/replyMemory.js';
 import { shortened } from '../text.js';
 import type { Timers } from '../timers.js';
@@ -159,11 +160,6 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    */
   modelParameters?: ZodType;
   /**
-   * `false` for a tool whose failed action is never confirmed again: a tool of a service, which
-   * may have done part of the work, and has no mark of idempotency. The owner asks for a new card.
-   */
-  retryable?: false;
-  /**
    * A `read` tool runs as soon as the model calls it. A `write` tool never runs then: the call
    * proposes an action to the owner (`proposeAction`), carried out only once the owner confirms it
    * (`POST /actions/:id/decision`). The memory tool is a `read` one although it writes: the owner
@@ -306,9 +302,6 @@ function modelParameters(definition: ToolDefinition): ZodType {
   return (parameters as ZodObject).omit(mask);
 }
 
-// No tool of Murphy holds the mark of the tools of a service, so that none ever meets one.
-export { SERVICE_TOOL_MARK };
-
 /**
  * The tools of production, in one place; names are unique (letters, digits, dash and underscore,
  * kept short: provider tools are addressed by name, never with `__`, the mark of the tools of a
@@ -317,10 +310,7 @@ export { SERVICE_TOOL_MARK };
 export function createToolRegistry(tools: readonly ToolDefinition[]): ToolRegistry {
   const names = new Set<string>();
   for (const definition of tools) {
-    if (
-      !toolNameSchema.safeParse(definition.name).success ||
-      definition.name.includes(SERVICE_TOOL_MARK)
-    ) {
+    if (!toolNameSchema.safeParse(definition.name).success || isServiceTool(definition.name)) {
       throw new Error(`Malformed tool name: ${definition.name}`);
     }
     if (names.has(definition.name)) throw new Error(`Duplicate tool name: ${definition.name}`);

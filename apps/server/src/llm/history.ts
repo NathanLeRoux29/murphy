@@ -9,6 +9,7 @@ import {
   type ReplySource,
 } from '@murphy/shared';
 import type { JSONValue } from 'ai';
+import { isServiceTool } from '../mcp/serviceTools.js';
 import { shortened } from '../text.js';
 import { localDateTime, serverTimeZone } from '../tools/date.js';
 import type { ChatContentPart, ChatMessage } from './client.js';
@@ -120,10 +121,6 @@ const OUTCOMES: Record<ActionState, string> = {
 };
 
 /**
- * What became of an action the service refused for good (`refused`): nothing was done, and the
- * same action would be refused again.
- */
-/**
  * What became of an action of an external service (MCP) that failed: never run again, whatever
  * went wrong — the service may have done it all or in part.
  */
@@ -133,11 +130,9 @@ export const SERVICE_FAILED_OUTCOME =
   'propose a new card only if they ask for it.';
 
 /**
- * The mark of the names of the tools of a service (MCP), `<prefix>__<name>`, between its prefix
- * and its name.
+ * What became of an action the service refused for good (`refused`): nothing was done, and the
+ * same action would be refused again.
  */
-export const SERVICE_TOOL_MARK = '__';
-
 const REFUSED_OUTCOME =
   'Refused for good by the service (Gmail): nothing was done, nothing was sent. It cannot be ' +
   'retried, only cancelled. Tell the owner why, and propose to try again later, or to keep the ' +
@@ -283,7 +278,7 @@ export function toldAction({
   result,
   serviceError,
 }: Action) {
-  const failedService = state === 'failed' && tool.includes(SERVICE_TOOL_MARK);
+  const failedService = state === 'failed' && isServiceTool(tool);
   const refused = state === 'failed' && failure === 'refused';
   return {
     tool,

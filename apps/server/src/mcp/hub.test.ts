@@ -389,6 +389,55 @@ describe('McpHub.callTool', () => {
     expect((await Promise.all(calls)).every((error) => error instanceof McpCallError)).toBe(true);
   });
 
+  it('counts the wait for a place in the delay: past it, the call is never sent', async () => {
+    const { hub, server, timers } = await setup();
+    const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    const running = new AbortController();
+    const busy = Array.from({ length: 4 }, () =>
+      hub.callTool(id, 'notes_search', { query: 'lent' }, running.signal).catch(() => undefined),
+    );
+    await vi.waitFor(() => {
+      expect(server.state.calls).toBe(4);
+    });
+    const waiting = hub.callTool(
+      id,
+      'notes_search',
+      { query: 'vélo' },
+      new AbortController().signal,
+      CONFIRM_CALL_TIMEOUT_MS,
+    );
+    timers.advance(CONFIRM_CALL_TIMEOUT_MS);
+    await expect(waiting).rejects.toMatchObject({ reason: 'outage' });
+    running.abort();
+    await Promise.all(busy);
+    await settle();
+    expect(server.state.calls).toBe(4);
+  });
+
+  it('gives up a wait for a place once its signal is cut, its place not taken', async () => {
+    const { hub, server } = await setup();
+    const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    const running = new AbortController();
+    const busy = Array.from({ length: 4 }, () =>
+      hub.callTool(id, 'notes_search', { query: 'lent' }, running.signal).catch(() => undefined),
+    );
+    await vi.waitFor(() => {
+      expect(server.state.calls).toBe(4);
+    });
+    const cut = new AbortController();
+    const waiting = hub.callTool(id, 'notes_search', { query: 'vélo' }, cut.signal);
+    cut.abort();
+    await expect(waiting).rejects.toMatchObject({ reason: 'outage' });
+    running.abort();
+    await Promise.all(busy);
+    // Four places free again: four calls run at once.
+    const next = Array.from({ length: 4 }, () =>
+      hub.callTool(id, 'notes_search', { query: 'vélo' }, AbortSignal.timeout(5_000)),
+    );
+    await Promise.all(next);
+    expect(server.state.calls).toBe(8);
+  });
+
   it('gives up after 30 s, as an outage', async () => {
     const { hub, server, timers } = await setup();
     const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });

@@ -9,7 +9,8 @@ import {
   type ActionResult,
   type ActionState,
 } from '@murphy/shared';
-import { and, asc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { isServiceTool, NOT_RETRIED, SERVICE_TOOL_MARK } from '../mcp/serviceTools.js';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
 import { actions, messages } from './schema';
@@ -401,7 +402,8 @@ export function createActionStore(
     start(id) {
       // A new attempt knows no reason of failure yet: the last one goes with it. What was half
       // done stays: the cut an earlier attempt made is still in place, nothing undoes it. A
-      // refusal of the service for good is never tried again.
+      // refusal of the service for good is never tried again, nor a failed tool of a service
+      // (MCP), whatever the failure: it may have done part of the work.
       const [row] = db
         .update(actions)
         .set({
@@ -416,12 +418,17 @@ export function createActionStore(
             eq(actions.id, id),
             inArray(actions.state, OPEN),
             or(isNull(actions.failure), ne(actions.failure, 'refused')),
+            or(ne(actions.state, 'failed'), sql`instr(${actions.tool}, ${SERVICE_TOOL_MARK}) = 0`),
           ),
         )
         .returning()
         .all();
       if (row !== undefined) return stored(row);
-      if (rowOf(id)?.failure === 'refused') throw new ActionError('conflict', REFUSED);
+      const refused = rowOf(id);
+      if (refused?.state === 'failed' && isServiceTool(refused.tool)) {
+        throw new ActionError('conflict', NOT_RETRIED);
+      }
+      if (refused?.failure === 'refused') throw new ActionError('conflict', REFUSED);
       return refuse(id, CONFLICTS);
     },
     finish(id, outcome) {

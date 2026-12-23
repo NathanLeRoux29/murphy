@@ -31,7 +31,8 @@ import {
 import { runUntilAborted, type ToolContext, type ToolDefinition } from '../tools/registry.js';
 import { ReplySources } from '../tools/sources.js';
 import { systemTimers, type Timers } from '../timers.js';
-import { isServiceTool, NOT_RETRIED, type McpTools } from '../mcp/tools.js';
+import { isServiceTool, NOT_RETRIED } from '../mcp/serviceTools.js';
+import type { McpTools } from '../mcp/tools.js';
 import { parseId } from './params.js';
 
 interface ActionRoutesOptions {
@@ -329,9 +330,7 @@ export const actionRoutes: FastifyPluginCallback<ActionRoutesOptions> = (
         assertEditable(action);
       });
     }
-    const definition = toolOf(action);
-    if (action.state === 'failed' && definition.retryable === false) throw conflict(NOT_RETRIED);
-    const finished = await carryOut(action, definition, request.log);
+    const finished = await carryOut(action, toolOf(action), request.log);
     // Only `finish` could miss it, and nothing else ends a running action: never, in practice.
     if (finished === undefined) throw notFound(NOT_FOUND);
     return decided(finished);

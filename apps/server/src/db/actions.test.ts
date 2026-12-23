@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { actionSchema, MAX_ACTIONS_PER_REPLY, type ActionProposal } from '@murphy/shared';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NOT_RETRIED } from '../mcp/serviceTools.js';
 import { ActionError, shownAction, type ActionRefusal } from './actions';
 import { createDb, type Db } from './client';
 
@@ -627,6 +628,22 @@ describe('ActionStore', () => {
         serviceError: 'Étiquette inconnue : entretien',
       });
       expect(db.actions.cancel(action.id)).not.toHaveProperty('serviceError');
+    });
+
+    it('never starts again a failed action of a tool of a service, whatever the failure', () => {
+      const { messageId } = seedReply();
+      const action = proposeTool(messageId, 'notes_de_test__note_create');
+      db.actions.start(action.id);
+      db.actions.finish(action.id, { state: 'failed', failure: 'outage' });
+      const error = caught(() => db.actions.start(action.id));
+      expect(error.reason).toBe('conflict');
+      expect(error.message).toBe(NOT_RETRIED);
+      expect(db.actions.get(action.id)?.state).toBe('failed');
+      // A tool of Murphy is tried again, as before.
+      const own = propose(messageId);
+      db.actions.start(own.id);
+      db.actions.finish(own.id, { state: 'failed', failure: 'outage' });
+      expect(db.actions.start(own.id).state).toBe('running');
     });
 
     it('keeps it with a failed action only', () => {

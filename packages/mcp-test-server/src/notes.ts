@@ -62,6 +62,8 @@ export interface NotesState {
   calls: number;
   /** How many pages of `tools/list` the server answered, every session together. */
   listings: number;
+  /** Every call, in order: the tool and its arguments, exactly as received. */
+  received: { name: string; args: Record<string, unknown> }[];
 }
 
 export function createNotesState(): NotesState {
@@ -93,6 +95,7 @@ export function createNotesState(): NotesState {
     nextId: 4,
     calls: 0,
     listings: 0,
+    received: [],
   };
 }
 
@@ -253,6 +256,7 @@ export async function callNotesTool(
   signal: AbortSignal,
 ): Promise<CallToolResult> {
   state.calls += 1;
+  state.received.push({ name, args });
   switch (name) {
     case 'notes_search':
       return search(state, stringArg(args, 'query'), signal);

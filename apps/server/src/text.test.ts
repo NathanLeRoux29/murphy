@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { shortened } from './text.js';
+import { shortened, withoutControls } from './text.js';
 
 /** « é » written as « e » and a combining acute accent: one character on screen, two code points. */
 const E_ACUTE = 'e\u0301';
@@ -46,5 +46,13 @@ describe('shortened', () => {
     const cut = shortened(`a${'\u0301'.repeat(20)}b`, 10);
     expect(cut).toBe(`a${'\u0301'.repeat(8)}…`);
     expect(codePoints(cut)).toBe(10);
+  });
+});
+
+describe('withoutControls', () => {
+  it('removes the control and invisible format characters, keeping line breaks and tabs', () => {
+    expect(withoutControls('a\u0007b\u202Ec\u200Bd\u{E0041}e\u2028f\u0085g\n\th')).toBe(
+      'abcdefg\n\th',
+    );
   });
 });
