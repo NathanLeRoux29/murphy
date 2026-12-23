@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Programme : maquette</title>
+<!-- Maquette de l'issue #462 « voir les semaines à venir du programme d'entraînement », à valider par le propriétaire.
+     Décidé le 2026-12-23 (option a) : le programme reste généré une semaine à la fois, adaptée au bilan ; pour l'avenir,
+     on montre le plan d'ensemble (phases et ce qu'elles travaillent), jamais de séances inventées. Une phase
+     (trainingPhaseSchema : nom, semaine de début, semaine de fin) reçoit un nouveau champ : une phrase sur ce qu'elle travaille.
+     Style repris de la maquette de l'entraînement (2026-12-13-entrainement.html) ; discussion et cartes d'action comme
+     la maquette Gmail et ActionCard.tsx. Aucune requête externe : police du système, icônes Lucide (ISC) en SVG,
+     mascotte d'après Murphy.tsx. Programme, dates et contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--danger:#F87171;--ok:#86EFAC;--warn:#FCD34D}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.phone.tall{min-height:720px;max-height:720px}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+:is(button,a):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+/* en-tête et onglets (training.tsx) */
+.top{display:flex;align-items:center;gap:10px;min-height:44px;flex:none}
+.top .t{font-size:20px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .t.s{font-size:16px}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+.tabs{display:flex;gap:4px;background:var(--surface);border-radius:12px;padding:4px;flex:none}
+.tabs span{flex:1;text-align:center;min-height:36px;display:grid;place-items:center;border-radius:9px;font-size:14px;font-weight:600;color:var(--muted)}
+.tabs .on{background:var(--bubble);color:var(--strong)}
+/* carte de l'objectif (TrainingWeek.tsx), devenue carte du programme */
+.goal{background:linear-gradient(135deg,#2A2140,#0A0A0A);border:1px solid #3b2f5c;border-radius:14px;padding:12px 14px 4px;flex:none}
+.goal.new{box-shadow:0 0 0 2px var(--accent)}
+.gk{display:flex;align-items:center;gap:6px;color:var(--accent);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.gv{color:var(--strong);font-weight:700;font-size:16px;margin-top:2px}
+.gg{color:var(--ink);font-size:14px;line-height:1.35;margin-top:2px}
+.gm{color:var(--muted);font-size:13px;margin-top:4px}
+/* la frise : une case par semaine, groupées par phase */
+.seg,.segl{display:grid;grid-template-columns:4fr 6fr minmax(54px,2fr);gap:6px}
+.seg{margin-top:8px}
+.seg>div{display:flex;gap:2px}
+.seg i{flex:1;height:8px;border-radius:3px;background:#ffffff1f}
+.seg i.done{background:var(--accent)}
+.seg i.cur{background:#fff}
+.segl{margin-top:3px;font-size:11px;color:var(--muted)}
+.segl span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.segl .on{color:var(--strong);font-weight:700}
+.unfold{display:flex;align-items:center;gap:6px;min-height:44px;padding:0;background:none;border:0;color:var(--accent);font:600 14px system-ui,sans-serif;cursor:pointer}
+.unfold .i{width:16px;height:16px;transition:transform .15s}
+.unfold[aria-expanded=true] .i{transform:rotate(180deg)}
+/* les phases, dépliées */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px;flex:none}
+.phs{padding:12px 14px;border-bottom:1px solid var(--line)}
+.phs:last-child{border-bottom:0}
+.phs.cur{background:#120e1f}
+.phh{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
+.phh .n{font-weight:700;color:var(--strong);font-size:15px}
+.phh .s{color:var(--muted);font-size:13px;white-space:nowrap}
+.phh .st{margin-left:auto}
+.pw{margin:4px 0 8px;font-size:14px;line-height:1.4;color:var(--ink)}
+.pw.none{color:var(--muted);font-style:italic}
+.wk{display:flex;gap:4px}
+.wc{flex:1;max-width:44px;min-height:44px;border-radius:10px;border:1px solid var(--line2);background:none;color:var(--ink);font:700 14px system-ui,sans-serif;display:grid;place-items:center;cursor:pointer;padding:0}
+.wc.done{background:#14301f;border-color:#14301f;color:var(--ok)}
+.wc.cur{background:var(--accent);border-color:var(--accent);color:#000}
+.wc.sel{box-shadow:0 0 0 2px #fff}
+.st{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;flex:none}
+.st.ok{color:var(--ok);background:#14301f}
+.st.today{color:#000;background:var(--accent)}
+.st.soon{color:var(--muted);background:var(--bubble)}
+/* la semaine (TrainingWeek.tsx) */
+.day{display:flex;align-items:center;gap:10px;min-height:56px;padding:6px 12px;border-bottom:1px solid var(--line)}
+.day:last-child{border-bottom:0}
+.day .d{width:34px;text-align:center;color:var(--muted);font-size:11px;font-weight:700;line-height:1.15;flex:none}
+.day .d b{display:block;font-size:17px;color:var(--strong)}
+.sic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--bubble);color:var(--accent);flex:none}
+.sic .i{width:18px;height:18px}
+.w{flex:1;min-width:0}
+.w .n{font-weight:600;color:var(--strong);font-size:15px;line-height:1.3}
+.w .m{color:var(--muted);font-size:13px;line-height:1.3}
+.day.rest .n{color:var(--muted);font-weight:500}
+.day.rest .sic{color:var(--muted)}
+.day.today{background:#120e1f}
+.sub{display:flex;align-items:center;justify-content:space-between;color:var(--muted);font-size:13px;font-weight:600;padding:4px 6px 0}
+.big{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border-radius:12px;background:var(--accent);color:#000;font-weight:700;flex:none;border:0;font:700 16px system-ui,sans-serif;cursor:pointer;width:100%}
+.big.sec{background:none;border:1px solid var(--line2);color:var(--strong)}
+/* feuille d'une semaine */
+.scrim{position:absolute;inset:0;background:#000a;z-index:1}
+.sheetw{position:absolute;left:0;right:0;bottom:0;z-index:2;background:var(--surface);border-top:1px solid var(--line2);border-radius:18px 18px 0 0;padding:12px 16px 18px;display:flex;flex-direction:column;gap:10px}
+.grab{width:36px;height:4px;border-radius:9px;background:var(--line2);margin:0 auto}
+.shh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.shh .n{font-size:19px;font-weight:800;color:var(--strong)}
+.shh .s{color:var(--muted);font-size:14px}
+.chip{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;font-size:13px;font-weight:600;border:1px solid #3b2f5c;background:#120e1f;border-radius:999px;padding:3px 10px;color:var(--ink)}
+.chip .i{width:14px;height:14px;color:var(--accent)}
+.k{color:var(--muted);font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em}
+.kv{margin:2px 0 0;font-size:15px;line-height:1.45;color:var(--ink)}
+.soon{display:flex;gap:10px;align-items:flex-start;background:var(--accent-dim);border-radius:12px;padding:10px 12px;font-size:14px;line-height:1.45;color:var(--ink)}
+.soon .i{width:18px;height:18px;color:var(--accent);flex:none;margin-top:2px}
+.soon b{color:var(--strong)}
+.hide{display:none!important}
+/* discussion (MessageBubble.tsx, AssistantMessage.tsx, ToolSteps.tsx) */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:16px;line-height:24px;color:var(--ink)}
+.reply{padding:8px 4px;display:flex;flex-direction:column;gap:8px}
+.reply .head{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;color:var(--strong)}
+.reply .head>svg{flex:none}
+.md{font-size:15px;line-height:1.45}
+.md p{margin:0;padding:4px 0}
+.md ul{margin:2px 0 4px;padding-left:20px}
+.md li{margin:3px 0}
+.md b{color:var(--strong)}
+.stepsbtn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 6px;color:var(--muted);font-size:13px;font-weight:600;align-self:flex-start}
+.stepsbtn .i{width:16px;height:16px}
+.stepsbtn.open .i{transform:rotate(180deg)}
+.steplist{margin:-8px 12px 0;padding:10px 0 0;border-top:1px solid var(--line);list-style:none;display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted);line-height:20px}
+.steplist .h{font-weight:600}
+.steplist li{display:flex;gap:8px}
+.steplist li .i{width:14px;height:14px;margin-top:3px;flex:none;stroke-width:1.6}
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:4px}
+.composer{display:flex;align-items:flex-end;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.composer .cb{width:44px;height:44px;display:grid;place-items:center;border-radius:8px;color:var(--ink);flex:none}
+.composer .cb .i{width:22px;height:22px}
+.composer .in{flex:1;min-height:44px;display:flex;align-items:center;color:var(--muted);font-size:16px;padding:0 4px}
+.composer .send{background:#fff;color:#000;opacity:.4}
+/* carte d'action (ActionCard.tsx, TrainingCardBody.tsx) */
+.ac{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.ac .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--muted)}
+.ac .hd .i{width:16px;height:16px;color:var(--accent);flex:none}
+.ac .ttl{font-size:16px;font-weight:700;color:var(--strong)}
+.ac .nt{font-size:13px;color:var(--muted);margin:0}
+.ln{display:flex;gap:8px;font-size:14px;line-height:1.4}
+.ln .i{width:14px;height:14px;color:var(--ok);flex:none;margin-top:3px}
+.ln b{color:var(--strong);font-weight:600}
+.ln span{color:var(--ink)}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.bt{min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;padding:0 14px;border-radius:8px;font-weight:600;font-size:16px}
+.bt.p{flex-grow:1;background:#fff;color:#000}
+.bt.q{color:var(--muted)}
+.fold{display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 10px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);font-size:13px}
+.fold>.i{width:14px;height:14px;color:var(--ok);flex:none}
+.fold b{color:var(--ink);font-weight:600;flex:none}
+.fold span{color:var(--muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fold .chev{width:16px;height:16px;color:var(--muted);flex:none}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul,.note2 ol{margin:0;padding-left:20px}
+.note2 li{margin:0 0 8px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="menu" viewBox="0 0 24 24"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></symbol>
+<symbol id="grid" viewBox="0 0 24 24"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="chev-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="circle-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></symbol>
+<symbol id="target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="flag" viewBox="0 0 24 24"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="dumbbell" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></symbol>
+<symbol id="house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="run" viewBox="0 0 24 24"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0Z"/><path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0Z"/><path d="M16 17h4"/><path d="M4 13h4"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+<symbol id="murphy" viewBox="0 0 100 100"><g fill="#A78BFA"><path d="M32 6 H68 A26 26 0 0 1 94 32 V48 A26 26 0 0 1 68 74 H32 A26 26 0 0 1 6 48 V32 A26 26 0 0 1 32 6 Z"/><path d="M22 66 L16 94 L46 72 Z"/></g><circle cx="38" cy="38" r="7" fill="#2E1065"/><circle cx="62" cy="38" r="7" fill="#2E1065"/><path d="M41 50 Q50 60 59 50" stroke="#2E1065" stroke-width="6.5" stroke-linecap="round" fill="none"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Les semaines à venir du programme</h1>
+<p class="lead">Maquette de l’issue <b>#462</b>. Aujourd’hui, la page Entraînement ne montre que la semaine en cours. Le programme reste <b>préparé une semaine à la fois</b>, au bilan du dimanche, d’après ce que tu as fait : l’avenir n’a donc pas de séances. Ce qu’on peut montrer, ce sont les <b>phases</b> : leur nom, leurs semaines et, nouveau, <b>une phrase sur ce qu’elles travaillent</b>. Exemple : un programme de reprise course et renfo de 12 semaines, en semaine 5. Certains écrans réagissent : déplie le programme, touche une semaine. Contenus inventés.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Option (a)</b> : pas de séances à l’avance. Le détail d’une semaine arrive toujours au bilan de la semaine d’avant.</li>
+<li>Pour l’avenir, le programme garde ses <b>phases</b> (nom, semaine de début, semaine de fin), et chaque phase reçoit <b>une phrase</b> sur ce qu’elle travaille. Murphy l’écrit en créant le programme.</li>
+<li>Un programme déjà créé n’a pas ces phrases : Murphy les <b>complète par une carte</b>, comme toute écriture.</li>
+<li>Murphy s’appuie sur les phases pour répondre sur la suite, <b>sans inventer de séances</b>.</li>
+</ul>
+</div>
+
+<ul class="toc">
+<li><a href="#programme">1. Le programme dans la page</a></li>
+<li><a href="#semaine">2. Une semaine à venir</a></li>
+<li><a href="#completer">3. Compléter un programme existant</a></li>
+<li><a href="#discussion">4. Dans la discussion</a></li>
+<li><a href="#questions">Questions ouvertes</a></li>
+</ul>
+
+<!-- ======================= 1. PROGRAMME ======================= -->
+<h2 id="programme">1. Le programme dans la page Entraînement</h2>
+<p class="lead">Pas de nouvel onglet : la <b>carte de l’objectif</b>, en tête de l’onglet Semaine, dit déjà « Semaine 5 sur 12 · phase … » et montre une barre d’avancée. Elle devient la carte du <b>programme</b> : son titre, son objectif, et une <b>frise</b> d’une case par semaine, découpée par phases, à la place de la barre. Elle est <b>repliée</b> par défaut, pour que la semaine en cours reste visible sans défiler ; « Voir le programme » déplie les phases.</p>
+<div class="row">
+<div class="opt"><h3>Repliée <span class="tag">Change</span></h3>
+<div class="phone tall">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span class="on">Semaine</span><span>Historique</span><span>Profil</span></div>
+<div class="goal new">
+<div class="gk"><svg class="i"><use href="#target"/></svg>Programme</div>
+<div class="gv">Reprise course et renfo</div>
+<div class="gg">Courir 10 km en moins d’une heure mi-février, sans douleur au genou</div>
+<div class="gm">Semaine 5 sur 12 · phase « Développement »</div>
+<div class="seg" aria-label="Semaines 1 à 4 faites, semaine 5 en cours, 7 semaines à venir">
+<div><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i></div>
+<div><i class="cur"></i><i></i><i></i><i></i><i></i><i></i></div>
+<div><i></i><i></i></div>
+</div>
+<div class="segl"><span>Reprise</span><span class="on">Développement</span><span>Affûtage</span></div>
+<button class="unfold" type="button" aria-expanded="false">Voir le programme<svg class="i"><use href="#chev-down"/></svg></button>
+</div>
+<div class="card">
+<div class="day"><div class="d">LUN<b>21</b></div><span class="sic"><svg class="i"><use href="#house"/></svg></span><div class="w"><div class="n">Renfo maison · genou et dos</div><div class="m">35 min · difficulté 5/10</div></div><span class="st ok">Fait</span></div>
+<div class="day"><div class="d">MAR<b>22</b></div><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Footing</div><div class="m">5,5 km · 38 min · 6:55 /km</div></div><span class="st ok">Fait</span></div>
+<div class="day today"><div class="d">MER<b>23</b></div><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Salle · bas du corps</div><div class="m">45 min · 18 h 30</div></div><span class="st today">Aujourd’hui</span></div>
+<div class="day rest"><div class="d">JEU<b>24</b></div><span class="sic"><svg class="i"><use href="#moon"/></svg></span><div class="w"><div class="n">Repos</div></div></div>
+<div class="day rest"><div class="d">VEN<b>25</b></div><span class="sic"><svg class="i"><use href="#moon"/></svg></span><div class="w"><div class="n">Repos</div></div></div>
+<div class="day"><div class="d">SAM<b>26</b></div><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Sortie longue</div><div class="m">55 min · facile</div></div></div>
+<div class="day rest"><div class="d">DIM<b>27</b></div><span class="sic"><svg class="i"><use href="#moon"/></svg></span><div class="w"><div class="n">Repos</div><div class="m">Bilan de la semaine à 19 h</div></div></div>
+</div>
+</div>
+<p class="note">La frise ne se touche pas (ses cases sont trop petites) : elle montre d’un coup d’œil les semaines faites (violet), la semaine en cours (blanc) et celles à venir (gris). Le cadre violet ne sert qu’à montrer la carte qui change.</p>
+</div>
+
+<div class="opt"><h3>Dépliée <span class="tag">Nouveau</span></h3>
+<div class="phone tall" id="prog">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span class="on">Semaine</span><span>Historique</span><span>Profil</span></div>
+<div class="goal">
+<div class="gk"><svg class="i"><use href="#target"/></svg>Programme</div>
+<div class="gv">Reprise course et renfo</div>
+<div class="gg">Courir 10 km en moins d’une heure mi-février, sans douleur au genou</div>
+<div class="gm">Semaine 5 sur 12 · phase « Développement »</div>
+<div class="seg" aria-hidden="true">
+<div><i class="done"></i><i class="done"></i><i class="done"></i><i class="done"></i></div>
+<div><i class="cur"></i><i></i><i></i><i></i><i></i><i></i></div>
+<div><i></i><i></i></div>
+</div>
+<div class="segl" aria-hidden="true"><span>Reprise</span><span class="on">Développement</span><span>Affûtage</span></div>
+<button class="unfold" type="button" aria-expanded="true" data-unfold>Masquer le programme<svg class="i"><use href="#chev-down"/></svg></button>
+</div>
+<div class="card" data-phases>
+<div class="phs">
+<div class="phh"><span class="n">Reprise</span><span class="s">semaines 1 à 4</span><span class="st ok">Faite</span></div>
+<p class="pw">On réhabitue le corps : course facile avec un peu de marche, renfo léger du genou et du dos.</p>
+<div class="wk"><button class="wc done" type="button" data-w="1" aria-label="Semaine 1, faite">1</button><button class="wc done" type="button" data-w="2" aria-label="Semaine 2, faite">2</button><button class="wc done" type="button" data-w="3" aria-label="Semaine 3, faite">3</button><button class="wc done" type="button" data-w="4" aria-label="Semaine 4, faite">4</button></div>
+</div>
+<div class="phs cur">
+<div class="phh"><span class="n">Développement</span><span class="s">semaines 5 à 10</span><span class="st today">En cours</span></div>
+<p class="pw">On monte le volume de course d’environ 10 % par semaine, avec du fractionné court et une semaine plus légère en 8.</p>
+<div class="wk"><button class="wc cur" type="button" data-w="5" aria-label="Semaine 5, en cours">5</button><button class="wc" type="button" data-w="6" aria-label="Semaine 6, à venir">6</button><button class="wc" type="button" data-w="7" aria-label="Semaine 7, à venir">7</button><button class="wc" type="button" data-w="8" aria-label="Semaine 8, à venir">8</button><button class="wc" type="button" data-w="9" aria-label="Semaine 9, à venir">9</button><button class="wc" type="button" data-w="10" aria-label="Semaine 10, à venir">10</button></div>
+</div>
+<div class="phs">
+<div class="phh"><span class="n">Affûtage</span><span class="s">semaines 11 et 12</span><span class="st soon">À venir</span></div>
+<p class="pw">On baisse le volume pour arriver frais au 10 km, en gardant quelques passages à l’allure visée.</p>
+<div class="wk"><button class="wc" type="button" data-w="11" aria-label="Semaine 11, à venir">11</button><button class="wc" type="button" data-w="12" aria-label="Semaine 12, à venir">12</button></div>
+</div>
+</div>
+<div class="sub"><span>Semaine 5 · 21 au 27 déc.</span><span>2 séances sur 4</span></div>
+<div class="card">
+<div class="day"><div class="d">LUN<b>21</b></div><span class="sic"><svg class="i"><use href="#house"/></svg></span><div class="w"><div class="n">Renfo maison · genou et dos</div><div class="m">35 min · difficulté 5/10</div></div><span class="st ok">Fait</span></div>
+</div>
+<div class="scrim hide" data-scrim></div>
+<div class="sheetw hide" data-sheet role="dialog" aria-label="Une semaine du programme">
+<div class="grab"></div>
+<div class="shh"><span class="n" data-s-title>Semaine 7</span><span class="s" data-s-days>4 au 10 janv.</span></div>
+<span class="chip"><svg class="i"><use href="#flag"/></svg><span data-s-phase>Développement · 3e semaine sur 6</span></span>
+<div data-s-work><div class="k">Ce qu’elle travaille</div><p class="kv" data-s-text></p></div>
+<div class="soon" data-s-soon><svg class="i"><use href="#clock"/></svg><span data-s-when></span></div>
+<button class="big" type="button" data-s-btn>En parler avec Murphy</button>
+<button class="big sec" type="button" data-close>Fermer</button>
+</div>
+</div>
+<p class="note"><b>Touche une semaine</b> : une feuille dit ce qu’on en sait (section 2). La phase en cours est surlignée. « Faite » quand la phase est passée, comme sur les jours de la semaine. Le bouton se replie et l’état replié ou déplié est gardé d’une visite à l’autre.</p>
+</div>
+</div>
+
+<!-- ======================= 2. SEMAINE ======================= -->
+<h2 id="semaine">2. Toucher une semaine à venir</h2>
+<p class="lead">Une feuille monte du bas, comme le menu d’une séance : la semaine, ses dates, sa <b>phase</b> et ce qu’elle <b>travaille</b>, puis une mention claire : <b>les séances arrivent au bilan de la semaine d’avant</b>. Rien n’est inventé : pas de séances, pas de kilomètres, seulement ce que le programme sait déjà.</p>
+<div class="row">
+<div class="opt"><h3>La semaine prochaine</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span class="on">Semaine</span><span>Historique</span><span>Profil</span></div>
+<div class="goal"><div class="gk"><svg class="i"><use href="#target"/></svg>Programme</div><div class="gv">Reprise course et renfo</div></div>
+<div class="scrim"></div>
+<div class="sheetw">
+<div class="grab"></div>
+<div class="shh"><span class="n">Semaine 6</span><span class="s">28 déc. au 3 janv.</span></div>
+<span class="chip"><svg class="i"><use href="#flag"/></svg>Développement · 2e semaine sur 6</span>
+<div><div class="k">Ce qu’elle travaille</div><p class="kv">On monte le volume de course d’environ 10 % par semaine, avec du fractionné court et une semaine plus légère en 8.</p></div>
+<div class="soon"><svg class="i"><use href="#clock"/></svg><span>Les séances arrivent <b>dimanche 27 déc. à 19 h</b>, au bilan de cette semaine. Murphy les prépare d’après ce que tu auras fait d’ici là.</span></div>
+<button class="big" type="button">En parler avec Murphy</button>
+<button class="big sec" type="button">Fermer</button>
+</div>
+</div>
+<p class="note">L’heure est celle du bilan, réglée dans le Profil. Une fois le bilan validé, la semaine 6 devient la semaine affichée, avec ses séances.</p>
+</div>
+
+<div class="opt"><h3>Une semaine plus lointaine</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span class="on">Semaine</span><span>Historique</span><span>Profil</span></div>
+<div class="goal"><div class="gk"><svg class="i"><use href="#target"/></svg>Programme</div><div class="gv">Reprise course et renfo</div></div>
+<div class="scrim"></div>
+<div class="sheetw">
+<div class="grab"></div>
+<div class="shh"><span class="n">Semaine 11</span><span class="s">1er au 7 févr.</span></div>
+<span class="chip"><svg class="i"><use href="#flag"/></svg>Affûtage · 1re semaine sur 2</span>
+<div><div class="k">Ce qu’elle travaille</div><p class="kv">On baisse le volume pour arriver frais au 10 km, en gardant quelques passages à l’allure visée.</p></div>
+<div class="soon"><svg class="i"><use href="#clock"/></svg><span>Les séances arrivent au <b>bilan de la semaine 10</b>, dimanche 31 janv. à 19 h. Murphy les prépare d’après ce que tu auras fait d’ici là.</span></div>
+<button class="big" type="button">En parler avec Murphy</button>
+<button class="big sec" type="button">Fermer</button>
+</div>
+</div>
+<p class="note">« En parler avec Murphy » ouvre une discussion avec un premier message prêt (« Parle-moi de la semaine 11 de mon programme. »), comme « Préparer la suite avec Murphy » aujourd’hui (section 4).</p>
+</div>
+
+<div class="opt"><h3>Les autres semaines</h3>
+<p><b>Une semaine faite</b> : la feuille dit « Semaine faite » et propose « Voir dans l’Historique », qui ouvre l’onglet Historique sur cette semaine.</p>
+<p><b>La semaine en cours</b> : la feuille rappelle sa phase et ce qu’elle travaille ; ses séances sont juste en dessous de la carte.</p>
+<p><b>Avant le début du programme</b> : toutes les semaines sont à venir, la semaine 1 arrive avec le programme lui-même.</p>
+<p><b>Programme terminé</b> : la frise est toute violette ; le bouton « Préparer la suite avec Murphy » reste à sa place, sous la frise.</p>
+<p class="note">Essaie dans la section 1 : chaque case de la carte dépliée ouvre sa feuille.</p>
+</div>
+</div>
+
+<!-- ======================= 3. COMPLÉTER ======================= -->
+<h2 id="completer">3. Compléter un programme existant</h2>
+<p class="lead">Les programmes créés avant ce changement ont leurs phases, mais <b>pas leurs phrases</b>. La carte dépliée le dit, et propose de les faire écrire par Murphy. Il répond avec une carte <b>« Compléter le programme »</b>, à valider comme les autres : elle n’ajoute que les phrases, rien d’autre ne change.</p>
+<div class="row">
+<div class="opt"><h3>Phases pas encore décrites</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+<div class="tabs"><span class="on">Semaine</span><span>Historique</span><span>Profil</span></div>
+<div class="goal">
+<div class="gk"><svg class="i"><use href="#target"/></svg>Programme</div>
+<div class="gv">Reprise course et renfo</div>
+<div class="gm">Semaine 5 sur 12 · phase « Développement »</div>
+<button class="unfold" type="button" aria-expanded="true">Masquer le programme<svg class="i"><use href="#chev-down"/></svg></button>
+</div>
+<div class="card">
+<div class="phs"><div class="phh"><span class="n">Reprise</span><span class="s">semaines 1 à 4</span><span class="st ok">Faite</span></div><p class="pw none" style="margin-bottom:0">Pas encore décrite.</p></div>
+<div class="phs cur"><div class="phh"><span class="n">Développement</span><span class="s">semaines 5 à 10</span><span class="st today">En cours</span></div><p class="pw none" style="margin-bottom:0">Pas encore décrite.</p></div>
+<div class="phs"><div class="phh"><span class="n">Affûtage</span><span class="s">semaines 11 et 12</span><span class="st soon">À venir</span></div><p class="pw none" style="margin-bottom:0">Pas encore décrite.</p></div>
+</div>
+<button class="big" type="button">Faire décrire les phases par Murphy</button>
+</div>
+<p class="note">Les cases des semaines restent là (coupées ici pour la place). Le bouton ouvre une discussion avec le message « Décris les phases de mon programme d’entraînement. »</p>
+</div>
+
+<div class="opt"><h3>La carte <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t s">Phases du programme</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Décris les phases de mon programme d’entraînement.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md"><p>Voici ce que chaque phase travaille, d’après ton objectif et ce qu’on a fait jusqu’ici.</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#circle-dot"/></svg>Compléter le programme</div>
+<div class="ttl">Reprise course et renfo</div>
+<div class="ln"><svg class="i"><use href="#plus"/></svg><span><b>Reprise · semaines 1 à 4</b><br>On réhabitue le corps : course facile avec un peu de marche, renfo léger du genou et du dos.</span></div>
+<div class="ln"><svg class="i"><use href="#plus"/></svg><span><b>Développement · semaines 5 à 10</b><br>On monte le volume de course d’environ 10 % par semaine, avec du fractionné court et une semaine plus légère en 8.</span></div>
+<div class="ln"><svg class="i"><use href="#plus"/></svg><span><b>Affûtage · semaines 11 et 12</b><br>On baisse le volume pour arriver frais au 10 km, en gardant quelques passages à l’allure visée.</span></div>
+<p class="nt">Seules ces phrases s’ajoutent : les noms, les semaines et les séances ne changent pas.</p>
+<div class="btns"><span class="bt p">Valider</span><span class="bt q">Annuler</span></div>
+</div>
+</div>
+</div>
+</div>
+<p class="note">Mêmes boutons que les autres cartes de l’entraînement (« Valider », puis « Annuler » en discret). Pour changer une phrase, tu le dis à Murphy : il propose une nouvelle carte.</p>
+</div>
+
+<div class="opt"><h3>Après validation</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t s">Phases du programme</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Décris les phases de mon programme d’entraînement.</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md"><p>Voici ce que chaque phase travaille, d’après ton objectif et ce qu’on a fait jusqu’ici.</p></div>
+<div class="fold"><svg class="i"><use href="#check"/></svg><b>Programme complété</b><span>Reprise course et renfo · 3 phases décrites</span><svg class="i chev"><use href="#chev"/></svg></div>
+<div class="md"><p>C’est noté. Tu les retrouves dans la page Entraînement, en dépliant le programme.</p></div>
+</div>
+</div>
+<div class="foot"><div class="composer"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#up"/></svg></span></div></div>
+</div>
+<p class="note">La carte se replie en une ligne, comme les autres actions faites ; la toucher la rouvre. Un nouveau programme a ses phrases dès sa création : la carte « Créer le programme » les montre sous chaque phase.</p>
+</div>
+</div>
+
+<!-- ======================= 4. DISCUSSION ======================= -->
+<h2 id="discussion">4. « C’est quoi la suite du programme ? »</h2>
+<p class="lead">Murphy lit le programme (les phases et leurs phrases y sont désormais) et répond <b>par phases</b>. Pour une semaine précise, il dit ce qu’il sait et <b>quand</b> les séances arriveront, sans en inventer.</p>
+<div class="row">
+<div class="opt"><h3>La suite, phase par phase</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t s">Suite du programme</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">C’est quoi la suite du programme ?</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p>Tu es en <b>semaine 5 sur 12</b>, la première du Développement. La reprise est derrière toi : 4 semaines sur 4.</p>
+<ul>
+<li><b>Semaines 5 à 10, Développement</b> : on monte le volume de course d’environ 10 % par semaine, avec du fractionné court. La semaine 8 sera plus légère, pour récupérer.</li>
+<li><b>Semaines 11 et 12, Affûtage</b> : on baisse le volume pour arriver frais au 10 km, mi-février.</li>
+</ul>
+<p>Je prépare chaque semaine au bilan du dimanche, d’après ce que tu as fait. La semaine 6 arrive <b>dimanche à 19 h</b>.</p>
+</div>
+<span class="stepsbtn open">1 étape<svg class="i"><use href="#chev-down"/></svg></span>
+<ul class="steplist"><li class="h">Ce que Murphy a fait</li><li><svg class="i"><use href="#check"/></svg>A lu ton programme d’entraînement</li></ul>
+</div>
+</div>
+<div class="foot"><div class="composer"><span class="cb"><svg class="i"><use href="#plus"/></svg></span><span class="in">Écris à Murphy…</span><span class="cb send"><svg class="i"><use href="#up"/></svg></span></div></div>
+</div>
+</div>
+
+<div class="opt"><h3>Une semaine précise</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t s">Suite du programme</span><span class="ic right"><svg class="i"><use href="#grid"/></svg></span></div>
+<div class="chat">
+<div class="me">Et la semaine 8, j’aurai quelles séances ?</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md">
+<p>Je ne les ai pas encore : je les prépare au <b>bilan de la semaine 7</b>, le dimanche 10 janvier, d’après tes séances et ton genou d’ici là.</p>
+<p>Ce que je sais déjà : c’est la <b>semaine plus légère</b> du Développement. Le volume de course baisse un peu par rapport à la semaine 7, pour récupérer avant de remonter en 9 et 10.</p>
+<p>Tu as une contrainte cette semaine-là ? Dis-le-moi, j’en tiendrai compte.</p>
+</div>
+</div>
+<div class="me">Je serai en déplacement du 12 au 14</div>
+<div class="reply"><div class="head"><svg width="24" height="24" aria-hidden="true"><use href="#murphy"/></svg>Murphy</div>
+<div class="md"><p>Noté : au bilan de la semaine 7, je mettrai les séances de la semaine 8 en dehors du 12 au 14.</p></div>
+</div>
+</div>
+</div>
+<p class="note">Pour retenir une contrainte jusqu’au bilan, Murphy passe par sa mémoire, comme aujourd’hui (la ligne « Murphy a retenu » n’est pas dessinée ici).</p>
+</div>
+</div>
+
+<!-- ======================= QUESTIONS ======================= -->
+<h2 id="questions">Questions ouvertes</h2>
+<div class="note2">
+<ol>
+<li><b>Où mettre le programme</b> : dans la carte de l’objectif, repliée par défaut (cette maquette), ou dans un 4ᵉ onglet « Programme » ? La carte garde tout dans l’onglet Semaine ; un onglet laisserait plus de place mais sépare l’avenir de la semaine en cours.</li>
+<li><b>Le « volume prévu »</b> de ta décision : ici, il n’apparaît que dans la phrase de la phase (« environ 10 % par semaine »). Faut-il un vrai repère chiffré par phase (séances par semaine, durée de course visée) ? Ce serait un champ de plus, que Murphy devrait tenir à jour au bilan.</li>
+<li><b>Quand compléter un programme existant</b> : seulement avec le bouton de la carte dépliée, ou Murphy le propose-t-il aussi tout seul, au prochain bilan ?</li>
+<li><b>Modifier les phases</b> plus tard (raccourcir le Développement, ajouter une phase) : une carte « Modifier le programme » maintenant, ou plus tard ?</li>
+<li><b>Longueur de la phrase</b> : 160 caractères au plus (2 lignes sur le téléphone) te va ?</li>
+</ol>
+</div>
+<p class="note">Aucune requête externe : police du système, icônes Lucide (ISC) dessinées en SVG.</p>
+</main>
+<script>
+(function () {
+  var phone = document.getElementById('prog');
+  var phases = phone.querySelector('[data-phases]');
+  var unfold = phone.querySelector('[data-unfold]');
+  unfold.addEventListener('click', function () {
+    var open = unfold.getAttribute('aria-expanded') !== 'true';
+    unfold.setAttribute('aria-expanded', String(open));
+    unfold.firstChild.textContent = open ? 'Masquer le programme' : 'Voir le programme';
+    phases.classList.toggle('hide', !open);
+  });
+
+  var CURRENT = 5;
+  var START = new Date(2026, 10, 23); // lundi de la semaine 1
+  var MONTHS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+  var PHASES = [
+    { name: 'Reprise', from: 1, to: 4, text: 'On réhabitue le corps : course facile avec un peu de marche, renfo léger du genou et du dos.' },
+    { name: 'Développement', from: 5, to: 10, text: 'On monte le volume de course d’environ 10 % par semaine, avec du fractionné court et une semaine plus légère en 8.' },
+    { name: 'Affûtage', from: 11, to: 12, text: 'On baisse le volume pour arriver frais au 10 km, en gardant quelques passages à l’allure visée.' }
+  ];
+  function day(offset) { var d = new Date(START); d.setDate(d.getDate() + offset); return d; }
+  function num(d) { return d.getDate() === 1 ? '1er' : String(d.getDate()); }
+  function short(d) { return num(d) + ' ' + MONTHS[d.getMonth()]; }
+  function span(n) {
+    var a = day((n - 1) * 7), b = day((n - 1) * 7 + 6);
+    return (a.getMonth() === b.getMonth() ? num(a) : short(a)) + ' au ' + short(b);
+  }
+  function rank(i) { return i === 1 ? '1re' : i + 'e'; }
+
+  var sheet = phone.querySelector('[data-sheet]');
+  var scrim = phone.querySelector('[data-scrim]');
+  function q(sel) { return sheet.querySelector(sel); }
+  function close() {
+    sheet.classList.add('hide'); scrim.classList.add('hide');
+    phone.querySelectorAll('.wc.sel').forEach(function (c) { c.classList.remove('sel'); });
+  }
+  scrim.addEventListener('click', close);
+  sheet.querySelector('[data-close]').addEventListener('click', close);
+
+  phone.querySelectorAll('.wc').forEach(function (cell) {
+    cell.addEventListener('click', function () {
+      var n = Number(cell.getAttribute('data-w'));
+      var p = PHASES.filter(function (x) { return x.from <= n && n <= x.to; })[0];
+      q('[data-s-title]').textContent = 'Semaine ' + n;
+      q('[data-s-days]').textContent = span(n);
+      q('[data-s-phase]').textContent = p.name + ' · ' + rank(n - p.from + 1) + ' semaine sur ' + (p.to - p.from + 1);
+      q('[data-s-text]').textContent = p.text;
+      var when = q('[data-s-when]'), btn = q('[data-s-btn]');
+      q('[data-s-soon]').classList.toggle('hide', n <= CURRENT);
+      if (n < CURRENT) {
+        btn.textContent = 'Voir dans l’Historique';
+        q('[data-s-days]').textContent = span(n) + ' · semaine faite';
+      } else if (n === CURRENT) {
+        btn.textContent = 'Voir ses séances';
+        q('[data-s-days]').textContent = span(n) + ' · en cours';
+      } else {
+        btn.textContent = 'En parler avec Murphy';
+        var review = short(day((n - 1) * 7 - 1));
+        when.innerHTML = n === CURRENT + 1
+          ? 'Les séances arrivent <b>dimanche ' + review + ' à 19 h</b>, au bilan de cette semaine. Murphy les prépare d’après ce que tu auras fait d’ici là.'
+          : 'Les séances arrivent au <b>bilan de la semaine ' + (n - 1) + '</b>, dimanche ' + review + ' à 19 h. Murphy les prépare d’après ce que tu auras fait d’ici là.';
+      }
+      phone.querySelectorAll('.wc.sel').forEach(function (c) { c.classList.remove('sel'); });
+      cell.classList.add('sel');
+      sheet.classList.remove('hide'); scrim.classList.remove('hide');
+    });
+  });
+})();
+</script>
+</body>
+</html>
