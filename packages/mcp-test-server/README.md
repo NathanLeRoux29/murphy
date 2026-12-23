@@ -20,7 +20,7 @@ Sur `127.0.0.1` et un port libre, en mémoire, une session par `initialize`. Opt
 ## En stdio
 
 ```sh
-node packages/mcp-test-server/src/cli.ts [--fail-without NOM] [--crash-after N] [--allocate N]
+node packages/mcp-test-server/src/cli.ts [--fail-without NOM] [--crash-after N] [--allocate N] [--leave-behind N]
 ```
 
-Le binaire `murphy-mcp-test` (Node lance le TypeScript tel quel). `--fail-without DICO_CLE` s'arrête au démarrage avec « DICO_CLE manquante » sans cette variable ; `--crash-after N` s'arrête après N appels ; `--allocate N` garde N Mo en mémoire avant de servir (l'essai Docker du runner y mesure la limite de mémoire de chaque serveur local).
+Le binaire `murphy-mcp-test` (Node lance le TypeScript tel quel). `--fail-without DICO_CLE` s'arrête au démarrage avec « DICO_CLE manquante » sans cette variable ; `--crash-after N` s'arrête après N appels ; `--allocate N` garde N Mo en mémoire avant de servir (l'essai Docker du runner y mesure la limite de mémoire de chaque serveur local) ; `--leave-behind N` lance d'abord un processus détaché, hors de son groupe, qui vit N secondes (l'essai Docker vérifie qu'un serveur abandonné ne laisse rien derrière lui).

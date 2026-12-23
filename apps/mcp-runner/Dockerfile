@@ -43,21 +43,24 @@ COPY --from=uv /uv /uvx /usr/local/bin/
 # Le runner en un seul fichier, ses paquets dedans : pas de node_modules à lui.
 COPY --from=build /repo/apps/mcp-runner/dist/runner.mjs ./
 
-# npm et npx restent : ils lancent les serveurs `npx …`. corepack et yarn sont inutiles.
-# Un utilisateur par emplacement (20001 à 20003), sans mot de passe ni shell, et son dossier dans
-# /work, à lui seul (0700). /work appartient à root en 0711 : aucun serveur n'y crée rien, ni ne
-# liste les dossiers des autres. Le volume mcp-work reprend ces droits à sa création.
-RUN rm -rf /usr/local/lib/node_modules/corepack /opt/yarn-v* \
+# iptables, pour le filtre de sortie des serveurs (egress.sh). npm et npx restent : ils lancent
+# les serveurs `npx …`. corepack et yarn sont inutiles. Un utilisateur par emplacement (20001 à
+# 20003), sans mot de passe ni shell. /work est un tmpfs monté par compose (taille fixe, 1733) :
+# le runner y fait faire à chaque utilisateur son dossier (0700) à son démarrage, puis le ferme
+# en 0711.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends iptables \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/corepack /opt/yarn-v* \
       /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg \
  && for slot in 1 2 3; do \
       uid=$((20000 + slot)); \
       groupadd --gid "$uid" "mcp$slot" \
       && useradd --uid "$uid" --gid "$uid" --home-dir "/work/$slot" --no-create-home \
-           --shell /usr/sbin/nologin "mcp$slot" \
-      && mkdir -p "/work/$slot" && chown "$uid:$uid" "/work/$slot" && chmod 700 "/work/$slot"; \
+           --shell /usr/sbin/nologin "mcp$slot"; \
     done \
- && chmod 711 /work
-VOLUME /work
+ && mkdir /work && chmod 711 /work
+COPY apps/mcp-runner/egress.sh /usr/local/bin/murphy-egress
 
 EXPOSE 8090
 
@@ -66,7 +69,10 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.PORT||8090)+'/health',{headers:{authorization:'Bearer '+process.env.MCP_RUNNER_TOKEN},signal:AbortSignal.timeout(4000)}).then(r=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
 
 # Le runner reste root : il lui faut SETUID et SETGID pour lancer chaque serveur sous l'utilisateur
-# de son emplacement, et KILL pour les arrêter ; compose lui retire toute autre capacité. Le code des
-# serveurs, lui, ne tourne jamais en root.
+# de son emplacement, et KILL pour les arrêter ; compose lui retire toute autre capacité, et
+# murphy-egress lui retire NET_ADMIN et SETPCAP une fois le filtre posé. Le code des serveurs, lui,
+# ne tourne jamais en root.
+# nosemgrep: dockerfile.security.missing-user-entrypoint.missing-user-entrypoint
+ENTRYPOINT ["murphy-egress"]
 # nosemgrep: dockerfile.security.missing-user.missing-user
 CMD ["node", "runner.mjs"]

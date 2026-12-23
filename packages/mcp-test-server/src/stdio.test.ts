@@ -57,6 +57,15 @@ describe('murphy-mcp-test (stdio)', () => {
     });
   });
 
+  it('leaves a process of its own behind with --leave-behind, out of its group, then goes on', async () => {
+    const result = await run(['--leave-behind', '30', '--fail-without', 'DICO_CLE']);
+    expect(result.code).toBe(1);
+    const pid = Number(/laissé (\d+)/.exec(result.stderr)?.[1]);
+    expect(result.stderr).toMatch(/DICO_CLE manquante\n$/);
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    process.kill(pid, 'SIGKILL');
+  });
+
   it('starts with that variable', async () => {
     const client = await connect(['--fail-without', 'DICO_CLE'], { DICO_CLE: 'secret' });
     expect((await client.listTools()).tools).toHaveLength(3);

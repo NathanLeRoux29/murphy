@@ -1,7 +1,7 @@
 // Point d'entrée de l'image murphy-mcp-runner : lit l'environnement, lance le runner, et arrête
 // tous les serveurs locaux sur SIGTERM (docker stop).
 import { loadRunnerConfig } from './config.js';
-import { createIsolatedLauncher } from './isolation.js';
+import { createIsolatedLauncher, makeSlotFolders } from './isolation.js';
 import { startRunner } from './runner.js';
 import type { RunnerLog } from './servers.js';
 
@@ -21,6 +21,14 @@ try {
   config = loadRunnerConfig(process.env);
 } catch (error) {
   process.stderr.write(`${(error as Error).message}\n`);
+  process.exit(1);
+}
+
+// The folder of each slot, made by its user before any server runs; the runner stops without them.
+try {
+  await makeSlotFolders();
+} catch {
+  log.warn({}, 'mcp runner slots not ready');
   process.exit(1);
 }
 

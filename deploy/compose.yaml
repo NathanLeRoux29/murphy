@@ -179,9 +179,9 @@ services:
   # Serveurs MCP locaux : le runner lance chaque serveur `npx …` ou `uvx …` sous l'utilisateur de
   # son emplacement (3 au plus), sans capacité, sous ses limites, et relaie ses entrées et sorties
   # en HTTP pour murphy, derrière le jeton de mcp-runner.env (le même que MCP_RUNNER_TOKEN dans
-  # murphy.env). Aucun volume ni fichier de murphy : son seul volume, mcp-work, garde les dossiers
-  # des serveurs. Aucun port sur la machine : murphy le joint par le réseau interne `mcp-internal`,
-  # les serveurs sortent sur internet par `mcp-egress`.
+  # murphy.env). Aucun volume ni fichier de murphy, ni de disque à lui : les dossiers des serveurs
+  # sont dans un tmpfs de taille fixe. Aucun port sur la machine : murphy le joint par le réseau
+  # interne `mcp-internal`, les serveurs sortent sur internet par `mcp-egress`, filtrés.
   mcp-runner:
     profiles: [mcp]
     build:
@@ -197,23 +197,28 @@ services:
     read_only: true
     env_file:
       - ${MURPHY_HOME:-$HOME/murphy}/mcp-runner.env
+    # /work : les dossiers des 3 serveurs, leurs caches npm et uv (un paquet Node et ses
+    # dépendances, ou un Python et ses paquets : 100 à 250 Mo chacun), vidés à chaque démarrage.
+    # 768 Mo pour les trois, comptés dans la mémoire du conteneur : un paquet ne remplit jamais le
+    # disque de la machine. `exec` : npx et uvx lancent ce qu'ils y installent.
     tmpfs:
       - /tmp:size=64m
-    volumes:
-      - mcp-work:/work
-    # Root, mais seulement pour lancer chaque serveur sous son utilisateur et l'arrêter.
+      - /work:size=768m,mode=1733,exec
+    # Root, mais seulement pour lancer chaque serveur sous son utilisateur et l'arrêter. NET_ADMIN
+    # et SETPCAP ne servent qu'au démarrage, au filtre de sortie (murphy-egress), puis sont retirés.
     cap_drop: [ALL]
-    cap_add: [SETUID, SETGID, KILL]
+    cap_add: [SETUID, SETGID, KILL, NET_ADMIN, SETPCAP]
     security_opt: ['no-new-privileges:true']
-    # 3 serveurs et le runner ; chaque serveur a en plus ses propres limites (prlimit).
-    mem_limit: 1750m
-    memswap_limit: 1750m
+    # Le premier sacrifié si la machine manque de mémoire, avant murphy ; aucun processus du
+    # conteneur ne peut redescendre sous 1000.
+    oom_score_adj: 1000
+    # 3 serveurs, leurs dossiers (768 Mo) et le runner ; chaque serveur a en plus ses propres
+    # limites (prlimit).
+    mem_limit: 2560m
+    memswap_limit: 2560m
     cpus: 1
     pids_limit: 512
     networks: [mcp-internal, mcp-egress]
-
-volumes:
-  mcp-work:
 
 networks:
   mcp-internal:

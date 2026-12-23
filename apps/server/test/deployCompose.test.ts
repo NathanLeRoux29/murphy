@@ -159,26 +159,27 @@ describe('deploy/compose.yaml', () => {
       expect(runner).toMatch(/init: true/);
     });
 
-    it('durcit mcp-runner : lecture seule, aucune capacité sauf changer d’utilisateur et arrêter', () => {
+    it('durcit mcp-runner : lecture seule, aucune capacité sauf changer d’utilisateur, arrêter et poser le filtre', () => {
       const runner = service('mcp-runner');
       expect(runner).toMatch(/read_only: true/);
-      expect(runner).toMatch(/tmpfs:\n\s+- \/tmp:size=64m/);
+      expect(runner).toMatch(/tmpfs:\n\s+- \/tmp:size=64m\n\s+- \/work:size=768m,mode=1733,exec\n/);
       expect(runner).toMatch(/cap_drop: \[ALL\]/);
-      expect(runner).toMatch(/cap_add: \[SETUID, SETGID, KILL\]/);
+      expect(runner).toMatch(/cap_add: \[SETUID, SETGID, KILL, NET_ADMIN, SETPCAP\]/);
       expect(runner).toMatch(/no-new-privileges:true/);
-      expect(runner).toMatch(/^ {4}mem_limit: 1750m$/m);
-      expect(runner).toMatch(/^ {4}memswap_limit: 1750m$/m);
+      expect(runner).toMatch(/^ {4}oom_score_adj: 1000$/m);
+      expect(runner).toMatch(/^ {4}mem_limit: 2560m$/m);
+      expect(runner).toMatch(/^ {4}memswap_limit: 2560m$/m);
       expect(runner).toMatch(/^ {4}cpus: 1$/m);
       expect(runner).toMatch(/^ {4}pids_limit: 512$/m);
     });
 
-    it('ne partage rien avec murphy : son volume, son fichier d’environnement, aucun port', () => {
+    it('ne partage rien avec murphy ni avec le disque : aucun volume, son fichier d’environnement, aucun port', () => {
       const runner = service('mcp-runner');
-      expect(runner).toMatch(/volumes:\n\s+- mcp-work:\/work\n/);
+      expect(runner).not.toMatch(/volumes:/);
       expect(runner).not.toMatch(/\/data|murphy\.env|searxng/);
       expect(runner).toMatch(/env_file:\n\s+- \$\{MURPHY_HOME:-\$HOME\/murphy\}\/mcp-runner\.env/);
       expect(runner).not.toMatch(/ports:/);
-      expect(text).toMatch(/^volumes:\n {2}mcp-work:/m);
+      expect(text).not.toMatch(/mcp-work/);
     });
 
     it('relie mcp-runner à murphy seul par un réseau interne, et à internet par un autre', () => {
@@ -264,7 +265,8 @@ describe('deploy/compose.yaml', () => {
       );
       expect(resolved).not.toMatch(/ports:|published|docker\.sock/);
       expect(resolved).toMatch(/read_only: true/);
-      expect(resolved).toMatch(/target: \/work/);
+      expect(resolved).toMatch(/- \/work:size=768m,mode=1733,exec/);
+      expect(resolved).toMatch(/oom_score_adj: 1000/);
       expect(resolved).toMatch(/internal: true/);
     });
 

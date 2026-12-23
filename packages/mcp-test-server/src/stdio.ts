@@ -9,6 +9,11 @@ export interface StdioOptions {
   crashAfter?: number;
   /** How many megabytes the server fills and holds before it serves: the test of a memory cap. */
   allocate?: number;
+  /**
+   * For how many seconds a process it starts at once lives on, out of its group (a daemon): the
+   * test that a server given up on ends with everything it started.
+   */
+  leaveBehind?: number;
 }
 
 /** The options of the binary, or `null` for an unknown or incomplete one. */
@@ -22,6 +27,8 @@ export function parseArgs(args: readonly string[]): StdioOptions | null {
       options.crashAfter = Number(value);
     } else if (args[index] === '--allocate' && /^\d+$/.test(value)) {
       options.allocate = Number(value);
+    } else if (args[index] === '--leave-behind' && /^\d+$/.test(value)) {
+      options.leaveBehind = Number(value);
     } else return null;
   }
   return options;

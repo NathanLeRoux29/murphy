@@ -226,6 +226,10 @@ export function createServers(options: ServersOptions): Servers {
     if (server.firstStop !== null && at - server.firstStop < CRASH_WINDOW_MS) {
       server.state = 'failed';
       log.warn({ serverId: server.id, slot: server.slot, exitCode: code }, 'mcp server failed');
+      // Given up on: what it left running (a daemon out of its group) ends now, not at its removal.
+      await launcher.clear(server.slot).catch(() => {
+        log.warn({ serverId: server.id, slot: server.slot }, 'mcp server slot not cleared');
+      });
       return;
     }
     server.firstStop = at;

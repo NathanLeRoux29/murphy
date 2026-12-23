@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,6 +18,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   createIsolatedLauncher,
   isolatedCommand,
+  makeSlotFolders,
+  MKDIR_SCRIPT,
   SLOT_COUNT,
   slotHome,
   slotUid,
@@ -39,13 +42,21 @@ function folder(): string {
   return made;
 }
 
-/** Runs the script of the slots as the launcher does, without ending any process (`0`). */
-function runScript(home: string, create: boolean, shared: string[]) {
+/**
+ * Runs the script of the slots as the launcher does, without ending any process (`0`) nor
+ * removing any object of System V of this user (`-`) unless `ipc` names a fake folder of them.
+ */
+function runScript(
+  home: string,
+  create: boolean,
+  shared: string[],
+  ipc: { dir: string; path: string } | null = null,
+) {
   return spawnSync(
     process.execPath,
-    ['-e', SLOT_SCRIPT, home, create ? '1' : '0', '0', ...shared],
+    ['-e', SLOT_SCRIPT, home, create ? '1' : '0', '0', ipc?.dir ?? '-', ...shared],
     {
-      env: { PATH: process.env['PATH'] ?? '' },
+      env: { PATH: ipc?.path ?? process.env['PATH'] ?? '' },
     },
   );
 }
@@ -91,6 +102,21 @@ describe('isolatedCommand', () => {
   });
 });
 
+describe('MKDIR_SCRIPT', () => {
+  it('makes the folder of the slot, 0700, and accepts it already made by its user', () => {
+    const work = folder();
+    const home = join(work, '1');
+    const run = () => spawnSync(process.execPath, ['-e', MKDIR_SCRIPT, home]);
+    expect(run().status).toBe(0);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+    chmodSync(home, 0o755);
+    expect(run().status).toBe(0);
+    expect(statSync(home).mode & 0o777).toBe(0o700);
+    writeFileSync(join(work, '2'), 'x');
+    expect(spawnSync(process.execPath, ['-e', MKDIR_SCRIPT, join(work, '2')]).status).not.toBe(0);
+  });
+});
+
 describe('SLOT_SCRIPT', () => {
   it('empties the folder, even what the server closed to itself, and makes its tmp again', () => {
     const home = folder();
@@ -126,6 +152,35 @@ describe('SLOT_SCRIPT', () => {
     const missing = join(folder(), 'absent');
     expect(runScript(missing, true, []).status).not.toBe(0);
     expect(existsSync(missing)).toBe(false);
+  });
+
+  it('removes the objects of System V the user owns or made, those alone', () => {
+    const uid = process.getuid?.() ?? 0;
+    const other = uid + 1;
+    const ipc = folder();
+    writeFileSync(
+      join(ipc, 'shm'),
+      `       key      shmid perms   size  cpid  lpid nattch   uid   gid  cuid  cgid\n` +
+        ` 1 7 644 4096 1 0 0 ${String(uid)} ${String(uid)} ${String(uid)} ${String(uid)}\n` +
+        ` 2 8 644 4096 1 0 0 ${String(other)} 0 ${String(other)} 0\n`,
+    );
+    writeFileSync(
+      join(ipc, 'msg'),
+      `       key      msqid perms  cbytes  qnum lspid lrpid   uid   gid  cuid  cgid\n` +
+        ` 3 9 644 0 0 0 0 ${String(other)} 0 ${String(uid)} 0\n`,
+    );
+    writeFileSync(
+      join(ipc, 'sem'),
+      `       key      semid perms      nsems   uid   gid  cuid  cgid\n` +
+        ` 4 10 600 1 ${String(uid)} 0 ${String(uid)} 0\n`,
+    );
+    // A fake ipcrm writes what it was asked to remove.
+    const bin = folder();
+    const asked = join(bin, 'asked');
+    writeFileSync(join(bin, 'ipcrm'), `#!/bin/sh\necho "$@" >> ${asked}\n`, { mode: 0o755 });
+    const result = runScript(folder(), false, [], { dir: ipc, path: `${bin}:/usr/bin:/bin` });
+    expect(result.status).toBe(0);
+    expect(readFileSync(asked, 'utf8').trim().split('\n')).toEqual(['-m 7', '-q 9', '-s 10']);
   });
 
   it('ends every process of the user first', () => {
@@ -178,7 +233,7 @@ describe('createIsolatedLauncher', () => {
     expect(calls.map(({ file, args, options }) => [file, args.slice(2), options])).toEqual([
       [
         process.execPath,
-        ['/work/1', '1', '1', '/tmp', '/dev/shm'],
+        ['/work/1', '1', '1', '/proc/sysvipc', '/tmp', '/dev/shm', '/dev/mqueue'],
         {
           uid: 20001,
           gid: 20001,
@@ -189,7 +244,7 @@ describe('createIsolatedLauncher', () => {
       ],
       [
         process.execPath,
-        ['/work/2', '0', '1', '/tmp', '/dev/shm'],
+        ['/work/2', '0', '1', '/proc/sysvipc', '/tmp', '/dev/shm', '/dev/mqueue'],
         {
           uid: 20002,
           gid: 20002,
@@ -200,6 +255,22 @@ describe('createIsolatedLauncher', () => {
       ],
     ]);
     expect(calls[0]?.args.slice(0, 2)).toEqual(['-e', SLOT_SCRIPT]);
+  });
+
+  it('makes the folder of each slot as its user, then closes /work to listing', async () => {
+    const { spawn, calls } = fakeSpawn(0);
+    const modes: [string, number][] = [];
+    await makeSlotFolders(spawn, (path, mode) => {
+      modes.push([path, mode]);
+    });
+    expect(calls.map(({ args, options }) => [args.slice(2), options['uid']])).toEqual([
+      [['/work/1'], 20001],
+      [['/work/2'], 20002],
+      [['/work/3'], 20003],
+    ]);
+    expect(calls[0]?.args.slice(0, 2)).toEqual(['-e', MKDIR_SCRIPT]);
+    expect(modes).toEqual([['/work', 0o711]]);
+    await expect(makeSlotFolders(fakeSpawn(1).spawn, () => undefined)).rejects.toThrow();
   });
 
   it('fails when the script fails, or cannot start', async () => {

@@ -220,6 +220,9 @@ describe('a server that stops', () => {
       exitCode: 1,
       lastLine: 'DICO_CLE manquante',
     });
+    // Given up on, its slot is emptied: the processes it left behind ended with it.
+    await until(() => launcher.cleared.includes(1));
+    expect(launcher.cleared).toEqual([1]);
   });
 
   it('hides the values of its variables in its last line', async () => {
