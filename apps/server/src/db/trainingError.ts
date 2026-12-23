@@ -109,11 +109,17 @@ function frenchDay(day: string) {
   };
 }
 
+/** A day as one reads it, without its year: « dimanche 27 décembre », « vendredi 1er janvier ». */
+export function frenchLongDay(day: string): string {
+  const { weekday, day: number, month } = frenchDay(day);
+  return `${weekday} ${number} ${month}`;
+}
+
 /**
- * The days a move of a session may land on, those of its week, as one reads them: « du lundi 14
- * au dimanche 20 décembre »; the month of the first day said when it differs, its year too.
+ * The days of a week as one reads them: « lundi 14 au dimanche 20 décembre »; the month of the
+ * first day said when it differs, its year too.
  */
-export function moveOutsideWeek(firstDay: string, lastDay: string): string {
+export function frenchDaySpan(firstDay: string, lastDay: string): string {
   const first = frenchDay(firstDay);
   const last = frenchDay(lastDay);
   const sameYear = first.year === last.year;
@@ -125,7 +131,12 @@ export function moveOutsideWeek(firstDay: string, lastDay: string): string {
     ...(sameYear ? [] : [first.year]),
   ].join(' ');
   const to = [last.weekday, last.day, last.month, ...(sameYear ? [] : [last.year])].join(' ');
-  return `Une séance se déplace dans sa semaine, du ${from} au ${to}.`;
+  return `${from} au ${to}`;
+}
+
+/** The days a move of a session may land on, those of its week: « du lundi 14 au dimanche 20 décembre ». */
+export function moveOutsideWeek(firstDay: string, lastDay: string): string {
+  return `Une séance se déplace dans sa semaine, du ${frenchDaySpan(firstDay, lastDay)}.`;
 }
 
 /** A failure of the base, said without its own message: it may hold what the owner wrote. */

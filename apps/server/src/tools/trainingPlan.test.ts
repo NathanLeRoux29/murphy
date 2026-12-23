@@ -1,4 +1,4 @@
-import { MAX_TRAINING_PAINS } from '@murphy/shared';
+import { MAX_SESSIONS_READ_PER_WEEK, MAX_TRAINING_PAINS } from '@murphy/shared';
 import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -80,7 +80,7 @@ describe('the planning tools of the training', () => {
         '12 semaines à partir du lun. 14 déc.',
         'Reprise (semaines 1 à 3)',
         'Affûtage (semaines 11 à 12)',
-        'Semaine 1 : 2 séances',
+        'Semaine 1, du lundi 14 au dimanche 20 décembre : 2 séances',
         'jeu. 17 déc., 18 h 30 · Salle · bas du corps (60 min)',
         'sam. 19 déc. · Footing (45 min)',
         'Renfo ciblé : Genou droit',
@@ -286,6 +286,26 @@ describe('the planning tools of the training', () => {
       expect(old.result).toMatchObject({ ok: false });
     });
 
+    it('reads the first week from Monday to Sunday: to the Sunday after from a Saturday', async () => {
+      // From Saturday 12 December, week 1 runs to Sunday 20: not past, a session on the 20th in it.
+      const { action } = await bench.call(
+        programArgs({ startDay: '2026-12-12', sessions: [gym({ day: '2026-12-20' })] }),
+      );
+      expect(action?.proposal.detail).toContain(
+        'Semaine 1, du samedi 12 au dimanche 20 décembre : 1 séance',
+      );
+      // From Thursday 10 December, week 1 ended on Sunday 13: past.
+      const past = await bench.call(
+        programArgs({ startDay: '2026-12-10', sessions: [gym({ day: '2026-12-16' })] }),
+      );
+      expect(past.result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining(
+          'La première semaine du programme est déjà passée',
+        ) as unknown,
+      });
+    });
+
     it('refuses a profile the route would refuse, before anything', async () => {
       const { result } = await bench.call(
         programArgs({ profile: { ...PROFILE, availability: { sessionsPerWeek: 0 } } }),
@@ -391,6 +411,24 @@ describe('the planning tools of the training', () => {
       title: 'Footing',
       day: '2026-12-19',
       time: null,
+    });
+
+    it('freezes a week of up to 20 sessions: a long first week a former program held more than 14 in', () => {
+      const print = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          id: `00000000-0000-4000-8000-${String(100 + i).padStart(12, '0')}`,
+          updatedAt: '2026-12-16T12:00:00.000Z',
+          status: 'planned',
+        }));
+      const args = (count: number) => ({
+        target: { programId: UNKNOWN_ID, from: '2026-12-21', week: print(count) },
+        weekNumber: 1,
+        sessions: [],
+        changes: [],
+      });
+      const { parameters } = createTrainingWeekTool();
+      expect(parameters.safeParse(args(MAX_SESSIONS_READ_PER_WEEK)).success).toBe(true);
+      expect(parameters.safeParse(args(MAX_SESSIONS_READ_PER_WEEK + 1)).success).toBe(false);
     });
 
     it('never lets the model name the program, which the server freezes', async () => {

@@ -16,7 +16,7 @@ interface TrainingSessionMenuProps {
   session: TrainingSessionDetail;
   /** The server's day. */
   today: string;
-  /** The seven days of the session's week; none when its program is no longer active. */
+  /** The days of the session's week (4 to 10); none when its program is no longer active. */
   days: readonly string[];
   /** The sessions of that week, to grey out the days already taken. */
   week: readonly TrainingSessionDetail[];
@@ -30,6 +30,21 @@ interface TrainingSessionMenuProps {
   /** Sends a change; the screen sends it once, and never through the offline queue. */
   onApply: (change: TrainingSessionRescheduleRequest) => void;
   onClose: () => void;
+}
+
+/** The most days a row of the choice of the day holds: a week from Monday to Sunday. */
+const DAYS_PER_ROW = 7;
+
+/**
+ * The days to choose from, in rows of seven at most: a long first week (8 to 10 days) wraps, each
+ * day of its second row under the same day of the week of the first.
+ */
+function weekRows(targets: readonly MoveTarget[]): MoveTarget[][] {
+  const rows: MoveTarget[][] = [];
+  for (let start = 0; start < targets.length; start += DAYS_PER_ROW) {
+    rows.push(targets.slice(start, start + DAYS_PER_ROW));
+  }
+  return rows;
 }
 
 /** What a target day says to screen readers: « jeudi 31 », « lundi 28, passé »… */
@@ -93,40 +108,55 @@ export function TrainingSessionMenu({
           <>
             <OptionTitle icon={CalendarDays} text="Déplacer à un autre jour" />
             <View style={styles.days}>
-              {targets.map((target) => {
-                const off = target.state !== 'free';
-                const chosen = target.day === day;
-                return (
-                  <Pressable
-                    key={target.day}
-                    testID={`session-move-day-${target.state}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={targetLabel(target)}
-                    accessibilityState={{ disabled: off || busy, selected: chosen }}
-                    disabled={off || busy}
-                    style={[
-                      styles.day,
-                      target.state === 'current' && styles.dayCurrent,
-                      (target.state === 'past' || target.state === 'busy') && styles.dayOff,
-                      chosen && styles.dayOn,
-                    ]}
-                    onPress={() => {
-                      setDay(target.day);
-                    }}
-                  >
-                    <Text
-                      style={[styles.dayText, off && styles.dayTextOff, chosen && styles.dayTextOn]}
-                    >
-                      {dayParts(target.day).weekday.charAt(0)}
-                    </Text>
-                    <Text
-                      style={[styles.dayDate, off && styles.dayTextOff, chosen && styles.dayTextOn]}
-                    >
-                      {dayParts(target.day).date}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {weekRows(targets).map((row) => (
+                <View key={row[0]?.day ?? ''} testID="session-move-days-row" style={styles.daysRow}>
+                  {row.map((target) => {
+                    const off = target.state !== 'free';
+                    const chosen = target.day === day;
+                    return (
+                      <Pressable
+                        key={target.day}
+                        testID={`session-move-day-${target.state}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={targetLabel(target)}
+                        accessibilityState={{ disabled: off || busy, selected: chosen }}
+                        disabled={off || busy}
+                        style={[
+                          styles.day,
+                          target.state === 'current' && styles.dayCurrent,
+                          (target.state === 'past' || target.state === 'busy') && styles.dayOff,
+                          chosen && styles.dayOn,
+                        ]}
+                        onPress={() => {
+                          setDay(target.day);
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.dayText,
+                            off && styles.dayTextOff,
+                            chosen && styles.dayTextOn,
+                          ]}
+                        >
+                          {dayParts(target.day).weekday.charAt(0)}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.dayDate,
+                            off && styles.dayTextOff,
+                            chosen && styles.dayTextOn,
+                          ]}
+                        >
+                          {dayParts(target.day).date}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  {Array.from({ length: DAYS_PER_ROW - row.length }, (_, index) => (
+                    <View key={`spacer-${String(index)}`} style={styles.daySpacer} />
+                  ))}
+                </View>
+              ))}
             </View>
             <Pressable
               accessibilityRole="button"
@@ -279,7 +309,9 @@ const styles = StyleSheet.create({
   content: { gap: spacing[2] },
   option: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
   optionText: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
-  days: { flexDirection: 'row', gap: spacing[1] },
+  days: { gap: spacing[1] },
+  daysRow: { flexDirection: 'row', gap: spacing[1] },
+  daySpacer: { flex: 1 },
   day: {
     flex: 1,
     minHeight: MIN_TOUCH,

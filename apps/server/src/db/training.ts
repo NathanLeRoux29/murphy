@@ -1,8 +1,7 @@
 import {
-  addDays,
-  DAYS_IN_A_WEEK,
+  postponedDay,
   programWeekDays,
-  daysBetween,
+  programWeekOf,
   isTrainingRunType,
   MAX_EXERCISES_PER_SESSION,
   MAX_SESSIONS_PER_DAY,
@@ -716,9 +715,7 @@ export function createTrainingProgramStore(
       const row = activeRow();
       const program = row === undefined ? undefined : toProgram(row);
       if (program === undefined) return undefined;
-      const elapsed = daysBetween(program.startDay, today);
-      const week = Math.floor(Math.max(elapsed, 0) / DAYS_IN_A_WEEK) + 1;
-      return Math.min(week, program.weeks);
+      return programWeekOf(program.startDay, program.weeks, today);
     },
     planSessions(programId, weekNumber, input) {
       const sessions = checkedSessions(input);
@@ -912,7 +909,7 @@ export function createTrainingProgramStore(
           if (row.weekNumber >= program.weeks) throw new TrainingError('conflict', LAST_WEEK);
           target = {
             weekNumber: row.weekNumber + 1,
-            day: addDays(row.day, DAYS_IN_A_WEEK),
+            day: postponedDay(program.startDay, row.weekNumber, row.day),
             time: row.time,
           };
           if (weekCount(program.id, target.weekNumber) >= MAX_SESSIONS_PER_WEEK) {

@@ -8,6 +8,7 @@ import {
   MAX_TRAINING_CARD_CHANGES,
   MAX_TRAINING_CHANGE_LENGTH,
   MAX_TRAINING_PAINS,
+  postponedDay,
   timeOfDaySchema,
   trainingDifficultySchema,
   trainingFormSchema,
@@ -133,6 +134,45 @@ const sessionTarget = {
 };
 
 /**
+ * The day a session is postponed to: the same day of the week, in the week after; `undefined`
+ * when its program cannot be read, whose weeks are then never guessed.
+ */
+function postponedTo(db: Db, session: TrainingSessionDetail): string | undefined {
+  const program = db.training.getProgram(session.programId);
+  return program === undefined
+    ? undefined
+    : postponedDay(program.startDay, session.weekNumber, session.day);
+}
+
+/** `postponedTo` at the proposal: without its program, the session is gone for the card. */
+function requirePostponedTo(db: Db, session: TrainingSessionDetail): string {
+  const day = postponedTo(db, session);
+  if (day === undefined) throw new ProposalGone(SESSION_UNKNOWN, SESSION_UNKNOWN_FOR_OWNER);
+  return day;
+}
+
+/**
+ * The version of the session a change card showed and, for a postponement, the day it named. A
+ * card of before the weeks from Monday to Sunday (#469) froze no day: it named the same day, 7
+ * days later.
+ */
+const changeTargetSchema = targetSchema.extend({ postponedTo: calendarDaySchema.optional() });
+
+/** The server arguments of `training_session_change`: the version, and the day of a postponement. */
+const changeTarget = {
+  key: TARGET_KEY,
+  collect: ({ db }: ToolContext, modelArgs: unknown) =>
+    guardedProposal(() => {
+      const { sessionId, action } = modelArgs as { sessionId: string; action?: string };
+      const session = sessionOf(db, sessionId);
+      return {
+        updatedAt: session.updatedAt,
+        ...(action === 'postpone' ? { postponedTo: requirePostponedTo(db, session) } : {}),
+      };
+    }),
+};
+
+/**
  * The session as the card showed it, or why the confirmation stops: gone, or changed since (any
  * write of the session moves its version: a move, a feeling, an adjustment).
  */
@@ -151,7 +191,7 @@ function frozenSession(
 const adjustShape = trainingSessionAdjustSchema.shape;
 
 const changeParameters = z.object({
-  target: targetSchema.optional(),
+  target: changeTargetSchema.optional(),
   sessionId: z.uuid().describe('The id of the session, as training_read gave it.'),
   action: z
     .enum(['adjust', 'move', 'postpone', 'skip'])
@@ -347,7 +387,7 @@ function changeProposal(db: Db, args: ChangeArgs) {
     }
     case 'postpone': {
       requireWritable(db, () => db.training.reschedule(session.id, { action: 'postpone' }));
-      const to = { weekNumber: session.weekNumber + 1, day: addDays(session.day, DAYS_IN_A_WEEK) };
+      const to = { weekNumber: session.weekNumber + 1, day: requirePostponedTo(db, session) };
       return {
         title: 'Déplacer une séance',
         detail: [
@@ -402,7 +442,7 @@ export function createTrainingSessionChangeTool(): ToolDefinition<typeof changeP
     parameters: changeParameters,
     kind: 'write',
     labels: [],
-    serverArgs: sessionTarget,
+    serverArgs: changeTarget,
     proposal: (rawArgs, { db }) => guardedProposal(() => changeProposal(db, rawArgs as ChangeArgs)),
     execute: (args, { db, actionId }) =>
       carryCardOut(db, actionId, CHANGE_LABELS[args.action], () => {
@@ -410,6 +450,14 @@ export function createTrainingSessionChangeTool(): ToolDefinition<typeof changeP
         if ('ok' in session) return session;
         const exerciseIds = (args.exercises ?? []).map((exercise) => exercise.exerciseId ?? null);
         if (!catalogHolds(db, exerciseIds)) return changedSince();
+        // The day the card named, which the weeks from Monday to Sunday may have changed since.
+        if (args.action === 'postpone') {
+          const day = postponedTo(db, session);
+          if (day === undefined) return goneSince();
+          if ((args.target?.postponedTo ?? addDays(session.day, DAYS_IN_A_WEEK)) !== day) {
+            return changedSince();
+          }
+        }
         return trainingWrite(CHANGE_LABELS[args.action], () => {
           switch (args.action) {
             case 'adjust':

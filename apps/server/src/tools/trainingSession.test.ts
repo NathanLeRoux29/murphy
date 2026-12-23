@@ -1,5 +1,5 @@
 import { asSchema } from 'ai';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { toolContext } from '../../test/toolContext.js';
 import {
@@ -293,6 +293,71 @@ describe('the session tools of the training', () => {
         weekNumber: 2,
         day: '2026-12-24',
       });
+    });
+
+    /** A program from Friday 18 December: its first week runs to Sunday 27, ten days. */
+    function seedFromFriday(): string {
+      const program = bench.db.training.createProgram({
+        title: 'Trail',
+        goal: 'Courir un trail',
+        startDay: '2026-12-18',
+        weeks: 4,
+        phases: [{ name: 'Reprise', startWeek: 1, endWeek: 4 }],
+        sessions: [gym({ day: '2026-12-19' })],
+      });
+      return bench.db.training.week(program.id, 1)[0]?.id ?? '';
+    }
+
+    it('postpones a session of a long first week to the same day of week 2, 14 days later', async () => {
+      const saturdayId = seedFromFriday();
+      const { action } = await bench.call({ sessionId: saturdayId, action: 'postpone' });
+      expect(action?.proposal.training).toMatchObject({
+        kind: 'session_postpone',
+        to: { weekNumber: 2, day: '2027-01-02' },
+      });
+      expect(action?.proposal.detail).toContain('Reportée à la semaine 2 : sam. 2 janv., 18 h 30');
+      expect(await bench.confirm(action)).toMatchObject({ ok: true });
+      expect(bench.db.training.getSession(saturdayId)).toMatchObject({
+        weekNumber: 2,
+        day: '2027-01-02',
+      });
+    });
+
+    it('fails as changed when a card of before the weeks from Monday names another day', async () => {
+      // A card proposed before the upgrade froze no day: it said the same day, 7 days later.
+      const withoutDay = (action: Awaited<ReturnType<TrainingBench['call']>>['action']) =>
+        action === undefined
+          ? undefined
+          : {
+              ...action,
+              args: {
+                ...action.args,
+                target: { updatedAt: (action.args['target'] as { updatedAt: string }).updatedAt },
+              },
+            };
+      const saturdayId = seedFromFriday();
+      const stale = await bench.call({ sessionId: saturdayId, action: 'postpone' });
+      expect(await bench.confirm(withoutDay(stale.action))).toMatchObject({
+        ok: false,
+        failure: 'changed',
+      });
+      expect(bench.db.training.getSession(saturdayId)).toMatchObject({ weekNumber: 1 });
+      // Where 7 days later is still the day, it stays valid.
+      ({ gymId } = bench.seedProgram());
+      const still = await bench.call({ sessionId: gymId, action: 'postpone' });
+      expect(await bench.confirm(withoutDay(still.action))).toMatchObject({ ok: true });
+      expect(bench.db.training.getSession(gymId)).toMatchObject({ day: '2026-12-24' });
+    });
+
+    it('fails cleanly when the program of the session cannot be read, never guessing its weeks', async () => {
+      const { action } = await bench.call({ sessionId: gymId, action: 'postpone' });
+      const unread = vi.spyOn(bench.db.training, 'getProgram').mockReturnValue(undefined);
+      expect(await bench.confirm(action)).toMatchObject({ ok: false, failure: 'gone' });
+      expect((await bench.call({ sessionId: gymId, action: 'postpone' })).result).toMatchObject({
+        ok: false,
+      });
+      unread.mockRestore();
+      expect(bench.db.training.getSession(gymId)).toMatchObject({ weekNumber: 1 });
     });
 
     it('never postpones twice: confirmed again after a stop, then reviewed, it is done', async () => {

@@ -6,12 +6,12 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import {
   dayParts,
   formatClock,
+  isReviewDay,
   longDate,
   programProgress,
   programStage,
   sessionBadge,
   weekDays,
-  weekdayOf,
   weekSessionMeta,
   type SessionBadge,
 } from '../format/training';
@@ -55,9 +55,10 @@ function cycleOf(
 }
 
 /**
- * The tab « Semaine » (#328, mockup section 1): the goal and where the cycle stands, then the
- * seven days of the week, each session with its kind, what it holds and its state; a day without
- * any session is a day of rest. A day of two sessions has two rows.
+ * The tab « Semaine » (#328, mockup section 1): the goal and where the cycle stands, then the days
+ * of the week (from Monday to Sunday, 4 to 10 for the first), each session with its kind, what it
+ * holds and its state; a day without any session is a day of rest. A day of two sessions has two
+ * rows.
  */
 export function TrainingWeek({ program, weekNumber, sessions, profile, today }: TrainingWeekProps) {
   const progress = cycleOf(program, weekNumber, today);
@@ -94,7 +95,7 @@ export function TrainingWeek({ program, weekNumber, sessions, profile, today }: 
             .sort((a, b) => (a.time ?? '24:00').localeCompare(b.time ?? '24:00'));
           if (ofDay.length === 0) {
             const review =
-              profile !== null && weekdayOf(day) === profile.reviewWeekday
+              profile !== null && isReviewDay(program, weekNumber, profile, day)
                 ? `Bilan de la semaine à ${formatClock(profile.reviewTime)}`
                 : null;
             return <RestRow key={day} day={day} today={today} review={review} />;

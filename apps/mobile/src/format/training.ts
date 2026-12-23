@@ -1,6 +1,10 @@
 import {
   addDays,
   daysBetween,
+  programLastDay,
+  programReviewDay,
+  programWeekDays,
+  programWeekOf,
   type TrainingActiveProgramResponse,
   type TrainingAvailability,
   type TrainingHistoryResponse,
@@ -49,13 +53,29 @@ export function weekdayOf(day: string): number {
 
 type ProgramStage = 'upcoming' | 'running' | 'finished';
 
-/** Where a program stands on `today`: not begun yet, running, or past its last week. */
+/**
+ * Where a program stands on `today`: not begun yet, running, or past its last week — past the
+ * Sunday of its last week, the weeks running from Monday to Sunday.
+ */
 export function programStage(
   program: Pick<TrainingProgram, 'startDay' | 'weeks'>,
   today: string,
 ): ProgramStage {
   if (today < program.startDay) return 'upcoming';
-  return today > addDays(program.startDay, program.weeks * 7 - 1) ? 'finished' : 'running';
+  return today > programLastDay(program.startDay, program.weeks) ? 'finished' : 'running';
+}
+
+/**
+ * Whether `day` is the day of the review of the week `weekNumber`: its last day falling on the
+ * day of the review of the profile — the second Sunday of a long first week, not the first.
+ */
+export function isReviewDay(
+  program: Pick<TrainingProgram, 'startDay'>,
+  weekNumber: number,
+  profile: Pick<TrainingProfile, 'reviewWeekday'>,
+  day: string,
+): boolean {
+  return programReviewDay(program.startDay, weekNumber, profile.reviewWeekday) === day;
 }
 
 /** A day in full: « lundi 14 décembre », « vendredi 1er janvier ». */
@@ -67,9 +87,9 @@ export function longDate(day: string): string {
 
 /**
  * The count of the entry « Entraînement » of the tools menu: « séance du jour » while a session
- * stays planned today, « bilan prêt » on the day of the weekly review from its hour, « repos »
- * otherwise; nothing without a program, nor before its start or after its end. Today and the hour
- * are the server's, as `GET /training/program` gives them.
+ * stays planned today, « bilan prêt » on the day of the review of the current week from its hour
+ * (`isReviewDay`), « repos » otherwise; nothing without a program, nor before its start or after
+ * its end. Today and the hour are the server's, as `GET /training/program` gives them.
  */
 export function trainingCountLabel(
   active: TrainingActiveProgramResponse,
@@ -82,7 +102,7 @@ export function trainingCountLabel(
   }
   if (
     profile !== null &&
-    weekdayOf(today) === profile.reviewWeekday &&
+    isReviewDay(program, programWeekOf(program.startDay, program.weeks, today), profile, today) &&
     time >= profile.reviewTime
   ) {
     return 'bilan prêt';
@@ -90,10 +110,13 @@ export function trainingCountLabel(
   return 'repos';
 }
 
-/** The seven days of the week `weekNumber` of the program, from its first. */
+/**
+ * The days of the week `weekNumber` of the program, from its first to its last: from Monday to
+ * Sunday, 4 to 10 days for the first week.
+ */
 export function weekDays(program: TrainingProgram, weekNumber: number): string[] {
-  const first = addDays(program.startDay, (weekNumber - 1) * 7);
-  return Array.from({ length: 7 }, (_, index) => addDays(first, index));
+  const { first, last } = programWeekDays(program.startDay, weekNumber);
+  return Array.from({ length: daysBetween(first, last) + 1 }, (_, index) => addDays(first, index));
 }
 
 /** A day as a row of the week shows it (« LUN », « 28 »), and as a screen reader says it. */
