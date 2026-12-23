@@ -2686,4 +2686,34 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
     });
     expect(unknown.status).toBe(400);
   });
+
+  it('the test route puts « Notes de test » back as it started, for a flow played again', async () => {
+    const { url } = await start();
+    await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, {
+      method: 'POST',
+      body: { scenario: 'description' },
+    });
+    const reset = await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, { method: 'DELETE' });
+    expect(reset.status).toBe(200);
+    // Added again, the service sees the first description: the scenario changes it once more.
+    const serverId = await addNotes(url);
+    const before = mcpServerDetailResponseSchema.parse(
+      await (await call(`${url}/mcp/servers/${serverId}`)).json(),
+    );
+    expect(before.tools.find(({ name }) => name === 'note_create')?.review).toBeNull();
+    await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, {
+      method: 'POST',
+      body: { scenario: 'description' },
+    });
+    await vi.waitFor(
+      async () => {
+        const detail = mcpServerDetailResponseSchema.parse(
+          await (await call(`${url}/mcp/servers/${serverId}`)).json(),
+        );
+        expect(detail.tools.find(({ name }) => name === 'note_create')?.review).toBe('changed');
+      },
+      { timeout: 15_000, interval: 250 },
+    );
+    expect((await fetch(`${url}${E2E_MCP_SCENARIO_ROUTE}`, { method: 'DELETE' })).status).toBe(401);
+  });
 });

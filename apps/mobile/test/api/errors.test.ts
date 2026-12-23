@@ -176,6 +176,21 @@ describe('failureFromErrorResponse', () => {
     });
   });
 
+  it('masque aussi le code d’accès dans la dernière ligne d’un serveur local', () => {
+    const body = {
+      error: {
+        code: 'unavailable',
+        message: 'Le serveur s’est arrêté au démarrage.',
+        reason: 'crashed',
+        lastLine: `jeton ${SECRET} refusé`,
+        exitCode: 1,
+      },
+    };
+    expect(failureFromErrorResponse(502, body, options)).toMatchObject({
+      lastLine: 'jeton •••• refusé',
+    });
+  });
+
   it('ne touche pas au message quand le code est vide', () => {
     expect(
       failureFromErrorResponse(409, envelope('conflict', 'Rien à réessayer.'), {
