@@ -324,7 +324,7 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
     await press('Local');
     expect(
       screen.getByText(
-        'Seulement npx ou uvx. Lancée dans un conteneur à part, sans accès aux données de Murphy.',
+        'Seulement npx ou uvx. Lancée dans un conteneur à part, sans accès aux données de Murphy. Mets les secrets dans les variables, jamais dans la commande : les autres serveurs locaux la voient.',
       ),
     ).toBeOnTheScreen();
     await type('Nom', 'Dictionnaire de test');
@@ -344,6 +344,14 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
 
     await type('Commande', 'uvx exemple-mcp-dico');
     await type('Nom de la variable 1', 'DICO_CLE');
+    // Une variable nommée sans valeur est refusée à l'ajout aussi.
+    await type('Valeur de DICO_CLE', '');
+    await press('Ajouter');
+    await settle();
+    expect(screen.getByText('Donne une valeur à chaque nouvelle variable.')).toBeOnTheScreen();
+    expect(posts(calls)).toEqual([]);
+
+    await type('Valeur de DICO_CLE', VALUE);
     await press('Ajouter une variable');
     await press('Ajouter une variable');
     // Une ligne retirée, une ligne laissée vide : ni l'une ni l'autre ne part.

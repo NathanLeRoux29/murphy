@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTestApp, type TestApp } from '../../test/helpers.js';
 import { startLocalHttpServer } from '../../test/httpServer.js';
 import { mcpTestNetwork } from '../../test/mcpNetwork.js';
-import { manualTimers, type ManualTimers } from '../../test/timers.js';
+import { manualTimers, type ManualTimers, recordingTimers } from '../../test/timers.js';
+import { startFakeRunner } from '../../test/fakeRunner.js';
 import { CHANGE_DELAY_MS } from '../mcp/hub.js';
 
 const NOTES_URL = 'https://notes.exemple.test/mcp';
@@ -270,7 +271,12 @@ describe('POST /mcp/servers', () => {
           command: 'npx -y dico@1.0.0',
         }),
       ),
-    ).toMatchObject({ statusCode: 409, reason: 'local_unavailable' });
+    ).toMatchObject({
+      statusCode: 409,
+      reason: 'local_unavailable',
+      message:
+        'Les serveurs locaux ne sont pas installés sur le serveur de Murphy : voir le guide d’installation, sur le PC.',
+    });
   });
 
   it('refuses a body it cannot read', async () => {
@@ -306,6 +312,166 @@ describe('POST /mcp/servers', () => {
     }
     expect(statuses.slice(0, 10).every((status) => status === 404)).toBe(true);
     expect(statuses[10]).toBe(429);
+  });
+});
+
+const SECRET = 'valeur-route-zqxjkv';
+const DICO = 'npx -y murphy-mcp-test@1.0.0 --fail-without DICO_CLE';
+
+/** The app with the local servers installed: the fake runner, the real timers. */
+async function setupLocal() {
+  const runner = await startFakeRunner({ stopGraceMs: 500 });
+  closing.push(() => runner.close());
+  const lines: string[] = [];
+  const test = await buildTestApp({
+    env: { MCP_RUNNER_URL: runner.url, MCP_RUNNER_TOKEN: runner.token },
+    mcpNetwork: mcpTestNetwork({}),
+    mcpTimers: recordingTimers(),
+    logLevel: 'info',
+    loggerStream: { write: (line: string) => void lines.push(line) },
+  });
+  const bodies: string[] = [];
+  const request = async (method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object) => {
+    const response = await test.app.inject({
+      method,
+      url,
+      headers: test.authHeaders,
+      ...(payload === undefined ? {} : { payload }),
+    });
+    bodies.push(response.body);
+    return response;
+  };
+  return { ...test, runner, lines, bodies, request };
+}
+
+describe('the MCP routes with the local servers', () => {
+  it('tell the local servers available', async () => {
+    const test = await setupLocal();
+    const response = await test.request('GET', '/mcp/servers');
+    expect(mcpServersResponseSchema.parse(response.json()).localAvailable).toBe(true);
+  });
+
+  it('add a local server: its command and the names of its variables, never their values', async () => {
+    const test = await setupLocal();
+    const response = await test.request('POST', '/mcp/servers', {
+      kind: 'local',
+      name: 'Dictionnaire de test',
+      command: DICO,
+      env: [{ name: 'DICO_CLE', value: SECRET }],
+    });
+    expect(response.statusCode).toBe(201);
+    const { server, tools } = mcpServerDetailResponseSchema.parse(response.json());
+    expect(server).toMatchObject({
+      kind: 'local',
+      state: 'connected',
+      command: DICO,
+      env: ['DICO_CLE'],
+      hasKey: false,
+    });
+    expect(server.address).toBeUndefined();
+    expect(tools).toHaveLength(3);
+    const listed = await test.request('GET', '/mcp/servers');
+    expect(mcpServersResponseSchema.parse(listed.json()).servers[0]).toEqual(server);
+    expect(test.bodies.join()).not.toContain(SECRET);
+    expect(test.lines.join()).not.toContain(SECRET);
+    expect(test.bodies.join() + test.lines.join()).not.toContain(test.runner.token);
+  });
+
+  it('refuse a command, variables, and a server that stops at its start with its last line', async () => {
+    const test = await setupLocal();
+    expect(
+      await refusal(
+        test.request('POST', '/mcp/servers', { kind: 'local', name: 'D', command: 'bash -c x' }),
+      ),
+    ).toMatchObject({
+      statusCode: 400,
+      reason: 'invalid_command',
+      message: 'La commande doit commencer par npx ou uvx.',
+    });
+    expect(
+      await refusal(
+        test.request('POST', '/mcp/servers', {
+          kind: 'local',
+          name: 'D',
+          command: DICO,
+          env: [{ name: 'PATH', value: '/tmp' }],
+        }),
+      ),
+    ).toMatchObject({ statusCode: 400, reason: 'invalid_env' });
+    expect(
+      await refusal(
+        test.request('POST', '/mcp/servers', {
+          kind: 'local',
+          name: 'D',
+          command: DICO,
+          env: [{ name: 'DICO_CLE', value: '' }],
+        }),
+      ),
+    ).toMatchObject({ statusCode: 400, reason: 'invalid_env' });
+    expect(
+      await refusal(
+        test.request('POST', '/mcp/servers', { kind: 'local', name: 'D', command: DICO }),
+      ),
+    ).toEqual({
+      statusCode: 502,
+      code: 'unavailable',
+      reason: 'crashed',
+      message: 'Le serveur s’est arrêté au démarrage.',
+      lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
+    });
+    expect(test.db.mcp.servers()).toEqual([]);
+    expect(test.lines.join()).not.toContain('DICO_CLE manquante');
+  });
+
+  it('change the variables of a local server, a variable without value kept', async () => {
+    const test = await setupLocal();
+    const added = await test.request('POST', '/mcp/servers', {
+      kind: 'local',
+      name: 'Dictionnaire',
+      command: DICO,
+      env: [{ name: 'DICO_CLE', value: SECRET }],
+    });
+    const { id } = mcpServerDetailResponseSchema.parse(added.json()).server;
+    const changed = await test.request('PATCH', `/mcp/servers/${id}/local`, {
+      env: [{ name: 'DICO_CLE' }, { name: 'LANGUE', value: 'fr' }],
+    });
+    expect(changed.statusCode).toBe(200);
+    expect(mcpServerDetailResponseSchema.parse(changed.json()).server).toMatchObject({
+      env: ['DICO_CLE', 'LANGUE'],
+      state: 'connected',
+    });
+    expect(test.db.mcp.server(id)?.env).toEqual({ DICO_CLE: SECRET, LANGUE: 'fr' });
+    expect(
+      await refusal(test.request('PATCH', `/mcp/servers/${id}/local`, { env: [] })),
+    ).toMatchObject({ statusCode: 502, reason: 'crashed', lastLine: 'DICO_CLE manquante' });
+    expect(await refusal(test.request('PATCH', `/mcp/servers/${id}/local`, {}))).toMatchObject({
+      statusCode: 400,
+      code: 'invalid_request',
+    });
+    expect(
+      await refusal(test.request('PATCH', `/mcp/servers/${UNKNOWN_ID}/local`, { env: [] })),
+    ).toMatchObject({ statusCode: 404 });
+    expect(test.bodies.join()).not.toContain(SECRET);
+  });
+
+  it('show the last line of a local server in error', async () => {
+    const test = await setupLocal();
+    const added = await test.request('POST', '/mcp/servers', {
+      kind: 'local',
+      name: 'Dictionnaire',
+      command: DICO,
+      env: [{ name: 'DICO_CLE', value: SECRET }],
+    });
+    const { id } = mcpServerDetailResponseSchema.parse(added.json()).server;
+    test.db.mcp.setState(id, 'error', 'crashed', { line: 'DICO_CLE manquante', exitCode: 1 });
+    const response = await test.request('GET', `/mcp/servers/${id}`);
+    expect(mcpServerDetailResponseSchema.parse(response.json()).server).toMatchObject({
+      state: 'error',
+      error: 'crashed',
+      lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
+    });
   });
 });
 

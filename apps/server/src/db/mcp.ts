@@ -7,8 +7,10 @@ import { readJson } from './json';
 import { mcpServers, mcpTools } from './schema';
 
 /**
- * An online MCP server as stored. `secret` is its key, `authHeader` the header it goes in (`null`
- * for `Authorization: Bearer`): neither ever leaves the server but in the requests to it.
+ * An MCP server as stored. An online one has its `url`, its key in `secret` and the header it goes
+ * in (`authHeader`, `null` for `Authorization: Bearer`); a local one its command (`argv`) and its
+ * variables (`env`). Neither the key nor the values of the variables ever leave the server, but
+ * in the requests to the server and to the runner.
  */
 export interface McpServerRecord {
   id: string;
@@ -18,10 +20,16 @@ export interface McpServerRecord {
   url: string | null;
   authHeader: string | null;
   secret: string | null;
+  argv: string[] | null;
+  env: Record<string, string> | null;
   state: McpServerState;
   /** When the server came into its state, in milliseconds since the epoch. */
   stateSince: number;
   error: McpServerError | null;
+  /** The last line of a local server that stopped, its variables hidden: for the app only. */
+  errorLine: string | null;
+  /** The exit code of a local server that stopped, when it exited by itself: for the app only. */
+  errorExitCode: number | null;
   createdAt: number;
 }
 
@@ -45,8 +53,35 @@ export interface McpStore {
     secret: string | null;
     tools: readonly CatalogTool[];
   }): McpServerRecord;
-  /** Puts the server in `state` (with its reason in `error`), dated now if it changes. */
-  setState(id: string, state: McpServerState, error: McpServerError | null): void;
+  /**
+   * Saves a local server just started and reached, `connected` from now on, with its tools, under
+   * the identifier the runner knows it by. Throws on a name or a prefix taken.
+   */
+  addLocal(input: {
+    id: string;
+    name: string;
+    prefix: string;
+    argv: readonly string[];
+    env: Readonly<Record<string, string>>;
+    tools: readonly CatalogTool[];
+  }): McpServerRecord;
+  /** How many local servers are saved. */
+  localCount(): number;
+  /** Replaces the command and the variables of a local server; the former go through `afterErase`. */
+  setLocal(
+    id: string,
+    local: { argv: readonly string[]; env: Readonly<Record<string, string>> },
+  ): void;
+  /**
+   * Puts the server in `state` (with its reason in `error`, and the last line and the exit code of
+   * a local one that stopped), dated now if the state or the reason changes.
+   */
+  setState(
+    id: string,
+    state: McpServerState,
+    error: McpServerError | null,
+    stop?: { line?: string | undefined; exitCode?: number | undefined },
+  ): void;
   /** Replaces the key and its header. The former key goes through `afterErase`. */
   setKey(id: string, key: { secret: string | null; authHeader: string | null }): void;
   /** Removes the server, its tools and its key; `false` when there was none. */
@@ -75,6 +110,8 @@ export interface McpStore {
 }
 
 const changesSchema = z.array(mcpToolChangeSchema).catch([]);
+const argvSchema = z.array(z.string()).nullable().catch(null);
+const envSchema = z.record(z.string(), z.string()).nullable().catch(null);
 
 /** The uniqueness of the names of the servers: lowercase. */
 function nameKey(name: string): string {
@@ -85,9 +122,23 @@ type ServerRow = typeof mcpServers.$inferSelect;
 type ToolRow = typeof mcpTools.$inferSelect;
 
 function serverRecord(row: ServerRow): McpServerRecord {
-  const { id, name, prefix, kind, url, authHeader, secret, state, stateSince, error, createdAt } =
-    row;
-  return { id, name, prefix, kind, url, authHeader, secret, state, stateSince, error, createdAt };
+  return {
+    id: row.id,
+    name: row.name,
+    prefix: row.prefix,
+    kind: row.kind,
+    url: row.url,
+    authHeader: row.authHeader,
+    secret: row.secret,
+    argv: row.argv === null ? null : argvSchema.parse(readJson(row.argv)),
+    env: row.env === null ? null : envSchema.parse(readJson(row.env)),
+    state: row.state,
+    stateSince: row.stateSince,
+    error: row.error,
+    errorLine: row.errorLine,
+    errorExitCode: row.errorExitCode,
+    createdAt: row.createdAt,
+  };
 }
 
 function catalogTool(row: ToolRow): CatalogTool {
@@ -178,14 +229,67 @@ export function createMcpStore(
         db.insert(mcpServers).values(row).run();
         upsertTools(row.id, tools);
       });
-      return serverRecord({ ...row, argv: null, env: null, error: null, errorLine: null });
+      return serverRecord({
+        ...row,
+        argv: null,
+        env: null,
+        error: null,
+        errorLine: null,
+        errorExitCode: null,
+      });
     },
-    setState(id, state, error) {
+    addLocal({ tools, argv, env, ...server }) {
+      const at = now();
+      const row = {
+        ...server,
+        nameKey: nameKey(server.name),
+        kind: 'local' as const,
+        argv: JSON.stringify(argv),
+        env: JSON.stringify(env),
+        state: 'connected' as const,
+        stateSince: at,
+        createdAt: at,
+      };
+      db.transaction(() => {
+        db.insert(mcpServers).values(row).run();
+        upsertTools(row.id, tools);
+      });
+      return serverRecord({
+        ...row,
+        url: null,
+        authHeader: null,
+        secret: null,
+        error: null,
+        errorLine: null,
+        errorExitCode: null,
+      });
+    },
+    localCount: () =>
+      db.select({ total: count() }).from(mcpServers).where(eq(mcpServers.kind, 'local')).get()
+        ?.total ?? 0,
+    setLocal(id, { argv, env }) {
+      db.update(mcpServers)
+        .set({ argv: JSON.stringify(argv), env: JSON.stringify(env) })
+        .where(eq(mcpServers.id, id))
+        .run();
+      afterErase();
+    },
+    setState(id, state, error, stop = {}) {
       const current = read(id);
       if (current === undefined) return;
-      if (current.state === state && current.error === error) return;
+      const errorLine = stop.line ?? null;
+      const errorExitCode = stop.exitCode ?? null;
+      if (current.state === state && current.error === error) {
+        if (current.errorLine !== errorLine || current.errorExitCode !== errorExitCode) {
+          db.update(mcpServers)
+            .set({ errorLine, errorExitCode })
+            .where(eq(mcpServers.id, id))
+            .run();
+        }
+        return;
+      }
       db.update(mcpServers)
-        .set({ state, error, stateSince: now() })
+        .set({ state, error, errorLine, errorExitCode, stateSince: now() })
         .where(eq(mcpServers.id, id))
         .run();
     },

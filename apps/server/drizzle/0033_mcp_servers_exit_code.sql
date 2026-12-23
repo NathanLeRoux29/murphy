@@ -1,0 +1,1 @@
+ALTER TABLE `mcp_servers` ADD `error_exit_code` integer;

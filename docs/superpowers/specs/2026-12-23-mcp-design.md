@@ -8,7 +8,7 @@ Sous-étape 8c de l'étape 8 (Intégrations). Discutée avec le propriétaire le
 - résultat de **20 000 caractères** au plus, texte seul ;
 - un outil dont la description, le schéma ou l'annonce « lecture seule » change est **mis en pause** jusqu'à « J'ai lu », puis revient **avec validation** ; un nouvel outil arrive **coupé** ;
 - **pas de « Réessayer »** après l'échec d'un appel ;
-- conteneur local : internet ouvert, aucun volume partagé avec Murphy, non root, 512 Mo et 1 processeur ;
+- conteneur local : internet ouvert (ni le réseau local ni la machine), aucun volume ni disque partagé avec Murphy, non root, 1 Gio de mémoire réservée et 1 processeur ;
 - `http://` refusé ;
 - validation **outil par outil** seulement ;
 - arguments d'un appel sans validation en une ligne courte sous l'étape (80 caractères) ;
@@ -106,36 +106,40 @@ Un service démarre avec le serveur et garde **un client par serveur MCP**, conn
 Un nouveau programme du dépôt, `apps/mcp-runner` (Node 24, TypeScript), et son image `murphy-mcp-runner`, construite par le CI comme celle du serveur. Service du profil compose **`mcp`**, facultatif comme le profil `voix` :
 
 ```
-docker compose -f deploy/compose.yaml --profile mcp up -d mcp-runner
+docker compose -f deploy/compose.yaml --profile mcp up -d --build mcp-runner
 ```
 
 **Aucun socket Docker** : ni le serveur Murphy ni le runner ne reçoivent `/var/run/docker.sock`. Le runner lance lui-même les processus des serveurs locaux, comme le ferait un terminal.
 
 Le conteneur :
-- `read_only: true` ; un volume nommé `mcp-work`, propre au runner, monté sur `/work` (le seul endroit où l'on écrit) ; un `tmpfs` de 64 Mo sur `/tmp` ;
+- `read_only: true` ; un `tmpfs` de **768 Mo** sur `/work` (le seul endroit où l'on écrit, `exec` pour ce que npx et uvx installent) et un de 64 Mo sur `/tmp`. **Aucun volume** : un paquet ne peut pas remplir le disque de la machine, ni donc celui de la base de Murphy. 768 Mo pour les trois serveurs, leurs caches npm et uv vidés à chaque démarrage : un paquet Node et ses dépendances, ou un Python géré par uv et ses paquets, prennent 100 à 250 Mo ;
 - **aucun volume partagé avec Murphy** : ni la base, ni les photos, ni les documents, ni `murphy.env` ;
-- `cap_drop: [ALL]`, puis `cap_add: [SETUID, SETGID, KILL]` seulement, pour lancer chaque serveur sous son propre utilisateur et l'arrêter ; `security_opt: ['no-new-privileges:true']` ;
-- `mem_limit: 1750m` et `memswap_limit: 1750m` (3 × 512 Mo, et le runner), `cpus: 1`, `pids_limit: 512` ;
+- `cap_drop: [ALL]`, puis `cap_add: [SETUID, SETGID, KILL, NET_ADMIN, SETPCAP]` : les trois premières pour lancer chaque serveur sous son propre utilisateur et l'arrêter ; les deux dernières ne servent qu'au démarrage, au filtre de sortie, puis sont retirées de l'ensemble limite du runner ; `security_opt: ['no-new-privileges:true']` ;
+- `oom_score_adj: 1000` : le conteneur est le premier sacrifié si la machine manque de mémoire, avant Murphy ;
+- `mem_limit: 2560m` et `memswap_limit: 2560m` (les serveurs, les 768 Mo de `/work`, comptés dans la mémoire du conteneur, et le runner), `cpus: 1`, `pids_limit: 512` ;
 - deux réseaux : `mcp-internal` (`internal: true`), partagé avec le seul service `murphy`, et `mcp-egress`, qui donne internet. SearXNG n'est sur aucun des deux. Aucun port publié sur l'hôte.
 
 **Chaque serveur local** est un processus :
 - sous un **utilisateur à lui**, non root (uid 20001 à 20003, un par emplacement), sans aucune capacité ;
-- dans `/work/<emplacement>`, en 0700, créé par le processus lui-même dans `/work` (1733, comme `/tmp`) : un serveur ne lit ni le dossier ni l'environnement d'un autre (`/proc/<pid>/environ` n'est lisible que par le même utilisateur) ;
+- dans `/work/<emplacement>`, en 0700 : au démarrage du runner, avant tout serveur, chaque utilisateur fait son dossier dans `/work` (monté 1733), puis le runner ferme `/work` en 0711. Un serveur ne lit ni le dossier ni l'environnement d'un autre (`/proc/<pid>/environ` n'est lisible que par le même utilisateur), et ne peut pas prendre l'emplacement d'un autre ;
+- **sa ligne de commande, elle, est lisible par les autres** (`/proc/<pid>/cmdline`) : `hidepid` demanderait de monter `/proc` autrement, ce qu'un conteneur sans privilège ne peut pas. Les secrets vont donc dans les variables, jamais dans la commande ; le formulaire le dit sous la commande ;
 - avec un **environnement fait de zéro** : `PATH`, `HOME`, les caches de npm et d'uv dans son dossier, `NODE_OPTIONS=--max-old-space-size=384`, puis ses seules variables. Rien du runner (ni son jeton) ne passe ;
-- sous des limites posées par `prlimit` : **512 Mo de données** (`RLIMIT_DATA`), 128 processus, 1 024 fichiers ouverts, fichiers de 256 Mo au plus, pas de fichier `core` ;
-- avec `oom_score_adj` à 1000 : si le conteneur manque de mémoire, c'est un serveur qui s'arrête, jamais le runner ;
+- sous des limites posées par `prlimit` : **1 Gio de données** (`RLIMIT_DATA`, qui compte la mémoire réservée : Node en réserve environ 560 Mo au repos et ne démarre pas sous 512 Mo), 128 processus, 1 024 fichiers ouverts, fichiers de 256 Mo au plus, pas de fichier `core` ;
+- avec `oom_score_adj` à 1000, et sans pouvoir le baisser : compose le pose à 1000 pour tout le conteneur, et sans `CAP_SYS_RESOURCE` aucun processus ne redescend sous la valeur posée par Docker. Le runner est à 1000 lui aussi : si le conteneur manque de mémoire, le noyau prend le processus qui pèse le plus, en pratique un serveur. **Ce n'est pas une garantie** : si c'est le runner qui s'arrête, Docker relance le conteneur et Murphy relance chaque serveur local (le runner ne le connaît plus) ;
 - sous `nice 10`.
 
 Le processeur est plafonné pour tout le conteneur à 1 : aucun serveur local n'en a plus d'un. **Au plus 3 serveurs locaux**, un par emplacement.
 
-**Écart avec la maquette** : elle dessinait « un conteneur Docker par serveur local ». Créer un conteneur par serveur demande le socket Docker à celui qui les crée, ce qui donne la main sur toute la machine : c'est le risque que la discussion voulait écarter. Le runner tient les mêmes promesses (pas de données de Murphy, non root, 512 Mo et 1 processeur au plus par serveur, internet, ses seules variables) sans ce socket. La différence : les serveurs locaux partagent le noyau de processus du conteneur et ses 1,75 Go. L'option écartée est décrite plus bas.
+**Écart avec la maquette** : elle dessinait « un conteneur Docker par serveur local ». Créer un conteneur par serveur demande le socket Docker à celui qui les crée, ce qui donne la main sur toute la machine : c'est le risque que la discussion voulait écarter. Le runner tient les mêmes promesses (pas de données de Murphy, non root, une limite de mémoire et 1 processeur au plus par serveur, internet, ses seules variables) sans ce socket. La différence : les serveurs locaux partagent le noyau de processus du conteneur, ses 2,5 Go et les 768 Mo de `/work`, et voient la ligne de commande les uns des autres. L'option écartée est décrite plus bas.
 
-**Ce qu'un serveur local peut joindre** : internet, et, par le réseau `mcp-internal`, le serveur Murphy et l'API du runner. Le premier demande le code d'accès, le second son jeton. Un serveur de la maison, en ligne, est joignable aussi depuis n'importe quel appareil du réseau local : ce n'est pas une ouverture nouvelle.
+**Ce qu'un serveur local peut joindre** : internet seulement. Au démarrage du conteneur, `murphy-egress` (`apps/mcp-runner/egress.sh`) pose dans son espace réseau des règles `iptables` et `ip6tables` qui refusent aux uid 20001 à 20003 les réseaux privés (RFC 1918, ULA), CGNAT, le lien local, le bouclage, les adresses réservées et multicast, les IPv4 cachées dans IPv6 : ni le réseau de la maison, ni la machine, ni les réseaux de Docker (donc ni Murphy ni l'API du runner). Seul le DNS de Docker (127.0.0.11) leur reste ouvert. Puis il lance le runner sans `NET_ADMIN` ni `SETPCAP`, retirés de son ensemble limite : plus personne dans le conteneur ne peut changer ces règles. Une règle qui échoue arrête le conteneur : jamais de serveur sans filtre. **Limite** : une adresse publique de la machine elle-même (si elle en a une) n'est pas connue du conteneur et reste joignable ; derrière une box, la machine n'a que des adresses privées.
+
+**Ce qui survit à un serveur, et ce qui ne survit pas** : à son arrêt (retrait, relance, ou abandon après deux arrêts), le runner fait tuer sous son uid tous ses processus, même ceux qui ont quitté son groupe (`kill(-1)`), puis vide son dossier, ses fichiers de `/tmp`, `/dev/shm` et `/dev/mqueue`, et ses objets IPC System V (mémoire partagée, files, sémaphores).
 
 #### Ce que le runner accepte
 
 Le runner vérifie lui-même, en plus de Murphy :
-- **Commande** : une liste d'arguments, jamais une chaîne passée à un shell. Le premier est `npx` ou `uvx`. 20 arguments au plus, 512 caractères chacun, sans caractère de contrôle. Refusés : `npx -c`, `npx --call`, `npx --shell`, `uvx --with-requirements` vers un fichier.
+- **Commande** : une liste d'arguments, jamais une chaîne passée à un shell. Le premier est `npx` ou `uvx`. 20 arguments au plus, 512 caractères chacun, sans caractère de contrôle. Avant son paquet (ou `--`), `npx` ne prend que `-y`, `--yes`, `-q`, `--quiet`, `--no` et `-p`/`--package <paquet>` : `-c`, `--call`, `--shell` et toute autre option y sont refusés ; après le paquet, les options sont celles du serveur (`npx srv -c conf.json`). `uvx --with-requirements` vers un fichier est refusé.
 - **Variables** : 20 au plus ; nom `^[A-Z_][A-Z0-9_]{0,63}$` ; valeur de 4 096 caractères au plus, sans caractère nul. Refusées : `PATH`, `HOME`, `NODE_OPTIONS`, `LD_*`, `npm_config_cache`, `UV_CACHE_DIR`, `UV_PYTHON_INSTALL_DIR`, celles que le runner pose.
 - **Ce n'est pas la frontière de sécurité** : `npx` et `uvx` exécutent le code d'un paquet tiers. C'est le conteneur, l'utilisateur à part et les limites qui protègent. La liste de commandes garde l'usage prévisible et les erreurs claires.
 
@@ -419,9 +423,12 @@ Chaque issue part d'un test rouge. Le CI n'appelle aucun vrai serveur MCP ni le 
   - un appel d'outil par l'API du runner ;
   - le processus tourne sous un uid non root et sans capacité ;
   - `/var/run/docker.sock` est absent ;
-  - `/work` d'un autre serveur et `/proc/<pid>/environ` d'un autre serveur sont illisibles ;
-  - le système de fichiers est en lecture seule hors `/work` et `/tmp` ;
-  - un serveur qui alloue 600 Mo s'arrête, un serveur à 300 Mo tient.
+  - `/work` d'un autre serveur et `/proc/<pid>/environ` d'un autre serveur sont illisibles ; sa ligne de commande, elle, est lisible (attendu, dit dans le formulaire) ;
+  - le système de fichiers est en lecture seule hors `/work` et `/tmp` ; `/work` est un tmpfs de 768 Mo ;
+  - un serveur qui alloue 600 Mo s'arrête, un serveur à 300 Mo tient ;
+  - un serveur ne peut pas baisser son `oom_score_adj` ;
+  - un serveur ne joint ni le réseau du conteneur ni le bouclage, le runner si ; le runner n'a plus `NET_ADMIN` ni `SETPCAP` ;
+  - un serveur retiré ne laisse ni processus, ni fichier, ni file `/dev/mqueue`, ni objet IPC System V ; un serveur abandonné après deux arrêts ne laisse aucun processus, même détaché.
 - **Appli** (Jest) : ligne des Réglages dans chaque état ; liste ; formulaire (bascule, autre en-tête, variables, erreurs par motif, champs gardés) ; écran du serveur (interrupteurs, refus du plafond, badges, « J'ai lu », injoignable, erreur locale, retrait) ; carte (arguments de tous les types, « Lire tout », « Voir tel quel », états, pas de « Réessayer ») ; `detail` des étapes.
 - **Faux modèle** (`test/fakeLlm.ts`) : il appelle `notes_de_test__notes_search` sur « vélo », `notes_de_test__note_create` sur « crée une note », l'étiquette inconnue sur « entretien », et lit la note piégée sur « cadeaux ».
 

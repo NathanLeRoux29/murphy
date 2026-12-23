@@ -135,6 +135,63 @@ describe('deploy/compose.yaml', () => {
     });
   });
 
+  describe('serveurs MCP locaux (profil mcp)', () => {
+    /** The block of `name` in the compose file: from its key to the next service. */
+    function service(name: string): string {
+      const start = text.indexOf(`\n  ${name}:\n`);
+      expect(start).toBeGreaterThan(-1);
+      const next = text.slice(start + 1).search(/\n {2}[a-z-]+:\n|\n[a-z]+:\n/);
+      return next === -1 ? text.slice(start) : text.slice(start, start + 1 + next);
+    }
+
+    it('ne donne le socket Docker à personne, commentaires compris', () => {
+      const raw = readFileSync(composeFile, 'utf8');
+      expect(raw).not.toContain('docker.sock');
+      expect(raw).not.toMatch(/privileged/);
+    });
+
+    it('ne lance mcp-runner qu’avec le profil mcp, depuis son image du dépôt', () => {
+      const runner = service('mcp-runner');
+      expect(runner).toMatch(/profiles: \[mcp\]/);
+      expect(runner).toMatch(/dockerfile: apps\/mcp-runner\/Dockerfile/);
+      expect(runner).toMatch(/image: murphy-mcp-runner:latest/);
+      expect(runner).toMatch(/restart: unless-stopped/);
+      expect(runner).toMatch(/init: true/);
+    });
+
+    it('durcit mcp-runner : lecture seule, aucune capacité sauf changer d’utilisateur, arrêter et poser le filtre', () => {
+      const runner = service('mcp-runner');
+      expect(runner).toMatch(/read_only: true/);
+      expect(runner).toMatch(/tmpfs:\n\s+- \/tmp:size=64m\n\s+- \/work:size=768m,mode=1733,exec\n/);
+      expect(runner).toMatch(/cap_drop: \[ALL\]/);
+      expect(runner).toMatch(/cap_add: \[SETUID, SETGID, KILL, NET_ADMIN, SETPCAP\]/);
+      expect(runner).toMatch(/no-new-privileges:true/);
+      expect(runner).toMatch(/^ {4}oom_score_adj: 1000$/m);
+      expect(runner).toMatch(/^ {4}mem_limit: 2560m$/m);
+      expect(runner).toMatch(/^ {4}memswap_limit: 2560m$/m);
+      expect(runner).toMatch(/^ {4}cpus: 1$/m);
+      expect(runner).toMatch(/^ {4}pids_limit: 512$/m);
+    });
+
+    it('ne partage rien avec murphy ni avec le disque : aucun volume, son fichier d’environnement, aucun port', () => {
+      const runner = service('mcp-runner');
+      expect(runner).not.toMatch(/volumes:/);
+      expect(runner).not.toMatch(/\/data|murphy\.env|searxng/);
+      expect(runner).toMatch(/env_file:\n\s+- \$\{MURPHY_HOME:-\$HOME\/murphy\}\/mcp-runner\.env/);
+      expect(runner).not.toMatch(/ports:/);
+      expect(text).not.toMatch(/mcp-work/);
+    });
+
+    it('relie mcp-runner à murphy seul par un réseau interne, et à internet par un autre', () => {
+      expect(service('mcp-runner')).toMatch(/networks: \[mcp-internal, mcp-egress\]/);
+      expect(service('murphy')).toMatch(/networks: \[default, mcp-internal\]/);
+      expect(service('searxng')).not.toMatch(/networks:/);
+      expect(text).toMatch(/^networks:\n {2}mcp-internal:\n {4}internal: true\n {2}mcp-egress:/m);
+      // murphy ne reçoit ni l'adresse ni le jeton de compose : ils vont dans murphy.env.
+      expect(service('murphy')).not.toMatch(/MCP_RUNNER/);
+    });
+  });
+
   describe('validé par docker compose config (quand il est disponible)', () => {
     const murphyHome = mkdtempSync(join(tmpdir(), 'murphy-compose-'));
     let available = false;
@@ -145,6 +202,7 @@ describe('deploy/compose.yaml', () => {
         // Les fichiers d'environnement doivent exister pour la validation.
         writeFileSync(join(murphyHome, 'murphy.env'), 'ACCESS_TOKEN=essai\n');
         writeFileSync(join(murphyHome, 'searxng.env'), 'SEARXNG_SECRET=essai\n');
+        writeFileSync(join(murphyHome, 'mcp-runner.env'), 'MCP_RUNNER_TOKEN=essai\n');
         available = true;
       } catch {
         available = false; // Pas de Docker ici : le test de structure ci-dessus suffit.
@@ -192,6 +250,25 @@ describe('deploy/compose.yaml', () => {
         .filter((line) => line !== '')
         .sort();
     }
+
+    it('ne lance mcp-runner qu’avec le profil mcp, sans port ni socket', () => {
+      if (!available) return;
+      expect(services(['-f', composeFile, '--profile', 'mcp'])).toEqual([
+        'mcp-runner',
+        'murphy',
+        'searxng',
+      ]);
+      const resolved = execFileSync(
+        'docker',
+        ['compose', '-f', composeFile, '--profile', 'mcp', 'config', 'mcp-runner'],
+        { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, MURPHY_HOME: murphyHome } },
+      );
+      expect(resolved).not.toMatch(/ports:|published|docker\.sock/);
+      expect(resolved).toMatch(/read_only: true/);
+      expect(resolved).toMatch(/- \/work:size=768m,mode=1733,exec/);
+      expect(resolved).toMatch(/oom_score_adj: 1000/);
+      expect(resolved).toMatch(/internal: true/);
+    });
 
     it('ne lance les services vocaux qu’avec le profil voix', () => {
       if (!available) return;

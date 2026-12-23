@@ -1,17 +1,19 @@
 name: Docker
 
-# Image du serveur. Sur une PR : construction seule, sans publication.
-# Sur main : construction et publication sur ghcr.io/<propriétaire>/murphy-server.
+# Images du serveur et du runner des serveurs MCP locaux. Sur une PR : construction seule, sans
+# publication, et l'essai Docker du runner. Sur main : construction et publication sur
+# ghcr.io/<propriétaire>/murphy-server et ghcr.io/<propriétaire>/murphy-mcp-runner.
 # Ce workflow ne fait pas partie des contrôles obligatoires de dev et main : sur une PR, il ne tourne
-# que si un fichier lu par l'image change (le serveur, packages/shared, les dépendances, ce workflow).
-# Sur main, l'image est toujours construite et publiée.
+# que si un fichier lu par une image change (le serveur, le runner, packages/shared, le serveur MCP
+# de test, les dépendances, ce workflow). Sur main, les images sont toujours construites et publiées.
 
 on:
   pull_request:
     paths:
       - 'apps/server/**'
+      - 'apps/mcp-runner/**'
       - 'packages/shared/**'
-      - 'packages/mcp-test-server/package.json'
+      - 'packages/mcp-test-server/**'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -52,6 +54,37 @@ jobs:
           file: apps/server/Dockerfile
           push: false
           build-args: MURPHY_VERSION=${{ steps.version.outputs.version }}
+
+  # L'image du runner, puis son essai : une image de test dérivée (apps/mcp-runner/test/Dockerfile,
+  # jamais publiée) avec le serveur MCP de test, lancée comme compose la décrit. L'essai appelle un
+  # outil par l'API du runner et vérifie l'isolement : utilisateur non root sans capacité, pas de
+  # socket Docker, dossiers et environnements des autres serveurs illisibles, lecture seule hors de
+  # /work et /tmp, plafond de mémoire.
+  runner:
+    name: runner (image et essai)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Image du runner
+        run: docker build -f apps/mcp-runner/Dockerfile -t murphy-mcp-runner:test .
+      - name: Image de test du runner
+        run: >
+          docker build --build-arg RUNNER_IMAGE=murphy-mcp-runner:test
+          -f apps/mcp-runner/test/Dockerfile -t murphy-mcp-runner-test:test .
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter '@murphy/mcp-runner...'
+      - name: Essai Docker du runner
+        env:
+          MCP_RUNNER_TEST_IMAGE: murphy-mcp-runner-test:test
+        run: pnpm --filter @murphy/mcp-runner exec vitest run test/docker.test.ts
 
   publish:
     if: github.event_name == 'push'
@@ -94,3 +127,21 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: MURPHY_VERSION=${{ steps.version.outputs.version }}
+      - name: Nom de l'image du runner en minuscules
+        run: echo "RUNNER_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/murphy-mcp-runner" >> "$GITHUB_ENV"
+      - id: runner-meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.RUNNER_IMAGE }}
+          tags: |
+            type=raw,value=latest
+            type=sha,format=long,prefix=
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          context: .
+          file: apps/mcp-runner/Dockerfile
+          push: true
+          tags: ${{ steps.runner-meta.outputs.tags }}
+          labels: ${{ steps.runner-meta.outputs.labels }}

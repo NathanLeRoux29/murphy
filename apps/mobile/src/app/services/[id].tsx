@@ -270,7 +270,7 @@ export default function ServiceScreen() {
     setRetrying(true);
     setActionError(null);
     try {
-      const state = await mcpApi.retry(id);
+      const state = await mcpApi.retry(id, server.kind);
       setRetried(state.state !== 'connected');
     } catch (error) {
       setActionError(failureMessage(failureOf(error)));

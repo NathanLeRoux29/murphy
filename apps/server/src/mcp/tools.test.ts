@@ -59,6 +59,7 @@ async function setup(): Promise<Setup> {
     network: mcpTestNetwork({ 'notes.exemple.test': { port: server.port } }),
     timers,
     log: { info: () => undefined, warn: () => undefined },
+    runner: null,
   });
   closing.push(() => hub.close());
   const serverId = await hub.addRemote({ name: 'Notes de test', url: NOTES_URL });

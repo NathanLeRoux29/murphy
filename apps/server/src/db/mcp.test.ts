@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CatalogTool } from '../mcp/catalog.js';
 import { createDb, type Db } from './client';
@@ -28,6 +29,14 @@ function tool(name: string, fields: Partial<CatalogTool> = {}): CatalogTool {
     ...fields,
   };
 }
+
+const LOCAL = {
+  id: '11111111-1111-4111-8111-111111111111',
+  name: 'Dictionnaire de test',
+  prefix: 'dico',
+  argv: ['npx', '-y', 'murphy-mcp-test@1.0.0'],
+  env: { DICO_CLE: 'valeur-secrete' },
+};
 
 const REMOTE = {
   name: 'Notes de test',
@@ -72,9 +81,13 @@ describe('McpStore', () => {
       url: REMOTE.url,
       authHeader: null,
       secret: 'cle-secrete',
+      argv: null,
+      env: null,
       state: 'connected',
       stateSince: 1_000,
       error: null,
+      errorLine: null,
+      errorExitCode: null,
       createdAt: 1_000,
     });
     expect(db.mcp.servers()).toEqual([server]);
@@ -162,6 +175,64 @@ describe('McpStore', () => {
     expect(db.mcp.remove(id)).toBe(false);
   });
 
+  it('adds a local server under the identifier it was tried with, its command and variables', () => {
+    const server = db.mcp.addLocal({ ...LOCAL, tools: [tool('notes_search')] });
+    expect(server).toEqual({
+      id: LOCAL.id,
+      name: 'Dictionnaire de test',
+      prefix: 'dico',
+      kind: 'local',
+      url: null,
+      authHeader: null,
+      secret: null,
+      argv: LOCAL.argv,
+      env: LOCAL.env,
+      state: 'connected',
+      stateSince: 1_000,
+      error: null,
+      errorLine: null,
+      errorExitCode: null,
+      createdAt: 1_000,
+    });
+    expect(db.mcp.server(LOCAL.id)).toEqual(server);
+    expect(db.mcp.tools(LOCAL.id).map((saved) => saved.name)).toEqual(['notes_search']);
+    expect(db.mcp.localCount()).toBe(1);
+    db.mcp.addRemote({ ...REMOTE, tools: [] });
+    expect(db.mcp.localCount()).toBe(1);
+  });
+
+  it('replaces the command and the variables of a local server', () => {
+    db.mcp.addLocal({ ...LOCAL, tools: [] });
+    db.mcp.setLocal(LOCAL.id, { argv: ['uvx', 'paquet'], env: {} });
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({ argv: ['uvx', 'paquet'], env: {} });
+  });
+
+  it('keeps the last line of a local server that stopped with its error, then forgets it', () => {
+    db.mcp.addLocal({ ...LOCAL, tools: [] });
+    clock = 2_000;
+    db.mcp.setState(LOCAL.id, 'error', 'crashed', { line: 'DICO_CLE manquante', exitCode: 1 });
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({
+      state: 'error',
+      error: 'crashed',
+      errorLine: 'DICO_CLE manquante',
+      errorExitCode: 1,
+      stateSince: 2_000,
+    });
+    clock = 3_000;
+    db.mcp.setState(LOCAL.id, 'error', 'crashed', { line: 'autre ligne' });
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({
+      errorLine: 'autre ligne',
+      errorExitCode: null,
+      stateSince: 2_000,
+    });
+    db.mcp.setState(LOCAL.id, 'connected', null);
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({
+      state: 'connected',
+      errorLine: null,
+      errorExitCode: null,
+    });
+  });
+
   it('reads a list of changes it cannot read as none', () => {
     const { id } = db.mcp.addRemote({ ...REMOTE, tools: [tool('a')] });
     db.mcp.saveTools(id, [{ ...tool('a'), changes: ['autre' as 'schema'] }]);
@@ -195,6 +266,33 @@ describe('McpStore on a file', () => {
     db.mcp.setKey(id, { secret: second, authHeader: null });
     expect(stored(file, first)).toBe(false);
     db.mcp.remove(id);
+    expect(stored(file, second)).toBe(false);
+    db.close();
+  });
+
+  it('reads stored arguments or variables it cannot read as none', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    const db = createDb(file, { migrationsFolder });
+    db.mcp.addLocal({ ...LOCAL, tools: [] });
+    const raw = new Database(file);
+    raw
+      .prepare('UPDATE mcp_servers SET argv = ?, env = ? WHERE id = ?')
+      .run('{"pas":"un tableau"}', '[1]', LOCAL.id);
+    raw.close();
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({ argv: null, env: null });
+    db.close();
+  });
+
+  it('leaves no trace of replaced or removed variables, in the file nor in the log', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    const db = createDb(file, { migrationsFolder });
+    const first = 'valeur-effacee-zqxjkv';
+    const second = 'valeur-effacee-wqpzlk';
+    db.mcp.addLocal({ ...LOCAL, env: { DICO_CLE: first }, tools: [] });
+    expect(stored(file, first)).toBe(true);
+    db.mcp.setLocal(LOCAL.id, { argv: LOCAL.argv, env: { DICO_CLE: second } });
+    expect(stored(file, first)).toBe(false);
+    db.mcp.remove(LOCAL.id);
     expect(stored(file, second)).toBe(false);
     db.close();
   });

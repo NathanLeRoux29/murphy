@@ -170,8 +170,10 @@ export default function AddServiceScreen() {
       if (filled.some((draft) => !ENV_NAME.test(draft.name.trim()))) {
         found.env = INVALID_ENV_NAME;
       } else if (
-        editing !== null &&
-        filled.some((draft) => draft.value === '' && !savedNames.has(draft.name.trim()))
+        // A variable without a value: refused at the adding; when editing, kept if it has one.
+        filled.some(
+          (draft) => draft.value === '' && (editing === null || !savedNames.has(draft.name.trim())),
+        )
       ) {
         found.env = NO_ENV_VALUE;
       }
@@ -344,7 +346,8 @@ export default function AddServiceScreen() {
               <FieldHelp>
                 Seulement <Text style={styles.code}>npx</Text> ou{' '}
                 <Text style={styles.code}>uvx</Text>. Lancée dans un conteneur à part, sans accès
-                aux données de Murphy.
+                aux données de Murphy. Mets les secrets dans les variables, jamais dans la commande
+                : les autres serveurs locaux la voient.
               </FieldHelp>
               <EnvFields
                 vars={vars}

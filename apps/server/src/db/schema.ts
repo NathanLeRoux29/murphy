@@ -943,6 +943,8 @@ export const mcpServers = sqliteTable(
     error: text('error', { enum: MCP_SERVER_ERRORS }),
     /** The last line of a local server that stopped: for the app only. */
     errorLine: text('error_line'),
+    /** Its exit code, when it exited by itself. */
+    errorExitCode: integer('error_exit_code'),
     createdAt: integer('created_at').notNull(),
   },
   (table) => [

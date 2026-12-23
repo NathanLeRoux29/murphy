@@ -2,16 +2,24 @@ import type { Socket } from 'node:net';
 import type { ApiErrorCode } from '@murphy/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
+/** How a local MCP server stopped: its last line, its exit code; either may be missing. */
+interface ServerStop {
+  lastLine?: string | undefined;
+  exitCode?: number | undefined;
+}
+
 export class AppError extends Error {
   /**
    * `reason`: why, more precisely than `code`, for the app to choose its text (a fixed word,
-   * `mcpFailureReasonSchema` say); absent from most errors.
+   * `mcpFailureReasonSchema` say); absent from most errors. `stop`: the last line and the exit
+   * code of a local MCP server that stopped as it started (`crashed`), for the app alone.
    */
   constructor(
     readonly statusCode: number,
     readonly code: ApiErrorCode,
     message: string,
     readonly reason?: string,
+    readonly stop?: ServerStop,
   ) {
     super(message);
     this.name = 'AppError';
@@ -62,8 +70,25 @@ function envelope(
   code: ApiErrorCode,
   message: string,
   reason?: string,
-): { error: { code: ApiErrorCode; message: string; reason?: string } } {
-  return { error: { code, message, ...(reason === undefined ? {} : { reason }) } };
+  stop: ServerStop = {},
+): {
+  error: {
+    code: ApiErrorCode;
+    message: string;
+    reason?: string;
+    lastLine?: string;
+    exitCode?: number;
+  };
+} {
+  return {
+    error: {
+      code,
+      message,
+      ...(reason === undefined ? {} : { reason }),
+      ...(stop.lastLine === undefined ? {} : { lastLine: stop.lastLine }),
+      ...(stop.exitCode === undefined ? {} : { exitCode: stop.exitCode }),
+    },
+  };
 }
 
 /**
@@ -74,7 +99,9 @@ function envelope(
 export function registerErrorHandler(app: FastifyInstance): void {
   app.setErrorHandler((error: unknown, request, reply) => {
     if (error instanceof AppError) {
-      return reply.code(error.statusCode).send(envelope(error.code, error.message, error.reason));
+      return reply
+        .code(error.statusCode)
+        .send(envelope(error.code, error.message, error.reason, error.stop));
     }
     const status = fastifyClientErrorStatus(error);
     if (status !== undefined) {

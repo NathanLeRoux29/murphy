@@ -28,6 +28,8 @@ const optional = [
   'VOICE_TTS_MODEL',
   'VOICE_TTS_VOICES',
   'VOICE_TTS_VOICE',
+  'MCP_RUNNER_URL',
+  'MCP_RUNNER_TOKEN',
 ] as const;
 
 function errorOf(env: NodeJS.ProcessEnv): ConfigError {
@@ -78,6 +80,7 @@ describe('loadConfig', () => {
       github: null,
       google: null,
       voice: { transcription: null, speech: null },
+      mcpRunner: null,
     });
   });
 
@@ -153,6 +156,8 @@ describe('loadConfig', () => {
       VOICE_TTS_MODEL: 'valeur modele secret',
       VOICE_TTS_VOICES: 'valeur,voix secret',
       VOICE_TTS_VOICE: 'valeur voix secret',
+      MCP_RUNNER_URL: 'valeur-runner-secret',
+      MCP_RUNNER_TOKEN: 'valeur jeton runner secret',
     });
     expect(message).not.toMatch(/secret/);
     for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
@@ -323,6 +328,51 @@ describe('loadConfig', () => {
       (name) => {
         const message = messageOf({ ...validEnv, ...google, [name]: 'valeur secret' });
         expect(message).toBe(`Configuration invalide : ${name} (ne doit pas contenir d'espace)`);
+      },
+    );
+  });
+
+  describe('MCP_RUNNER_URL and MCP_RUNNER_TOKEN', () => {
+    const runner = {
+      MCP_RUNNER_URL: 'http://mcp-runner:8090/',
+      MCP_RUNNER_TOKEN: 'j'.repeat(32),
+    };
+
+    it('are null when unset: the local servers are not available', () => {
+      expect(loadConfig(validEnv).mcpRunner).toBeNull();
+    });
+
+    it('go together, the address without its slash', () => {
+      const config = loadConfig({ ...validEnv, ...runner });
+      expect(config.mcpRunner).toEqual({ url: 'http://mcp-runner:8090', token: 'j'.repeat(32) });
+      expect(Object.isFrozen(config.mcpRunner)).toBe(true);
+    });
+
+    it.each([
+      ['MCP_RUNNER_URL', 'MCP_RUNNER_TOKEN'],
+      ['MCP_RUNNER_TOKEN', 'MCP_RUNNER_URL'],
+    ])('refuse %s without %s', (given, missing) => {
+      const env = { ...validEnv, [given]: runner[given as keyof typeof runner] };
+      expect(messageOf(env)).toBe(
+        `Configuration invalide : ${missing} (manquante : va avec ${given})`,
+      );
+    });
+
+    it.each([
+      ['j'.repeat(31), 'doit faire au moins 32 caractères'],
+      [`${'j'.repeat(32)} x`, "ne doit pas contenir d'espace"],
+      [`${'j'.repeat(32)}é`, 'doit être en ASCII'],
+    ])('refuses the token %j, without showing it', (token, rule) => {
+      const message = messageOf({ ...validEnv, ...runner, MCP_RUNNER_TOKEN: token });
+      expect(message).toBe(`Configuration invalide : MCP_RUNNER_TOKEN (${rule})`);
+    });
+
+    it.each(['mcp-runner:8090', 'ftp://mcp-runner', 'http://mcp-runner:8090/?x=1'])(
+      'refuses the address %j',
+      (url) => {
+        expect(messageOf({ ...validEnv, ...runner, MCP_RUNNER_URL: url })).toMatch(
+          /^Configuration invalide : MCP_RUNNER_URL \(/,
+        );
       },
     );
   });

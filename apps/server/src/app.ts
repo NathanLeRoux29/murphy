@@ -23,6 +23,7 @@ import { healthRoutes } from './routes/health.js';
 import { listRoutes } from './routes/lists.js';
 import { mailAlertRoutes } from './routes/mailAlerts.js';
 import { mcpRoutes } from './routes/mcp.js';
+import { createRunnerClient } from './mcp/runnerClient.js';
 import { createMcpHub } from './mcp/hub.js';
 import { createMcpTools, MCP_ARGS_KEY } from './mcp/tools.js';
 import { memoryRoutes } from './routes/memory.js';
@@ -248,6 +249,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     network: deps.mcpNetwork ?? systemNetwork,
     timers: deps.mcpTimers ?? systemTimers,
     log: app.log,
+    // The local servers, through the runner of `config.mcpRunner`; none when it is unset.
+    runner: deps.config.mcpRunner === null ? null : createRunnerClient(deps.config.mcpRunner),
   });
   // Their tools in the discussion: offered at each reply, found again at each confirmation.
   const mcpTools = createMcpTools({ db: deps.db, hub: mcp });
@@ -337,7 +340,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       void mailWatch.poll();
     },
   });
-  await app.register(mcpRoutes, { db: deps.db, hub: mcp });
+  await app.register(mcpRoutes, {
+    db: deps.db,
+    hub: mcp,
+    localAvailable: deps.config.mcpRunner !== null,
+  });
   // The voice services of `config.voice`, asked with a short delay; none when they are unset.
   await app.register(voiceRoutes, {
     availability: createVoiceAvailability(deps.config.voice),

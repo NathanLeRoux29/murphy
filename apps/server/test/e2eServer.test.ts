@@ -9,6 +9,7 @@ import {
   MAX_MEMORY_FACTS,
   TRAINING_DESCRIBE_PHASES_MESSAGE,
   type Action,
+  apiErrorSchema,
   mcpServerDetailResponseSchema,
   mcpServersResponseSchema,
   type MemoryFact,
@@ -2516,6 +2517,32 @@ describe('the notifications of important mails (#440)', () => {
     expect(await response.json()).toEqual({ batchId: null });
     // Behind the access code, like every route.
     expect((await fetch(`${url}${E2E_MAIL_BATCH_ROUTE}`)).status).toBe(401);
+  });
+});
+
+describe('a local MCP server, through the fake runner (#478)', { timeout: 30_000 }, () => {
+  it('stops at its start without its variable, its last line told; starts with it', async () => {
+    const { url } = await start();
+    const listed = mcpServersResponseSchema.parse(await (await call(`${url}/mcp/servers`)).json());
+    expect(listed.localAvailable).toBe(true);
+    const local = {
+      kind: 'local',
+      name: 'Dictionnaire de test',
+      command: 'npx -y murphy-mcp-test --fail-without DICO_CLE',
+    };
+    const refused = await call(`${url}/mcp/servers`, { method: 'POST', body: local });
+    expect(refused.status).toBe(502);
+    expect(apiErrorSchema.parse(await refused.json()).error).toMatchObject({
+      reason: 'crashed',
+      lastLine: 'DICO_CLE manquante',
+    });
+    const added = await call(`${url}/mcp/servers`, {
+      method: 'POST',
+      body: { ...local, env: [{ name: 'DICO_CLE', value: 'valeur-de-test' }] },
+    });
+    expect(added.status).toBe(201);
+    const { server } = mcpServerDetailResponseSchema.parse(await added.json());
+    expect(server).toMatchObject({ kind: 'local', state: 'connected', env: ['DICO_CLE'] });
   });
 });
 

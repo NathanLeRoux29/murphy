@@ -942,6 +942,7 @@
     "apps/server/test/fakeGoogle.ts",
     "apps/server/test/fakeLlm.ts",
     "apps/server/test/fakePageReader.ts",
+    "apps/server/test/fakeRunner.ts",
     "apps/server/test/fakeSearxng.ts",
     "apps/server/test/fakeVoice.ts",
     "apps/server/test/httpServer.ts",
