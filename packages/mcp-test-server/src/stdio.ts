@@ -7,6 +7,8 @@ export interface StdioOptions {
   failWithout?: string;
   /** How many tool calls the server answers before it stops. */
   crashAfter?: number;
+  /** How many megabytes the server fills and holds before it serves: the test of a memory cap. */
+  allocate?: number;
 }
 
 /** The options of the binary, or `null` for an unknown or incomplete one. */
@@ -18,6 +20,8 @@ export function parseArgs(args: readonly string[]): StdioOptions | null {
     if (args[index] === '--fail-without') options.failWithout = value;
     else if (args[index] === '--crash-after' && /^\d+$/.test(value)) {
       options.crashAfter = Number(value);
+    } else if (args[index] === '--allocate' && /^\d+$/.test(value)) {
+      options.allocate = Number(value);
     } else return null;
   }
   return options;
@@ -28,6 +32,7 @@ export function parseArgs(args: readonly string[]): StdioOptions | null {
  * answered (the answer of the last one is written first).
  */
 export async function serveNotesStdio(options: StdioOptions, crash: () => void): Promise<void> {
+  if (options.allocate !== undefined) hold(options.allocate);
   const state = createNotesState();
   const server = createNotesServer(state, () => {
     if (options.crashAfter !== undefined && state.calls >= options.crashAfter) {
@@ -36,4 +41,12 @@ export async function serveNotesStdio(options: StdioOptions, crash: () => void):
     }
   });
   await server.connect(new StdioServerTransport());
+}
+
+/** What `--allocate` holds, for as long as the process runs. */
+const held: Buffer[] = [];
+
+/** Fills `megabytes` of memory, one megabyte at a time, every page written. */
+function hold(megabytes: number): void {
+  for (let index = 0; index < megabytes; index += 1) held.push(Buffer.alloc(1024 * 1024, 1));
 }

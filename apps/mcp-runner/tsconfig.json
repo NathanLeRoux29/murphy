@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // Les tests lancent le serveur MCP de test (packages/mcp-test-server), dont les imports gardent
+    // leur extension .ts.
+    "allowImportingTsExtensions": true,
+    "types": ["node"]
+  },
+  "include": ["src", "test", "*.config.ts"]
+}

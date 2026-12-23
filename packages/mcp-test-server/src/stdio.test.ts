@@ -71,8 +71,14 @@ describe('murphy-mcp-test (stdio)', () => {
     await closed;
   });
 
+  it('holds the megabytes --allocate asks for, then serves', async () => {
+    const client = await connect(['--allocate', '20']);
+    expect((await client.listTools()).tools).toHaveLength(3);
+  });
+
   it('refuses unknown or incomplete options', async () => {
     expect((await run(['--crash-after', 'zéro'])).code).toBe(2);
+    expect((await run(['--allocate', '-1'])).code).toBe(2);
     expect((await run(['--autre'])).code).toBe(2);
     expect((await run(['--fail-without'])).code).toBe(2);
   });
