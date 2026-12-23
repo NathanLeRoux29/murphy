@@ -131,6 +131,7 @@ describe('les numéros des paquets', () => {
   it('un seul numéro pour tout le dépôt : chaque package.json est à 0.1.0', () => {
     for (const manifest of [
       'package.json',
+      'apps/mcp-runner/package.json',
       'apps/mobile/package.json',
       'apps/server/package.json',
       'packages/shared/package.json',

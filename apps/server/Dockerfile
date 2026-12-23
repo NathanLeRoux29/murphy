@@ -19,9 +19,11 @@ RUN corepack enable pnpm && pnpm --version
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/server/package.json apps/server/
 COPY packages/shared/package.json packages/shared/
-# Le serveur MCP de test, dépendance de développement des tests du serveur : son manifeste seul,
-# pour que l'installation trouve le paquet. Ni son code ni lui ne vont dans l'image (`deploy --prod`).
+# Le serveur MCP de test et le runner des serveurs locaux, dépendances de développement des tests du
+# serveur : leurs manifestes seuls, pour que l'installation trouve les paquets. Ni leur code ni eux
+# ne vont dans l'image (`deploy --prod`).
 COPY packages/mcp-test-server/package.json packages/mcp-test-server/
+COPY apps/mcp-runner/package.json apps/mcp-runner/
 RUN pnpm install --frozen-lockfile
 
 # Seulement ce que le build lit : ni les tests, ni les docs, ni les fichiers locaux.

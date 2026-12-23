@@ -1,5 +1,16 @@
+import { randomUUID } from 'node:crypto';
+
 import { type CallToolResult, ProtocolError } from '@modelcontextprotocol/client';
-import { MAX_MCP_SERVERS, type McpFailureReason, parseMcpUrl } from '@murphy/shared';
+import {
+  isMcpArgvAllowed,
+  isMcpEnvAllowed,
+  MAX_LOCAL_MCP_SERVERS,
+  MAX_MCP_SERVERS,
+  type McpFailureReason,
+  type McpLocalUpdateRequest,
+  parseMcpUrl,
+  splitMcpCommand,
+} from '@murphy/shared';
 
 import type { Db } from '../db/client.js';
 import type { McpServerRecord } from '../db/mcp.js';
@@ -8,6 +19,7 @@ import { classifyHost } from '../web/address.js';
 import type { Network } from '../web/network.js';
 import { type ListedTool, reconcileTools, serverPrefix } from './catalog.js';
 import {
+  connectLocal,
   connectRemote,
   McpAnswerTooLargeError,
   type McpConnection,
@@ -15,9 +27,19 @@ import {
   type RemoteFailure,
   type RemoteTarget,
 } from './remote.js';
+import { type RunnerClient, RunnerError } from './runnerClient.js';
 
 /** How long reaching a server and reading its tools may take. */
 const CONNECT_TIMEOUT_MS = 10_000;
+
+/**
+ * How long starting a local server and reading its tools may take: its package is downloaded at
+ * each start. The relay starts the process again for each new client: every connection waits it.
+ */
+const LOCAL_CONNECT_TIMEOUT_MS = 2 * 60_000;
+
+/** How long Murphy waits before asking a local server still starting again. */
+const LOCAL_POLL_MS = 1_000;
 
 /** How long Murphy waits before trying an unreachable server again. */
 export const RETRY_MS = 5 * 60_000;
@@ -49,6 +71,11 @@ export class McpHubError extends Error {
     readonly reason: McpFailureReason | 'not_found',
     /** The HTTP status of a key refused (401 or 403). */
     readonly status?: number,
+    /**
+     * The last line of a local server that stopped (`crashed`), its variables hidden: for the app
+     * only, never for the model nor a log.
+     */
+    readonly lastLine?: string,
   ) {
     super(`MCP hub: ${reason}`);
     this.name = 'McpHubError';
@@ -86,6 +113,15 @@ export interface McpHubDeps {
   network: Network;
   timers: Timers;
   log: HubLog;
+  /** The runner of the local servers; `null` when they are not installed (profile `mcp`). */
+  runner: RunnerClient | null;
+}
+
+/** A local server as the app gives it: its command typed in one line, its variables. */
+export interface LocalInput {
+  name: string;
+  command: string;
+  env: readonly { name: string; value: string }[];
 }
 
 /**
@@ -101,9 +137,20 @@ export interface McpHub {
    * Nothing is saved when it fails (`McpHubError`).
    */
   addRemote(input: { name: string; url: string; key?: string; header?: string }): Promise<string>;
+  /**
+   * Adds a local server: starts it in the runner, reaches it and reads its tools within 2 min,
+   * then saves it, connected. When it fails nothing is saved, and the server is stopped.
+   */
+  addLocal(input: LocalInput): Promise<string>;
+  /**
+   * Starts a local server again with a new command or new variables (a variable without value
+   * keeps its value, one left out is taken away), saved once it is reached; when it fails, the
+   * former configuration comes back.
+   */
+  setLocal(id: string, input: McpLocalUpdateRequest): Promise<void>;
   /** Replaces the key of an online server, once the server accepted it; else nothing changes. */
   replaceKey(id: string, input: { key: string; header?: string | undefined }): Promise<void>;
-  /** Reaches the server again, now. */
+  /** Reaches the server again, now; a local one is started again, even one that stopped twice. */
   retry(id: string): Promise<void>;
   /**
    * Removes a server: its connection closed, its key and tools gone, the cards of its tools still
@@ -148,6 +195,34 @@ function targetOf(server: McpServerRecord): RemoteTarget | null {
   const url = server.url === null ? null : parseMcpUrl(server.url);
   return url === null ? null : { url, key: server.secret, header: server.authHeader };
 }
+
+/** The command of a local server, split as typed and allowed, or `invalid_command`. */
+function commandOf(line: string): string[] {
+  const argv = splitMcpCommand(line);
+  if (!isMcpArgvAllowed(argv)) throw new McpHubError('invalid_command');
+  return argv;
+}
+
+/**
+ * The variables of a local server, each name once, allowed, or `invalid_env`. A variable without
+ * value takes its value in `current`; one it never had is refused.
+ */
+function envOf(
+  vars: readonly { name: string; value?: string | undefined }[],
+  current: Readonly<Record<string, string>> = {},
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const { name, value } of vars) {
+    const kept = value ?? (Object.hasOwn(current, name) ? current[name] : undefined);
+    if (Object.hasOwn(env, name) || kept === undefined) throw new McpHubError('invalid_env');
+    env[name] = kept;
+  }
+  if (!isMcpEnvAllowed(env)) throw new McpHubError('invalid_env');
+  return env;
+}
+
+/** A local server reached: its connection and its tools. */
+type Reached = Awaited<ReturnType<typeof connectLocal>>;
 
 export function createMcpHub(deps: McpHubDeps): McpHub {
   const { db, timers, log } = deps;
@@ -262,9 +337,113 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
     if (state === 'unreachable') scheduleRetry(entry);
   };
 
+  /**
+   * Starts a local server in the runner (`force`: even one the runner gave up on), then reaches it
+   * through its relay within 2 min, asking the runner again while it starts. Throws `McpHubError`:
+   * `crashed` with the last line once the runner gave up on it.
+   */
+  const openLocal = async (
+    id: string,
+    local: { argv: readonly string[]; env: Readonly<Record<string, string>> },
+    force: boolean,
+    onToolsChanged: () => void,
+  ): Promise<Reached> => {
+    const { runner } = deps;
+    if (runner === null) throw new McpHubError('local_unavailable');
+    const crashed = (status: { lastLine?: string | undefined } | null) =>
+      new McpHubError('crashed', undefined, status?.lastLine);
+    const start = Date.now();
+    try {
+      if (!force) {
+        const status = await runner.status(id);
+        if (status?.state === 'failed') throw crashed(status);
+      }
+      if ((await runner.put(id, local.argv, local.env)) === 'no_slot') {
+        throw new McpHubError('no_local_slot');
+      }
+      for (;;) {
+        const left = LOCAL_CONNECT_TIMEOUT_MS - (Date.now() - start);
+        try {
+          return await connectLocal(
+            { url: runner.relayUrl(id), token: runner.token },
+            { timers, timeoutMs: Math.max(left, 1), onToolsChanged },
+          );
+        } catch (error) {
+          const status = await runner.status(id);
+          if (status?.state === 'failed') throw crashed(status);
+          if (closed || status === null || left <= LOCAL_POLL_MS) {
+            throw new McpHubError(error instanceof McpConnectError ? error.reason : 'unreachable');
+          }
+          await new Promise<void>((resolve) => {
+            timers.setTimeout(resolve, LOCAL_POLL_MS);
+          });
+        }
+      }
+    } catch (error) {
+      if (error instanceof McpHubError) throw error;
+      if (error instanceof RunnerError) {
+        log.warn({ serverId: id, reason: error.reason }, 'mcp runner request failed');
+      }
+      throw new McpHubError('unreachable');
+    }
+  };
+
+  /** A local server could not be reached: `error` for good (stopped twice), or tried again later. */
+  const localFailed = (entry: Entry, error: McpHubError): void => {
+    if (entry.removed) return;
+    if (error.reason === 'crashed' || error.reason === 'local_unavailable') {
+      db.mcp.setState(entry.id, 'error', error.reason, error.lastLine ?? null);
+      log.warn({ serverId: entry.id, reason: error.reason }, 'mcp server error');
+      return;
+    }
+    db.mcp.setState(entry.id, 'unreachable', null);
+    log.warn({ serverId: entry.id, reason: error.reason }, 'mcp server unreachable');
+    scheduleRetry(entry);
+  };
+
+  /** Takes a connection just opened for the server: its tools saved, connected. */
+  const take = (entry: Entry, { connection, tools }: Reached): void => {
+    entry.connection = connection;
+    saveReading(entry.id, tools);
+    db.mcp.setState(entry.id, 'connected', null);
+    scheduleRefresh(entry);
+  };
+
+  /** Starts a local server and connects it: a new client, its tools read and saved. */
+  const connectLocalEntry = async (
+    entry: Entry,
+    server: McpServerRecord,
+    force: boolean,
+  ): Promise<boolean> => {
+    if (server.argv === null || server.env === null) return false;
+    try {
+      const reached = await openLocal(
+        entry.id,
+        { argv: server.argv, env: server.env },
+        force,
+        () => {
+          toolsChanged(entry);
+        },
+      );
+      if (stopped(entry)) {
+        await reached.connection.close();
+        return false;
+      }
+      take(entry, reached);
+      log.info({ serverId: entry.id }, 'mcp server connected');
+      return true;
+    } catch (error) {
+      localFailed(entry, error instanceof McpHubError ? error : new McpHubError('unreachable'));
+      return false;
+    }
+  };
+
   /** Connects the server: a new client, its tools read and saved. */
-  const connect = async (entry: Entry): Promise<boolean> => {
+  const connect = async (entry: Entry, force: boolean): Promise<boolean> => {
     const server = db.mcp.server(entry.id);
+    if (server?.kind === 'local') {
+      return stopped(entry) ? false : connectLocalEntry(entry, server, force);
+    }
     const target = server === undefined ? null : targetOf(server);
     if (target === null || stopped(entry)) return false;
     try {
@@ -292,13 +471,16 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
     }
   };
 
-  /** Reaches the server, once at a time: a second call waits for the first. */
-  const reach = (entry: Entry): Promise<void> => {
+  /**
+   * Reaches the server, once at a time: a second call waits for the first. `force`: a local
+   * server the runner gave up on is started again.
+   */
+  const reach = (entry: Entry, force = false): Promise<void> => {
     if (entry.reaching !== null) return entry.reaching;
     clearTimers(entry);
     entry.reaching = (async () => {
       await drop(entry);
-      await connect(entry);
+      await connect(entry, force);
     })().finally(() => {
       entry.reaching = null;
     });
@@ -307,7 +489,8 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
 
   /**
    * The connection failed in use: a session the server forgot is opened again once, silently; else
-   * the server is unreachable (or in error), and tried again later.
+   * the server is unreachable (or in error), and tried again later. A local one is reached again
+   * at once: the runner tells whether it started again, gave up on it, or forgot it (restarted).
    */
   const lost = async (entry: Entry, connection: McpConnection): Promise<void> => {
     if (entry.connection !== connection) return;
@@ -315,7 +498,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
     const reason = connection.failure();
     clearTimers(entry);
     await drop(entry);
-    if (sessionLost) {
+    if (sessionLost || db.mcp.server(entry.id)?.kind === 'local') {
       log.info({ serverId: entry.id }, 'mcp session reopened');
       await reach(entry);
       return;
@@ -409,8 +592,41 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
     }
   };
 
+  /** Stops in the runner the servers Murphy no longer has: removed while it was unreachable. */
+  const stopOrphans = async (runner: RunnerClient): Promise<void> => {
+    try {
+      const known = new Set(db.mcp.servers().map(({ id }) => id));
+      for (const id of await runner.ids()) {
+        if (!known.has(id)) await runner.remove(id);
+      }
+    } catch (error) {
+      const reason = error instanceof RunnerError ? error.reason : 'unreachable';
+      log.warn({ reason }, 'mcp runner request failed');
+    }
+  };
+
+  /** Stops a local server in the runner; a runner unreachable is told in the log only. */
+  const stopLocal = async (id: string): Promise<void> => {
+    try {
+      await deps.runner?.remove(id);
+    } catch (error) {
+      const reason = error instanceof RunnerError ? error.reason : 'unreachable';
+      log.warn({ serverId: id, reason }, 'mcp runner request failed');
+    }
+  };
+
+  /** The name taken, or no room left: the servers together, the local ones. */
+  const checkRoom = (name: string, local: boolean): void => {
+    if (db.mcp.nameTaken(name)) throw new McpHubError('duplicate_name');
+    if (db.mcp.servers().length >= MAX_MCP_SERVERS) throw new McpHubError('too_many_servers');
+    if (local && db.mcp.localCount() >= MAX_LOCAL_MCP_SERVERS) {
+      throw new McpHubError('no_local_slot');
+    }
+  };
+
   return {
     start() {
+      if (deps.runner !== null) void stopOrphans(deps.runner);
       for (const server of db.mcp.servers()) void reach(entryOf(server.id));
     },
 
@@ -427,11 +643,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
       const url = parseMcpUrl(input);
       if (url === null) throw new McpHubError('invalid_url');
       if (classifyHost(url.hostname).kind === 'refused') throw new McpHubError('private_address');
-      const checkRoom = (): void => {
-        if (db.mcp.nameTaken(name)) throw new McpHubError('duplicate_name');
-        if (db.mcp.servers().length >= MAX_MCP_SERVERS) throw new McpHubError('too_many_servers');
-      };
-      checkRoom();
+      checkRoom(name, false);
       const target = { url, key: key ?? null, header: header ?? null };
       const pending: { entry: Entry | null } = { entry: null };
       const { connection, tools: listed } = await tryConnect(target, () => {
@@ -440,7 +652,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
       try {
         if (closed) throw new McpHubError('unreachable');
         const saved = db.transaction(() => {
-          checkRoom();
+          checkRoom(name, false);
           const prefix = serverPrefix(name, db.mcp.prefixes());
           const { tools } = reconcileTools({
             prefix,
@@ -468,6 +680,80 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
         await connection.close();
         throw error;
       }
+    },
+
+    async addLocal({ name, command, env: vars }) {
+      if (deps.runner === null) throw new McpHubError('local_unavailable');
+      const argv = commandOf(command);
+      const env = envOf(vars);
+      checkRoom(name, true);
+      const id = randomUUID();
+      const pending: { entry: Entry | null } = { entry: null };
+      let reached: Reached;
+      try {
+        reached = await openLocal(id, { argv, env }, true, () => {
+          if (pending.entry !== null) toolsChanged(pending.entry);
+        });
+      } catch (error) {
+        await stopLocal(id);
+        throw error;
+      }
+      try {
+        if (closed) throw new McpHubError('unreachable');
+        db.transaction(() => {
+          checkRoom(name, true);
+          const prefix = serverPrefix(name, db.mcp.prefixes());
+          const { tools } = reconcileTools({
+            prefix,
+            known: [],
+            listed: reached.tools,
+            adding: true,
+            activeElsewhere: db.mcp.activeToolCount(),
+          });
+          db.mcp.addLocal({ id, name, prefix, argv, env, tools });
+        });
+      } catch (error) {
+        await reached.connection.close();
+        await stopLocal(id);
+        throw error;
+      }
+      const entry = entryOf(id);
+      entry.connection = reached.connection;
+      pending.entry = entry;
+      scheduleRefresh(entry);
+      log.info({ serverId: id, tools: db.mcp.tools(id).length }, 'mcp server added');
+      return id;
+    },
+
+    async setLocal(id, { command, env: vars }) {
+      const server = db.mcp.server(id);
+      if (server?.kind !== 'local' || server.argv === null || server.env === null) {
+        throw new McpHubError('not_found');
+      }
+      const argv = command === undefined ? server.argv : commandOf(command);
+      const env = vars === undefined ? server.env : envOf(vars, server.env);
+      const entry = entryOf(id);
+      if (entry.reaching !== null) await entry.reaching;
+      if (stopped(entry)) throw new McpHubError('not_found');
+      clearTimers(entry);
+      await drop(entry);
+      let reached: Reached;
+      try {
+        reached = await openLocal(id, { argv, env }, true, () => {
+          toolsChanged(entry);
+        });
+      } catch (error) {
+        // The former configuration comes back, in the background: the app gets the failure now.
+        void reach(entry, true);
+        throw error;
+      }
+      if (stopped(entry)) {
+        await reached.connection.close();
+        throw new McpHubError('not_found');
+      }
+      db.mcp.setLocal(id, { argv, env });
+      take(entry, reached);
+      log.info({ serverId: id }, 'mcp local server changed');
     },
 
     async replaceKey(id, { key, header }) {
@@ -499,7 +785,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
 
     async retry(id) {
       requireServer(id);
-      await reach(entryOf(id));
+      await reach(entryOf(id), true);
     },
 
     async remove(id) {
@@ -511,6 +797,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
         entries.delete(id);
       }
       const server = db.mcp.server(id);
+      if (server?.kind === 'local') await stopLocal(id);
       const removed = db.transaction(() => {
         if (server !== undefined) db.actions.cancelOfService(server.prefix);
         return db.mcp.remove(id);

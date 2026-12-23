@@ -62,6 +62,7 @@ import {
   type StreamScenario,
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
+import { type FakeRunner, startFakeRunner } from './fakeRunner.js';
 import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
 import { E2E_MCP_HOST, e2eMcpRoutes, mcpScenario } from './e2eMcp.js';
 import { mcpLocalNetwork } from './mcpLocalNetwork.js';
@@ -1480,6 +1481,7 @@ export async function startE2eServer({
   let github: FakeGithub | undefined;
   let voice: FakeVoiceService | undefined;
   let notes: McpTestServer | undefined;
+  let runner: FakeRunner | undefined;
   const cleanUp = async (): Promise<void> => {
     try {
       await Promise.all([
@@ -1488,6 +1490,7 @@ export async function startE2eServer({
         google?.close(),
         voice?.close(),
         notes?.close(),
+        runner?.close(),
       ]);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
@@ -1502,6 +1505,8 @@ export async function startE2eServer({
     voice = await startFakeVoiceService({ models: [E2E_STT_MODEL, E2E_TTS_MODEL] });
     // « Notes de test » online, in memory: its address of the tests leads to it alone.
     notes = await startMcpTestServer();
+    // The local servers: the real runner without isolation, `npx murphy-mcp-test` its only package.
+    runner = await startFakeRunner();
     const mailRoutes = e2eMailRoutes(google, join(dataDir, 'murphy.sqlite'));
     const notesRoutes = e2eMcpRoutes(notes);
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
@@ -1555,6 +1560,8 @@ export async function startE2eServer({
         VOICE_TTS_URL: voice.baseUrl,
         VOICE_TTS_MODEL: E2E_TTS_MODEL,
         VOICE_TTS_VOICES: 'Serena,Aiden',
+        MCP_RUNNER_URL: runner.url,
+        MCP_RUNNER_TOKEN: runner.token,
       },
       // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
       // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool

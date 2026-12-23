@@ -1,9 +1,11 @@
 import {
+  formatMcpCommand,
   MAX_ACTIVE_MCP_TOOLS,
   mcpAddServerRequestSchema,
   type McpFailureReason,
   mcpHeaderNameSchema,
   mcpKeyRequestSchema,
+  mcpLocalUpdateRequestSchema,
   type McpServer,
   type McpServerDetailResponse,
   type McpServersResponse,
@@ -22,6 +24,8 @@ import { parseId } from './params.js';
 interface McpRoutesOptions {
   db: Db;
   hub: McpHub;
+  /** The local servers are installed: the runner is configured (`MCP_RUNNER_URL`). */
+  localAvailable: boolean;
 }
 
 const INVALID_SERVER_ID = 'Identifiant de serveur invalide.';
@@ -30,14 +34,15 @@ const TOOL_NOT_FOUND = 'Outil introuvable.';
 const INVALID_SERVER = 'Serveur invalide : vérifie le nom, l’adresse et la clé.';
 const INVALID_SWITCHES = 'Réglage d’outil invalide.';
 const INVALID_KEY = 'Clé invalide.';
+const INVALID_LOCAL = 'Commande ou variables invalides.';
 const TOO_MANY_ACTIVE = '20 outils actifs au plus : coupe-en un autre pour allumer celui-ci.';
 const TOOL_REFUSED = 'Murphy ne peut pas utiliser cet outil.';
 const TOOL_GONE = 'Le serveur ne propose plus cet outil.';
 const READ_FIRST = 'Lis d’abord ce qui a changé : touche « J’ai lu ».';
 
 /**
- * The adding, the replacing of a key and a retry make a request go out, or soon a process start:
- * 10 tries a minute at most each, whoever asks.
+ * The adding, the replacing of a key, the change of a local server and a retry make a request go
+ * out, or a process start: 10 tries a minute at most each, whoever asks.
  */
 const CONNECT_RATE_LIMIT = {
   rateLimit: { max: 10, timeWindow: '1 minute', keyGenerator: () => 'mcp-connect' },
@@ -57,6 +62,8 @@ interface FailureContext {
   status?: number | undefined;
   /** Whether a key was sent: without one, the server asks for it rather than refusing it. */
   withKey?: boolean;
+  /** The last line of a local server that stopped: for the app alone. */
+  lastLine?: string | undefined;
 }
 
 /** The French text of a refusal, the name the owner gave the server in it when it helps. */
@@ -126,7 +133,7 @@ function failureStatus(reason: McpFailureReason): number {
 function failure(reason: McpFailureReason, context: FailureContext): AppError {
   const status = failureStatus(reason);
   const code = status === 502 ? 'unavailable' : status === 409 ? 'conflict' : 'invalid_request';
-  return new AppError(status, code, failureMessage(reason, context), reason);
+  return new AppError(status, code, failureMessage(reason, context), reason, context.lastLine);
 }
 
 /** Runs a work of the hub, its refusal turned into the HTTP error. */
@@ -136,7 +143,7 @@ async function viaHub<T>(context: FailureContext, work: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof McpHubError)) throw error;
     if (error.reason === 'not_found') throw notFound(SERVER_NOT_FOUND);
-    throw failure(error.reason, { ...context, status: error.status });
+    throw failure(error.reason, { ...context, status: error.status, lastLine: error.lastLine });
   }
 }
 
@@ -160,7 +167,10 @@ function toolView(tool: CatalogTool): McpTool {
 const isActive = (tool: CatalogTool): boolean =>
   tool.enabled && tool.present && tool.refused === null;
 
-/** A server as the Settings show it: never its key. */
+/**
+ * A server as the Settings show it: never its key nor the values of its variables, the names of
+ * these only; the last line of a local one that stopped.
+ */
 function serverView(server: McpServerRecord, tools: readonly CatalogTool[]): McpServer {
   const url = server.url === null ? null : URL.parse(server.url);
   const present = tools.filter((tool) => tool.present);
@@ -172,9 +182,11 @@ function serverView(server: McpServerRecord, tools: readonly CatalogTool[]): Mcp
     stateSince: new Date(server.stateSince).toISOString(),
     ...(server.error === null ? {} : { error: server.error }),
     ...(url === null ? {} : { address: `${url.host}${url.pathname}` }),
+    ...(server.argv === null ? {} : { command: formatMcpCommand(server.argv) }),
+    ...(server.errorLine === null ? {} : { lastLine: server.errorLine }),
     hasKey: server.secret !== null,
     ...(server.authHeader === null ? {} : { header: server.authHeader }),
-    env: [],
+    env: Object.keys(server.env ?? {}),
     toolsActive: present.filter(isActive).length,
     toolsTotal: present.length,
     toReview: present.filter((tool) => tool.review !== null).length,
@@ -204,12 +216,16 @@ function headerRefused(body: unknown): boolean {
   return body.header !== undefined && !mcpHeaderNameSchema.safeParse(body.header).success;
 }
 
-export const mcpRoutes: FastifyPluginCallback<McpRoutesOptions> = (app, { db, hub }, done) => {
+export const mcpRoutes: FastifyPluginCallback<McpRoutesOptions> = (
+  app,
+  { db, hub, localAvailable },
+  done,
+) => {
   app.get('/mcp/servers', (): McpServersResponse => {
     const servers = db.mcp.servers().map((server) => serverView(server, db.mcp.tools(server.id)));
     return {
       servers,
-      localAvailable: false,
+      localAvailable,
       activeTools: db.mcp.activeToolCount(),
       maxActiveTools: MAX_ACTIVE_MCP_TOOLS,
     };
@@ -220,8 +236,13 @@ export const mcpRoutes: FastifyPluginCallback<McpRoutesOptions> = (app, { db, hu
     const parsed = mcpAddServerRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_SERVER);
     const body = parsed.data;
-    // The local servers come with their runner (#478).
-    if (body.kind === 'local') throw failure('local_unavailable', { name: body.name });
+    if (body.kind === 'local') {
+      const local = await viaHub({ name: body.name }, () =>
+        hub.addLocal({ name: body.name, command: body.command, env: body.env }),
+      );
+      void reply.code(201);
+      return detail(db, local);
+    }
     const id = await viaHub({ name: body.name, withKey: body.key !== undefined }, () =>
       hub.addRemote({
         name: body.name,
@@ -285,6 +306,16 @@ export const mcpRoutes: FastifyPluginCallback<McpRoutesOptions> = (app, { db, hu
     const parsed = mcpKeyRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_KEY);
     await viaHub({ name: server.name }, () => hub.replaceKey(id, parsed.data));
+    return detail(db, id);
+  });
+
+  app.patch('/mcp/servers/:id/local', { config: CONNECT_RATE_LIMIT }, async (request) => {
+    const id = parseId(request.params, INVALID_SERVER_ID);
+    const server = db.mcp.server(id);
+    if (server === undefined) throw notFound(SERVER_NOT_FOUND);
+    const parsed = mcpLocalUpdateRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest(INVALID_LOCAL);
+    await viaHub({ name: server.name }, () => hub.setLocal(id, parsed.data));
     return detail(db, id);
   });
 

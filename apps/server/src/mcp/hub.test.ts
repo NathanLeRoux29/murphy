@@ -68,6 +68,7 @@ async function setup(
     network,
     timers,
     log: { info: record('info'), warn: record('warn') },
+    runner: null,
   });
   closing.push(() => hub.close());
   return { db: base, hub, hosts, network, timers, server, lines };
