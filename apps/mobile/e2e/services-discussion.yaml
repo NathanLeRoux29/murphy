@@ -59,13 +59,13 @@ env:
       id: home-screen|chat-screen
     timeout: 15000
 
-# Sans validation : l'étape et ses arguments.
+# Sans validation : l'étape et ses arguments. Pas de hideKeyboard après ce premier envoi : le
+# clavier se ferme en ouvrant la discussion, et le retour ramènerait à l'accueil.
 - tapOn: Ouvrir le menu
 - tapOn: Nouvelle discussion
 - tapOn: Message pour Murphy
 - inputText: Montre mes notes sur le velo
 - tapOn: Envoyer
-- hideKeyboard
 - extendedWaitUntil:
     visible: '.*Tu as deux notes sur le vélo.*'
     timeout: 30000
