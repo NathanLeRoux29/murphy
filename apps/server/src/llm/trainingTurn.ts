@@ -13,10 +13,10 @@ import { frenchLongDay, SESSION_NOT_FOUND } from '../db/trainingError.js';
 import { conflict, invalidRequest, notFound } from '../errors.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { CALENDAR_CREATE_TOOL_NAME, CALENDAR_UPDATE_TOOL_NAME } from '../tools/calendarWrite.js';
+import { trainingToday } from '../tools/trainingCommon.js';
 import { TRAINING_WEEK_TOOL_NAME } from '../tools/trainingPlan.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
 import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
-import { trainingToday } from '../tools/trainingCommon.js';
 
 /*
  * The turns the app launches (#333): the review of the week and the turn after a session. The
@@ -57,10 +57,9 @@ function reviewedWeek(program: TrainingProgram, weekday: number, today: string):
 /**
  * The conversation of a turn, in the active program, and its week: for the review, the
  * conversation « Entraînement · semaine N » of the week it speaks of (`reviewedWeek`, `today` the
- * server's day); for
- * the turn after a session, the conversation of that session (#449), « Séance du jeudi 17
- * décembre », in its week. Created or found again. A French 404 without an active program, or for
- * a session that is not one of its sessions.
+ * server's day); for the turn after a session, the conversation of that session (#449), « Séance
+ * du jeudi 17 décembre », in its week. Created or found again. A French 404 without an active
+ * program, or for a session that is not one of its sessions.
  */
 export function trainingTurnConversation(
   db: Db,
