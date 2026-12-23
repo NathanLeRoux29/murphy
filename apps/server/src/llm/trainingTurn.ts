@@ -206,8 +206,9 @@ const PHASES_OFFER = `Après le bilan, propose aussi de décrire les phases du p
  * The instruction of a review, with the offer to describe the phases of the program (#471) the
  * first time a review is opened while one of them has no sentence: noted as made at once
  * (`offerPhasesOnce`), the next reviews never make it again, whatever came of it. The review that
- * made it keeps it: opened again — its reply interrupted, or already given — its instruction is
- * the same, so that the turn is regenerated or refused as answered, never run a second time.
+ * made it keeps it, and a review that already ran without it — before it existed — stays
+ * without: opened again, its reply interrupted or already given, its instruction is the same, so
+ * that the turn is regenerated or refused as answered, never run a second time.
  */
 function withPhasesOffer(
   db: Db,
@@ -216,6 +217,8 @@ function withPhasesOffer(
   review: string,
 ): string {
   const offered = `${review} ${PHASES_OFFER}`;
-  if ([...db.messages.prompts(conversationId).values()].includes(offered)) return offered;
+  const prompts = [...db.messages.prompts(conversationId).values()];
+  if (prompts.includes(offered)) return offered;
+  if (prompts.includes(review)) return review;
   return db.training.offerPhasesOnce(programId) ? offered : review;
 }

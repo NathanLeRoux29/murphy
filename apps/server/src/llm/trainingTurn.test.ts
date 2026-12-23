@@ -149,6 +149,27 @@ describe('the offer to describe the phases at the review (#471)', () => {
     expect(program.review('2026-12-21').prompt).toBe(first.prompt);
   });
 
+  it('is not added to a review that already ran without it: refused as answered, made at the next', () => {
+    // The instruction of the review of week 1 without the offer: all phases described.
+    const plain = base('2026-12-14', '2026-12-20', undefined, 'Courir.').review(
+      '2026-12-20',
+    ).prompt;
+    db?.close();
+    const program = base('2026-12-14', '2026-12-20');
+    if (db === undefined) throw new Error('No base.');
+    // The review of week 1 ran before the offer existed.
+    const { conversationId } = trainingTurnConversation(db, REVIEW, '2026-12-20');
+    db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: 'Bilan.',
+      status: 'complete',
+      prompt: plain,
+    });
+    expect(program.review('2026-12-21').prompt).toBe(plain);
+    expect(program.review('2026-12-27').prompt).toContain(OFFER);
+  });
+
   it('is not made when every phase is described', () => {
     const program = base('2026-12-14', '2026-12-20', undefined, 'Courir sans douleur.');
     expect(program.review('2026-12-20').prompt).not.toContain(OFFER);
