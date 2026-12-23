@@ -28,6 +28,8 @@ export interface McpServerRecord {
   error: McpServerError | null;
   /** The last line of a local server that stopped, its variables hidden: for the app only. */
   errorLine: string | null;
+  /** The exit code of a local server that stopped, when it exited by itself: for the app only. */
+  errorExitCode: number | null;
   createdAt: number;
 }
 
@@ -71,14 +73,14 @@ export interface McpStore {
     local: { argv: readonly string[]; env: Readonly<Record<string, string>> },
   ): void;
   /**
-   * Puts the server in `state` (with its reason in `error`, and the last line of a local one that
-   * stopped), dated now if the state or the reason changes.
+   * Puts the server in `state` (with its reason in `error`, and the last line and the exit code of
+   * a local one that stopped), dated now if the state or the reason changes.
    */
   setState(
     id: string,
     state: McpServerState,
     error: McpServerError | null,
-    errorLine?: string | null,
+    stop?: { line?: string | undefined; exitCode?: number | undefined },
   ): void;
   /** Replaces the key and its header. The former key goes through `afterErase`. */
   setKey(id: string, key: { secret: string | null; authHeader: string | null }): void;
@@ -134,6 +136,7 @@ function serverRecord(row: ServerRow): McpServerRecord {
     stateSince: row.stateSince,
     error: row.error,
     errorLine: row.errorLine,
+    errorExitCode: row.errorExitCode,
     createdAt: row.createdAt,
   };
 }
@@ -226,7 +229,14 @@ export function createMcpStore(
         db.insert(mcpServers).values(row).run();
         upsertTools(row.id, tools);
       });
-      return serverRecord({ ...row, argv: null, env: null, error: null, errorLine: null });
+      return serverRecord({
+        ...row,
+        argv: null,
+        env: null,
+        error: null,
+        errorLine: null,
+        errorExitCode: null,
+      });
     },
     addLocal({ tools, argv, env, ...server }) {
       const at = now();
@@ -251,6 +261,7 @@ export function createMcpStore(
         secret: null,
         error: null,
         errorLine: null,
+        errorExitCode: null,
       });
     },
     localCount: () =>
@@ -263,17 +274,22 @@ export function createMcpStore(
         .run();
       afterErase();
     },
-    setState(id, state, error, errorLine = null) {
+    setState(id, state, error, stop = {}) {
       const current = read(id);
       if (current === undefined) return;
+      const errorLine = stop.line ?? null;
+      const errorExitCode = stop.exitCode ?? null;
       if (current.state === state && current.error === error) {
-        if (current.errorLine !== errorLine) {
-          db.update(mcpServers).set({ errorLine }).where(eq(mcpServers.id, id)).run();
+        if (current.errorLine !== errorLine || current.errorExitCode !== errorExitCode) {
+          db.update(mcpServers)
+            .set({ errorLine, errorExitCode })
+            .where(eq(mcpServers.id, id))
+            .run();
         }
         return;
       }
       db.update(mcpServers)
-        .set({ state, error, errorLine, stateSince: now() })
+        .set({ state, error, errorLine, errorExitCode, stateSince: now() })
         .where(eq(mcpServers.id, id))
         .run();
     },

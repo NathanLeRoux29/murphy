@@ -64,6 +64,8 @@ interface FailureContext {
   withKey?: boolean;
   /** The last line of a local server that stopped: for the app alone. */
   lastLine?: string | undefined;
+  /** Its exit code, when it exited by itself. */
+  exitCode?: number | undefined;
 }
 
 /** The French text of a refusal, the name the owner gave the server in it when it helps. */
@@ -133,7 +135,10 @@ function failureStatus(reason: McpFailureReason): number {
 function failure(reason: McpFailureReason, context: FailureContext): AppError {
   const status = failureStatus(reason);
   const code = status === 502 ? 'unavailable' : status === 409 ? 'conflict' : 'invalid_request';
-  return new AppError(status, code, failureMessage(reason, context), reason, context.lastLine);
+  return new AppError(status, code, failureMessage(reason, context), reason, {
+    lastLine: context.lastLine,
+    exitCode: context.exitCode,
+  });
 }
 
 /** Runs a work of the hub, its refusal turned into the HTTP error. */
@@ -143,7 +148,12 @@ async function viaHub<T>(context: FailureContext, work: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof McpHubError)) throw error;
     if (error.reason === 'not_found') throw notFound(SERVER_NOT_FOUND);
-    throw failure(error.reason, { ...context, status: error.status, lastLine: error.lastLine });
+    throw failure(error.reason, {
+      ...context,
+      status: error.status,
+      lastLine: error.lastLine,
+      exitCode: error.exitCode,
+    });
   }
 }
 
@@ -184,6 +194,7 @@ function serverView(server: McpServerRecord, tools: readonly CatalogTool[]): Mcp
     ...(url === null ? {} : { address: `${url.host}${url.pathname}` }),
     ...(server.argv === null ? {} : { command: formatMcpCommand(server.argv) }),
     ...(server.errorLine === null ? {} : { lastLine: server.errorLine }),
+    ...(server.errorExitCode === null ? {} : { exitCode: server.errorExitCode }),
     hasKey: server.secret !== null,
     ...(server.authHeader === null ? {} : { header: server.authHeader }),
     env: Object.keys(server.env ?? {}),

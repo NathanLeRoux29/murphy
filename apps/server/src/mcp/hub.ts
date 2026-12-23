@@ -77,6 +77,8 @@ export class McpHubError extends Error {
      * only, never for the model nor a log.
      */
     readonly lastLine?: string,
+    /** The exit code of that server, when it exited by itself: for the app only. */
+    readonly exitCode?: number,
   ) {
     super(`MCP hub: ${reason}`);
     this.name = 'McpHubError';
@@ -217,7 +219,11 @@ function envOf(
     // The name checked first: `__proto__` would change the object rather than add a variable.
     if (!isMcpEnvNameAllowed(name)) throw new McpHubError('invalid_env');
     const kept = value ?? (Object.hasOwn(current, name) ? current[name] : undefined);
-    if (Object.hasOwn(env, name) || kept === undefined) throw new McpHubError('invalid_env');
+    // A variable named without a value is refused: one it already has keeps its value when none
+    // is given, never an empty one.
+    if (Object.hasOwn(env, name) || kept === undefined || kept === '') {
+      throw new McpHubError('invalid_env');
+    }
     env[name] = kept;
   }
   if (!isMcpEnvAllowed(env)) throw new McpHubError('invalid_env');
@@ -353,8 +359,9 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
   ): Promise<Reached> => {
     const { runner } = deps;
     if (runner === null) throw new McpHubError('local_unavailable');
-    const crashed = (status: { lastLine?: string | undefined } | null) =>
-      new McpHubError('crashed', undefined, status?.lastLine);
+    const crashed = (
+      status: { lastLine?: string | undefined; exitCode?: number | undefined } | null,
+    ) => new McpHubError('crashed', undefined, status?.lastLine, status?.exitCode);
     const start = Date.now();
     try {
       if (!force) {
@@ -395,7 +402,10 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
   const localFailed = (entry: Entry, error: McpHubError): void => {
     if (entry.removed) return;
     if (error.reason === 'crashed' || error.reason === 'local_unavailable') {
-      db.mcp.setState(entry.id, 'error', error.reason, error.lastLine ?? null);
+      db.mcp.setState(entry.id, 'error', error.reason, {
+        line: error.lastLine,
+        exitCode: error.exitCode,
+      });
       log.warn({ serverId: entry.id, reason: error.reason }, 'mcp server error');
       return;
     }

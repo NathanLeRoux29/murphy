@@ -232,6 +232,13 @@
       "when": 1798046728414,
       "tag": "0032_actions_service_error",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1798053798118,
+      "tag": "0033_mcp_servers_exit_code",
+      "breakpoints": true
     }
   ]
 }

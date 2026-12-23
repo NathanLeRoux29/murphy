@@ -89,6 +89,26 @@ describe('createRunnerClient', () => {
     }
   });
 
+  it('cleans and cuts the last line the runner tells, and drops one left empty', async () => {
+    const answers = [
+      { state: 'failed', exitCode: 1, lastLine: `a\u0007b\u202E\tc\n${'d'.repeat(500)}` },
+      { state: 'failed', lastLine: '\u200B\u0001' },
+    ];
+    const server = await startLocalHttpServer((_req, res) => {
+      res
+        .writeHead(200, { 'content-type': 'application/json' })
+        .end(JSON.stringify(answers.shift()));
+    });
+    closing.push(() => server.close());
+    const client = createRunnerClient({ url: server.url, token: 'x'.repeat(40) });
+    expect(await client.status(ID)).toEqual({
+      state: 'failed',
+      exitCode: 1,
+      lastLine: `ab c ${'d'.repeat(195)}`,
+    });
+    expect(await client.status(ID)).toEqual({ state: 'failed' });
+  });
+
   it('sends its token to the runner alone', async () => {
     const seen: (string | undefined)[] = [];
     const server = await startLocalHttpServer((req, res) => {

@@ -109,6 +109,7 @@ describe('McpHub.addLocal', () => {
   });
 
   it.each([
+    [[{ name: 'DICO_CLE', value: '' }]],
     [[{ name: 'dico_cle', value: 'x' }]],
     [[{ name: 'PATH', value: '/tmp' }]],
     [[{ name: 'LD_PRELOAD', value: '/tmp/x.so' }]],
@@ -159,7 +160,11 @@ describe('McpHub.addLocal', () => {
   it('refuses a server that stops at its start, with its last line, saving nothing', async () => {
     const { db, hub, client } = await setup();
     const error = await failure(hub.addLocal({ name: 'Dictionnaire', command: DICO, env: [] }));
-    expect(error).toMatchObject({ reason: 'crashed', lastLine: 'DICO_CLE manquante' });
+    expect(error).toMatchObject({
+      reason: 'crashed',
+      lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
+    });
     expect(db.mcp.servers()).toEqual([]);
     expect(await client.ids()).toEqual([]);
     const unknown = await failure(
@@ -279,9 +284,15 @@ describe('McpHub with a local server', () => {
     expect(db.mcp.server(id)).toMatchObject({
       error: 'crashed',
       errorLine: 'DICO_CLE manquante',
+      errorExitCode: 1,
     });
     await hub.retry(id);
-    expect(db.mcp.server(id)).toMatchObject({ state: 'connected', error: null, errorLine: null });
+    expect(db.mcp.server(id)).toMatchObject({
+      state: 'connected',
+      error: null,
+      errorLine: null,
+      errorExitCode: null,
+    });
   });
 
   it('stops the server in the runner when it is removed', async () => {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { apiErrorSchema } from './api';
 import {
   MAX_ACTIVE_MCP_TOOLS,
+  MAX_MCP_LAST_LINE_LENGTH,
   MAX_MCP_SERVERS,
   mcpAddServerRequestSchema,
   mcpCardSchema,
@@ -10,6 +11,7 @@ import {
   mcpKeySchema,
   mcpLocalUpdateRequestSchema,
   mcpServerDetailResponseSchema,
+  mcpServerSchema,
   mcpServersResponseSchema,
   mcpToolUpdateRequestSchema,
   parseMcpUrl,
@@ -236,6 +238,7 @@ describe('the responses', () => {
       state: 'error',
       error: 'crashed',
       lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
     };
     expect(
       mcpServersResponseSchema.parse({
@@ -255,9 +258,19 @@ describe('the responses', () => {
           message: 'Le serveur s’est arrêté au démarrage.',
           reason: 'crashed',
           lastLine: 'DICO_CLE manquante',
+          exitCode: 1,
         },
-      }).error.lastLine,
-    ).toBe('DICO_CLE manquante');
+      }).error,
+    ).toMatchObject({ lastLine: 'DICO_CLE manquante', exitCode: 1 });
+  });
+
+  it('refuses a last line past its length, and an exit code that is no integer', () => {
+    const error = { code: 'unavailable', message: 'Arrêté.', reason: 'crashed' };
+    const long = 'x'.repeat(MAX_MCP_LAST_LINE_LENGTH + 1);
+    expect(apiErrorSchema.safeParse({ error: { ...error, lastLine: long } }).success).toBe(false);
+    expect(apiErrorSchema.safeParse({ error: { ...error, exitCode: 1.5 } }).success).toBe(false);
+    expect(mcpServerSchema.safeParse({ ...server, lastLine: long }).success).toBe(false);
+    expect(mcpServerSchema.safeParse({ ...server, exitCode: 'un' }).success).toBe(false);
   });
 
   it('gives the reason of a refusal beside the code of the error', () => {

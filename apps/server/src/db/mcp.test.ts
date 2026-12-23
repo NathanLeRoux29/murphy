@@ -87,6 +87,7 @@ describe('McpStore', () => {
       stateSince: 1_000,
       error: null,
       errorLine: null,
+      errorExitCode: null,
       createdAt: 1_000,
     });
     expect(db.mcp.servers()).toEqual([server]);
@@ -190,6 +191,7 @@ describe('McpStore', () => {
       stateSince: 1_000,
       error: null,
       errorLine: null,
+      errorExitCode: null,
       createdAt: 1_000,
     });
     expect(db.mcp.server(LOCAL.id)).toEqual(server);
@@ -208,18 +210,27 @@ describe('McpStore', () => {
   it('keeps the last line of a local server that stopped with its error, then forgets it', () => {
     db.mcp.addLocal({ ...LOCAL, tools: [] });
     clock = 2_000;
-    db.mcp.setState(LOCAL.id, 'error', 'crashed', 'DICO_CLE manquante');
+    db.mcp.setState(LOCAL.id, 'error', 'crashed', { line: 'DICO_CLE manquante', exitCode: 1 });
     expect(db.mcp.server(LOCAL.id)).toMatchObject({
       state: 'error',
       error: 'crashed',
       errorLine: 'DICO_CLE manquante',
+      errorExitCode: 1,
       stateSince: 2_000,
     });
     clock = 3_000;
-    db.mcp.setState(LOCAL.id, 'error', 'crashed', 'autre ligne');
-    expect(db.mcp.server(LOCAL.id)).toMatchObject({ errorLine: 'autre ligne', stateSince: 2_000 });
+    db.mcp.setState(LOCAL.id, 'error', 'crashed', { line: 'autre ligne' });
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({
+      errorLine: 'autre ligne',
+      errorExitCode: null,
+      stateSince: 2_000,
+    });
     db.mcp.setState(LOCAL.id, 'connected', null);
-    expect(db.mcp.server(LOCAL.id)).toMatchObject({ state: 'connected', errorLine: null });
+    expect(db.mcp.server(LOCAL.id)).toMatchObject({
+      state: 'connected',
+      errorLine: null,
+      errorExitCode: null,
+    });
   });
 
   it('reads a list of changes it cannot read as none', () => {

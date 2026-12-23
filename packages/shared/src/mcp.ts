@@ -37,6 +37,12 @@ export const MAX_MCP_SERVICE_ERROR_LENGTH = 300;
 /** The longest line of arguments under the step of a tool of a service (`detail`). */
 export const MAX_ACTIVITY_DETAIL_LENGTH = 80;
 
+/**
+ * The longest last line of a local server that stopped, in characters: the runner cuts it, Murphy
+ * cuts it again.
+ */
+export const MAX_MCP_LAST_LINE_LENGTH = 200;
+
 /** The most environment variables of a local server. */
 export const MAX_MCP_ENV_VARS = 20;
 
@@ -269,7 +275,7 @@ export const mcpKeyRequestSchema = z.strictObject({
  * A server as the Settings show it: never its key nor the values of its variables (`hasKey`, the
  * names of the variables). `address` is the host and the path of an online one, without query;
  * `command` the command of a local one, as typed. `lastLine`: the last line of a local one that
- * stopped (`crashed`), the values of its variables hidden. `toolsActive` counts its tools
+ * stopped (`crashed`), the values of its variables hidden, and its `exitCode`. `toolsActive` counts its tools
  * switched on and usable, `toolsTotal` those the server lists, `toReview` those changed or new.
  */
 export const mcpServerSchema = z.object({
@@ -281,7 +287,9 @@ export const mcpServerSchema = z.object({
   error: mcpServerErrorSchema.optional().catch(undefined),
   address: z.string().optional(),
   command: z.string().optional(),
-  lastLine: z.string().optional(),
+  lastLine: z.string().max(MAX_MCP_LAST_LINE_LENGTH).optional(),
+  /** The exit code of a local server that stopped (`crashed`), when it exited by itself. */
+  exitCode: z.int().optional(),
   hasKey: z.boolean(),
   header: z.string().optional(),
   env: z.array(z.string()),

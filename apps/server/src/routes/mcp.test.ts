@@ -400,6 +400,16 @@ describe('the MCP routes with the local servers', () => {
     ).toMatchObject({ statusCode: 400, reason: 'invalid_env' });
     expect(
       await refusal(
+        test.request('POST', '/mcp/servers', {
+          kind: 'local',
+          name: 'D',
+          command: DICO,
+          env: [{ name: 'DICO_CLE', value: '' }],
+        }),
+      ),
+    ).toMatchObject({ statusCode: 400, reason: 'invalid_env' });
+    expect(
+      await refusal(
         test.request('POST', '/mcp/servers', { kind: 'local', name: 'D', command: DICO }),
       ),
     ).toEqual({
@@ -408,6 +418,7 @@ describe('the MCP routes with the local servers', () => {
       reason: 'crashed',
       message: 'Le serveur s’est arrêté au démarrage.',
       lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
     });
     expect(test.db.mcp.servers()).toEqual([]);
     expect(test.lines.join()).not.toContain('DICO_CLE manquante');
@@ -453,12 +464,13 @@ describe('the MCP routes with the local servers', () => {
       env: [{ name: 'DICO_CLE', value: SECRET }],
     });
     const { id } = mcpServerDetailResponseSchema.parse(added.json()).server;
-    test.db.mcp.setState(id, 'error', 'crashed', 'DICO_CLE manquante');
+    test.db.mcp.setState(id, 'error', 'crashed', { line: 'DICO_CLE manquante', exitCode: 1 });
     const response = await test.request('GET', `/mcp/servers/${id}`);
     expect(mcpServerDetailResponseSchema.parse(response.json()).server).toMatchObject({
       state: 'error',
       error: 'crashed',
       lastLine: 'DICO_CLE manquante',
+      exitCode: 1,
     });
   });
 });

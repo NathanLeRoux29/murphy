@@ -1,4 +1,7 @@
+import { MAX_MCP_LAST_LINE_LENGTH } from '@murphy/shared';
 import { z } from 'zod';
+
+import { withoutControls } from '../text.js';
 
 /** The largest answer of the API of the runner read: a state, a list of identifiers. */
 const MAX_ANSWER_BYTES = 64 * 1024;
@@ -24,11 +27,25 @@ export class RunnerError extends Error {
 
 const stateSchema = z.enum(['starting', 'running', 'failed']);
 
-const statusSchema = z.object({
-  state: stateSchema,
-  exitCode: z.int().optional(),
-  lastLine: z.string().optional(),
-});
+/**
+ * The state of a server as the runner tells it. Its last line is cleaned again here, whatever the
+ * runner did: no control nor invisible character, the spaces folded, 200 characters at most; one
+ * left empty is dropped.
+ */
+const statusSchema = z
+  .object({
+    state: stateSchema,
+    exitCode: z.int().optional(),
+    lastLine: z.string().optional(),
+  })
+  .transform(({ lastLine, ...status }) => {
+    const line = withoutControls(lastLine ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_MCP_LAST_LINE_LENGTH)
+      .trimEnd();
+    return line === '' ? status : { ...status, lastLine: line };
+  });
 
 /** A local server as the runner tells it; `lastLine` never goes to the model nor to a log. */
 type RunnerStatus = z.infer<typeof statusSchema>;

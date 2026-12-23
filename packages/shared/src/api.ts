@@ -8,7 +8,7 @@ import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
-import { activityDetailSchema } from './mcp';
+import { activityDetailSchema, MAX_MCP_LAST_LINE_LENGTH } from './mcp';
 
 export const messageRoleSchema = z.enum(['user', 'assistant']);
 export const messageStatusSchema = z.enum(['complete', 'interrupted', 'error']);
@@ -167,7 +167,9 @@ export const apiErrorSchema = z.object({
      * The last line of a local MCP server that stopped as it started (`crashed`), the values of
      * its variables hidden: shown as the server wrote it, never as instructions.
      */
-    lastLine: z.string().min(1).optional(),
+    lastLine: z.string().min(1).max(MAX_MCP_LAST_LINE_LENGTH).optional(),
+    /** The exit code of that server, when it exited by itself: « Arrêté au démarrage (code 1) ». */
+    exitCode: z.int().optional(),
   }),
 });
 
