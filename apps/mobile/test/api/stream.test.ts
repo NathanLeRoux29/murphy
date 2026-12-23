@@ -70,7 +70,7 @@ type Recorded =
   | ['done', string]
   | ['title', string]
   | ['error', { code: string; message: string }]
-  | ['tool-start', { toolCallId: string; tool?: string; label: string }]
+  | ['tool-start', { toolCallId: string; tool?: string; label: string; detail?: string }]
   | ['tool-result', { toolCallId: string; tool?: string; label: string; state?: string }]
   | ['tool-result', Parameters<NonNullable<StreamHandlers['onToolResult']>>[0]]
   | ['action-proposed', Action]
@@ -736,6 +736,62 @@ describe('découpage du flux', () => {
       [
         'tool-result',
         { toolCallId: SECOND, tool: 'datetime', label: 'a regardé l’heure', state: 'done' },
+      ],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet la ligne des arguments d’un outil d’un service (detail, #480)', async () => {
+    const TOOL = 'notes_de_test__notes_search';
+    const text = sse(
+      start,
+      {
+        type: 'tool-start',
+        toolCallId: ID,
+        tool: TOOL,
+        label: 'utilise notes_search (Notes de test)',
+        detail: 'query : vélo',
+      },
+      {
+        type: 'tool-result',
+        toolCallId: ID,
+        tool: TOOL,
+        label: 'a utilisé notes_search · Notes de test',
+        state: 'done',
+        detail: 'query : vélo',
+      },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolStart = (event) => {
+      rec.events.push(['tool-start', event]);
+    };
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      [
+        'tool-start',
+        {
+          toolCallId: ID,
+          tool: TOOL,
+          label: 'utilise notes_search (Notes de test)',
+          detail: 'query : vélo',
+        },
+      ],
+      [
+        'tool-result',
+        {
+          toolCallId: ID,
+          tool: TOOL,
+          label: 'a utilisé notes_search · Notes de test',
+          state: 'done',
+          detail: 'query : vélo',
+        },
       ],
       ['done', ASSISTANT_ID],
       ['end', 'done'],

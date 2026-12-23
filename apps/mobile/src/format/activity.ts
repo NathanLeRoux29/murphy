@@ -1,7 +1,11 @@
 import type { ActivityStep } from '../state/messages';
+import { isServiceTool } from './mcpCard';
 
-/** What a tool does, for the accessory of the mascot. */
-export type ToolKind = 'search' | 'page' | 'weather' | 'time' | 'other';
+/**
+ * What a tool does, for the accessory of the mascot. `service`: a tool of a service the owner
+ * plugged in (MCP), whose name the server prefixes with the service's (`notes_de_test__…`).
+ */
+export type ToolKind = 'search' | 'page' | 'weather' | 'time' | 'service' | 'other';
 
 /** What the mascot holds while it works (`travaille`): it depends on the tool, and varies. */
 export type MurphyAccessory =
@@ -30,7 +34,9 @@ const KINDS: ReadonlyMap<string, ToolKind> = new Map([
 
 /** The kind of the tool of a step: `other` for a tool this app does not know, or no name. */
 export function toolKindOf(step: Pick<ActivityStep, 'tool'>): ToolKind {
-  return (step.tool === undefined ? undefined : KINDS.get(step.tool)) ?? 'other';
+  if (step.tool === undefined) return 'other';
+  if (isServiceTool(step.tool)) return 'service';
+  return KINDS.get(step.tool) ?? 'other';
 }
 
 /**
@@ -116,12 +122,15 @@ export function stepsAccessibilityLabel(steps: readonly ActivityStep[]): string 
 
 /**
  * What the mascot holds while a tool works, by kind (owner's decision: not always the same one).
+ * A tool of a service always gets the wrench of the « other » tools (maquette MCP, section 4):
+ * Murphy knows nothing of it but its description.
  */
 export const ACCESSORIES: Readonly<Record<ToolKind, readonly MurphyAccessory[]>> = Object.freeze({
   search: Object.freeze(['magnifier', 'binoculars'] as const),
   page: Object.freeze(['book', 'newspaper', 'glasses'] as const),
   weather: Object.freeze(['umbrella', 'cloud', 'sunglasses'] as const),
   time: Object.freeze(['watch', 'hourglass'] as const),
+  service: Object.freeze(['wrench'] as const),
   other: Object.freeze(['wrench', 'gear'] as const),
 });
 

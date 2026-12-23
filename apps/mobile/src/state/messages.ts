@@ -1098,16 +1098,22 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         onActionDecided(action) {
           showAction(action);
         },
-        onToolStart({ toolCallId, tool, label }) {
+        onToolStart({ toolCallId, tool, label, detail }) {
           const known = steps ?? [];
           if (known.length >= MAX_TOOL_CALLS_PER_REPLY) return;
           if (known.some((step) => step.toolCallId === toolCallId)) return;
           showSteps([
             ...known,
-            { toolCallId, ...(tool !== undefined && { tool }), label, state: 'running' },
+            {
+              toolCallId,
+              ...(tool !== undefined && { tool }),
+              label,
+              state: 'running',
+              ...(detail !== undefined && { detail }),
+            },
           ]);
         },
-        onToolResult({ toolCallId, label, state = 'done', list, reminder, timer, mail }) {
+        onToolResult({ toolCallId, label, state = 'done', list, reminder, timer, mail, detail }) {
           const index =
             steps?.findIndex(
               (step) => step.toolCallId === toolCallId && step.state === 'running',
@@ -1133,6 +1139,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
               ...(reminder !== undefined && { reminder }),
               ...(timer !== undefined && { timer }),
               ...(mail !== undefined && { mail }),
+              ...(detail !== undefined && { detail }),
             }),
           );
         },

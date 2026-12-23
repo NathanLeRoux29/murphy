@@ -25,11 +25,12 @@ import {
 } from '../format/calendarCard';
 import { openWebLink } from '../format/links';
 import { mailActionCard } from '../format/mailCard';
+import { mcpActionCard } from '../format/mcpCard';
 import { trainingCard } from '../format/trainingCard';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { ArrowUpRight, Check, ExternalLink } from './icons';
+import { ArrowUpRight, Check, ExternalLink, Plug } from './icons';
 import {
   ActionBody,
   ActionCard,
@@ -45,6 +46,7 @@ import { CalendarCardBody } from './CalendarCardBody';
 import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
 import { MailCardBody } from './MailCardBody';
+import { McpCardBody } from './McpCardBody';
 import { TrainingCardBody } from './TrainingCardBody';
 import { useReducedMotion } from './useReducedMotion';
 
@@ -406,6 +408,8 @@ function ProposedAction({
   const calendar = calendarCard(action);
   const training = calendar === null ? trainingCard(action) : null;
   const mail = calendar === null && training === null ? mailActionCard(action) : null;
+  const mcp =
+    calendar === null && training === null && mail === null ? mcpActionCard(action) : null;
   const [failure, setFailure] = useState<CardFailure | null>(null);
   const error =
     failure !== null &&
@@ -632,20 +636,29 @@ function ProposedAction({
         heading={place === null ? content.heading : `${place} · ${content.heading}`}
         headerLabel={place === null ? content.headerLabel : `${place}, ${content.headerLabel}`}
         flush={position !== undefined}
+        {...(mcp !== null && {
+          headingIcon: { icon: Plug, testID: 'action-card-plug' },
+        })}
         {...(calendar === null
           ? training !== null
             ? { body: <TrainingCardBody testID="action-card" card={training} titleHidden /> }
-            : mail !== null
-              ? {
-                  body: (
-                    <MailCardBody testID="action-card" card={mail} title={action.proposal.title} />
-                  ),
-                }
-              : {
-                  title: action.proposal.title,
-                  labels: content.labels,
-                  detail: action.proposal.detail,
-                }
+            : mcp !== null
+              ? { body: <McpCardBody testID="action-card" card={mcp} toolHidden /> }
+              : mail !== null
+                ? {
+                    body: (
+                      <MailCardBody
+                        testID="action-card"
+                        card={mail}
+                        title={action.proposal.title}
+                      />
+                    ),
+                  }
+                : {
+                    title: action.proposal.title,
+                    labels: content.labels,
+                    detail: action.proposal.detail,
+                  }
           : {
               body: (
                 <CalendarCardBody
@@ -764,6 +777,10 @@ interface ActionDetailPanelProps {
  * the link to the result (`https` only). Modal: the system's back closes it.
  */
 function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps) {
+  const mcp = mcpActionCard(action);
+  if (mcp !== null) {
+    return <McpDetailPanel action={action} card={mcp} content={content} onClose={onClose} />;
+  }
   const cancelled = action.state === 'cancelled';
   const card = calendarCard(action);
   const training = card === null ? trainingCard(action) : null;
@@ -826,6 +843,44 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
 }
 
 /**
+ * The detail of a decided card of a tool of a service (maquette MCP, « L'échec, ouvert »): « Fait
+ * · Notes de test », « Échec · … » or « Annulé · … », the tool and the arguments, then what came of
+ * it — the service's error between quotes. Never « Réessayer »: a call is not run twice.
+ */
+function McpDetailPanel({
+  action,
+  card,
+  content,
+  onClose,
+}: {
+  action: Action;
+  card: NonNullable<ReturnType<typeof mcpActionCard>>;
+  content: ActionContent;
+  onClose: () => void;
+}) {
+  return (
+    <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
+      <McpCardBody testID="action-detail" card={card} withDescription={false} />
+      {action.state === 'failed' ? (
+        <Text testID="action-detail-failed" style={styles.failed}>
+          {content.failedText}
+        </Text>
+      ) : action.state === 'cancelled' ? (
+        <Text style={styles.cancelled}>{content.cancelledText}</Text>
+      ) : (
+        <View style={styles.doneRow}>
+          <Icon icon={Check} size={iconSize.step} color={colors.success} />
+          <Text testID="action-detail-done" style={styles.done}>
+            {content.doneText}
+          </Text>
+        </View>
+      )}
+      <SheetAction testID="action-detail-close" label="Fermer" onPress={onClose} />
+    </BottomSheet>
+  );
+}
+
+/**
  * The styles of the carousel, and of the detail panel: what became of the action, and the link
  * to its result.
  */
@@ -862,6 +917,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: fontSize.caption,
   },
+  /** Why a call to a service failed (maquette MCP, `.stt.bad`). */
+  failed: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.caption },
   link: {
     minHeight: MIN_TOUCH,
     alignItems: 'center',

@@ -6,7 +6,7 @@ import type { CardLabel, LabelTone } from '../format/actionCard';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { commonStyles, HIDDEN } from './common';
 import { Icon } from './Icon';
-import { Ban, Check, ChevronRight, CircleCheck, CircleDot } from './icons';
+import { Ban, Check, ChevronRight, CircleCheck, CircleDot, X } from './icons';
 
 /** How many lines of the detail show before « Lire tout ». */
 const FOLDED_LINES = 3;
@@ -144,6 +144,11 @@ export interface ActionCardProps {
   flush?: boolean;
   /** Done, the card staying whole (a draft saved in Gmail): its heading green, a check. */
   done?: boolean;
+  /**
+   * The icon of the heading, instead of the dot: the plug of a tool of a service (maquette MCP),
+   * which sets these cards apart from Murphy's own. `testID` names the drawing.
+   */
+  headingIcon?: { icon: LucideIcon; testID: string };
 }
 
 /**
@@ -170,6 +175,7 @@ export function ActionCard({
   danger = false,
   flush = false,
   done = false,
+  headingIcon,
 }: ActionCardProps) {
   return (
     <View
@@ -183,9 +189,10 @@ export function ActionCard({
         style={styles.heading}
       >
         <Icon
-          icon={done ? CircleCheck : CircleDot}
+          icon={done ? CircleCheck : (headingIcon?.icon ?? CircleDot)}
           size={ICON_SIZE}
           color={done ? colors.success : danger ? colors.danger : colors.accent}
+          {...(!done && headingIcon !== undefined && { testID: headingIcon.testID })}
         />
         <Text style={[styles.headingText, done && styles.headingDone]}>{heading}</Text>
       </View>
@@ -260,8 +267,11 @@ export function ActionError({ testID, message, inset = false }: ActionErrorProps
 
 export interface FoldedActionLineProps {
   testID: string;
-  /** Whether the action was done (a check) or cancelled (a « banned » circle), for the eye only. */
-  mark: 'done' | 'cancelled';
+  /**
+   * Whether the action was done (a check), cancelled (a « banned » circle) or failed (a red cross,
+   * its lead red too), for the eye only.
+   */
+  mark: 'done' | 'cancelled' | 'failed';
   lead: string;
   title: string;
   /** A cancelled action: grey, its title struck out. */
@@ -306,12 +316,19 @@ export function FoldedActionLine({
     >
       <View testID={`${testID}-mark`} {...HIDDEN}>
         <Icon
-          icon={mark === 'done' ? Check : Ban}
+          icon={MARKS[mark]}
           size={iconSize.step}
-          color={!cancelled && !grey ? colors.success : colors.textSecondary}
+          color={
+            mark === 'failed'
+              ? colors.danger
+              : !cancelled && !grey
+                ? colors.success
+                : colors.textSecondary
+          }
+          testID={`${testID}-${mark}`}
         />
       </View>
-      <Text style={styles.lead}>{lead}</Text>
+      <Text style={[styles.lead, mark === 'failed' && styles.failedLead]}>{lead}</Text>
       <Text
         testID={`${testID}-title`}
         style={[styles.lineTitle, (struck ?? cancelled) && commonStyles.struck]}
@@ -323,6 +340,13 @@ export function FoldedActionLine({
     </Pressable>
   );
 }
+
+/** The icon of each mark of a folded line. */
+const MARKS: Record<FoldedActionLineProps['mark'], LucideIcon> = {
+  done: Check,
+  cancelled: Ban,
+  failed: X,
+};
 
 const styles = StyleSheet.create({
   card: {
@@ -407,6 +431,7 @@ const styles = StyleSheet.create({
   /** A slide of a carousel: the slide sets the margins. */
   flushLine: { marginHorizontal: 0 },
   lead: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
+  failedLead: { color: colors.danger },
   lineTitle: {
     flex: 1,
     color: colors.textSecondary,
