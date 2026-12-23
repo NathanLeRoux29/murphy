@@ -1,0 +1,14 @@
+# Sous-parcours : retire, par l'API du serveur de bout en bout, tous les serveurs MCP qu'un
+# parcours précédent a pu laisser sur le même serveur (les parcours des services les ajoutent
+# comme le propriétaire, dans Réglages › Services). Le retrait par l'écran a son propre parcours
+# (services-changements.yaml).
+# Les requêtes partent de la machine qui lance Maestro (evalScript) : le serveur y est en
+# 127.0.0.1, et non en 10.0.2.2 comme pour l'émulateur.
+appId: dev.murphy.app
+env:
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- evalScript: "${json(http.get(HOST_SERVER_URL + '/mcp/servers', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).servers.forEach(function (server) { http.delete(HOST_SERVER_URL + '/mcp/servers/' + server.id, { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }) })}"
+- evalScript: "${output.mcpServersLeft = json(http.get(HOST_SERVER_URL + '/mcp/servers', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).servers.length}"
+- assertTrue: '${output.mcpServersLeft == 0}'

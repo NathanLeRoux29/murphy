@@ -14,7 +14,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { sinceLabel } from '../../src/format/mcp';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
 import {
   CREATE,
   DELETE,
@@ -421,6 +421,25 @@ describe('écran d’un serveur MCP (#479)', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Modifier' }));
     expect(screen).toHavePathname('/services/add');
     expect(screen).toHaveSearchParams({ edit: DICO.id });
+  });
+
+  it('serveur local arrêté : le code de sortie et la dernière ligne, comme la maquette', async () => {
+    serveServer({
+      server: {
+        ...DICO,
+        state: 'error',
+        error: 'crashed',
+        exitCode: 1,
+        lastLine: 'DICO_CLE manquante',
+      },
+      tools: [],
+    });
+    await openServer(DICO.id);
+
+    expect(screen.getByTestId('service-box')).toHaveTextContent(
+      'Le serveur s’est arrêté au démarrage (code 1). Dernière ligne : DICO_CLE manquante',
+    );
+    expect(screen.getByText('DICO_CLE manquante')).toHaveStyle({ fontFamily: fontFamily.mono });
   });
 
   it('clé refusée : la cause en rouge, et « Remplacer la clé »', async () => {

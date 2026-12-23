@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { crashedText } from '../format/mcp';
 import {
   colors,
   fontFamily,
@@ -65,6 +66,32 @@ const boxIconColors: Readonly<Record<BoxTone, string>> = Object.freeze({
   off: colors.text,
 });
 
+/**
+ * The text of a local server that stopped as it started, for a red box (maquette MCP, partie 6):
+ * « Le serveur s’est arrêté au démarrage (code 1). Dernière ligne : DICO_CLE manquante », the line
+ * as the server wrote it (the values of its variables hidden by the runner), in plain monospace
+ * text, never a link.
+ */
+export function McpCrash({
+  exitCode,
+  lastLine,
+}: {
+  exitCode?: number | undefined;
+  lastLine?: string | undefined;
+}) {
+  return (
+    <>
+      {crashedText(exitCode)}
+      {lastLine !== undefined && (
+        <>
+          {' Dernière ligne : '}
+          <Text style={styles.code}>{lastLine}</Text>
+        </>
+      )}
+    </>
+  );
+}
+
 /** The color of a server's state: its dot, and its word in the list. */
 export const MCP_STATE_COLORS = Object.freeze({
   connected: colors.success,
@@ -91,6 +118,7 @@ export function McpButton({
   busy = false,
   onPress,
   accessibilityLabel,
+  testID,
 }: {
   label: string;
   kind: 'primary' | 'secondary' | 'danger';
@@ -99,6 +127,7 @@ export function McpButton({
   busy?: boolean;
   onPress: () => void;
   accessibilityLabel?: string;
+  testID?: string;
 }) {
   const textColor =
     kind === 'primary'
@@ -108,6 +137,7 @@ export function McpButton({
         : colors.textStrong;
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ disabled, busy }}
@@ -174,6 +204,7 @@ const styles = StyleSheet.create({
   },
   boxIcon: { paddingTop: 3 },
   boxText: { flex: 1, fontSize: fontSize.caption, lineHeight: 19 },
+  code: { fontFamily: fontFamily.mono, fontSize: 12.5 },
   button: {
     minHeight: MIN_TOUCH,
     flexDirection: 'row',

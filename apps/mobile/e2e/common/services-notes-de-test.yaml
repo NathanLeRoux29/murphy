@@ -1,0 +1,51 @@
+# Sous-parcours : depuis l'accueil ou une discussion, ajoute « Notes de test » comme le
+# propriétaire, dans Réglages › Services › « Ajouter un serveur » : en ligne, à l'adresse
+# https://notes.exemple.test/mcp, que le faux réseau du serveur de bout en bout mène au serveur
+# MCP de test en mémoire (E2E_MCP_URL, dans apps/server/test/e2eMcp.ts). Aucun serveur MCP ne doit
+# être branché avant (common/services-vider.yaml). Termine sur l'écran du serveur, ses 3 outils
+# allumés, avec validation.
+appId: dev.murphy.app
+---
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: services-row
+    timeout: 5000
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: services-row
+      text: Services, aucun
+    timeout: 15000
+- tapOn:
+    id: services-row
+- extendedWaitUntil:
+    visible:
+      id: services-screen
+    timeout: 15000
+- tapOn: Ajouter un serveur
+- extendedWaitUntil:
+    visible:
+      id: services-add-screen
+    timeout: 15000
+- tapOn:
+    id: service-name
+- inputText: Notes de test
+- tapOn:
+    id: service-url
+- inputText: https://notes.exemple.test/mcp
+- hideKeyboard
+- tapOn:
+    id: service-submit
+- extendedWaitUntil:
+    visible:
+      id: service-screen
+    timeout: 30000
+- extendedWaitUntil:
+    visible: Outils \(3\)
+    timeout: 15000

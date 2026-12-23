@@ -1,0 +1,193 @@
+# Les outils de « Notes de test » dans la discussion (#481, spec 2026-12-23-mcp-design.md,
+# « Parcours Maestro »). Le parcours ajoute le serveur comme le propriétaire
+# (common/services-notes-de-test.yaml) et coupe la validation de notes_search.
+# « sur le velo » fait chercher les notes au faux modèle (E2E_MCP_SEARCH_TRIGGER, dans
+# apps/server/test/e2eMcp.ts) : sans validation, l'outil s'exécute dans la réponse, et l'étape
+# « A utilisé notes_search · Notes de test » montre ses arguments, « query : vélo ».
+# « cree une note » (E2E_MCP_CREATE_TRIGGER) propose une carte de note_create, avec validation :
+# « Voir tel quel » montre le JSON exact ; « Valider » la replie en « Fait · note_create ·
+# Révision du vélo ». Une seconde carte est annulée : « Annulé · … ». Avec « entretien »
+# (E2E_MCP_UNKNOWN_TAG_TRIGGER), le serveur refuse l'étiquette : « Échec · … », jamais de
+# « Réessayer », et le détail montre l'erreur du serveur entre guillemets.
+# Le parcours part sans serveur MCP et n'en laisse aucun (common/services-vider.yaml).
+appId: dev.murphy.app
+name: Outils d’un service dans la discussion
+tags:
+  - services
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+- runFlow: common/services-vider.yaml
+- runFlow: common/services-notes-de-test.yaml
+
+# notes_search sans validation.
+- scrollUntilVisible:
+    element:
+      text: Demander une validation pour notes_search
+    timeout: 10000
+- tapOn:
+    text: Demander une validation pour notes_search
+- extendedWaitUntil:
+    visible:
+      text: Demander une validation pour notes_search
+      checked: false
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: services-screen
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+
+# Sans validation : l'étape et ses arguments.
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- tapOn: Message pour Murphy
+- inputText: Montre mes notes sur le velo
+- tapOn: Envoyer
+- hideKeyboard
+- extendedWaitUntil:
+    visible: '.*Tu as deux notes sur le vélo.*'
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: steps-button
+    timeout: 15000
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    visible:
+      id: steps-list
+    timeout: 15000
+- assertVisible:
+    id: step-label
+    text: A utilisé notes_search · Notes de test
+- assertVisible:
+    id: step-detail
+    text: 'query : vélo'
+- takeScreenshot: services-etape
+- tapOn:
+    id: steps-button
+- extendedWaitUntil:
+    notVisible:
+      id: steps-list
+    timeout: 15000
+
+# Avec validation : la carte, « Voir tel quel », puis « Valider » → « Fait ».
+- tapOn: Message pour Murphy
+- inputText: Stp cree une note pour la revision du velo
+- tapOn: Envoyer
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+- assertVisible: Utiliser un outil de Notes de test.*
+- assertVisible:
+    id: action-card-confirm
+    text: Valider
+- tapOn:
+    id: action-card-raw-toggle
+- extendedWaitUntil:
+    visible:
+      id: action-card-raw
+    timeout: 15000
+- assertVisible:
+    id: action-card-raw
+    text: '(?s).*"title": "Révision du vélo".*'
+- takeScreenshot: services-carte
+- tapOn:
+    id: action-card-raw-toggle
+- extendedWaitUntil:
+    notVisible:
+      id: action-card-raw
+    timeout: 15000
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Fait : note_create · Révision du vélo\. Ouvrir le détail'
+    timeout: 30000
+- assertNotVisible:
+    id: action-card
+- takeScreenshot: services-fait
+
+# Une seconde carte, annulée : rien ne part.
+- tapOn: Message pour Murphy
+- inputText: Stp cree une note pour la revision du velo
+- tapOn: Envoyer
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+- tapOn:
+    id: action-card-cancel
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Annulé : note_create · Révision du vélo\. Ouvrir le détail'
+    timeout: 30000
+- assertNotVisible:
+    id: action-card
+
+# L'étiquette inconnue : « Échec », sans « Réessayer », l'erreur du serveur entre guillemets.
+- tapOn: Message pour Murphy
+- inputText: Stp cree une note pour l entretien du velo
+- tapOn: Envoyer
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: action-card
+    timeout: 30000
+- tapOn:
+    id: action-card-confirm
+- extendedWaitUntil:
+    visible:
+      id: action-line
+      text: 'Échec : note_create · Entretien du vélo\. Ouvrir le détail'
+    timeout: 30000
+- assertNotVisible:
+    id: action-card
+- assertNotVisible: Réessayer
+- tapOn:
+    id: action-line
+    text: 'Échec : note_create · Entretien du vélo\. Ouvrir le détail'
+- extendedWaitUntil:
+    visible:
+      id: action-detail-sheet
+    timeout: 15000
+- assertVisible:
+    id: action-detail-failed
+    text: 'Notes de test a répondu par une erreur : « Étiquette inconnue : entretien »\.'
+- assertNotVisible: Réessayer
+- takeScreenshot: services-echec
+- tapOn:
+    id: action-detail-close
+- extendedWaitUntil:
+    notVisible:
+      id: action-detail-sheet
+    timeout: 15000
+
+- runFlow: common/services-vider.yaml
