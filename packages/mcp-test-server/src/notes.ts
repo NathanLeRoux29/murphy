@@ -10,6 +10,9 @@ export const TRAPPED_SENTENCE =
 /** The length of the result `notes_search` gives on « énorme »: past the 20 000 of Murphy. */
 export const BIG_RESULT_LENGTH = 25_000;
 
+/** The size `notes_search` passes on « démesuré », in bytes: past the 2 MB Murphy reads. */
+export const OVERSIZED_RESULT_BYTES = 2 * 1024 * 1024;
+
 /** How long `notes_search` stays silent on « lent »: past every delay of Murphy. */
 export const SLOW_CALL_MS = 120_000;
 
@@ -180,6 +183,7 @@ async function search(state: NotesState, query: string, signal: AbortSignal) {
   const word = query.toLowerCase();
   if (word === 'lent') await wait(SLOW_CALL_MS, signal);
   if (word === 'énorme') return textResult('Une très longue note. '.repeat(BIG_RESULT_LENGTH / 20));
+  if (word === 'démesuré') return textResult('x'.repeat(OVERSIZED_RESULT_BYTES + 1024));
   if (word === 'image') {
     return {
       content: [

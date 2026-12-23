@@ -8,6 +8,7 @@ import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { createDb, type Db } from '../db/client.js';
 import {
   CALL_TIMEOUT_MS,
+  CHANGE_DELAY_MS,
   createMcpHub,
   type McpHub,
   McpCallError,
@@ -70,6 +71,9 @@ async function setup(
   closing.push(() => hub.close());
   return { db: base, hub, hosts, network, timers, server, lines };
 }
+
+/** Lets the notifications and answers on their way arrive. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 /** The reason `work` failed with. */
 async function reason(work: Promise<unknown>): Promise<string> {
@@ -203,10 +207,12 @@ describe('McpHub in the background', () => {
   });
 
   it('reads the tools again on list_changed: a change pauses, a new tool comes off', async () => {
-    const { db, hub, server } = await setup();
+    const { db, hub, server, timers } = await setup();
     const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
     server.scenario('description');
     server.scenario('new-tool');
+    await settle();
+    timers.advance(CHANGE_DELAY_MS);
     await vi.waitFor(() => {
       expect(db.mcp.tool(id, 'note_export')).toMatchObject({ enabled: false, review: 'new' });
       expect(db.mcp.tool(id, 'note_create')).toMatchObject({
@@ -214,6 +220,32 @@ describe('McpHub in the background', () => {
         changes: ['description'],
       });
     });
+  });
+
+  it('reads the tools again 5 s after list_changed, and once a minute at most', async () => {
+    const { hub, server, timers, lines } = await setup();
+    await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    const readings = () => lines.filter((line) => line.message === 'mcp tools read').length;
+    server.scenario('description');
+    server.scenario('new-tool');
+    await settle();
+    expect(readings()).toBe(0);
+    timers.advance(5_000);
+    await vi.waitFor(() => {
+      expect(readings()).toBe(1);
+    });
+    for (let told = 0; told < 10; told += 1) server.scenario('schema');
+    await settle();
+    timers.advance(50_000);
+    await settle();
+    expect(readings()).toBe(1);
+    timers.advance(10_000);
+    await vi.waitFor(() => {
+      expect(readings()).toBe(2);
+    });
+    timers.advance(5 * 60_000);
+    await settle();
+    expect(readings()).toBe(2);
   });
 
   it('reads the tools again every hour', async () => {
@@ -241,15 +273,20 @@ describe('McpHub in the background', () => {
   });
 
   it('reads once more a change told during a reading', async () => {
-    const { db, hub, server } = await setup();
+    const { db, hub, server, timers, lines } = await setup();
     const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    timers.advance(REFRESH_MS - CHANGE_DELAY_MS);
     server.scenario('new-tool');
     server.scenario('schema');
     server.scenario('too-big');
+    await settle();
+    // The reading of the hour, and the one of the change, at the same time: one after the other.
+    timers.advance(CHANGE_DELAY_MS);
     await vi.waitFor(() => {
-      expect(db.mcp.tool(id, 'note_archive')).toMatchObject({ refused: 'too_big' });
-      expect(db.mcp.tool(id, 'note_create')?.changes).toEqual(['schema']);
+      expect(lines.filter((line) => line.message === 'mcp tools read')).toHaveLength(2);
     });
+    expect(db.mcp.tool(id, 'note_archive')).toMatchObject({ refused: 'too_big' });
+    expect(db.mcp.tool(id, 'note_create')?.changes).toEqual(['schema']);
   });
 
   it('opens a lost session again once, silently', async () => {
@@ -317,7 +354,7 @@ describe('McpHub.callTool', () => {
     await vi.waitFor(() => {
       expect(server.state.calls).toBe(4);
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await settle();
     expect(server.state.calls).toBe(4);
     abort.abort();
     expect((await Promise.all(calls)).every((error) => error instanceof McpCallError)).toBe(true);
@@ -349,6 +386,24 @@ describe('McpHub.callTool', () => {
     ).rejects.toMatchObject({ reason: 'gone' });
   });
 
+  it('fails only the call whose answer passes 2 MB, the server staying connected', async () => {
+    const { db, hub, lines } = await setup();
+    const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
+    await expect(
+      hub.callTool(id, 'notes_search', { query: 'démesuré' }, AbortSignal.timeout(5_000)),
+    ).rejects.toMatchObject({ reason: 'outage' });
+    await settle();
+    expect(db.mcp.server(id)?.state).toBe('connected');
+    expect(lines.some((line) => line.level === 'warn')).toBe(false);
+    const result = await hub.callTool(
+      id,
+      'notes_search',
+      { query: 'vélo' },
+      AbortSignal.timeout(5_000),
+    );
+    expect(JSON.stringify(result.content)).toContain('Révision du vélo');
+  });
+
   it('gives back the error of the server as a result (isError)', async () => {
     const { hub } = await setup();
     const id = await hub.addRemote({ name: 'Notes', url: NOTES_URL });
@@ -364,12 +419,14 @@ describe('McpHub.callTool', () => {
 
 describe('the log of the hub', () => {
   it('holds identifiers, numbers and fixed reasons only', async () => {
-    const { hub, lines, server, hosts } = await setup({ key: KEY });
+    const { hub, lines, server, hosts, timers } = await setup({ key: KEY });
     const id = await hub.addRemote({ name: 'Mes notes privées', url: NOTES_URL, key: KEY });
     await hub
       .addRemote({ name: 'Autre', url: NOTES_URL, key: 'mauvaise-cle' })
       .catch(() => undefined);
     server.scenario('description');
+    await settle();
+    timers.advance(CHANGE_DELAY_MS);
     await vi.waitFor(() => {
       expect(
         lines.some((line) => line.message === 'mcp tools read' && line.fields['changed'] === 1),

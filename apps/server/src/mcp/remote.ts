@@ -15,8 +15,23 @@ import { MAX_LISTED_TOOLS, type ListedTool } from './catalog.js';
 /** The largest HTTP answer Murphy reads from an MCP server, an SSE stream included, in bytes. */
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
+/** The shortest wait before a stream of the server is opened again, whatever the server asks. */
+const MIN_REOPEN_DELAY_MS = 5_000;
+
+/**
+ * How many times, at most, the streams of one connection are opened again, all together: the SDK
+ * counts only the failures in a row, and starts again at each stream that ends well.
+ */
+const MAX_REOPENINGS = 20;
+
 /** The most pages of `tools/list` read: past them, the rest is ignored. */
 const MAX_TOOL_PAGES = 10;
+
+/**
+ * The header that tells which call of a tool a request carries: read and removed by the `fetch` of
+ * the connection, never sent to the server.
+ */
+const CALL_HEADER = 'x-murphy-call';
 
 /** How Murphy introduces itself at `initialize`. */
 const CLIENT_INFO = { name: 'Murphy', version: '1.0.0' };
@@ -31,6 +46,14 @@ const CLIENT_INFO = { name: 'Murphy', version: '1.0.0' };
  */
 export type RemoteFailure =
   'private_address' | 'refused_key' | 'oauth_required' | 'unreachable' | 'not_mcp';
+
+/** The answer to a call of a tool passed 2 MB: the call fails, the connection stays. */
+export class McpAnswerTooLargeError extends Error {
+  constructor() {
+    super('MCP answer too large');
+    this.name = 'McpAnswerTooLargeError';
+  }
+}
 
 export class McpConnectError extends Error {
   constructor(
@@ -55,7 +78,10 @@ export interface RemoteTarget {
 export interface McpConnection {
   /** The tools the server lists now, 100 at most, its pages followed. */
   listTools(signal: AbortSignal): Promise<ListedTool[]>;
-  /** Calls a tool; `signal` cancels the call (`notifications/cancelled`). */
+  /**
+   * Calls a tool; `signal` cancels the call (`notifications/cancelled`). An answer past 2 MB fails
+   * the call alone (`McpAnswerTooLargeError`).
+   */
   callTool(
     name: string,
     args: Record<string, unknown>,
@@ -86,6 +112,8 @@ interface Seen {
   oauth: boolean;
   invalid: boolean;
   sessionLost: boolean;
+  /** The answer to this call of a tool (`CALL_HEADER`) passed 2 MB. */
+  callTooLarge(call: string): void;
 }
 
 /** Whether the error, or one of its causes, is the connector's refusal (fetch wraps it). */
@@ -131,7 +159,8 @@ function withKey(init: RequestInit | undefined, remote: RemoteTarget): Headers {
  * - through the guarded connector, on `dispatcher`: the name is resolved at each new socket, every
  *   address checked public, the socket pinned to them;
  * - never following a redirect;
- * - its answers cut at 2 MB;
+ * - its answers cut at 2 MB: the call of a tool that gets one fails alone, any other request
+ *   tells a server that is not MCP;
  * - what it meets recorded in `seen`, never the text of an error.
  */
 function guardedFetch(remote: RemoteTarget, dispatcher: Agent, seen: Seen): FetchLike {
@@ -142,6 +171,8 @@ function guardedFetch(remote: RemoteTarget, dispatcher: Agent, seen: Seen): Fetc
       throw new Error('Request outside the server');
     }
     const headers = withKey(init, remote);
+    const call = headers.get(CALL_HEADER);
+    headers.delete(CALL_HEADER);
     // The SDK sends its JSON-RPC messages as text, and nothing else.
     const body = init?.body;
     let response;
@@ -175,7 +206,8 @@ function guardedFetch(remote: RemoteTarget, dispatcher: Agent, seen: Seen): Fetc
       response.body === null
         ? null
         : bounded(response.body as ReadableStream<Uint8Array>, () => {
-            seen.invalid = true;
+            if (call === null) seen.invalid = true;
+            else seen.callTooLarge(call);
           });
     return new Response(answer, {
       status: response.status,
@@ -238,6 +270,10 @@ export async function connectRemote(
   if (classifyHost(remote.url.hostname).kind === 'refused') {
     throw new McpConnectError('private_address');
   }
+  /** The calls of tools running, by their number, and those whose answer was too large. */
+  const calls = new Map<string, AbortController>();
+  const tooLarge = new Set<string>();
+  let lastCall = 0;
   const seen: Seen = {
     refused: false,
     unreachable: false,
@@ -245,8 +281,14 @@ export async function connectRemote(
     oauth: false,
     invalid: false,
     sessionLost: false,
+    callTooLarge: (call) => {
+      tooLarge.add(call);
+      // Its answer, in a stream of events, would leave the call waiting: it ends now.
+      calls.get(call)?.abort();
+    },
   };
   const closed = new AbortController();
+  let reopenings = 0;
   const dispatcher = new Agent({ connect: guardedConnector(options.network, closed.signal) });
   const client = new Client(CLIENT_INFO, {
     capabilities: {},
@@ -263,11 +305,14 @@ export async function connectRemote(
     },
   });
   const transport = new StreamableHTTPClientTransport(remote.url, {
+    // Redirects are refused by `guardedFetch` itself.
     fetch: guardedFetch(remote, dispatcher, seen),
-    requestInit: { redirect: 'error' },
-    // The stream of the server's notifications is opened again twice at most, on `timers`.
+    // A stream of the server that ends is opened again on `timers`: 5 s after at least, whatever
+    // delay the server asks (`retry:`), 20 times at most for the connection; then no more.
     reconnectionScheduler: (reconnect, delay) => {
-      const timer = options.timers.setTimeout(reconnect, delay);
+      if (reopenings >= MAX_REOPENINGS) return undefined;
+      reopenings += 1;
+      const timer = options.timers.setTimeout(reconnect, Math.max(delay, MIN_REOPEN_DELAY_MS));
       return () => {
         options.timers.clearTimeout(timer);
       };
@@ -284,8 +329,24 @@ export async function connectRemote(
     const tools = await readTools(client, limit.signal);
     const connection: McpConnection = {
       listTools: (signal) => readTools(client, signal),
-      callTool: async (name, args, signal) =>
-        client.callTool({ name, arguments: args }, { signal }),
+      callTool: async (name, args, signal) => {
+        lastCall += 1;
+        const call = String(lastCall);
+        const own = new AbortController();
+        calls.set(call, own);
+        try {
+          return await client.callTool(
+            { name, arguments: args },
+            { signal: AbortSignal.any([signal, own.signal]), headers: { [CALL_HEADER]: call } },
+          );
+        } catch (error) {
+          if (tooLarge.has(call)) throw new McpAnswerTooLargeError();
+          throw error;
+        } finally {
+          calls.delete(call);
+          tooLarge.delete(call);
+        }
+      },
       get sessionLost() {
         return seen.sessionLost;
       },

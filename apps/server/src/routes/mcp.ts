@@ -36,8 +36,8 @@ const TOOL_GONE = 'Le serveur ne propose plus cet outil.';
 const READ_FIRST = 'Lis d’abord ce qui a changé : touche « J’ai lu ».';
 
 /**
- * The adding and the replacing of a key make a request go out, or soon a process start: 10 tries a
- * minute at most, whoever asks.
+ * The adding, the replacing of a key and a retry make a request go out, or soon a process start:
+ * 10 tries a minute at most each, whoever asks.
  */
 const CONNECT_RATE_LIMIT = {
   rateLimit: { max: 10, timeWindow: '1 minute', keyGenerator: () => 'mcp-connect' },
@@ -288,11 +288,15 @@ export const mcpRoutes: FastifyPluginCallback<McpRoutesOptions> = (app, { db, hu
     return detail(db, id);
   });
 
-  app.post('/mcp/servers/:id/retry', async (request): Promise<McpServer> => {
-    const id = parseId(request.params, INVALID_SERVER_ID);
-    await viaHub({ name: '' }, () => hub.retry(id));
-    return detail(db, id).server;
-  });
+  app.post(
+    '/mcp/servers/:id/retry',
+    { config: CONNECT_RATE_LIMIT },
+    async (request): Promise<McpServer> => {
+      const id = parseId(request.params, INVALID_SERVER_ID);
+      await viaHub({ name: '' }, () => hub.retry(id));
+      return detail(db, id).server;
+    },
+  );
 
   done();
 };

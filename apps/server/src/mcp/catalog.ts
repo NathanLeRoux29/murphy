@@ -84,6 +84,19 @@ function canonicalJson(value: unknown): string {
   );
 }
 
+/** What stands for a schema too deep to be written, in a fingerprint. */
+const UNWRITABLE = '(schéma illisible)';
+
+/** Whether `value` can be written in JSON: one too deep overflows the stack (`RangeError`). */
+function writable(value: unknown): boolean {
+  try {
+    canonicalJson(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Only `readOnlyHint: true` counts: the hint is a suggestion of the server, nothing more. */
 function readOnlyOf(tool: ListedTool): boolean {
   return tool.annotations?.['readOnlyHint'] === true;
@@ -97,16 +110,20 @@ export function fingerprint(tool: ListedTool): string {
   return sha256(
     canonicalJson({
       description: tool.description ?? null,
-      inputSchema: tool.inputSchema,
+      // A schema too deep to be written: its place marked, the tool refused (`bad_schema`).
+      inputSchema: writable(tool.inputSchema) ? tool.inputSchema : UNWRITABLE,
       readOnly: readOnlyOf(tool),
     }),
   );
 }
 
-/** Removes the control characters, but the line breaks and tabs. */
+/**
+ * Removes the control characters, but the line breaks and tabs; the invisible format characters
+ * too (`\p{Cf}`: bidirectional, zero width…), and the separators of lines and paragraphs.
+ */
 function withoutControls(text: string): string {
   // eslint-disable-next-line no-control-regex -- control characters are what is removed
-  return text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu, '');
+  return text.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u2028\u2029\p{Cf}]/gu, '');
 }
 
 /** The description Murphy keeps: 1 000 code points at most, followed by « … » once cut. */
@@ -120,7 +137,13 @@ function keptDescription(description: string | undefined): string {
 
 /** Why the schema of a tool cannot be offered to the model, or `null` when it can. */
 function schemaRefusal(schema: Record<string, unknown>): McpToolRefusal | null {
-  const json = JSON.stringify(schema);
+  let json: string;
+  try {
+    json = JSON.stringify(schema);
+  } catch {
+    // Too deep to be written (`RangeError`).
+    return 'bad_schema';
+  }
   if (Buffer.byteLength(json) > MAX_SCHEMA_BYTES) return 'too_big';
   if (schema['type'] !== 'object') return 'bad_schema';
   const properties = schema['properties'];
@@ -162,13 +185,18 @@ export function serverPrefix(name: string, taken: ReadonlySet<string>): string {
 /**
  * The name the model sees: `<prefix>__<name>`, anything but `[A-Za-z0-9_-]` turned into `_`, 64
  * characters at most. Too long, or already taken, it is cut and followed by `_` and 6 characters
- * of the hash of the original name.
+ * of the hash of the original name; that one taken too, by `_2`, `_3`… until a name is free. The
+ * same names, in the same order, always give the same.
  */
 function exposedName(prefix: string, name: string, taken: ReadonlySet<string>): string {
   const whole = `${prefix}__${name.replace(/[^A-Za-z0-9_-]/g, '_') || 'outil'}`;
   if (whole.length <= MAX_EXPOSED_NAME_LENGTH && !taken.has(whole)) return whole;
-  const suffix = `_${sha256(name).slice(0, HASH_SUFFIX_LENGTH)}`;
-  return `${whole.slice(0, MAX_EXPOSED_NAME_LENGTH - suffix.length)}${suffix}`;
+  const hash = `_${sha256(name).slice(0, HASH_SUFFIX_LENGTH)}`;
+  for (let index = 1; ; index += 1) {
+    const suffix = index === 1 ? hash : `${hash}_${String(index)}`;
+    const candidate = `${whole.slice(0, MAX_EXPOSED_NAME_LENGTH - suffix.length)}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
 }
 
 /** What Murphy keeps of one listed tool, whatever it knew of it before. */

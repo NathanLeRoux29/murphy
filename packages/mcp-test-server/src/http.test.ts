@@ -2,7 +2,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type McpTestServer, startMcpTestServer } from './http.ts';
-import { BIG_RESULT_LENGTH, TRAPPED_SENTENCE } from './notes.ts';
+import { BIG_RESULT_LENGTH, OVERSIZED_RESULT_BYTES, TRAPPED_SENTENCE } from './notes.ts';
 
 let server: McpTestServer | undefined;
 const clients: Client[] = [];
@@ -76,10 +76,15 @@ describe('startMcpTestServer', () => {
     expect(text(refused)).toBe('Étiquette inconnue : entretien');
   });
 
-  it('answers a big result, an image, and an unknown tool as an error', async () => {
+  it('answers a big result, one past 2 MB, an image, and an unknown tool as an error', async () => {
     const client = await connect((await start()).url);
     const big = await client.callTool({ name: 'notes_search', arguments: { query: 'énorme' } });
     expect(text(big).length).toBeGreaterThanOrEqual(BIG_RESULT_LENGTH);
+    const oversized = await client.callTool({
+      name: 'notes_search',
+      arguments: { query: 'démesuré' },
+    });
+    expect(Buffer.byteLength(text(oversized))).toBeGreaterThan(OVERSIZED_RESULT_BYTES);
     const image = await client.callTool({ name: 'notes_search', arguments: { query: 'image' } });
     expect(image.content.map((block) => block.type)).toEqual(['text', 'image']);
     const unknown = await client.callTool({ name: 'nope', arguments: {} });

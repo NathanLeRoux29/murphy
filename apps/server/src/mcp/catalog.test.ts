@@ -147,6 +147,17 @@ describe('reconcileTools at the adding', () => {
     expect(second).toMatch(/^notes__a_b_[0-9a-f]{6}$/);
   });
 
+  it('never gives a name already taken, even one that looks like a shortened name', () => {
+    const hash = createHash('sha256').update('a_b').digest('hex').slice(0, 6);
+    const names = [listed('a.b'), listed(`a_b_${hash}`), listed('a_b')];
+    const first = adding(names).tools.map((tool) => tool.exposedName);
+    expect(new Set(first).size).toBe(3);
+    expect(first.slice(0, 2)).toEqual(['notes__a_b', `notes__a_b_${hash}`]);
+    expect(first[2]).toMatch(/^notes__a_b_[0-9a-f]{6}_[0-9]+$/);
+    // The same names, the same choice.
+    expect(adding(names).tools.map((tool) => tool.exposedName)).toEqual(first);
+  });
+
   it('cuts the description at 1 000 characters, and names a missing one', () => {
     const { tools } = adding([
       listed('long', { description: 'é'.repeat(1200) }),
@@ -176,6 +187,16 @@ describe('reconcileTools at the adding', () => {
   ])('refuses a tool %s, off, its schema not kept', (refusal, inputSchema) => {
     const [tool] = adding([listed('a', { inputSchema })]).tools;
     expect(tool).toMatchObject({ refused: refusal, enabled: false, inputSchema: null });
+  });
+
+  it('refuses a schema too deep to be written, without failing the reading', () => {
+    let deep: Record<string, unknown> = { type: 'string' };
+    for (let level = 0; level < 100_000; level += 1)
+      deep = { type: 'object', properties: { a: deep } };
+    const { tools } = adding([listed('a', { inputSchema: deep }), listed('b')]);
+    expect(byName(tools, 'a')).toMatchObject({ refused: 'bad_schema', inputSchema: null });
+    expect(byName(tools, 'a').fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    expect(byName(tools, 'b').refused).toBeNull();
   });
 
   it('takes a schema with a local $ref', () => {
@@ -212,6 +233,15 @@ describe('reconcileTools at the adding', () => {
       listed('a', { description: 'Un\u0000 outil\u001b[31m\nsur deux lignes' }),
     ]).tools;
     expect(tool?.description).toBe('Un outil[31m\nsur deux lignes');
+  });
+
+  it('removes the invisible format characters and the separators of lines', () => {
+    const [tool] = adding([
+      listed('a', {
+        description: 'Ou\u200btil\u202e lu\u2066 à\u00ad l’envers\u2028ici\u2029et\ufeff là',
+      }),
+    ]).tools;
+    expect(tool?.description).toBe('Outil lu à l’enversiciet là');
   });
 });
 

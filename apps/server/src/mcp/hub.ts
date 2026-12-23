@@ -9,6 +9,7 @@ import type { Network } from '../web/network.js';
 import { type ListedTool, reconcileTools, serverPrefix } from './catalog.js';
 import {
   connectRemote,
+  McpAnswerTooLargeError,
   type McpConnection,
   McpConnectError,
   type RemoteFailure,
@@ -23,6 +24,12 @@ export const RETRY_MS = 5 * 60_000;
 
 /** How often the tools of a connected server are read again, besides `list_changed`. */
 export const REFRESH_MS = 60 * 60_000;
+
+/** How long after `list_changed` the tools are read again: the changes told meanwhile together. */
+export const CHANGE_DELAY_MS = 5_000;
+
+/** The shortest time between two readings asked by `list_changed`. */
+const CHANGE_INTERVAL_MS = 60_000;
 
 /** How long one call of a tool may take. */
 export const CALL_TIMEOUT_MS = 30_000;
@@ -70,8 +77,8 @@ export interface McpHubDeps {
 
 /**
  * The MCP servers, kept connected: one client each. The servers saved are reached at `start`, an
- * unreachable one tried again every 5 minutes, the tools read again on `list_changed` and every
- * hour. Every write goes to the catalog (`db.mcp`).
+ * unreachable one tried again every 5 minutes, the tools read again on `list_changed` (5 s later,
+ * once a minute at most) and every hour. Every write goes to the catalog (`db.mcp`).
  */
 export interface McpHub {
   start(): void;
@@ -106,6 +113,10 @@ interface Entry {
   refreshTimer: unknown;
   refreshing: boolean;
   refreshAgain: boolean;
+  /** The reading asked by `list_changed`, waiting; or the minute after one, running. */
+  changeTimer: unknown;
+  /** A change was told, and is not read yet. */
+  changePending: boolean;
   running: number;
   waiting: (() => void)[];
   removed: boolean;
@@ -137,6 +148,8 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
         refreshTimer: undefined,
         refreshing: false,
         refreshAgain: false,
+        changeTimer: undefined,
+        changePending: false,
         running: 0,
         waiting: [],
         removed: false,
@@ -155,8 +168,11 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
   const clearTimers = (entry: Entry): void => {
     if (entry.retryTimer !== undefined) timers.clearTimeout(entry.retryTimer);
     if (entry.refreshTimer !== undefined) timers.clearTimeout(entry.refreshTimer);
+    if (entry.changeTimer !== undefined) timers.clearTimeout(entry.changeTimer);
     entry.retryTimer = undefined;
     entry.refreshTimer = undefined;
+    entry.changeTimer = undefined;
+    entry.changePending = false;
   };
 
   const drop = async (entry: Entry): Promise<void> => {
@@ -196,6 +212,30 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
     }, REFRESH_MS);
   };
 
+  /**
+   * The server told its tools changed (`list_changed`): they are read 5 s later, every change told
+   * meanwhile together, and once a minute at most; a change told within the minute waits for its end.
+   */
+  const toolsChanged = (entry: Entry): void => {
+    if (stopped(entry)) return;
+    entry.changePending = true;
+    if (entry.changeTimer === undefined) {
+      entry.changeTimer = timers.setTimeout(() => {
+        changeDue(entry);
+      }, CHANGE_DELAY_MS);
+    }
+  };
+
+  const changeDue = (entry: Entry): void => {
+    entry.changeTimer = undefined;
+    if (!entry.changePending || stopped(entry)) return;
+    entry.changePending = false;
+    void refresh(entry);
+    entry.changeTimer = timers.setTimeout(() => {
+      changeDue(entry);
+    }, CHANGE_INTERVAL_MS);
+  };
+
   /** The server could not be reached: `error` for good, or `unreachable` and tried again. */
   const failed = (entry: Entry, reason: RemoteFailure): void => {
     if (entry.removed) return;
@@ -216,7 +256,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
         timers,
         timeoutMs: CONNECT_TIMEOUT_MS,
         onToolsChanged: () => {
-          void refresh(entry);
+          toolsChanged(entry);
         },
       });
       if (stopped(entry)) {
@@ -365,7 +405,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
       const target = { url, key: key ?? null, header: header ?? null };
       const pending: { entry: Entry | null } = { entry: null };
       const { connection, tools: listed } = await tryConnect(target, () => {
-        if (pending.entry !== null) void refresh(pending.entry);
+        if (pending.entry !== null) toolsChanged(pending.entry);
       });
       try {
         if (closed) throw new McpHubError('unreachable');
@@ -408,7 +448,7 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
       const { connection, tools } = await tryConnect(
         { url: current.url, key, header: header ?? null },
         () => {
-          void refresh(entry);
+          toolsChanged(entry);
         },
       );
       // A reaching still in progress, with the former key, ends first: its connection is replaced.
@@ -459,6 +499,8 @@ export function createMcpHub(deps: McpHubDeps): McpHub {
         try {
           return await connection.callTool(name, args, AbortSignal.any([signal, limit.signal]));
         } catch (error) {
+          // An answer past 2 MB: the call fails, the connection stays.
+          if (error instanceof McpAnswerTooLargeError) throw new McpCallError('outage');
           if (error instanceof ProtocolError) throw new McpCallError('refused');
           if (signal.aborted || limit.signal.aborted) throw new McpCallError('outage');
           const reason = connection.failure();

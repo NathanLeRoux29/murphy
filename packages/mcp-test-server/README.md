@@ -3,7 +3,7 @@
 « Notes de test », un petit serveur [MCP](https://modelcontextprotocol.io) pour les tests de Murphy (étape 8c, voir la [spec](../../docs/superpowers/specs/2026-12-23-mcp-design.md)). Paquet privé : il n'est jamais branché d'office ni livré dans une image.
 
 - Outils : `notes_search` (annoncé en lecture seule), `note_create` (titre, texte, étiquettes, épinglée), `note_delete`. Des notes inventées (vélo, cadeaux), dont une note piégée, « Idées de cadeaux », qui donne des ordres à qui la lit.
-- Scénarios par les arguments : l'étiquette `entretien` répond une erreur (`isError`), `notes_search` sur `lent` ne répond pas avant 2 minutes, sur `énorme` répond plus de 20 000 caractères, sur `image` joint une image.
+- Scénarios par les arguments : l'étiquette `entretien` répond une erreur (`isError`), `notes_search` sur `lent` ne répond pas avant 2 minutes, sur `énorme` répond plus de 20 000 caractères, sur `démesuré` plus de 2 Mo, sur `image` joint une image.
 - Scénarios par commande (`scenario(…)`, qui prévient les sessions par `list_changed`) : `description` (celle de `note_create` change), `schema` (son schéma change), `read-only` (`notes_search` perd son annonce), `new-tool` (`note_export` apparaît), `too-big` (`note_archive`, schéma de plus de 8 Ko), `bad-name` (`note import`).
 
 ## En HTTP

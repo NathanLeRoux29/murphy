@@ -7,6 +7,7 @@ import { manualTimers } from '../../test/timers.js';
 import { systemTimers, type Timers } from '../timers.js';
 import {
   connectRemote,
+  McpAnswerTooLargeError,
   type McpConnection,
   McpConnectError,
   type RemoteFailure,
@@ -67,6 +68,48 @@ async function failure(remote: RemoteTarget, options: Options): Promise<RemoteFa
 function networkTo(server: { port: number }): McpTestNetwork {
   return mcpTestNetwork({ 'notes.exemple.test': { port: server.port } });
 }
+
+/**
+ * A small MCP server whose stream of notifications (`GET`) ends at once, asking to be opened again
+ * without any delay (`retry: 0`).
+ */
+const streamEndingServer: Route = (req, res) => {
+  if (req.method === 'GET') {
+    res.writeHead(200, { 'content-type': 'text/event-stream' }).end('retry: 0\n\n');
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(405).end();
+    return;
+  }
+  let body = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk: string) => {
+    body += chunk;
+  });
+  req.on('end', () => {
+    const message = JSON.parse(body) as {
+      id?: number;
+      method: string;
+      params?: { protocolVersion?: string };
+    };
+    if (message.id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    const result =
+      message.method === 'initialize'
+        ? {
+            protocolVersion: message.params?.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: 'Flux', version: '1.0.0' },
+          }
+        : { tools: [] };
+    res
+      .writeHead(200, { 'content-type': 'application/json', 'mcp-session-id': 'session-1' })
+      .end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }));
+  });
+};
 
 describe('connectRemote', () => {
   it('reaches a server by https, behind a public address, and reads its tools', async () => {
@@ -211,6 +254,43 @@ describe('connectRemote', () => {
     });
     const tools = await connection.listTools(AbortSignal.timeout(5_000));
     expect(tools.map((tool) => tool.name)).toContain('note_export');
+  });
+
+  it('fails a call whose answer passes 2 MB, the connection still usable', async () => {
+    const server = await testServer();
+    const { connection } = await connect(target(), { network: networkTo(server) });
+    await expect(
+      connection.callTool('notes_search', { query: 'démesuré' }, AbortSignal.timeout(5_000)),
+    ).rejects.toBeInstanceOf(McpAnswerTooLargeError);
+    const tools = await connection.listTools(AbortSignal.timeout(5_000));
+    expect(tools).toHaveLength(3);
+    // The number of the call stays with Murphy.
+    expect(server.requests.some((request) => 'x-murphy-call' in request.headers)).toBe(false);
+  });
+
+  it('opens the stream of the notifications again 5 s apart at least, 20 times at most', async () => {
+    const server = await localServer(streamEndingServer);
+    const timers = manualTimers();
+    await connect(target(), { network: networkTo(server), timers });
+    const streams = () => server.requests.filter((request) => request.method === 'GET').length;
+    await vi.waitFor(() => {
+      expect(streams()).toBe(1);
+      expect(timers.pending()).toBe(1);
+    });
+    // The server asked for no delay.
+    timers.advance(4_999);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(streams()).toBe(1);
+    for (let opened = 2; opened <= 21; opened += 1) {
+      timers.advance(5_000);
+      await vi.waitFor(() => {
+        expect(streams()).toBe(opened);
+        expect(timers.pending()).toBe(opened <= 20 ? 1 : 0);
+      });
+    }
+    timers.advance(60 * 60_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(streams()).toBe(21);
   });
 
   it('knows its session was lost (404)', async () => {

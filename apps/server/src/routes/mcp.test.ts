@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildTestApp, type TestApp } from '../../test/helpers.js';
 import { startLocalHttpServer } from '../../test/httpServer.js';
 import { mcpTestNetwork } from '../../test/mcpNetwork.js';
-import { manualTimers } from '../../test/timers.js';
+import { manualTimers, type ManualTimers } from '../../test/timers.js';
+import { CHANGE_DELAY_MS } from '../mcp/hub.js';
 
 const NOTES_URL = 'https://notes.exemple.test/mcp';
 const KEY = 'cle-route-zqxjkv';
@@ -27,6 +28,7 @@ afterEach(async () => {
 interface Setup extends TestApp {
   server: McpTestServer;
   hosts: Parameters<typeof mcpTestNetwork>[0] & Record<string, unknown>;
+  timers: ManualTimers;
   lines: string[];
   /** Every body the routes answered, to look for the key in. */
   bodies: string[];
@@ -51,9 +53,10 @@ async function setup(options: Parameters<typeof startMcpTestServer>[0] = {}): Pr
     'nas.exemple.test': { addresses: [{ address: '10.0.0.1', family: 4 }] },
   };
   const lines: string[] = [];
+  const timers = manualTimers();
   const test = await buildTestApp({
     mcpNetwork: mcpTestNetwork(hosts),
-    mcpTimers: manualTimers(),
+    mcpTimers: timers,
     logLevel: 'info',
     loggerStream: { write: (line: string) => void lines.push(line) },
   });
@@ -68,7 +71,7 @@ async function setup(options: Parameters<typeof startMcpTestServer>[0] = {}): Pr
     bodies.push(response.body);
     return response;
   };
-  return { ...test, server, hosts, lines, bodies, request };
+  return { ...test, server, hosts, timers, lines, bodies, request };
 }
 
 async function add(
@@ -293,6 +296,17 @@ describe('POST /mcp/servers', () => {
     expect(statuses.slice(0, 10).every((status) => status === 400)).toBe(true);
     expect(statuses[10]).toBe(429);
   });
+
+  it('takes 10 tries again a minute at most', async () => {
+    const test = await setup();
+    const statuses: number[] = [];
+    for (let index = 0; index < 11; index += 1) {
+      const response = await test.request('POST', `/mcp/servers/${UNKNOWN_ID}/retry`);
+      statuses.push(response.statusCode);
+    }
+    expect(statuses.slice(0, 10).every((status) => status === 404)).toBe(true);
+    expect(statuses[10]).toBe(429);
+  });
 });
 
 /** A local HTTP page that is no MCP server, closed after the test. */
@@ -354,6 +368,9 @@ describe('a server and its tools', () => {
     test.server.scenario('description');
     test.server.scenario('new-tool');
     test.server.scenario('bad-name');
+    // The tools are read 5 s after the change is told.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    test.timers.advance(CHANGE_DELAY_MS);
     await vi.waitFor(() => {
       expect(test.db.mcp.tool(server.id, 'note_export')).toBeDefined();
       expect(test.db.mcp.tool(server.id, 'note_create')?.review).toBe('changed');
