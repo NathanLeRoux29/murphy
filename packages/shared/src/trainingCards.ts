@@ -18,11 +18,13 @@ import {
   MAX_SETS_PER_EXERCISE,
   MAX_TRAINING_PAINS,
   MAX_TRAINING_PHASES,
+  MAX_TRAINING_PROGRAM_WEEKS,
   TRAINING_PHASES_RULE,
   TRAINING_RUN_BLOCKS_RULE,
   TRAINING_SAME_EXERCISE_RULE,
   TRAINING_SESSIONS_PER_DAY_RULE,
   isTrainingRunType,
+  trainingDescribedPhaseSchema,
   trainingDifficultySchema,
   trainingFormSchema,
   trainingGoalSchema,
@@ -327,9 +329,25 @@ const painCardSchema = z
     { error: 'A reading goes with a check, and never with a pain closed.' },
   );
 
+/**
+ * « Compléter le programme » (#471): the title of the active program and each of its phases —
+ * its name and its weeks as they stand, what it will work on. Only the sentences are written.
+ */
+const phasesCardSchema = z
+  .object({
+    kind: z.literal('phases'),
+    title: trainingTitleSchema,
+    phases: z.array(trainingDescribedPhaseSchema).min(1).max(MAX_TRAINING_PHASES),
+  })
+  .refine(
+    (card) => trainingPhasesFitWeeks(card.phases, MAX_TRAINING_PROGRAM_WEEKS),
+    TRAINING_PHASES_RULE,
+  );
+
 /** The card of an action of Murphy's training tools, by `kind`. */
 export const trainingCardSchema = z.discriminatedUnion('kind', [
   programCardSchema,
+  phasesCardSchema,
   weekCardSchema,
   sessionAdjustCardSchema,
   sessionMoveCardSchema,

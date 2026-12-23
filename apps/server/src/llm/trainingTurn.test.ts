@@ -20,8 +20,11 @@ afterEach(() => {
   db = undefined;
 });
 
-/** A base whose clock stands at noon on `today`, with a program of 6 weeks from `startDay`. */
-function base(startDay: string, day: string, reviewWeekday?: number) {
+/**
+ * A base whose clock stands at noon on `today`, with a program of 6 weeks from `startDay`: its
+ * phase without sentence, as before #470, unless `focus` gives one.
+ */
+function base(startDay: string, day: string, reviewWeekday?: number, focus?: string) {
   let clock = Date.parse(`${day}T12:00:00.000Z`);
   const opened = createDb(':memory:', {
     migrationsFolder: new URL('../../drizzle', import.meta.url).pathname,
@@ -46,7 +49,9 @@ function base(startDay: string, day: string, reviewWeekday?: number) {
     goal: 'Courir un trail de 25 km',
     startDay,
     weeks: 6,
-    phases: [{ name: 'Reprise', startWeek: 1, endWeek: 6 }],
+    phases: [
+      { name: 'Reprise', startWeek: 1, endWeek: 6, ...(focus === undefined ? {} : { focus }) },
+    ],
     sessions: [gym({ day: startDay })],
   });
   return {
@@ -112,5 +117,67 @@ describe('the week of the review', () => {
     expect(monday.weekNumber).toBe(1);
     expect(monday.prompt).toContain(PROPOSES);
     expect(program.review('2026-12-22').weekNumber).toBe(2);
+  });
+});
+
+const OFFER =
+  'Après le bilan, propose aussi de décrire les phases du programme avec ' +
+  'training_phases_describe (une seule fois ; s’il refuse, n’insiste pas).';
+
+describe('the offer to describe the phases at the review (#471)', () => {
+  it('is made once, at the first review, whatever came of it', () => {
+    const program = base('2026-12-14', '2026-12-20');
+    const first = program.review('2026-12-20');
+    expect(first.prompt).toContain(PROPOSES);
+    expect(first.prompt.endsWith(` ${OFFER}`)).toBe(true);
+    expect(program.review('2026-12-27').prompt).not.toContain(OFFER);
+  });
+
+  it('stays in the instruction of the review that made it: the same turn, never a second one', () => {
+    const program = base('2026-12-14', '2026-12-20');
+    const first = program.review('2026-12-20');
+    if (db === undefined) throw new Error('No base.');
+    // The turn began: its instruction is the one of its reply.
+    const { conversationId } = trainingTurnConversation(db, REVIEW, '2026-12-20');
+    db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: '',
+      status: 'interrupted',
+      prompt: first.prompt,
+    });
+    expect(program.review('2026-12-21').prompt).toBe(first.prompt);
+  });
+
+  it('is not added to a review that already ran without it: refused as answered, made at the next', () => {
+    // The instruction of the review of week 1 without the offer: all phases described.
+    const plain = base('2026-12-14', '2026-12-20', undefined, 'Courir.').review(
+      '2026-12-20',
+    ).prompt;
+    db?.close();
+    const program = base('2026-12-14', '2026-12-20');
+    if (db === undefined) throw new Error('No base.');
+    // The review of week 1 ran before the offer existed.
+    const { conversationId } = trainingTurnConversation(db, REVIEW, '2026-12-20');
+    db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: 'Bilan.',
+      status: 'complete',
+      prompt: plain,
+    });
+    expect(program.review('2026-12-21').prompt).toBe(plain);
+    expect(program.review('2026-12-27').prompt).toContain(OFFER);
+  });
+
+  it('is not made when every phase is described', () => {
+    const program = base('2026-12-14', '2026-12-20', undefined, 'Courir sans douleur.');
+    expect(program.review('2026-12-20').prompt).not.toContain(OFFER);
+  });
+
+  it('is not made at a checkpoint, but at the review after it', () => {
+    const program = base('2026-12-19', '2026-12-20');
+    expect(program.review('2026-12-20').prompt).not.toContain(OFFER);
+    expect(program.review('2026-12-27').prompt).toContain(OFFER);
   });
 });

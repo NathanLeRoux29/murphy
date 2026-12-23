@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import {
   addDays,
   GREETING_PERIODS,
+  listNameKey,
   type GreetingPeriod,
   type TrainingExercise,
 } from '@murphy/shared';
@@ -31,6 +32,7 @@ import { REPORT_ISSUE_SECRET, REPORT_ISSUE_TOOL_NAME } from '../src/tools/report
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../src/tools/searchConversations.js';
 import { SearchError, type SearchService } from '../src/tools/searxng.js';
 import { TIMERS_TOOL_NAME } from '../src/tools/timers.js';
+import { TRAINING_PHASES_TOOL_NAME } from '../src/tools/trainingPhases.js';
 import { TRAINING_PROGRAM_TOOL_NAME } from '../src/tools/trainingPlan.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import {
@@ -370,6 +372,41 @@ export const E2E_TRAINING_PHASE_FOCUS = {
 } as const;
 /** Murphy's reply when the program was refused. */
 const E2E_TRAINING_REFUSED_REPLY = 'Je n’ai pas pu te proposer de programme.';
+
+/**
+ * Words that make the fake model propose `training_phases_describe` (#471), on the card
+ * « Compléter le programme », wherever they stand in the message, whatever their case and their
+ * accents: typed as is by the flows, or « Décris les phases… » as the button of the app sends it
+ * (`TRAINING_DESCRIBE_PHASES_MESSAGE`). It describes the phases of the program of the fake model
+ * (weeks 1, 4 and 11) with other sentences than its own: refused for any other program.
+ */
+export const E2E_TRAINING_PHASES_TRIGGER = 'decris les phases';
+/** The other sentences of the phases, which the card shows, then the program once validated. */
+export const E2E_TRAINING_PHASES_FOCUS = {
+  reprise: 'On réhabitue le corps : course facile avec un peu de marche, renfo léger du genou.',
+  developpement:
+    'On monte le volume de course d’environ 10 % par semaine, avec du fractionné court.',
+  affutage:
+    'On baisse le volume pour arriver frais, en gardant quelques passages à l’allure visée.',
+} as const;
+/** Murphy's reply once the card was proposed: the card says the rest. */
+export const E2E_TRAINING_PHASES_REPLY =
+  'Voici ce que chaque phase travaille, d’après ton objectif et ce qu’on a fait jusqu’ici.';
+/** Murphy's reply when the card was refused: no program, or another one. */
+export const E2E_TRAINING_PHASES_REFUSED_REPLY = 'Je n’ai pas pu décrire les phases du programme.';
+
+/** The arguments of `training_phases_describe` the fake model sends. */
+const TRAINING_PHASES_ARGUMENTS = JSON.stringify({
+  phases: [
+    { startWeek: 1, focus: E2E_TRAINING_PHASES_FOCUS.reprise },
+    { startWeek: 4, focus: E2E_TRAINING_PHASES_FOCUS.developpement },
+    { startWeek: 11, focus: E2E_TRAINING_PHASES_FOCUS.affutage },
+  ],
+});
+
+/** Whether the last message of the owner asks for the phases described, whatever its accents. */
+const asksForPhases = (body: unknown) =>
+  listNameKey(lastUserText(body)).includes(E2E_TRAINING_PHASES_TRIGGER);
 
 /**
  * The one entry of the catalog of the e2e server: the squat of the program the fake model
@@ -1056,8 +1093,8 @@ function afterSearch(result: unknown): StreamScenario {
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
  * result of the lists tool, the next step of the adding (`afterLists`); after a result of
  * `lists_delete`, the proposal said; after a result of `reminders` or `timers`, the reply that
- * says it done; after a result of `training_program_propose`, the reply that
- * presents it; after a search in the conversations, a text citing the first
+ * says it done; after a result of `training_program_propose` or of `training_phases_describe`,
+ * the reply that presents it; after a search in the conversations, a text citing the first
  * excerpt, or saying nothing was found;
  * after a result of the memory tool, `afterMemory`; after a result of the test write tool,
  * `afterAction`; after a result of `report_issue`, `afterIssue`; to a message that carries
@@ -1068,7 +1105,8 @@ function afterSearch(result: unknown): StreamScenario {
  * to remember, update or forget, a call to `memory`; to one asking for a reminder every morning or
  * a timer, a call to `reminders` or `timers`, and to a reminder without an hour, the question of
  * the hour; to one asking to build the program, a call to
- * `training_program_propose`; to one asking for a note, a call to the test
+ * `training_program_propose`; to one asking for the phases described, a call to
+ * `training_phases_describe`; to one asking for a note, a call to the test
  * write tool; to one reporting a bug or an idea, a call to `report_issue` (`issueRequest`);
  * otherwise `E2E_REPLY`.
  */
@@ -1147,6 +1185,16 @@ function e2eReply(body: unknown): StreamScenario {
       chunks: [ok === true ? E2E_TRAINING_PROGRAM_REPLY : E2E_TRAINING_REFUSED_REPLY],
     };
   }
+  const phases = endingResultOf(body, TRAINING_PHASES_TOOL_NAME);
+  if (phases !== undefined && asksForPhases(body)) {
+    const { ok } = (typeof phases === 'object' && phases !== null ? phases : {}) as {
+      ok?: unknown;
+    };
+    return {
+      kind: 'stream',
+      chunks: [ok === true ? E2E_TRAINING_PHASES_REPLY : E2E_TRAINING_PHASES_REFUSED_REPLY],
+    };
+  }
   if (
     endingResultOf(body, DATETIME_TOOL_NAME) !== undefined &&
     lastUserText(body).toLowerCase().includes(E2E_STEPS_TRIGGER)
@@ -1217,6 +1265,12 @@ function e2eReply(body: unknown): StreamScenario {
     return {
       kind: 'toolCalls',
       calls: [{ name: TRAINING_PROGRAM_TOOL_NAME, arguments: trainingProgramArguments(today) }],
+    };
+  }
+  if (roleOf(messagesOf(body).at(-1)) === 'user' && asksForPhases(body)) {
+    return {
+      kind: 'toolCalls',
+      calls: [{ name: TRAINING_PHASES_TOOL_NAME, arguments: TRAINING_PHASES_ARGUMENTS }],
     };
   }
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {

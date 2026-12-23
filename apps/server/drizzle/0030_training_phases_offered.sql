@@ -1,0 +1,1 @@
+ALTER TABLE `training_programs` ADD `phases_offered_at` integer;

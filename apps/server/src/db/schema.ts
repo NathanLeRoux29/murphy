@@ -592,6 +592,11 @@ export const trainingPrograms = sqliteTable(
     weeks: integer('weeks').notNull(),
     phases: text('phases').notNull(),
     status: text('status', { enum: ['active', 'archived'] }).notNull(),
+    /**
+     * When the review asked Murphy to offer the sentences of the phases (#471), `null` before:
+     * it asks once, whatever came of it.
+     */
+    phasesOfferedAt: integer('phases_offered_at'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

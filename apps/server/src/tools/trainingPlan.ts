@@ -45,6 +45,7 @@ import {
   guardedProposal,
   NO_ACTION,
   changedSince,
+  phaseWeeks,
   goneSince,
   requireCatalogEntries,
   requireDrawnEntries,
@@ -187,12 +188,6 @@ interface ProgramPreview {
 
 /** A word counted: « 1 semaine », « 12 semaines ». */
 const counted = (count: number, word: string) => `${String(count)} ${word}${count > 1 ? 's' : ''}`;
-
-/** The weeks of a phase: « semaine 1 », « semaines 1 à 3 ». */
-const phaseWeeks = (phase: { startWeek: number; endWeek: number }) =>
-  phase.startWeek === phase.endWeek
-    ? `semaine ${String(phase.startWeek)}`
-    : `semaines ${String(phase.startWeek)} à ${String(phase.endWeek)}`;
 
 /** What the owner reads of the program before creating it: all that confirming writes. */
 function programDetail(args: ProgramArgs, preview: ProgramPreview): string {

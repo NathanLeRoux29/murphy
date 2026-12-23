@@ -14,6 +14,7 @@ import { conflict, invalidRequest, notFound } from '../errors.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { CALENDAR_CREATE_TOOL_NAME, CALENDAR_UPDATE_TOOL_NAME } from '../tools/calendarWrite.js';
 import { trainingToday } from '../tools/trainingCommon.js';
+import { TRAINING_PHASES_TOOL_NAME } from '../tools/trainingPhases.js';
 import { TRAINING_WEEK_TOOL_NAME } from '../tools/trainingPlan.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
 import { TRAINING_SESSION_CHANGE_TOOL_NAME } from '../tools/trainingSession.js';
@@ -190,9 +191,34 @@ export function trainingTurnPrompt(
   const checkpoint = checkpointPrompt(db, week.weekNumber);
   if (checkpoint !== undefined) return checkpoint;
   const n = String(week.weekNumber);
-  return [
+  const review = [
     `Le propriétaire ouvre le bilan de la semaine ${n} de son programme : fais le bilan de la semaine ${n}.`,
     `Lis-la d'abord avec ${TRAINING_READ_TOOL_NAME} (part week, semaine ${n}), puis dis en quelques lignes ce qui a été fait, sauté ou reporté, et ce que disent les ressentis et les douleurs notés.`,
     `Si le programme a une semaine suivante, propose-la avec ${TRAINING_WEEK_TOOL_NAME}, ajustée selon ce bilan.`,
   ].join(' ');
+  return withPhasesOffer(db, conversationId, week.programId, review);
+}
+
+/** What the review asks besides, once, of a program whose phases lack their sentence (#471). */
+const PHASES_OFFER = `Après le bilan, propose aussi de décrire les phases du programme avec ${TRAINING_PHASES_TOOL_NAME} (une seule fois ; s’il refuse, n’insiste pas).`;
+
+/**
+ * The instruction of a review, with the offer to describe the phases of the program (#471) the
+ * first time a review is opened while one of them has no sentence: noted as made at once
+ * (`offerPhasesOnce`), the next reviews never make it again, whatever came of it. The review that
+ * made it keeps it, and a review that already ran without it — before it existed — stays
+ * without: opened again, its reply interrupted or already given, its instruction is the same, so
+ * that the turn is regenerated or refused as answered, never run a second time.
+ */
+function withPhasesOffer(
+  db: Db,
+  conversationId: string,
+  programId: string,
+  review: string,
+): string {
+  const offered = `${review} ${PHASES_OFFER}`;
+  const prompts = [...db.messages.prompts(conversationId).values()];
+  if (prompts.includes(offered)) return offered;
+  if (prompts.includes(review)) return review;
+  return db.training.offerPhasesOnce(programId) ? offered : review;
 }

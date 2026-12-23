@@ -24,6 +24,7 @@ import { createReadPageTool } from './readPage.js';
 import { createRemindersTool } from './reminders.js';
 import { createTimersTool } from './timers.js';
 import { createTrainingPainTool } from './trainingPain.js';
+import { createTrainingPhasesTool } from './trainingPhases.js';
 import { createTrainingProgramTool, createTrainingWeekTool } from './trainingPlan.js';
 import { createExerciseSearchTool, createTrainingReadTool } from './trainingRead.js';
 import { createTrainingLogTool, createTrainingSessionChangeTool } from './trainingSession.js';
@@ -89,6 +90,7 @@ export function createProductionTools({
     createExerciseSearchTool(),
     createTrainingProgramTool(),
     createTrainingWeekTool(),
+    createTrainingPhasesTool(),
     createTrainingSessionChangeTool(),
     createTrainingLogTool(),
     createTrainingPainTool(),

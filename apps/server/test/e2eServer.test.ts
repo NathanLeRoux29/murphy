@@ -7,6 +7,7 @@ import { serverVersion } from '../src/version.js';
 import { localDateTime, serverTimeZone } from '../src/tools/date.js';
 import {
   MAX_MEMORY_FACTS,
+  TRAINING_DESCRIBE_PHASES_MESSAGE,
   type Action,
   type MemoryFact,
   type StreamEvent,
@@ -112,6 +113,10 @@ import {
   E2E_TIMER_REPLY,
   E2E_TIMER_TRIGGER,
   E2E_TRAINING_PHASE_FOCUS,
+  E2E_TRAINING_PHASES_FOCUS,
+  E2E_TRAINING_PHASES_REFUSED_REPLY,
+  E2E_TRAINING_PHASES_REPLY,
+  E2E_TRAINING_PHASES_TRIGGER,
   E2E_TRAINING_PROGRAM_REPLY,
   E2E_TRAINING_PROGRAM_TRIGGER,
   E2E_UPDATE_TRIGGER,
@@ -513,6 +518,7 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'exercise_search',
       'training_program_propose',
       'training_week_propose',
+      'training_phases_describe',
       'training_session_change',
       'training_log',
       'training_pain_update',
@@ -1831,6 +1837,59 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       addedPainZones: [],
       profileReplaced: true,
     });
+  });
+
+  it(`${E2E_TRAINING_PHASES_TRIGGER}: the fake model proposes « Compléter le programme » with other sentences, then the owner validates it (#471)`, async () => {
+    const { url } = await startWithFake();
+    const none = await sendInNewConversation(url, E2E_TRAINING_PHASES_TRIGGER);
+    expect(none.text).toBe(E2E_TRAINING_PHASES_REFUSED_REPLY);
+    const created = onlyAction(
+      (await sendInNewConversation(url, E2E_TRAINING_PROGRAM_TRIGGER)).events,
+    );
+    await call(`${url}/actions/${created.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    // Typed by a flow, or as the button of the app sends it, its accents and its case.
+    expect(
+      onlyAction((await sendInNewConversation(url, E2E_TRAINING_PHASES_TRIGGER)).events).tool,
+    ).toBe('training_phases_describe');
+    const { events, text } = await sendInNewConversation(url, TRAINING_DESCRIBE_PHASES_MESSAGE);
+
+    expect(text).toBe(E2E_TRAINING_PHASES_REPLY);
+    const action = onlyAction(events);
+    expect(action).toMatchObject({
+      tool: 'training_phases_describe',
+      state: 'pending',
+      proposal: {
+        title: 'Compléter le programme',
+        training: {
+          kind: 'phases',
+          title: 'Remise en forme → trail 25 km',
+          phases: [
+            { name: 'Reprise', focus: E2E_TRAINING_PHASES_FOCUS.reprise },
+            { name: 'Développement', focus: E2E_TRAINING_PHASES_FOCUS.developpement },
+            { name: 'Affûtage', focus: E2E_TRAINING_PHASES_FOCUS.affutage },
+          ],
+        },
+      },
+    });
+    const decided = await call(`${url}/actions/${action.id}/decision`, {
+      method: 'POST',
+      body: { decision: 'confirm' },
+    });
+    expect(await decided.json()).toMatchObject({
+      state: 'done',
+      result: { label: 'Programme complété' },
+    });
+    const after = (await (await call(`${url}/training/program`)).json()) as {
+      program: { phases: { focus: string | null }[] } | null;
+    };
+    expect(after.program?.phases.map((phase) => phase.focus)).toEqual([
+      E2E_TRAINING_PHASES_FOCUS.reprise,
+      E2E_TRAINING_PHASES_FOCUS.developpement,
+      E2E_TRAINING_PHASES_FOCUS.affutage,
+    ]);
   });
 
   it('rappelle-moi de sortir les poubelles lundi 8 h: the fake model creates the reminder, and the card rides the stream and the bubbles', async () => {

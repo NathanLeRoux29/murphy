@@ -199,6 +199,12 @@ export function frenchWhen(day: string, time: string | null): string {
   return time === null ? frenchDay(day) : `${frenchDay(day)}, ${frenchTime(time)}`;
 }
 
+/** The weeks of a phase: « semaine 1 », « semaines 1 à 3 ». */
+export const phaseWeeks = (phase: { startWeek: number; endWeek: number }) =>
+  phase.startWeek === phase.endWeek
+    ? `semaine ${String(phase.startWeek)}`
+    : `semaines ${String(phase.startWeek)} à ${String(phase.endWeek)}`;
+
 /** The session a card points at, as it stands. */
 export function cardSession(session: TrainingSessionDetail) {
   return {
