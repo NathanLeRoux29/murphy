@@ -46,6 +46,8 @@ Murphy prépare, suit et adapte le programme d'entraînement du propriétaire : 
 
 Toutes les tables sont nouvelles et passent par des migrations Drizzle, comme les listes et les rappels. Les textes suivent les mêmes règles que la mémoire : longueur plafonnée et caractères invisibles retirés. Les dates sont des jours (`YYYY-MM-DD`) et les heures des heures locales (`HH:MM`), dans le fuseau du serveur.
 
+**Semaines.** Depuis le 2026-12-23, les semaines du programme vont du lundi au dimanche (semaine 1 allongée si le début tombe un vendredi, un samedi ou un dimanche) : voir le [design du programme](2026-12-23-programme-design.md) (#462).
+
 - **`training_profile`** (une seule ligne) : objectif (texte, au plus 200 caractères), date de l'objectif (facultative), niveau, matériel (liste de textes courts), disponibilités (nombre de séances par semaine, durée maximale en semaine et le week-end, jours exclus), jour et heure du bilan (dimanche à 19 h par défaut), date de mise à jour.
 - **`training_pains`** : `id`, zone (au plus 60 caractères), description, depuis quand, ce qui la réveille, statut (`active` ou `resolved`), date de création.
 - **`training_pain_logs`** : `id`, `painId`, date et heure, moment, valeur, `sessionId` (facultatif). Le moment vaut :
