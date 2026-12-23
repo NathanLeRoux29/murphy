@@ -647,6 +647,31 @@ describe('menu ⋮ de la séance', () => {
     expect(screen.getByTestId('session-move-confirm')).toBeDisabled();
   });
 
+  it('montre les 9 jours d’une semaine 1 commencée un samedi, en lignes de 7 au plus', async () => {
+    const saturdayWeek = { ...wednesdayGym, weekNumber: 1, day: '2026-12-23' };
+    const requests = await openMenu({
+      program: {
+        ...activeProgram,
+        program: activeProgram.program && { ...activeProgram.program, startDay: '2026-12-19' },
+        currentWeek: 1,
+        sessions: [saturdayWeek],
+        today: '2026-12-20',
+      },
+      session: saturdayWeek,
+    });
+
+    const rows = screen.getAllByTestId('session-move-days-row');
+    expect(rows.map((row) => within(row).queryAllByRole('button').length)).toEqual([7, 2]);
+    expect(screen.getByRole('button', { name: 'samedi 19, passé' })).toBeDisabled();
+    await press('dimanche 27');
+    await press('Déplacer à dimanche 27 décembre, 18 h 30');
+    await waitFor(() => {
+      expect(posts(requests, '/reschedule')).toEqual([
+        { action: 'move', day: '2026-12-27', time: '18:30' },
+      ]);
+    });
+  });
+
   it('déplace en renvoyant l’heure ; l’avis s’efface après quelques secondes', async () => {
     const state = defaultServer();
     const requests = await openMenu({
