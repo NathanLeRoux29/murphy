@@ -77,6 +77,14 @@ describe('the session tools of the training', () => {
       ]);
     });
 
+    it('tells the model the rules of a block, which its schema cannot show (#460)', async () => {
+      const tool = createTrainingSessionChangeTool();
+      const schema = JSON.stringify(
+        await asSchema(toSdkTools([tool], toolContext())[tool.name]?.inputSchema).jsonSchema,
+      );
+      expect(schema).toContain('durationSeconds or distanceMeters, never both');
+    });
+
     it('proposes « Ajuster une séance », its changes written by the server', async () => {
       const { result, action } = await bench.call({
         sessionId: gymId,

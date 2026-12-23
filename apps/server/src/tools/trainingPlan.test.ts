@@ -549,6 +549,35 @@ describe('the planning tools of the training', () => {
       });
     });
 
+    it('refuses a block with a duration and a distance, giving the reason (#460)', async () => {
+      bench.seedProgram();
+      const block = run().runBlocks[0];
+      if (block === undefined) throw new Error('No block.');
+      const { result, action } = await bench.call({
+        weekNumber: 1,
+        sessions: [gym(), run({ runBlocks: [block, { ...block, distanceMeters: 400 }] })],
+        changes,
+      });
+      expect(result).toEqual({
+        ok: false,
+        error:
+          'Invalid arguments: sessions.1.runBlocks.1: A block has a duration or a distance, ' +
+          'one of the two.',
+      });
+      expect(action).toBeUndefined();
+    });
+
+    it('tells the model the rules of a block, which its schema cannot show (#460)', async () => {
+      const schema = JSON.stringify(
+        await asSchema(
+          toSdkTools([createTrainingWeekTool()], toolContext())[TRAINING_WEEK_TOOL_NAME]
+            ?.inputSchema,
+        ).jsonSchema,
+      );
+      expect(schema).toContain('durationSeconds or distanceMeters, never both');
+      expect(schema).toContain('paceMinSecondsPerKm at most paceMaxSecondsPerKm');
+    });
+
     it('refuses a week that changes nothing, and a session both postponed and kept', async () => {
       const { gymId } = bench.seedProgram();
       const same = await bench.call({ weekNumber: 1, sessions: [gym(), run()], changes: [] });
