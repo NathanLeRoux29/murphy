@@ -32,8 +32,9 @@ import {
  * in yellow when they take away, postpone or remove, a neutral dot when neither, a check for a
  * session kept, a pain above 5 out of 10 in red, each with its icon and read as a whole by screen
  * readers, never by its color alone —, a phase whose sentence a card adds with a green plus, a
- * value before struck out above the new one, what a phase works on in discreet under it, the note of the agenda, the sessions it plans on demand, and the
- * profile it replaces and the program it archives written out in yellow above the buttons. Plain
+ * value before struck out above the new one, what a phase works on in discreet under it, the note
+ * of the agenda, the sessions it plans on demand, and the profile it replaces and the program it
+ * archives written out in yellow above the buttons. Plain
  * text, always, never cut: the texts that carry the words of the model or the server (`-title`,
  * `-line-N-text`, `-line-N-old`, `-line-N-sub`, `-plan-text`, `-warn-text`) are shown as written,
  * arrows and signs included.

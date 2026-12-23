@@ -33,12 +33,11 @@ export function trainingCard(action: Action): TrainingCard | null {
 }
 
 /**
- * How a line of a card reads: `plain`; a thing the card adds, `added` (a phase's sentence); the
- * tones of a change, `up` (green), `down` (yellow),
- * `same` (neither more nor less: an exercise swapped, a rest changed, a tip revised) and `kept`
- * (a change `same` that keeps a session as it is, « … : gardée »); a session `postponed` or
- * `removed` (yellow), a session kept and `revised`; a pain `high`, above 5 out of 10 (red). The
- * color only adds to the words.
+ * How a line of a card reads: `plain`; a thing the card adds, `added` (a phase's sentence, #471);
+ * the tones of a change, `up` (green), `down` (yellow), `same` (neither more nor less: an exercise
+ * swapped, a rest changed, a tip revised) and `kept` (a change `same` that keeps a session as it
+ * is, « … : gardée »); a session `postponed` or `removed` (yellow), a session kept and `revised`; a
+ * pain `high`, above 5 out of 10 (red). The color only adds to the words.
  */
 export type TrainingLineTone =
   | 'plain'
