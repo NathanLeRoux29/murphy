@@ -5,6 +5,7 @@ import { migrationsFolder } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
 import { createDb, type Db } from '../db/client.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
+import { MEMORY_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import {
   createMemoryTool,
   MEMORY_FULL,
@@ -126,6 +127,11 @@ describe('createMemoryTool: the definition', () => {
     ]) {
       expect(tool.description).toContain(part);
     }
+  });
+
+  it('leaves what the owner sees under the reply to the instructions (#519)', () => {
+    expect(tool.description).not.toContain('undo');
+    expect(MEMORY_INSTRUCTIONS).toContain("peut l'annuler");
   });
 
   it('keeps the sensitive subjects only when the owner asks', () => {

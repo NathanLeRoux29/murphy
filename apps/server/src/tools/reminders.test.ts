@@ -118,6 +118,11 @@ describe('createRemindersTool: the definition', () => {
     }
   });
 
+  it('puts the day and the time in the zone of the server, without sending to datetime for them (#516)', () => {
+    expect(tool.description).toContain('in the time zone of the server');
+    expect(tool.description).not.toContain('datetime');
+  });
+
   it('tells the model the limits a refusal will name', () => {
     expect(tool.description).toContain(String(MAX_ACTIVE_REMINDERS));
   });

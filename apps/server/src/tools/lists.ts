@@ -543,9 +543,8 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       `names of ${String(MAX_LIST_NAME_LENGTH)} characters at most, items of ` +
       `${String(MAX_LIST_ITEM_LENGTH)} at most. To delete a whole list, propose it with ` +
       `lists_delete instead: the owner confirms it. The list « ${TODO_LIST_NAME} » is fixed: it ` +
-      'is never renamed nor deleted. With no list named, choose by the nature of the item the ' +
-      `existing list it belongs to (a film to a list of films); « ${TODO_LIST_NAME} » is the ` +
-      'default, for a thing to do no other list fits; when several may fit, ask the owner.',
+      'is never renamed nor deleted. With no list named, add to the existing list the nature of ' +
+      `the item calls for, « ${TODO_LIST_NAME} » by default, as the instructions say.`,
     parameters: listsParameters,
     kind: 'read',
     // The result carries the card the app shows in the conversation, its names and texts raw

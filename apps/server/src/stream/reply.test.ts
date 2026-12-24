@@ -32,6 +32,8 @@ import {
   WEB_SEARCH_INSTRUCTIONS,
   GMAIL_INSTRUCTIONS,
   GMAIL_UNAVAILABLE,
+  TODAY_HEADING,
+  todaySection,
 } from '../llm/chatInstructions.js';
 import { CALENDAR_SCOPE, GMAIL_SCOPE } from '../google/oauth.js';
 import { createCalendarEventsTool } from '../tools/calendarEvents.js';
@@ -43,7 +45,7 @@ import { GMAIL_WRITE_INSTRUCTIONS } from '../llm/gmailWriteInstructions.js';
 import { createTrainingReadTool } from '../tools/trainingRead.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
-import { createDateTimeTool } from '../tools/date.js';
+import { createDateTimeTool, serverTimeZone } from '../tools/date.js';
 import { createMemoryTool } from '../tools/memory.js';
 import { ACTION_PROPOSED } from '../tools/proposeAction.js';
 import { toSdkTools, type ToolDefinition } from '../tools/registry.js';
@@ -499,6 +501,14 @@ interface SetupOptions {
   earlier?: readonly (readonly ActivityEntry[])[];
 }
 
+/** The instructions of a call without the date of the day (#516), which moves with the clock. */
+function untimed(instructions: string | undefined): string | undefined {
+  return instructions
+    ?.split('\n\n')
+    .filter((block) => !block.startsWith(TODAY_HEADING))
+    .join('\n\n');
+}
+
 async function setup(
   llm: LlmClient,
   { timers = manualTimers(), untitled = false, tools = [], earlier = [] }: SetupOptions = {},
@@ -633,13 +643,26 @@ describe('streamAssistantReply', () => {
     t.expectAllReleased();
   });
 
+  it('ends the instructions with the date and time of the reply, in the server time zone (#516)', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm);
+    const before = t.db.now();
+    await streamAssistantReply(t.context);
+    const after = t.db.now();
+
+    const last = llm.calls[0]?.instructions.split('\n\n').at(-1);
+    expect([before, after].map((at) => todaySection(new Date(at), serverTimeZone()))).toContain(
+      last,
+    );
+  });
+
   it('sends the stored personality as the instructions of the chat call', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm);
     t.db.settings.put('personality', 'Tu es direct et efficace.');
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -651,7 +674,7 @@ describe('streamAssistantReply', () => {
     t.db.settings.put('personality', 'Tu es direct et efficace.');
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -661,7 +684,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createDateTimeTool(), createSearchConversationsTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -674,7 +697,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -793,7 +816,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createDateTimeTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -804,7 +827,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createReportIssueTool({ tracker })] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
     );
   });
@@ -818,7 +841,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createCalendarEventsTool({ calendar })] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -870,7 +893,7 @@ describe('streamAssistantReply', () => {
       await streamAssistantReply(t.context);
 
       expect(offered(llm)).toEqual(['datetime', 'gmail_search', 'gmail_show']);
-      expect(llm.calls[0]?.instructions).toBe(
+      expect(untimed(llm.calls[0]?.instructions)).toBe(
         `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       );
     });
@@ -893,7 +916,7 @@ describe('streamAssistantReply', () => {
         'gmail_send',
         'gmail_organize',
       ]);
-      expect(llm.calls[0]?.instructions).toBe(
+      expect(untimed(llm.calls[0]?.instructions)).toBe(
         `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${GMAIL_WRITE_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       );
     });
@@ -917,7 +940,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createTrainingReadTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
