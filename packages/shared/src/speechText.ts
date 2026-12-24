@@ -242,14 +242,23 @@ function bySentenceParts(sentence: string, target: number): string[] {
 }
 
 /**
- * The text of a reply in pieces to read aloud, in order (`speechSentences`): whole sentences
+ * Sentences already cut (`speechSentences`) in pieces to read aloud, in order: whole sentences
  * grouped up to about `target` characters (200), a longer sentence cut after its commas, then
  * between its words. A piece never passes `MAX_SPEECH_CHARS`, what `POST /voice/speech` takes.
+ * The hands-free mode gives the sentences of a reply as they come (#521).
  */
-export function speechChunks(text: string, options: { target?: number } = {}): string[] {
+export function sentenceChunks(
+  sentences: readonly string[],
+  options: { target?: number } = {},
+): string[] {
   const target = Math.max(1, Math.min(options.target ?? SPEECH_CHUNK_TARGET, MAX_SPEECH_CHARS));
-  const pieces = speechSentences(text).flatMap((sentence) =>
+  const pieces = sentences.flatMap((sentence) =>
     sentence.length > target ? bySentenceParts(sentence, target) : [sentence],
   );
   return packed(pieces, target);
+}
+
+/** The text of a reply in pieces to read aloud, in order: `sentenceChunks` of its sentences. */
+export function speechChunks(text: string, options: { target?: number } = {}): string[] {
+  return sentenceChunks(speechSentences(text), options);
 }

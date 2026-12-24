@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { MAX_SPEECH_CHARS } from './voice';
-import { SPEECH_CHUNK_TARGET, speechChunks, speechSentences } from './speechText';
+import { SPEECH_CHUNK_TARGET, sentenceChunks, speechChunks, speechSentences } from './speechText';
 
 describe('speechChunks: what is read aloud', () => {
   it('reads a plain sentence as it is', () => {
@@ -258,5 +258,34 @@ describe('speechChunks: grouping', () => {
     expect(speechChunks(reply)).toEqual([
       'Ton briefing. Bonjour ! Il fera 12 °C à Brest, avec du vent. Rendez-vous chez le dentiste à 10 h 30. Courses : voir ta liste.',
     ]);
+  });
+});
+
+describe('sentenceChunks: sentences already cut, as a reply streams (#521)', () => {
+  it('groups and cuts them as speechChunks does', () => {
+    expect(sentenceChunks(['Une phrase.', 'Une autre.', 'Encore une.'], { target: 25 })).toEqual([
+      'Une phrase. Une autre.',
+      'Encore une.',
+    ]);
+    expect(
+      sentenceChunks(['Il faut du pain, du lait frais, des œufs, et un peu de fromage.'], {
+        target: 22,
+      }),
+    ).toEqual(['Il faut du pain,', 'du lait frais,', 'des œufs,', 'et un peu de fromage.']);
+  });
+
+  it('never reads them as Markdown again', () => {
+    expect(sentenceChunks(['1. Un.', '# Deux.', '*Trois*.'])).toEqual(['1. Un. # Deux. *Trois*.']);
+  });
+
+  it('is what speechChunks makes of the sentences of a reply', () => {
+    const text = `# Titre\n\nIl fait 10.5 degrés à 10 h 30. M. Martin arrive. ${'Une phrase. '.repeat(30)}`;
+    expect(sentenceChunks(speechSentences(text))).toEqual(speechChunks(text));
+  });
+
+  it('never makes a chunk longer than the speech request allows', () => {
+    for (const chunk of sentenceChunks(['x'.repeat(2000)], { target: 10_000 })) {
+      expect(chunk.length).toBeLessThanOrEqual(MAX_SPEECH_CHARS);
+    }
   });
 });
