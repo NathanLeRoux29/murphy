@@ -40,7 +40,17 @@ interface Setup extends TestServer {
   confirm(id: string): Promise<Response>;
 }
 
-async function setup({ added = true }: { added?: boolean } = {}): Promise<Setup> {
+/** The tools of « Notes de test », by their original name. */
+const TOOL_NAMES = ['notes_search', 'note_create', 'note_delete'];
+
+/**
+ * « Notes de test » added (`added`), its tools then with validation (`cards`), as the owner
+ * switches it on: a service comes without.
+ */
+async function setup({
+  added = true,
+  cards = true,
+}: { added?: boolean; cards?: boolean } = {}): Promise<Setup> {
   const notes = await startMcpTestServer();
   onTestFinished(() => notes.close());
   const timers = manualTimers();
@@ -66,6 +76,12 @@ async function setup({ added = true }: { added?: boolean } = {}): Promise<Setup>
     });
     expect(response.status).toBe(201);
     serverId = mcpServerDetailResponseSchema.parse(await response.json()).server.id;
+    for (const name of cards ? TOOL_NAMES : []) {
+      const switched = await call('PATCH', `/mcp/servers/${serverId}/tools/${name}`, {
+        confirm: true,
+      });
+      expect(switched.status).toBe(200);
+    }
   }
   const { id: conversationId } = test.db.conversations.create();
   const ask = async (content: string, ...scenarios: StreamScenario[]) => {
@@ -176,6 +192,22 @@ describe('the tools of a service in the discussion', () => {
     });
     const { messages } = messageListResponseSchema.parse(await listed.json());
     expect(messages.at(-1)?.activity).toMatchObject([{ detail: 'query : vélo', state: 'done' }]);
+  });
+
+  it('run the tools of a service just added without a card, only a step', async () => {
+    const test = await setup({ cards: false });
+    const events = await test.ask('Crée une note', ...calling(CREATE, NOTE));
+    expect(events.some(({ type }) => type === 'action-proposed')).toBe(false);
+    expect(events.filter(({ type }) => type === 'tool-result')).toMatchObject([
+      {
+        tool: CREATE,
+        label: 'a utilisé note_create · Notes de test',
+        state: 'done',
+        detail: 'title : Révision du vélo · text : Freins à régler. · tags : ["vélo"]',
+      },
+    ]);
+    expect(test.notes.state.calls).toBe(1);
+    expect(test.notes.state.notes.at(-1)).toMatchObject(NOTE);
   });
 
   it('propose a card with validation, the tool called once on confirmation', async () => {

@@ -308,8 +308,8 @@ export const mcpServersResponseSchema = z.object({
 
 /**
  * A tool of a server, as the server gives it: its original name and its description, cut, both
- * untrusted text. `confirmRestored`: the validation was put back on by a change, the owner had
- * switched it off. `previousDescription`: the description before a change, for « Avant ».
+ * untrusted text. `confirmRestored`: the validation was put back on by a change, it was off (from
+ * the adding of the server, or switched off by the owner). `previousDescription`: the description before a change, for « Avant ».
  * `present` false once the server no longer lists it.
  */
 export const mcpToolSchema = z.object({

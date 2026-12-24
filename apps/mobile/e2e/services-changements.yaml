@@ -4,7 +4,8 @@
 # la description de note_create (E2E_MCP_SCENARIO_ROUTE, dans apps/server/test/e2eMcp.ts) : le
 # serveur de test le dit à Murphy (`list_changed`), qui relit ses outils et met note_create en
 # pause. La ligne des Réglages dit « 1 à revoir » ; l'écran du serveur montre « Description
-# changée », avant / maintenant, et « J’ai lu » lève la pause, la validation gardée. Enfin,
+# changée », avant / maintenant, la validation remise par sécurité (coupée à l'ajout, #498), et
+# « J’ai lu » lève la pause, la validation gardée. Enfin,
 # « Retirer ce serveur », confirmé : la liste repart vide, la ligne dit « Aucun ».
 # Le changement reste sur le serveur de test jusqu'à la fin du serveur de bout en bout : les
 # autres parcours ne lisent pas la description de note_create.
@@ -115,6 +116,10 @@ env:
 - assertVisible:
     text: Demander une validation pour note_create
     checked: true
+- scrollUntilVisible:
+    element:
+      text: 'Remise par sécurité : elle était coupée\.'
+    timeout: 10000
 - takeScreenshot: services-description-changee
 
 # « J’ai lu » : la pause levée, la validation gardée.

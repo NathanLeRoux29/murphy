@@ -3,7 +3,7 @@
 # https://notes.exemple.test/mcp, que le faux réseau du serveur de bout en bout mène au serveur
 # MCP de test en mémoire (E2E_MCP_URL, dans apps/server/test/e2eMcp.ts). Aucun serveur MCP ne doit
 # être branché avant (common/services-vider.yaml). Termine sur l'écran du serveur, ses 3 outils
-# allumés, avec validation.
+# allumés, sans validation (#498).
 appId: dev.murphy.app
 ---
 - tapOn: Ouvrir le menu

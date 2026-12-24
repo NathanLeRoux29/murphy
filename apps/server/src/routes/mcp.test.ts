@@ -132,9 +132,9 @@ describe('POST /mcp/servers', () => {
     expect(
       detail.tools.map((tool) => [tool.name, tool.readOnly, tool.enabled, tool.confirm]),
     ).toEqual([
-      ['notes_search', true, true, true],
-      ['note_create', false, true, true],
-      ['note_delete', false, true, true],
+      ['notes_search', true, true, false],
+      ['note_create', false, true, false],
+      ['note_delete', false, true, false],
     ]);
     const list = mcpServersResponseSchema.parse((await test.request('GET', '/mcp/servers')).json());
     expect(list).toMatchObject({ activeTools: 3, servers: [{ id: detail.server.id }] });
@@ -552,6 +552,14 @@ describe('a server and its tools', () => {
       review: 'changed',
       changes: ['description'],
       previousDescription: 'Crée une note, avec un titre, un texte et des étiquettes.',
+      // Added without validation: the change puts it back, « Remise par sécurité ».
+      confirm: true,
+      confirmRestored: true,
+    });
+    // A new tool comes off, with validation.
+    expect(detail.tools.find((tool) => tool.name === 'note_export')).toMatchObject({
+      review: 'new',
+      enabled: false,
       confirm: true,
     });
     expect(detail.tools.find((tool) => tool.name === 'note import')).toMatchObject({
@@ -580,6 +588,7 @@ describe('a server and its tools', () => {
       review: null,
       changes: [],
       confirm: true,
+      confirmRestored: false,
     });
     expect(mcpToolSchema.parse(read.json()).previousDescription).toBeUndefined();
     const switched = await test.request('PATCH', `/mcp/servers/${server.id}/tools/note_export`, {

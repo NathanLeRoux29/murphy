@@ -283,7 +283,7 @@ describe('écran d’un serveur MCP (#479)', () => {
     expect(within(card).getByText(CREATE.description)).toBeOnTheScreen();
     expect(within(card).getByText('Maintenant')).toBeOnTheScreen();
     expect(within(card).getAllByText(changed.description).length).toBeGreaterThan(0);
-    expect(within(card).getByText('Remise par sécurité : tu l’avais coupée.')).toHaveStyle({
+    expect(within(card).getByText('Remise par sécurité : elle était coupée.')).toHaveStyle({
       color: colors.warning,
     });
     // En pause : la validation ne se coupe qu'après « J'ai lu ».

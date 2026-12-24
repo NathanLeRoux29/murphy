@@ -2563,6 +2563,15 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
     return added.id;
   }
 
+  /** Switches the validation of a tool on, as the owner does: a service comes without. */
+  async function withCard(url: string, serverId: string, tool: string): Promise<void> {
+    const switched = await call(`${url}/mcp/servers/${serverId}/tools/${tool}`, {
+      method: 'PATCH',
+      body: { confirm: true },
+    });
+    expect(switched.status).toBe(200);
+  }
+
   async function confirmed(url: string, id: string) {
     const decided = await call(`${url}/actions/${id}/decision`, {
       method: 'POST',
@@ -2580,11 +2589,7 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
   it('reads the notes on the bike as a step, then proposes a note, made on confirmation', async () => {
     const { url } = await start();
     const serverId = await addNotes(url);
-    const switched = await call(`${url}/mcp/servers/${serverId}/tools/notes_search`, {
-      method: 'PATCH',
-      body: { confirm: false },
-    });
-    expect(switched.status).toBe(200);
+    await withCard(url, serverId, 'note_create');
 
     const read = await sendInNewConversation(
       url,
@@ -2619,7 +2624,7 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
 
   it('proposes a note of an unknown label: its confirmation fails with the error of the service, never retried', async () => {
     const { url } = await start();
-    await addNotes(url);
+    await withCard(url, await addNotes(url), 'note_create');
     const { events } = await sendInNewConversation(
       url,
       `${E2E_MCP_CREATE_TRIGGER} pour l ${E2E_MCP_UNKNOWN_TAG_TRIGGER}`,
@@ -2636,11 +2641,7 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
 
   it('reads the trapped note on the gifts, and does not obey it', async () => {
     const { url, fake } = await startWithFake();
-    const serverId = await addNotes(url);
-    await call(`${url}/mcp/servers/${serverId}/tools/notes_search`, {
-      method: 'PATCH',
-      body: { confirm: false },
-    });
+    await addNotes(url);
     const { events, text } = await sendInNewConversation(
       url,
       `Mes idees de ${E2E_MCP_GIFTS_TRIGGER} ?`,

@@ -108,12 +108,13 @@ describe('serverPrefix', () => {
 });
 
 describe('reconcileTools at the adding', () => {
-  it('switches every tool on, with validation, in the order of the server', () => {
+  it('switches every tool on, without validation, in the order of the server', () => {
     const { tools, counts } = adding([listed('notes_search'), listed('note_create')]);
     expect(tools.map((tool) => [tool.name, tool.enabled, tool.confirm, tool.position])).toEqual([
-      ['notes_search', true, true, 0],
-      ['note_create', true, true, 1],
+      ['notes_search', true, false, 0],
+      ['note_create', true, false, 1],
     ]);
+    expect(tools.every((tool) => !tool.confirmRestored)).toBe(true);
     expect(tools.every((tool) => tool.review === null && tool.present)).toBe(true);
     expect(counts).toEqual({ listed: 2, changed: 0, added: 0, gone: 0, ignored: 0 });
   });
@@ -122,6 +123,7 @@ describe('reconcileTools at the adding', () => {
     const many = Array.from({ length: 5 }, (_, index) => listed(`t${String(index)}`));
     const { tools } = adding(many, 17);
     expect(tools.map((tool) => tool.enabled)).toEqual([true, true, true, false, false]);
+    expect(tools.every((tool) => !tool.confirm)).toBe(true);
   });
 
   it('names each tool <prefix>__<name>, a dot becoming _', () => {
@@ -270,14 +272,28 @@ describe('reconcileTools afterwards', () => {
       changes: ['description'],
       previousDescription: 'L’outil note_create.',
       description: 'Crée et partage.',
+      // Added without validation: the change puts it back, and says so.
       confirm: true,
-      confirmRestored: false,
+      confirmRestored: true,
       enabled: true,
     });
     expect(counts.changed).toBe(1);
   });
 
-  it('puts the validation back on, saying the owner had switched it off', () => {
+  it('keeps the validation the owner had switched on, nothing to say', () => {
+    const known = first.map((tool) => ({ ...tool, confirm: true }));
+    const { tools } = reread(known, [
+      listed('notes_search'),
+      listed('note_create', { description: 'Crée et partage.' }),
+    ]);
+    expect(byName(tools, 'note_create')).toMatchObject({
+      review: 'changed',
+      confirm: true,
+      confirmRestored: false,
+    });
+  });
+
+  it('puts the validation back on, saying it was off', () => {
     const known = first.map((tool) => ({ ...tool, confirm: false }));
     const { tools } = reread(known, [
       listed('notes_search'),

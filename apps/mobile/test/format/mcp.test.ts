@@ -135,9 +135,10 @@ describe('toolHint', () => {
     });
   });
 
+  // Coupée par le propriétaire ou dès l'ajout du serveur : le texte ne dit pas qui l'a coupée.
   it('« Remise par sécurité » quand un changement a rallumé la validation', () => {
     expect(toolHint({ ...tool, readOnly: true, confirmRestored: true })).toEqual({
-      text: 'Remise par sécurité : tu l’avais coupée.',
+      text: 'Remise par sécurité : elle était coupée.',
       tone: 'warning',
     });
   });

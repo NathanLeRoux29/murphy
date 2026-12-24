@@ -88,7 +88,7 @@ async function reason(work: Promise<unknown>): Promise<string> {
 }
 
 describe('McpHub.addRemote', () => {
-  it('reaches the server, saves it connected, its tools on with validation', async () => {
+  it('reaches the server, saves it connected, its tools on without validation', async () => {
     const { db, hub } = await setup({ key: KEY });
     const id = await hub.addRemote({ name: 'Notes de test', url: NOTES_URL, key: KEY });
     expect(db.mcp.server(id)).toMatchObject({
@@ -100,9 +100,9 @@ describe('McpHub.addRemote', () => {
       state: 'connected',
     });
     expect(db.mcp.tools(id).map((tool) => [tool.exposedName, tool.enabled, tool.confirm])).toEqual([
-      ['notes_de_test__notes_search', true, true],
-      ['notes_de_test__note_create', true, true],
-      ['notes_de_test__note_delete', true, true],
+      ['notes_de_test__notes_search', true, false],
+      ['notes_de_test__note_create', true, false],
+      ['notes_de_test__note_delete', true, false],
     ]);
     const result = await hub.callTool(
       id,
