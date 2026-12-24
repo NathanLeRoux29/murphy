@@ -12,7 +12,13 @@ import {
   type ReplyOutcome,
   type SpeakOutcome,
 } from '../../src/voice/handsFree';
-import { MIC_DENIED, NOTHING_HEARD, RECOGNITION_FAILED, TOO_NOISY } from '../../src/voice/notices';
+import {
+  KEEPS_FAILING,
+  MIC_DENIED,
+  NOTHING_HEARD,
+  RECOGNITION_FAILED,
+  TOO_NOISY,
+} from '../../src/voice/notices';
 import { NO_SPEECH_GIVE_UP_MS, SILENCE_END_MS } from '../../src/voice/silence';
 import { SPEECH_FAILED } from '../../src/voice/speech';
 
@@ -915,6 +921,70 @@ describe('mains libres : bruit et phrases fantômes (#415)', () => {
     await say(harness, '');
     await spoken(harness);
 
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+});
+
+describe('mains libres : une panne qui dure (#515)', () => {
+  it(`la reconnaissance échoue ${String(IGNORED_BEFORE_PAUSE)} fois d’affilée : il le dit, puis se met en pause`, async () => {
+    const harness = setup();
+    await open(harness);
+
+    for (let turn = 1; turn <= IGNORED_BEFORE_PAUSE; turn += 1) {
+      await speak(harness);
+      last(harness.transcriptions).reject(new TypeError('Network request failed'));
+      await jest.advanceTimersByTimeAsync(0);
+      if (turn < IGNORED_BEFORE_PAUSE) {
+        expect(harness.deps.speak).toHaveBeenLastCalledWith(RECOGNITION_FAILED);
+        await spoken(harness);
+        expect(harness.store.getState().phase).toBe('listening');
+      }
+    }
+
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(KEEPS_FAILING);
+    await spoken(harness);
+    expect(harness.store.getState()).toMatchObject({ phase: 'paused', notice: KEEPS_FAILING });
+    expect(harness.recorder.start).toHaveBeenCalledTimes(IGNORED_BEFORE_PAUSE);
+  });
+
+  it(`la réponse échoue ${String(IGNORED_BEFORE_PAUSE)} fois d’affilée : il le dit, puis se met en pause`, async () => {
+    const harness = setup();
+    await open(harness);
+
+    for (let turn = 1; turn <= IGNORED_BEFORE_PAUSE; turn += 1) {
+      await say(harness, 'Et demain ?');
+      last(harness.replies).resolve({ kind: 'failed', notice: 'Murphy ne répond pas.' });
+      await jest.advanceTimersByTimeAsync(0);
+      if (turn < IGNORED_BEFORE_PAUSE) {
+        expect(harness.deps.speak).toHaveBeenLastCalledWith('Murphy ne répond pas.');
+        await spoken(harness);
+      }
+    }
+
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(KEEPS_FAILING);
+    await spoken(harness);
+    expect(harness.store.getState()).toMatchObject({ phase: 'paused', notice: KEEPS_FAILING });
+  });
+
+  it('une réponse réussie remet le compte des pannes à zéro, et Reprendre aussi', async () => {
+    const harness = setup();
+    await open(harness);
+    for (let turn = 1; turn < IGNORED_BEFORE_PAUSE; turn += 1) {
+      await say(harness, 'Et demain ?');
+      last(harness.replies).resolve({ kind: 'failed', notice: 'Murphy ne répond pas.' });
+      await jest.advanceTimersByTimeAsync(0);
+      await spoken(harness);
+    }
+    await say(harness, 'Et demain ?');
+    await reply(harness, 'Demain, jambes.');
+    await spoken(harness);
+
+    await say(harness, 'Et jeudi ?');
+    last(harness.replies).resolve({ kind: 'failed', notice: 'Murphy ne répond pas.' });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.deps.speak).toHaveBeenLastCalledWith('Murphy ne répond pas.');
+    await spoken(harness);
     expect(harness.store.getState().phase).toBe('listening');
   });
 });

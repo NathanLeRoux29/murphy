@@ -6,6 +6,7 @@ import {
   MIC_DENIED,
   NOTHING_HEARD,
   RECOGNITION_FAILED,
+  KEEPS_FAILING,
   recognitionNotice,
   TOO_NOISY,
 } from './notices';
@@ -32,7 +33,8 @@ export const ECHO_GUARD_MS = 500;
 
 /**
  * How many turns in a row heard nothing worth sending (no word, a phrase the recognition makes up
- * over noise) before the mode pauses, waiting for « Reprendre »: a noisy room sends nothing.
+ * over noise) before the mode pauses, waiting for « Reprendre »: a noisy room sends nothing. As
+ * many recognitions or replies failed in a row pause it too (#515).
  */
 export const IGNORED_BEFORE_PAUSE = 3;
 
@@ -138,6 +140,11 @@ export function createHandsFree(deps: HandsFreeDeps) {
     let askedAgain = false;
     /** The turns in a row that heard nothing worth sending (`IGNORED_BEFORE_PAUSE`). */
     let ignored = 0;
+    /**
+     * The recognitions and replies failed in a row (#515): a service down pauses the mode after
+     * as many, instead of saying its failure for ever.
+     */
+    let failures = 0;
     let closed = false;
     /**
      * What the microphone does, one thing after the other: a start still under way when a pause
@@ -244,7 +251,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
         text = uri === null || own !== turn ? '' : await deps.transcribe(uri, controller.signal);
       } catch (error) {
         // Said once the recording is gone (below), not after.
-        if (own === turn) void tell(own, recognitionNotice(error));
+        if (own === turn) void failed(own, recognitionNotice(error));
         return;
       } finally {
         if (file !== null) deps.discard(file);
@@ -283,6 +290,22 @@ export function createHandsFree(deps: HandsFreeDeps) {
       });
     }
 
+    /**
+     * The recognition or the reply failed: says why and listens again, or, after too many in a
+     * row, says it pauses, and pauses (#515).
+     */
+    async function failed(own: number, notice: string): Promise<void> {
+      failures += 1;
+      if (failures < IGNORED_BEFORE_PAUSE) {
+        await tell(own, notice);
+        return;
+      }
+      failures = 0;
+      await tell(own, KEEPS_FAILING, () => {
+        set({ phase: 'paused', mood: 'desole', notice: KEEPS_FAILING });
+      });
+    }
+
     /** Sends what was said to Murphy, and reads his reply. */
     async function converse(own: number, text: string): Promise<void> {
       set({ phase: 'thinking', mood: 'reflechit', asking: [], cards: [] });
@@ -295,9 +318,10 @@ export function createHandsFree(deps: HandsFreeDeps) {
         return;
       }
       if (reply.kind === 'failed') {
-        await tell(own, reply.notice);
+        await failed(own, reply.notice);
         return;
       }
+      failures = 0;
       askedAgain = false;
       set({ asking: reply.pending, cards: reply.pending.map((card) => card.id) });
       if (reply.text.trim() === '') {
@@ -391,6 +415,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
       },
       resume() {
         ignored = 0;
+        failures = 0;
         listen();
       },
       close() {

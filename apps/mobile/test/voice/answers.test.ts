@@ -75,20 +75,43 @@ describe('un oui ou un non en tête de phrase (#515)', () => {
     'Oui mais demain.',
     'Oui, à onze heures plutôt.',
     'Non, oui.',
-    'Non, c’est bon.',
     'Ouais mais non.',
   ])('« %s » reste ni oui ni non : la suite dit autre chose', (heard) => {
     expect(answerOf(heard)).toBeNull();
   });
 
-  it('une suppression accepte « oui » suivi de n’importe quoi, sauf « non » ou « attends »', () => {
-    for (const heard of ['Oui, supprime-la.', 'Oui, je confirme.', 'Oui oui, vas-y.']) {
+  it('une suppression accepte « oui » suivi seulement de mots du même sens ou de politesse', () => {
+    for (const heard of [
+      'Oui, je confirme.',
+      'Oui merci.',
+      'Oui oui.',
+      'Oui c’est bon.',
+      'Oui oui, vas-y.',
+    ]) {
       expect(answerOf(heard, { strict: true })).toBe('yes');
     }
-    for (const heard of ['Oui… non.', 'Oui, attends.', 'Oui mais attends', 'Ouais.', 'OK.']) {
+    for (const heard of [
+      'Oui, annule.',
+      'Oui… pas maintenant.',
+      'Oui, pas encore.',
+      'Oui, attendez.',
+      'Oui, j’annule pas.',
+      'Oui, supprime-la.',
+      'Oui… non.',
+      'Oui, attends.',
+      'Oui mais attends',
+      'Ouais.',
+      'OK.',
+      'D’accord, oui.',
+    ]) {
       expect(answerOf(heard, { strict: true })).toBeNull();
     }
     expect(answerOf('Non merci.', { strict: true })).toBe('no');
+  });
+
+  it('« Non, c’est bon » est un refus, en strict comme hors strict', () => {
+    expect(answerOf('Non, c’est bon.')).toBe('no');
+    expect(answerOf('Non, c’est bon, merci.', { strict: true })).toBe('no');
   });
 });
 
