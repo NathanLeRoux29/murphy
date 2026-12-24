@@ -1,8 +1,8 @@
-import { addDays, trainingProgressResponseSchema } from '@murphy/shared';
+import { addDays, trainingExerciseSchema, trainingProgressResponseSchema } from '@murphy/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { localDateTime, serverTimeZone } from '../src/tools/date.js';
 import { E2E_ACCESS_TOKEN, startE2eServer, type E2eServer } from './e2eServer.js';
-import { E2E_TRAINING_PROGRESS_ROUTE } from './e2eTraining.js';
+import { E2E_PRESS_EXERCISE_ID, E2E_TRAINING_PROGRESS_ROUTE } from './e2eTraining.js';
 
 let server: E2eServer | undefined;
 
@@ -58,6 +58,19 @@ describe('the progress of the end-to-end server (#546)', () => {
       ['Développé couché', 'load', [25, 22.5]],
     ]);
     expect(progress.exercises[0]?.points.at(-1)?.day).toBe(addDays(today, 6));
+    // The press is an entry of the catalog (#547): its sheet opens; the others are free.
+    expect(progress.exercises.map((exercise) => exercise.exerciseId)).toEqual([
+      E2E_PRESS_EXERCISE_ID,
+      null,
+      null,
+      null,
+      null,
+      null,
+    ]);
+    const sheet = trainingExerciseSchema.parse(
+      await (await call(`${url}/exercises/${E2E_PRESS_EXERCISE_ID}`)).json(),
+    );
+    expect(sheet.name).toBe('Presse à cuisses');
     expect(
       progress.runs.map((run) => [run.day, run.title, run.distanceMeters, run.durationSeconds]),
     ).toEqual([

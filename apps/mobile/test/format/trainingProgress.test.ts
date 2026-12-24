@@ -1,13 +1,23 @@
 import type { TrainingProgressResponse } from '@murphy/shared';
 
 import {
+  exerciseProgressDetail,
   formatHeld,
   progressLines,
   progressRowLabel,
+  runProgressDetail,
   RUN_PROGRESS_KEY,
+  setsSummary,
   type ProgressLine,
 } from '../../src/format/trainingProgress';
 import { progress } from '../trainingFixtures';
+
+/** The exercise of `key`, which the test knows is there. */
+function exerciseOf(key: string) {
+  const found = progress.exercises.find((one) => one.key === key);
+  if (found === undefined) throw new Error(`Pas d’exercice ${key}`);
+  return found;
+}
 
 /** The line of `key`, which the test knows is there. */
 function lineOf(lines: readonly ProgressLine[], key: string): ProgressLine {
@@ -162,5 +172,154 @@ describe('progressRowLabel', () => {
     expect(progressRowLabel(lineOf(lines, 'name:squat a la barre guidee'))).toBe(
       'Squat à la barre guidée, charge max, 3 séances : 30 kg, comme la fois d’avant',
     );
+  });
+});
+
+describe('setsSummary', () => {
+  it('résume des séries toutes pareilles, sinon les liste', () => {
+    const at40 = { reps: 10, loadKg: 40, durationSeconds: null };
+    expect(setsSummary([at40, at40, at40])).toBe('3 × 10 à 40 kg');
+    expect(
+      setsSummary([
+        { reps: 10, loadKg: 30, durationSeconds: null },
+        { reps: 8, loadKg: 30, durationSeconds: null },
+      ]),
+    ).toBe('10 à 30 kg · 8 à 30 kg');
+    expect(setsSummary([at40])).toBe('10 à 40 kg');
+  });
+
+  it('écrit les répétitions au poids du corps et les durées seules', () => {
+    expect(
+      setsSummary([
+        { reps: 14, loadKg: 0, durationSeconds: null },
+        { reps: 12, loadKg: null, durationSeconds: null },
+      ]),
+    ).toBe('14 · 12');
+    expect(
+      setsSummary([
+        { reps: null, loadKg: null, durationSeconds: 45 },
+        { reps: null, loadKg: null, durationSeconds: 40 },
+      ]),
+    ).toBe('45 s · 40 s');
+    expect(
+      setsSummary([
+        { reps: 12, loadKg: 0, durationSeconds: null },
+        { reps: 12, loadKg: null, durationSeconds: null },
+      ]),
+    ).toBe('2 × 12');
+  });
+});
+
+describe('exerciseProgressDetail', () => {
+  it('donne la courbe, le record et le gain depuis la 1re séance d’un exercice avec charge', () => {
+    const detail = exerciseProgressDetail(
+      exerciseOf('exercise:a1b2c3d4-0000-4000-8000-0000000000e3'),
+    );
+    expect(detail).toMatchObject({
+      chartTitle: 'Charge max, séance par séance',
+      values: [25, 30, 35, 40],
+      chartLabel: 'De 25 kg à 40 kg en 4 séances',
+      startLabel: '9 déc.',
+      endLabel: '23 déc.',
+      record: { value: '40 kg', label: 'Record · 23 déc.' },
+      second: { value: '+15 kg', label: 'Depuis la 1re séance', tone: 'better' },
+    });
+    expect(detail.sessions).toEqual([
+      { sessionId: expect.any(String) as string, title: 'mer. 23 déc.', detail: '3 × 10 à 40 kg' },
+      { sessionId: expect.any(String) as string, title: 'ven. 18 déc.', detail: '3 × 10 à 35 kg' },
+      {
+        sessionId: expect.any(String) as string,
+        title: 'mar. 15 déc.',
+        detail: '10 à 30 kg · 10 à 30 kg · 8 à 30 kg',
+      },
+      { sessionId: expect.any(String) as string, title: 'mer. 9 déc.', detail: '3 × 10 à 25 kg' },
+    ]);
+  });
+
+  it('date le record de la première séance qui l’atteint, et dit une perte depuis la 1re', () => {
+    expect(exerciseProgressDetail(exerciseOf('name:squat a la barre guidee'))).toMatchObject({
+      record: { value: '30 kg', label: 'Record · 16 déc.' },
+      second: { value: '+5 kg', tone: 'better' },
+    });
+    expect(
+      exerciseProgressDetail(exerciseOf('exercise:a1b2c3d4-0000-4000-8000-0000000000e2')).second,
+    ).toEqual({ value: '−2,5 kg', label: 'Depuis la 1re séance', tone: 'worse' });
+    expect(exerciseProgressDetail(exerciseOf('name:rowing barre buste penche')).second).toEqual({
+      value: '0 kg',
+      label: 'Depuis la 1re séance',
+      tone: 'same',
+    });
+  });
+
+  it('donne le total de répétitions de la dernière séance au poids du corps', () => {
+    expect(exerciseProgressDetail(exerciseOf('name:pompes'))).toMatchObject({
+      chartTitle: 'Répétitions max en une série',
+      chartLabel: 'De 10 à 14 répétitions en 4 séances',
+      record: { value: '14 rép.', label: 'Record · 22 déc.' },
+      second: { value: '38 rép.', label: 'Total de la dernière séance', tone: 'same' },
+    });
+  });
+
+  it('donne la durée totale de la dernière séance d’un exercice chronométré', () => {
+    const detail = exerciseProgressDetail(exerciseOf('name:gainage lateral planche laterale'));
+    expect(detail).toMatchObject({
+      chartTitle: 'Durée max d’une série',
+      chartLabel: 'De 35 s à 45 s en 2 séances',
+      record: { value: '45 s', label: 'Record · 21 déc.' },
+      second: { value: '2 min 5 s', label: 'Durée totale de la dernière séance', tone: 'same' },
+    });
+    expect(detail.sessions[0]?.detail).toBe('45 s · 40 s · 40 s');
+  });
+});
+
+describe('runProgressDetail', () => {
+  it('donne la courbe de l’allure, sortie par sortie, sans la sortie sans distance', () => {
+    expect(runProgressDetail(progress.runs, 'pace')).toMatchObject({
+      chartTitle: 'Allure moyenne, sortie par sortie (plus bas = plus rapide)',
+      values: [415, 403, 391],
+      chartLabel: 'De 6:55 à 6:31 par kilomètre en 3 sorties',
+      startLabel: '11 déc.',
+      endLabel: '22 déc.',
+    });
+  });
+
+  it('donne la courbe de la distance', () => {
+    expect(runProgressDetail(progress.runs, 'distance')).toMatchObject({
+      chartTitle: 'Distance, sortie par sortie',
+      values: [5_000, 8_200, 6_100],
+      chartLabel: 'De 5 km à 6,1 km en 3 sorties',
+    });
+  });
+
+  it('donne la meilleure allure et la plus longue sortie', () => {
+    expect(runProgressDetail(progress.runs, 'pace')).toMatchObject({
+      best: { value: '6:31 /km', label: 'Meilleure allure · 22 déc.' },
+      longest: { value: '8,2 km', label: 'Plus longue sortie' },
+    });
+  });
+
+  it('liste les sorties de la plus récente à la plus ancienne, celle sans distance comprise', () => {
+    expect(
+      runProgressDetail(progress.runs, 'pace').runs.map(({ title, detail, type }) => [
+        title,
+        detail,
+        type,
+      ]),
+    ).toEqual([
+      ['Footing · mar. 22 déc.', '6,1 km · 40 min · 6:31 /km', 'run'],
+      ['Footing · lun. 21 déc.', '30 min', 'run'],
+      ['Sortie longue · dim. 20 déc.', '8,2 km · 55 min · 6:43 /km · 120 m D+', 'trail'],
+      ['Footing · ven. 11 déc.', '5 km · 35 min · 6:55 /km', 'run'],
+    ]);
+  });
+
+  it('sans aucune distance, n’a ni courbe ni chiffres', () => {
+    const [, , withoutDistance] = progress.runs;
+    if (withoutDistance === undefined) throw new Error('Sorties incomplètes');
+    expect(runProgressDetail([withoutDistance], 'pace')).toMatchObject({
+      values: [],
+      best: null,
+      longest: null,
+    });
   });
 });

@@ -1,0 +1,152 @@
+# Les progrès d'un exercice et de la course (#547, spec 2026-12-24-progres-design.md, maquette
+# parties 3 et 4), sur le mois d'entraînement que note la route de test du serveur de bout en bout
+# (E2E_TRAINING_PROGRESS_ROUTE, dans apps/server/test/e2eTraining.ts ; une seule fois par serveur).
+# Depuis l'aperçu de l'Historique, la presse (une entrée du catalogue, sans dessin) ouvre sa grande
+# courbe, son record, son gain depuis la 1re séance et ses séances, qui ouvrent leur séance ; « Fiche
+# de l'exercice » ouvre sa fiche. La ligne Course ouvre l'allure, la meilleure allure et la plus
+# longue sortie, puis la distance ; ses sorties, celle sans distance comprise, ouvrent leur séance.
+# Les jours dépendent du jour du serveur : les assertions qui les portent les remplacent par « .* ».
+# Les requêtes de test partent de la machine qui lance Maestro (evalScript) : le serveur y est en
+# 127.0.0.1, et non en 10.0.2.2 comme pour l'émulateur.
+appId: dev.murphy.app
+name: Progrès d’un exercice et de la course
+tags:
+  - entrainement
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+- evalScript: "${output.progress = http.post(HOST_SERVER_URL + '/e2e/training/progress', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: '{}' }).status}"
+- assertTrue: '${output.progress == 200}'
+
+# La page Entraînement, son onglet Historique et la section Progrès.
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-training-icon
+- extendedWaitUntil:
+    visible:
+      id: training-content
+    timeout: 15000
+- tapOn: Historique
+- extendedWaitUntil:
+    visible:
+      id: training-history
+    timeout: 15000
+- scrollUntilVisible:
+    element: 'Voir tous les progrès \(\d+\)'
+    direction: DOWN
+    timeout: 20000
+
+# La presse : sa grande courbe, son record et son gain.
+- scrollUntilVisible:
+    element: 'Presse à cuisses, charge max, 4 séances : 40 kg, en progrès de \+5'
+    direction: UP
+    timeout: 10000
+- tapOn: 'Presse à cuisses, charge max, 4 séances : 40 kg, en progrès de \+5'
+- extendedWaitUntil:
+    visible:
+      id: progress-exercise-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Charge max, séance par séance
+    timeout: 15000
+- assertVisible: De 25 kg à 40 kg en 4 séances
+- assertVisible: Record · .*
+- assertVisible: \+15 kg
+- assertVisible: Depuis la 1re séance
+- takeScreenshot: entrainement-progres-exercice
+
+# Ses séances, la plus récente d'abord : l'une ouvre sa séance.
+- scrollUntilVisible:
+    element: '.*, 10 à 30 kg · 10 à 30 kg · 8 à 30 kg'
+    direction: DOWN
+    timeout: 10000
+- assertVisible: '.*, 3 × 10 à 40 kg'
+- tapOn: '.*, 3 × 10 à 40 kg'
+- extendedWaitUntil:
+    visible:
+      id: session-content
+    timeout: 15000
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: progress-exercise-screen
+    timeout: 10000
+
+# « Fiche de l'exercice » : la fiche de la presse, sans dessin.
+- scrollUntilVisible:
+    element: Fiche de l’exercice
+    direction: DOWN
+    timeout: 10000
+- tapOn: Fiche de l’exercice
+- extendedWaitUntil:
+    visible:
+      id: exercise-content
+    timeout: 15000
+- assertVisible: Pas de dessin pour cet exercice\.
+- takeScreenshot: entrainement-progres-fiche
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: progress-exercise-screen
+    timeout: 10000
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: training-history
+    timeout: 10000
+
+# La course : l'allure d'abord, la meilleure allure et la plus longue sortie.
+- scrollUntilVisible:
+    element: 'Course, allure moyenne, 4 sorties : 6:31 /km, en progrès de −12 s'
+    direction: DOWN
+    timeout: 10000
+- tapOn: 'Course, allure moyenne, 4 sorties : 6:31 /km, en progrès de −12 s'
+- extendedWaitUntil:
+    visible:
+      id: progress-run-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible: Allure moyenne, sortie par sortie \(plus bas = plus rapide\)
+    timeout: 15000
+- assertVisible: De 6:55 à 6:31 par kilomètre en 3 sorties
+- assertVisible: 6:31 /km
+- assertVisible: Meilleure allure · .*
+- assertVisible: 8,2 km
+- assertVisible: Plus longue sortie
+- takeScreenshot: entrainement-progres-course
+
+# La distance.
+- tapOn: Distance
+- extendedWaitUntil:
+    visible: Distance, sortie par sortie
+    timeout: 10000
+- assertVisible: De 5 km à 6,1 km en 3 sorties
+- takeScreenshot: entrainement-progres-distance
+
+# Les sorties, celle sans distance comprise ; la sortie longue ouvre sa séance.
+- scrollUntilVisible:
+    element: 'Footing · .*, 30 min'
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Sortie longue · .*, 8,2 km · 55 min · 6:43 /km · 120 m D\+'
+    direction: DOWN
+    timeout: 10000
+- tapOn: 'Sortie longue · .*, 8,2 km · 55 min · 6:43 /km · 120 m D\+'
+- extendedWaitUntil:
+    visible:
+      id: session-content
+    timeout: 15000
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: progress-run-screen
+    timeout: 10000

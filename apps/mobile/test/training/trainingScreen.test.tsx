@@ -736,6 +736,16 @@ describe('onglet Historique', () => {
     expect(screen).toHavePathname('/progress');
   });
 
+  it('une ligne des progrès ouvre son écran', async () => {
+    await openScreen();
+    await openTab('Historique');
+
+    await fireEvent.press(await screen.findByRole('button', { name: /^Pompes, / }));
+
+    expect(await screen.findByTestId('progress-exercise-screen')).toBeOnTheScreen();
+    expect(await screen.findByText('Répétitions max en une série')).toBeOnTheScreen();
+  });
+
   it('sans progrès encore, dit qu’ils viendront', async () => {
     await openScreen({ ...defaultServer(), progress: { exercises: [], runs: [] } });
     await openTab('Historique');

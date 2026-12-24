@@ -27,6 +27,8 @@ import {
   currentWeekLine,
   shortDate,
   shortDayLabel,
+  shortMonthDate,
+  shortWeekdayMonthDate,
   timelineGroups,
   timelineLabel,
   trainingCountLabel,
@@ -439,6 +441,9 @@ describe('le programme et ses semaines', () => {
   it('écrit un jour en court : « dimanche 27 déc. »', () => {
     expect(shortDayLabel('2026-12-27')).toBe('dimanche 27 déc.');
     expect(shortDayLabel('2027-02-01')).toBe('lundi 1er févr.');
+    expect(shortMonthDate('2026-12-09')).toBe('9 déc.');
+    expect(shortWeekdayMonthDate('2026-12-23')).toBe('mer. 23 déc.');
+    expect(shortWeekdayMonthDate('2027-02-01')).toBe('lun. 1er févr.');
   });
 });
 

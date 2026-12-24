@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -8,27 +9,33 @@ import { colors, fontFamily, fontSize, spacing } from '../theme';
 import { BackButton } from './BackButton';
 import { RefreshFailed } from './RefreshFailed';
 import { RetryButton, trainingStyles } from './TrainingParts';
-import { ProgressRow } from './TrainingProgressRows';
-import { useFocusLoad } from './useFocusLoad';
+import { openProgressLine, ProgressRow } from './TrainingProgressRows';
+import { useFocusLoad, type FocusLoad } from './useFocusLoad';
 
 /** The read failed with nothing shown yet (mockup, part 5). */
 const PROGRESS_FAILED = 'Impossible de lire tes progrès pour l’instant.';
 
-async function readLines(): Promise<ProgressLine[]> {
-  return progressLines(await trainingApi.getProgress());
-}
-
 /**
- * The Progrès screen (mockup, part 2): every exercise done and the runs, the most recent first,
- * each with its mini-curve, its last value and its trend. Read again each time it comes on focus;
- * a failed read says so with « Réessayer », or keeps the lines shown with « Pas pu actualiser »
- * (#520).
+ * A screen of the progress: its header (« Retour » and its title), then what was read — the
+ * loading, the failure with « Réessayer », or `children` of the value, under « Pas pu actualiser »
+ * when a new read failed (#520).
  */
-export function TrainingProgress() {
+export function ProgressFrame<T>({
+  testID,
+  title,
+  load,
+  retry,
+  children,
+}: {
+  testID: string;
+  title: string;
+  load: FocusLoad<T>;
+  retry: () => void;
+  children: (value: T) => ReactNode;
+}) {
   const insets = useSafeAreaInsets();
-  const { load, retry } = useFocusLoad(readLines);
   return (
-    <View testID="progress-screen" style={styles.screen}>
+    <View testID={testID} style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
         <BackButton
           label="Retour"
@@ -37,8 +44,8 @@ export function TrainingProgress() {
             else router.replace('/');
           }}
         />
-        <Text accessibilityRole="header" style={styles.title}>
-          Progrès
+        <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
+          {title}
         </Text>
       </View>
       <ScrollView
@@ -47,7 +54,7 @@ export function TrainingProgress() {
         {load.stage === 'loading' && <Text style={trainingStyles.hint}>Chargement…</Text>}
         {load.stage === 'failed' && (
           <View style={trainingStyles.card}>
-            <Text accessibilityLiveRegion="polite" style={styles.empty}>
+            <Text accessibilityLiveRegion="polite" style={progressStyles.empty}>
               {PROGRESS_FAILED}
             </Text>
             <View style={styles.retry}>
@@ -58,19 +65,59 @@ export function TrainingProgress() {
         {load.stage === 'ready' && (
           <>
             {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
-            <View style={trainingStyles.card}>
-              {load.value.length === 0 ? (
-                <Text style={styles.empty}>{NO_PROGRESS}</Text>
-              ) : (
-                load.value.map((line) => <ProgressRow key={line.key} line={line} withCount />)
-              )}
-            </View>
+            {children(load.value)}
           </>
         )}
       </ScrollView>
     </View>
   );
 }
+
+async function readLines(): Promise<ProgressLine[]> {
+  return progressLines(await trainingApi.getProgress());
+}
+
+/**
+ * The Progrès screen (mockup, part 2): every exercise done and the runs, the most recent first,
+ * each with its mini-curve, its last value and its trend; a touch opens its own screen. Read again
+ * each time it comes on focus.
+ */
+export function TrainingProgress() {
+  const { load, retry } = useFocusLoad(readLines);
+  return (
+    <ProgressFrame testID="progress-screen" title="Progrès" load={load} retry={retry}>
+      {(lines) => (
+        <View style={trainingStyles.card}>
+          {lines.length === 0 ? (
+            <Text style={progressStyles.empty}>{NO_PROGRESS}</Text>
+          ) : (
+            lines.map((line) => (
+              <ProgressRow
+                key={line.key}
+                line={line}
+                withCount
+                onPress={() => {
+                  openProgressLine(line);
+                }}
+              />
+            ))
+          )}
+        </View>
+      )}
+    </ProgressFrame>
+  );
+}
+
+/** The styles the screens of the progress share. */
+export const progressStyles = StyleSheet.create({
+  /** A sentence in a card: nothing yet, or a failure. */
+  empty: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+    padding: spacing[4],
+  },
+});
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
@@ -92,11 +139,5 @@ const styles = StyleSheet.create({
     fontSize: fontSize.heading,
   },
   content: { padding: spacing[4], gap: spacing[2] },
-  empty: {
-    color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.caption,
-    padding: spacing[4],
-  },
   retry: { paddingHorizontal: spacing[4], paddingBottom: spacing[4] },
 });

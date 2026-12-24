@@ -12,6 +12,7 @@ import ArrowUpRight from 'lucide-react-native/icons/arrow-up-right';
 import AudioLines from 'lucide-react-native/icons/audio-lines';
 import Ban from 'lucide-react-native/icons/ban';
 import Bell from 'lucide-react-native/icons/bell';
+import BookOpen from 'lucide-react-native/icons/book-open';
 import Bookmark from 'lucide-react-native/icons/bookmark';
 import CalendarDays from 'lucide-react-native/icons/calendar-days';
 import Camera from 'lucide-react-native/icons/camera';
@@ -79,6 +80,7 @@ export {
   AudioLines,
   Ban,
   Bell,
+  BookOpen,
   Bookmark,
   CalendarDays,
   Camera,

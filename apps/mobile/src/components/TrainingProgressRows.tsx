@@ -1,9 +1,11 @@
+import { router } from 'expo-router';
 import type { LucideIcon } from 'lucide-react-native';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Polyline } from 'react-native-svg';
 
 import {
   progressRowLabel,
+  RUN_PROGRESS_KEY,
   type ProgressLine,
   type ProgressLineKind,
   type ProgressTrend,
@@ -83,18 +85,34 @@ function Trend({ trend }: { trend: ProgressTrend }) {
   );
 }
 
+/** Opens the screen of a line (mockup, parts 3 and 4): that of its exercise, or of the runs. */
+export function openProgressLine(line: ProgressLine): void {
+  if (line.key === RUN_PROGRESS_KEY) router.push('/progress/run');
+  else router.push({ pathname: '/progress/[key]', params: { key: line.key } });
+}
+
 /**
  * A line of the progress (mockup, parts 1 and 2): the icon of its kind, its name and its measure
  * (with the count of sessions on the Progrès screen), its mini-curve, its last value and its
- * trend. Said in one go to screen readers.
+ * trend. Said in one go to screen readers; a touch opens its screen.
  */
-export function ProgressRow({ line, withCount }: { line: ProgressLine; withCount: boolean }) {
+export function ProgressRow({
+  line,
+  withCount,
+  onPress,
+}: {
+  line: ProgressLine;
+  withCount: boolean;
+  onPress: () => void;
+}) {
   return (
-    <View
+    <Pressable
       testID="progress-row"
-      accessible
+      accessibilityRole="button"
       accessibilityLabel={progressRowLabel(line)}
+      accessibilityHint="Ouvre ses progrès"
       style={trainingStyles.row}
+      onPress={onPress}
     >
       <IconTile icon={KIND_ICONS[line.kind]} />
       <View style={trainingStyles.rowTexts}>
@@ -112,7 +130,7 @@ export function ProgressRow({ line, withCount }: { line: ProgressLine; withCount
           <Trend trend={line.trend} />
         </View>
       )}
-    </View>
+    </Pressable>
   );
 }
 
