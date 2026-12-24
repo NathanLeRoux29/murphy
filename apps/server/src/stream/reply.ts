@@ -28,6 +28,7 @@ import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js'
 import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
+import { TRAINING_HELD_TOOL_NAMES, trainingConversation } from '../tools/trainingOffer.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import type { McpTools } from '../mcp/tools.js';
 import { ReplyActivity } from './activity.js';
@@ -539,14 +540,17 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       }
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const sent = history.find(({ id }) => id === context.userMessageId)?.documents ?? [];
+      const conversationExists = (id: string) => db.conversations.get(id) !== undefined;
       const messages = selectHistory(history, undefined, assistantMessageId, {
-        conversationExists: (id) => db.conversations.get(id) !== undefined,
+        conversationExists,
+        // Within the same budget as the history: a photo of a message left out is not read.
         photos: await shownPhotos(
           history,
           context.readPhoto,
           undefined,
           assistantMessageId,
           prompts,
+          { conversationExists },
         ),
         // The text of the documents sent with the message answered; awaited only when there are.
         documents:
@@ -579,6 +583,11 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         ...external,
       ];
       const offered = (name: string): boolean => tools.some((tool) => tool.name === name);
+      // Outside a conversation of the training, its writes wait for a reading in the reply (#524).
+      const heldTraining =
+        offered(TRAINING_READ_TOOL_NAME) && !trainingConversation(db, conversationId, history)
+          ? TRAINING_HELD_TOOL_NAMES.filter(offered)
+          : [];
       // The card as the reply starts, under refs that hold for this reply only.
       const memory = new ReplyMemory({
         messageId: assistantMessageId,
@@ -597,30 +606,41 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         toolsUsed: () => toolsOf(activity.entries()),
         proposedSoFar: () => db.actions.byMessage(conversationId).get(assistantMessageId) ?? [],
       };
-      for await (const chunk of llm.streamChat({
-        // Read at reply time: a personality change applies from the next reply on, and the card
-        // from the next reply after a change. Given once for the whole reply: every round of the
-        // tool loop sends it as its single system message.
-        instructions: chatInstructions(db, {
+      // Read once, as the reply starts: the same card and day if the instructions change in the
+      // reply, when the held tools come (#524).
+      const memoryCard = offered(MEMORY_TOOL_NAME) ? memory.card() : undefined;
+      const today = { instant: new Date(db.now()), timeZone: serverTimeZone() };
+      // Read at reply time: a personality change applies from the next reply on, and the card
+      // from the next reply after a change. Every round of the tool loop sends them as its single
+      // system message: those of the tools it offers.
+      const instructionsFor = (shown: ReadonlySet<string>): string =>
+        chatInstructions(db, {
           webSearch: offered(WEB_SEARCH_TOOL_NAME),
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
-          memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
+          memoryCard,
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
           gmail: tools.some(({ name }) => isGmailTool(name)),
           gmailWrite: offered(GMAIL_SEND_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
           documents: offered(DOCUMENTS_TOOL_NAME),
-          training: offered(TRAINING_READ_TOOL_NAME),
+          training:
+            offered(TRAINING_READ_TOOL_NAME) &&
+            (heldTraining.every((name) => shown.has(name)) || 'read'),
           // Their rules once a tool of a service is offered, or a service cannot be reached.
           mcp:
             external.length > 0 || services.some(({ state }) => state !== 'connected')
               ? { services }
               : undefined,
           // The date of the day, read as the reply starts: the model needs no tool for it.
-          today: { instant: new Date(db.now()), timeZone: serverTimeZone() },
+          today,
           spoken: context.spoken,
-        }),
+        });
+      const names = tools.map(({ name }) => name);
+      for await (const chunk of llm.streamChat({
+        instructions: instructionsFor(
+          new Set(names.filter((name) => !heldTraining.includes(name))),
+        ),
         messages,
         signal: controller.signal,
         // Said aloud: the voice waits for the first words, a silent reasoning only delays them
@@ -634,6 +654,14 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           memory,
           actions,
           timers: context.timers,
+          ...(heldTraining.length === 0
+            ? {}
+            : {
+                held: {
+                  groups: [{ tools: heldTraining, after: [TRAINING_READ_TOOL_NAME] }],
+                  instructions: instructionsFor,
+                },
+              }),
         },
       })) {
         if (chunk.type === 'text') {

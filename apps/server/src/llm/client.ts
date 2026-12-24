@@ -16,6 +16,7 @@ import {
   generateText,
   InvalidResponseDataError,
   isStepCount,
+  NoSuchToolError,
   streamText,
   type JSONValue,
   type TextStreamPart,
@@ -118,6 +119,18 @@ interface ChatTools {
   actions: ReplyActions;
   /** The reply's own: the timers of the deadline of a proposal; the global ones by default. */
   timers?: Timers;
+  /**
+   * Tools held back (#524): each group is left out of the requests until one of its `after`
+   * tools has been called in this reply, then offered from the next round on, the system message
+   * becoming `instructions` of the tools offered then. None by default: every tool from the start.
+   */
+  held?: HeldTools;
+}
+
+/** Tools offered only once a reading of the reply calls for them (`ChatTools.held`). */
+interface HeldTools {
+  groups: readonly { tools: readonly string[]; after: readonly string[] }[];
+  instructions: (offered: ReadonlySet<string>) => string;
 }
 
 /**
@@ -507,7 +520,48 @@ function toolLoop(tools: ChatTools, signal: AbortSignal) {
     toolCallConcurrency: 1,
     stopWhen: isStepCount(MAX_TOOL_ROUNDS + 1),
     // The last request declares no tool: the model answers with the results it has.
-    prepareStep: ({ stepNumber }: { stepNumber: number }) =>
-      stepNumber >= MAX_TOOL_ROUNDS ? { activeTools: [] } : undefined,
+    prepareStep: ({ stepNumber, steps }: { stepNumber: number; steps: readonly CalledStep[] }) =>
+      stepNumber >= MAX_TOOL_ROUNDS
+        ? { activeTools: [] }
+        : heldStep(tools.definitions, tools.held, steps),
+    // A held tool called before its reading (a name guessed, an earlier reply remembered): the
+    // model gets a result that tells it to read first, and the reply goes on.
+    repairToolCall: ({ toolCall, error }: { toolCall: { toolName: string }; error: unknown }) => {
+      const group = tools.held?.groups.find((known) => known.tools.includes(toolCall.toolName));
+      if (group === undefined || !NoSuchToolError.isInstance(error)) return Promise.resolve(null);
+      throw new Error(heldRefusal(group.after));
+    },
   };
+}
+
+/** What the model gets for a held tool it calls before one of `after` (`ChatTools.held`). */
+function heldRefusal(after: readonly string[]): string {
+  return `Cet outil n'est disponible qu'après ${after.join(' ou ')} : appelle-le d'abord, puis réessaie.`;
+}
+
+/** What `heldStep` reads of a round done: the tools its response called. */
+interface CalledStep {
+  toolCalls: readonly { toolName: string }[];
+}
+
+/**
+ * The tools of the next round, and its instructions once a held group is open (`ChatTools.held`):
+ * nothing to change without held tools. An override of the instructions carries forward.
+ */
+function heldStep(
+  definitions: readonly ToolDefinition[],
+  held: HeldTools | undefined,
+  steps: readonly CalledStep[],
+): { activeTools: string[]; instructions?: string } | undefined {
+  if (held === undefined) return undefined;
+  const called = new Set(
+    steps.flatMap(({ toolCalls }) => toolCalls.map(({ toolName }) => toolName)),
+  );
+  const open = held.groups.filter(({ after }) => after.some((name) => called.has(name)));
+  const hidden = new Set(
+    held.groups.filter((group) => !open.includes(group)).flatMap(({ tools }) => tools),
+  );
+  const activeTools = definitions.map(({ name }) => name).filter((name) => !hidden.has(name));
+  if (open.length === 0) return { activeTools };
+  return { activeTools, instructions: held.instructions(new Set(activeTools)) };
 }

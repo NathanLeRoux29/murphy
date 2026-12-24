@@ -25,6 +25,7 @@ import {
   LISTS_INSTRUCTIONS,
   REMINDERS_INSTRUCTIONS,
   trainingInstructions,
+  TRAINING_READ_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
   REPORT_ISSUE_INSTRUCTIONS,
@@ -42,7 +43,8 @@ import type { GmailClient } from '../google/gmail.js';
 import { createGmailAccount } from '../tools/gmailCommon.js';
 import { createGmailWriteTools } from '../tools/gmailWrite.js';
 import { GMAIL_WRITE_INSTRUCTIONS } from '../llm/gmailWriteInstructions.js';
-import { createTrainingReadTool } from '../tools/trainingRead.js';
+import { createTrainingReadTool, TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
+import { TRAINING_HELD_TOOL_NAMES } from '../tools/trainingOffer.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import { createDateTimeTool, serverTimeZone } from '../tools/date.js';
@@ -963,6 +965,58 @@ describe('streamAssistantReply', () => {
     expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
+  });
+
+  describe('the tools that write the training, held back outside its conversations (#524)', () => {
+    /** Tools named as the training's, never run: only their offer is looked at. */
+    function heldTools(): ToolDefinition[] {
+      return TRAINING_HELD_TOOL_NAMES.map((name) => ({
+        name,
+        description: 'Unused.',
+        parameters: object({}),
+        kind: 'read',
+        labels: [() => ({ running: 'lit', done: 'a lu', failed: "n'a pas pu lire" })],
+        execute: () => Promise.reject(new Error('unused')),
+      }));
+    }
+
+    const tools = () => [createDateTimeTool(), createTrainingReadTool(), ...heldTools()];
+    const ALL = ['datetime', TRAINING_READ_TOOL_NAME, ...TRAINING_HELD_TOOL_NAMES];
+
+    it('offers the reading alone, with its short rules, until the reply reads the training', async () => {
+      const llm = scriptedLlm([text('Ajouté.')]);
+      const t = await setup(llm, { tools: tools() });
+      await streamAssistantReply(t.context);
+
+      const call = llm.calls[0];
+      expect(call?.tools?.held?.groups).toEqual([
+        { tools: TRAINING_HELD_TOOL_NAMES, after: [TRAINING_READ_TOOL_NAME] },
+      ]);
+      expect(untimed(call?.instructions)).toBe(
+        `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      );
+      // Once read, the whole rules, at the same place, and the rest unchanged.
+      expect(untimed(call?.tools?.held?.instructions(new Set(ALL)))).toBe(
+        `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      );
+    });
+
+    it('offers them all, with the whole rules, in a conversation where a reply read the training', async () => {
+      const llm = scriptedLlm([text('Décalée.')]);
+      const read: ActivityEntry = {
+        label: 'a lu',
+        state: 'done',
+        tool: TRAINING_READ_TOOL_NAME,
+      };
+      const t = await setup(llm, { tools: tools(), earlier: [[read]] });
+      await streamAssistantReply(t.context);
+
+      const call = llm.calls[0];
+      expect(call?.tools?.held).toBeUndefined();
+      expect(call?.tools?.definitions.map(({ name }) => name)).toEqual(ALL);
+      expect(call?.instructions).toContain(trainingInstructions(false));
+      expect(call?.instructions).not.toContain(TRAINING_READ_INSTRUCTIONS);
+    });
   });
 
   it('logs one line at the end, without any text', async () => {

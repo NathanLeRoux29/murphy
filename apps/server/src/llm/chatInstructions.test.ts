@@ -49,6 +49,7 @@ import {
   REPORT_ISSUE_UNAVAILABLE,
   todaySection,
   trainingInstructions,
+  TRAINING_READ_INSTRUCTIONS,
   WEB_SEARCH_INSTRUCTIONS,
 } from './chatInstructions.js';
 
@@ -1146,7 +1147,7 @@ describe('LISTS_INSTRUCTIONS', () => {
 });
 
 describe('the training instructions', () => {
-  function instructions(blocks: { training?: boolean; webSearch?: boolean }): string {
+  function instructions(blocks: { training?: boolean | 'read'; webSearch?: boolean }): string {
     const db = createDb(':memory:', { migrationsFolder });
     onTestFinished(() => {
       db.close();
@@ -1180,6 +1181,22 @@ describe('the training instructions', () => {
     );
     expect(instructions({ training: false })).not.toContain('entraînement');
     expect(instructions({})).not.toContain('entraînement');
+  });
+
+  it('come as one short block, at the same place, while only the reading is offered (#524)', () => {
+    expect(instructions({ training: 'read', webSearch: true })).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        TRAINING_READ_INSTRUCTIONS,
+        WEB_SEARCH_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+    expect(TRAINING_READ_INSTRUCTIONS).toContain(TRAINING_READ_TOOL_NAME);
+    // Short: the whole rules come after the reading, with the tools that write.
+    expect(TRAINING_READ_INSTRUCTIONS.length).toBeLessThan(600);
   });
 
   it('name every tool of the training, and only tools that exist', () => {
