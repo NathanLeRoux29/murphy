@@ -51,7 +51,7 @@ export function useServerCheck(): ServerCheck {
 }
 
 /** How often the server is asked again while it is unreachable and the app on show (#520). */
-export const RECONNECT_INTERVAL_MS = 15_000;
+const RECONNECT_INTERVAL_MS = 15_000;
 
 /**
  * Asks `/health` again every 15 s while the server is unreachable and the app is on show (#520):
