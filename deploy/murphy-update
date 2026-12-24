@@ -240,6 +240,9 @@ health_interrupted() {
 
 main() {
   mkdir -p "$MURPHY_HOME"
+  # Le dossier des APK de l'appli, monté en lecture seule dans murphy : compose refuse de démarrer
+  # si la source d'un montage manque. Créé ici, il reste à l'utilisateur (deploy/murphy-apk y écrit).
+  mkdir -p "$MURPHY_HOME/apk"
   # Un seul murphy-update à la fois.
   exec 9>"$lock_file"
   if ! flock -n 9; then

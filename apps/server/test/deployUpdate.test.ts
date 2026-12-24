@@ -7,6 +7,7 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -393,6 +394,18 @@ describe('deploy/murphy-update', () => {
     expect(runningImage()).toBe(NEW);
     expect(lastGood()).toBe(NEW);
     expect(log()).toContain('réussie');
+  });
+
+  it('prépare le dossier des APK monté par compose, sans toucher à ce qu’il contient', () => {
+    // compose refuse de démarrer murphy si la source d'un montage manque (create_host_path:
+    // false) ; créé par le script, le dossier reste à l'utilisateur, jamais à root.
+    const result = runScript(env({ FAKE_GIT_HEAD: NEW, FAKE_GIT_ORIGIN: NEW }));
+    expect(result.status).toBe(0);
+    expect(statSync(join(home, 'apk')).isDirectory()).toBe(true);
+    writeFileSync(join(home, 'apk', 'murphy-dev-abc.apk'), 'apk');
+    writeFileSync(join(home, '.update-state'), `${OLD}\n`);
+    expect(runScript(env({ FAKE_GIT_HEAD: OLD, FAKE_GIT_ORIGIN: NEW })).status).toBe(0);
+    expect(readFileSync(join(home, 'apk', 'murphy-dev-abc.apk'), 'utf8')).toBe('apk');
   });
 
   it('construit depuis n’importe quel dossier courant (service systemd, cron…)', () => {

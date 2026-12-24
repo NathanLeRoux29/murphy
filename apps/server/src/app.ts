@@ -13,6 +13,7 @@ import type { GmailClient } from './google/gmail.js';
 import type { LlmClient } from './llm/client.js';
 import { TITLE_TIMEOUT_MS } from './llm/title.js';
 import { actionRoutes } from './routes/actions.js';
+import { appUpdateRoutes } from './routes/appUpdates.js';
 import { briefingRoutes } from './routes/briefing.js';
 import { calendarRoutes } from './routes/calendar.js';
 import { googleRoutes } from './routes/google.js';
@@ -211,6 +212,8 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     model: deps.config.llm.model,
     version: deps.version ?? serverVersion(process.env),
   });
+  // The last version of the app built on the PC, and its APK.
+  await app.register(appUpdateRoutes, { dir: deps.config.appUpdatesDir });
   const timers = deps.timers ?? systemTimers;
   const photos = createPhotos({
     db: deps.db,

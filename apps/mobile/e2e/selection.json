@@ -942,6 +942,7 @@
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",
     "apps/server/test/documents.ts",
+    "apps/server/test/e2eAppUpdates.ts",
     "apps/server/test/e2eGmail.ts",
     "apps/server/test/e2eMailAlerts.ts",
     "apps/server/test/e2eMcp.ts",
