@@ -134,7 +134,7 @@ export interface UpdateCheckDeps {
 export type UpdateCheckResult = 'up-to-date' | 'ready' | 'failed' | 'offline';
 
 /** The channel « Mises à jour » and the buttons of its notification. Idempotent. */
-export async function ensureUpdateNotifications({
+async function ensureUpdateNotifications({
   notifications,
 }: Pick<UpdateCheckDeps, 'notifications'>): Promise<void> {
   await notifications.setNotificationChannelAsync(APP_UPDATE_CHANNEL, {
