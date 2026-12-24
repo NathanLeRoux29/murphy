@@ -1088,13 +1088,14 @@ describe('the upgrade to the weeks from Monday to Sunday (#469)', { timeout: 20_
       read.prepare("SELECT week_number FROM training_sessions WHERE id = 's26'").get(),
     ).toEqual({ week_number: 1 });
     // The programs gain, by a later upgrade (#471), when the review offered their sentences: never;
-    // the actions, by another (#477), the error a service answered: none.
+    // the actions, by others, the error a service answered (#477) and what the model reads of its
+    // result (#499): none.
     const [programs = [], weekConversations = [], cardWrites = [], actions = []] = kept;
     expect(dump(read)).toEqual([
       programs.map((row) => ({ ...(row as object), phases_offered_at: null })),
       weekConversations,
       cardWrites,
-      actions.map((row) => ({ ...(row as object), service_error: null })),
+      actions.map((row) => ({ ...(row as object), service_error: null, model_result: null })),
     ]);
     read.close();
   });

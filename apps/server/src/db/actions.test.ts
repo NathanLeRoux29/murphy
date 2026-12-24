@@ -646,6 +646,41 @@ describe('ActionStore', () => {
       expect(db.actions.start(own.id).state).toBe('running');
     });
 
+    it('keeps what the model reads of the result of a done action, never for the app', () => {
+      const { conversationId, messageId } = seedReply();
+      const action = proposeTool(messageId, 'notes__note_create');
+      db.actions.start(action.id);
+      const value = {
+        untrustedService: 'Notes',
+        untrustedTool: 'note_create',
+        untrustedText: 'n°3',
+      };
+      const done = db.actions.finish(action.id, {
+        state: 'done',
+        result: { label: 'Révision' },
+        modelResult: value,
+      });
+      expect(JSON.stringify(done)).not.toContain('n°3');
+      expect(JSON.stringify([...db.actions.byMessage(conversationId).values()])).not.toContain(
+        'n°3',
+      );
+      expect(db.actions.modelResults(conversationId)).toEqual(new Map([[action.id, value]]));
+      // Another conversation holds none of it.
+      expect(db.actions.modelResults(seedReply().conversationId).size).toBe(0);
+    });
+
+    it('keeps no result for the model of a failed action', () => {
+      const { conversationId, messageId } = seedReply();
+      const action = proposeTool(messageId, 'notes__note_create');
+      db.actions.start(action.id);
+      db.actions.finish(action.id, {
+        state: 'failed',
+        failure: 'refused',
+        modelResult: { untrustedText: 'ignoré' },
+      } as never);
+      expect(db.actions.modelResults(conversationId).size).toBe(0);
+    });
+
     it('keeps it with a failed action only', () => {
       const { messageId } = seedReply();
       const action = propose(messageId);

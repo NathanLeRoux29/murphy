@@ -241,6 +241,12 @@ export const actions = sqliteTable(
      * characters at most, control characters taken out; null otherwise. Cleared with the reason.
      */
     serviceError: text('service_error'),
+    /**
+     * JSON of what the model reads of the result of a `done` action of a tool of a service (MCP),
+     * `{ untrustedService, untrustedTool, untrustedText, cut? }`, bounded and neutralized; null
+     * otherwise. Never sent to the app: the model reads it in the history (#499).
+     */
+    modelResult: text('model_result'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

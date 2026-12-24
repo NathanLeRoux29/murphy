@@ -272,7 +272,9 @@ L'action reçoit `serviceError` : le texte de l'erreur du serveur, 300 caractèr
 - Neutralisé par `withoutServerNotes`.
 - En échec : `{ ok: false, error: "Le service a répondu par une erreur.", untrustedError: "…" }`.
 
-Pour l'appli, le résultat d'une carte faite est `{ label: "<summary ou nom de l'outil>" }`, sans `url`.
+Pour l'appli, le résultat d'une carte faite est `{ label: "<summary ou nom de l'outil>" }`, sans `url`. Pour le modèle (#499), l'action garde aussi ce `modelValue` (`model_result`, jamais renvoyé à l'appli) : la note du serveur sur la carte le donne en `serviceResult` dans l'historique ; une carte en échec y donne déjà `untrustedServiceError`.
+
+**Suite après une carte** (#499) : une fois la décision rendue, une carte faite ou en échec fait poursuivre Murphy tout seul. L'appli lance `POST /conversations/:id/action-turn` (`{ actionId }`), comme les tours du briefing ou d'une semaine validée : une réponse sans message du propriétaire, sur une consigne du serveur qui ne porte que l'identifiant de la carte, et qui présente le résultat (ou l'erreur) sans nouvelle validation. Une suite par carte, une seule fois ; si une réponse est en cours, l'appli attend sa fin, Murphy ne répond jamais deux fois en même temps. Une carte annulée ne déclenche rien.
 
 **Retrait d'un serveur** : ses cartes `pending` passent `cancelled`, celles de `failed` aussi. Les anciennes discussions gardent leurs cartes repliées.
 

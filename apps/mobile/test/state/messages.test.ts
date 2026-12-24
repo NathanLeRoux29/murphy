@@ -4463,3 +4463,86 @@ describe('tour lancé par l’appli (#333)', () => {
     },
   );
 });
+
+describe('la suite d’une carte d’un service (#499)', () => {
+  const TRAINING_PATH = `/conversations/${CONVERSATION_ID}/training-turn`;
+  const ACTION_PATH = `/conversations/${CONVERSATION_ID}/action-turn`;
+  const CARD_ID = '00000000-0000-4000-8000-0000000000a9';
+  const TURN = { reason: 'action-decided', actionId: CARD_ID } as const;
+  const turnStart = { type: 'start', assistantMessageId: ASSISTANT_ID } as const;
+
+  /** A store whose turns open streams the test feeds, by path. */
+  function setupTurns() {
+    const streams = new Map<string, FakeStream[]>();
+    const harness = setup((request) => {
+      if (request.method !== 'POST' || ![TRAINING_PATH, ACTION_PATH].includes(request.path)) {
+        return undefined;
+      }
+      const stream = fakeStream(request.signal);
+      streams.set(request.path, [...(streams.get(request.path) ?? []), stream]);
+      return stream.response;
+    });
+    const streamOf = async (path: string): Promise<FakeStream> => {
+      await waitFor(() => {
+        expect(streams.get(path)?.length).toBe(1);
+      });
+      const stream = streams.get(path)?.[0];
+      if (stream === undefined) throw new Error('Flux absent');
+      return stream;
+    };
+    return { harness, streamOf };
+  }
+
+  it('se lance tout de suite quand aucune réponse n’est en cours', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().open(CONVERSATION_ID);
+
+    harness.store.getState().startTurnAfterReply(CONVERSATION_ID, TURN);
+
+    const stream = await streamOf(ACTION_PATH);
+    const post = harness.requests.find((r) => r.method === 'POST');
+    expect(post).toMatchObject({ path: ACTION_PATH, body: { actionId: CARD_ID } });
+    stream.push(turnStart, delta('Ta note est créée.'), done);
+    stream.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ta note est créée.', 'complete']);
+  });
+
+  it('attend la fin de la réponse en cours : Murphy ne répond jamais deux fois à la fois', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
+    const first = await streamOf(TRAINING_PATH);
+
+    harness.store.getState().startTurnAfterReply(CONVERSATION_ID, TURN);
+    expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(0);
+
+    first.push(turnStart, delta('Belle semaine.'), done);
+    first.close();
+    const next = await streamOf(ACTION_PATH);
+    next.push({ ...turnStart, assistantMessageId: CARD_ID }, delta('Ta note est créée.'), done);
+    next.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    // The conversation is read again before the turn (`startTurn`): the fake server's messages,
+    // then the turn after the card.
+    expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ta note est créée.', 'complete']);
+    expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(1);
+  });
+
+  it('est oubliée quand la discussion est quittée avant la fin de la réponse', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
+    await streamOf(TRAINING_PATH);
+
+    harness.store.getState().startTurnAfterReply(CONVERSATION_ID, TURN);
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(0);
+  });
+});

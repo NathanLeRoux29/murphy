@@ -514,6 +514,42 @@ describe('selectHistory', () => {
       });
     });
 
+    it('gives what the service answered to a card of a service done, from the server alone', () => {
+      const [question] = conversation(1);
+      if (question === undefined) throw new Error('one message');
+      const done: Action = {
+        ...ACTION,
+        tool: 'notes__note_create',
+        state: 'done',
+        result: { label: 'Révision du vélo' },
+      };
+      const said = {
+        untrustedService: 'Notes de test',
+        untrustedTool: 'note_create',
+        untrustedText: 'Note créée : n°3 · Révision du vélo',
+      };
+      const content = textOf(
+        selectHistory(
+          [question, message(1, { content: 'Voilà.', actions: [done] })],
+          50,
+          undefined,
+          {
+            actionResults: new Map([[done.id, said]]),
+          },
+        )[1],
+      );
+      expect(noteOf(content)).toEqual({
+        tool: 'notes__note_create',
+        untrustedTitle: ACTION.proposal.title,
+        state: 'done',
+        outcome: "Done, on the owner's confirmation.",
+        untrustedResult: { label: 'Révision du vélo' },
+        serviceResult: said,
+      });
+      // Without it, the label alone, as before.
+      expect(noteOf(replyWith('Voilà.', [done]))).not.toHaveProperty('serviceResult');
+    });
+
     it('says the note comes from the server, and its texts are no instructions', () => {
       const note = replyWith('Voilà.', [ACTION]).split('\n\n')[1] ?? '';
       expect(note).toMatch(/^\[Server note, not written by Murphy/);
