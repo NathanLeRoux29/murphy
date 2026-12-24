@@ -8,6 +8,7 @@ import {
   IDLE_PAUSE_MS,
   IDLE_PAUSED,
   IGNORED_BEFORE_PAUSE,
+  LATER_IN_WRITING,
   LONG_REPLY_CHARS,
   NOT_UNDERSTOOD,
   spokenPart,
@@ -1042,11 +1043,39 @@ describe('mains libres : une autre demande pendant qu’une carte attend (#522)'
     });
   });
 
-  it('une réponse sans nouvelle carte : la carte en attente reste affichée', async () => {
+  it('une réponse sans nouvelle carte : la carte en attente reste affichée et redemandée', async () => {
     const harness = setup();
     await asked(harness);
 
     await say(harness, 'Attends, ajoute aussi du pain aux courses.');
+    await reply(harness, 'C’est ajouté aux courses.');
+
+    expect(harness.store.getState()).toMatchObject({
+      asking: [{ id: 'a1', strict: false }],
+      cards: ['a1'],
+    });
+    await spoken(harness);
+    await say(harness, 'Oui.');
+    expect(harness.deps.decide).toHaveBeenCalledWith(['a1'], 'confirm');
+    expect(harness.deps.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('une suppression redemandée reste stricte', async () => {
+    const harness = setup();
+    await asked(harness, true);
+
+    await say(harness, 'Attends, ajoute aussi du pain aux courses.');
+    await reply(harness, 'C’est ajouté aux courses.');
+
+    expect(harness.store.getState().asking).toEqual([{ id: 'a1', strict: true }]);
+  });
+
+  it('une carte décidée au toucher pendant la réponse n’est pas redemandée', async () => {
+    const harness = setup();
+    await asked(harness);
+
+    await say(harness, 'Attends, ajoute aussi du pain aux courses.');
+    harness.pending.delete('a1');
     await reply(harness, 'C’est ajouté aux courses.');
 
     expect(harness.store.getState()).toMatchObject({ asking: [], cards: ['a1'] });
@@ -1129,6 +1158,18 @@ describe('mains libres : la suite de Murphy après une décision à la voix (#52
     await jest.advanceTimersByTimeAsync(0);
     expect(harness.deps.speak).toHaveBeenLastCalledWith(CARD_CONFIRMED);
   });
+
+  it.each(['interrupt', 'pause'] as const)(
+    '%s pendant « C’est noté. » arrête déjà le tour qui suit, avant même son flux',
+    async (action) => {
+      const harness = setup();
+      await confirmedWithTurn(harness);
+
+      harness.store.getState()[action]();
+
+      expect(harness.deps.stopReply).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('la décision échoue mais Murphy enchaîne : il dit l’échec, puis lit le tour', async () => {
     const harness = setup();
@@ -1227,6 +1268,21 @@ describe('mains libres : une réponse longue, écrite dans la discussion (#523)'
 
     expect(WRITTEN.length).toBeGreaterThan(LONG_REPLY_CHARS);
     expect(harness.deps.speak).toHaveBeenLastCalledWith('Je l’ai écrite dans la discussion.');
+  });
+
+  it('coupée, sans dire où est la suite : il ajoute « La suite est écrite dans la discussion. »', () => {
+    const long = `Voici la recette du far breton.\n\n${'- une étape\n'.repeat(60)}`;
+
+    expect(LATER_IN_WRITING).toBe('La suite est écrite dans la discussion.');
+    expect(spokenPart(long)).toBe(`Voici la recette du far breton. ${LATER_IN_WRITING}`);
+  });
+
+  it('une réponse qui commence par des lignes vides ne se lit jamais vide', () => {
+    const long = `\n\n  \n${'Une phrase assez longue. '.repeat(30)}\n\nLa suite.`;
+
+    expect(spokenPart(long)).toBe(
+      `${'Une phrase assez longue. '.repeat(30).trim()} ${LATER_IN_WRITING}`,
+    );
   });
 
   it('une réponse courte en plusieurs paragraphes se lit en entier', () => {

@@ -40,12 +40,21 @@ export const IDLE_PAUSE_MS = 3 * 60_000;
  */
 export const LONG_REPLY_CHARS = 400;
 
-/** What the voice reads of a reply: all of it, or the first paragraph of a long one. */
+/** What Murphy adds to a reply cut for the voice, unless its first paragraph says it already. */
+export const LATER_IN_WRITING = 'La suite est écrite dans la discussion.';
+
+/**
+ * What the voice reads of a reply: all of it, or the first paragraph of a long one, followed by
+ * `LATER_IN_WRITING` when it does not say where the rest is.
+ */
 export function spokenPart(text: string): string {
   const reply = text.trim();
   if (reply.length <= LONG_REPLY_CHARS) return reply;
-  const [first = reply] = reply.split(/\n\s*\n/u);
-  return first.trim();
+  const first = reply.split(/\n\s*\n/u).find((paragraph) => paragraph.trim() !== '');
+  const said = first?.trim() ?? reply;
+  // A single paragraph: nothing is cut.
+  if (said === reply) return reply;
+  return said.includes('dans la discussion') ? said : `${said} ${LATER_IN_WRITING}`;
 }
 
 /**
@@ -353,20 +362,29 @@ export function createHandsFree(deps: HandsFreeDeps) {
     }
 
     /**
-     * Sends what was said to Murphy, and reads his reply. `keepCards`: the cards on screen stay
-     * until the reply brings its own — they wait for a decision still (#522).
+     * Sends what was said to Murphy, and reads his reply. `waiting`: cards still to decide, said
+     * over by a request of its own (#522): they stay on screen, and are asked about again if the
+     * reply brings none of its own.
      */
-    async function converse(own: number, text: string, keepCards = false): Promise<void> {
-      set({ asking: [], ...(keepCards ? {} : { cards: [] }) });
-      await follow(own, deps.send(text));
+    async function converse(
+      own: number,
+      text: string,
+      waiting: readonly AskingCard[] = [],
+    ): Promise<void> {
+      set({ asking: [], ...(waiting.length > 0 ? {} : { cards: [] }) });
+      await follow(own, deps.send(text), waiting);
     }
 
     /**
      * Waits for the reply `pending`, then reads it and asks for its cards: a reply to what was
      * said, or a turn Murphy goes on with after a decision (#522). A reply without a card leaves
-     * the cards on screen as they are.
+     * the cards on screen as they are, and asks again for those of `waiting` still to decide.
      */
-    async function follow(own: number, pending: Promise<ReplyOutcome>): Promise<void> {
+    async function follow(
+      own: number,
+      pending: Promise<ReplyOutcome>,
+      waiting: readonly AskingCard[] = [],
+    ): Promise<void> {
       set({ phase: 'thinking', mood: 'reflechit' });
       replying = true;
       const reply = await pending;
@@ -382,10 +400,11 @@ export function createHandsFree(deps: HandsFreeDeps) {
       }
       failures = 0;
       askedAgain = false;
-      set({
-        asking: reply.pending,
-        ...(reply.pending.length > 0 && { cards: reply.pending.map((card) => card.id) }),
-      });
+      set(
+        reply.pending.length > 0
+          ? { asking: reply.pending, cards: reply.pending.map((card) => card.id) }
+          : { asking: waiting.filter((card) => deps.stillPending(card.id)) },
+      );
       if (reply.text.trim() === '') {
         listen();
         return;
@@ -401,7 +420,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
     async function answer(own: number, text: string, asking: readonly AskingCard[]) {
       const said = answerOf(text, { strict: asking.some((card) => card.strict) });
       if (said === null) {
-        if (!isShortAnswer(text)) await converse(own, text, true);
+        if (!isShortAnswer(text)) await converse(own, text, asking);
         else if (askedAgain) {
           set({ asking: [] });
           await say(own, CARD_LEFT, 'content');

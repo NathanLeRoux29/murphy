@@ -4567,6 +4567,22 @@ describe('la suite d’une carte d’un service (#499)', () => {
     expect(seen.find(([idle]) => idle)?.[1]).toBe('Ta note est créée.');
   });
 
+  it('un arrêt pendant que la discussion est relue annule le tour avant son flux (#522)', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().open(CONVERSATION_ID);
+
+    const launched = harness.store.getState().startTurn(CONVERSATION_ID, TURN);
+    harness.store.getState().stop();
+
+    await expect(launched).resolves.toBe(false);
+    expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(0);
+    expect(harness.store.getState()).toMatchObject({ replying: false, turnsStarting: 0 });
+
+    // Le tour suivant n'en est pas gêné.
+    await expect(harness.store.getState().startTurn(CONVERSATION_ID, TURN)).resolves.toBe(true);
+    await streamOf(ACTION_PATH);
+  });
+
   it('un tour en attente oublié avec la discussion ne compte plus (#522)', async () => {
     const { harness, streamOf } = setupTurns();
     await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });

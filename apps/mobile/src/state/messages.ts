@@ -210,7 +210,10 @@ interface MessagesState {
    * launched one after the other, never two at once, and forgotten with the conversation left.
    */
   startTurnAfterReply(conversationId: string, turn: AppTurn): void;
-  /** Stops the reply in progress: the partial text stays. */
+  /**
+   * Stops the reply in progress: the partial text stays. A turn of `startTurn` whose reply does
+   * not stream yet never starts.
+   */
   stop(): void;
   /**
    * Leaves the open conversation, deleted: stops the reply in progress, ignores what its stream
@@ -684,13 +687,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * with the conversation left.
    */
   let turnsAfterReply: AppTurn[] = [];
-  /** The `startTurn` under way, before their reply streams or they give up. */
-  let launching = 0;
+  /**
+   * The `startTurn` under way, before their reply streams or they give up: `stop` cancels them
+   * there, while their conversation is read and nothing streams yet to stop (#522).
+   */
+  const launches = new Set<{ stopped: boolean }>();
 
   return create<MessagesState>()((set, get) => {
     /** Tells `turnsStarting` afresh. */
     function countTurns(): void {
-      set({ turnsStarting: launching + turnsAfterReply.length });
+      set({ turnsStarting: launches.size + turnsAfterReply.length });
     }
 
     function stopPolling(): void {
@@ -834,10 +840,17 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       countTurns();
     }
 
-    /** Launches a turn asked by the app (`startTurn`), once its conversation is read. */
-    async function launchTurn(conversationId: string, turn: AppTurn): Promise<boolean> {
+    /**
+     * Launches a turn asked by the app (`startTurn`), once its conversation is read, unless
+     * `launch` was stopped meanwhile.
+     */
+    async function launchTurn(
+      conversationId: string,
+      turn: AppTurn,
+      launch: { stopped: boolean },
+    ): Promise<boolean> {
       await get().open(conversationId);
-      if (get().conversationId !== conversationId || !canSend()) return false;
+      if (launch.stopped || get().conversationId !== conversationId || !canSend()) return false;
       localCount += 1;
       const replyKey = `local-reply-${String(localCount)}`;
       set({
@@ -1320,7 +1333,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         messages: {},
         loaded,
         replying: false,
-        turnsStarting: launching,
+        turnsStarting: launches.size,
         error: null,
         errorCode: null,
         errorKind: null,
@@ -1631,13 +1644,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       async startTurn(conversationId, turn) {
-        launching += 1;
+        const launch = { stopped: false };
+        launches.add(launch);
         countTurns();
         try {
-          return await launchTurn(conversationId, turn);
+          return await launchTurn(conversationId, turn, launch);
         } finally {
           // Its reply streams by now, or it gave up.
-          launching -= 1;
+          launches.delete(launch);
           countTurns();
         }
       },
@@ -1653,6 +1667,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       stop() {
+        // A turn still reading its conversation never starts (#522).
+        for (const launch of launches) launch.stopped = true;
         active?.stop();
       },
 
