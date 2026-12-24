@@ -1,3 +1,5 @@
+import type { TrainingTurnRequest } from '@murphy/shared';
+
 import { ApiError } from '../../src/api/errors';
 import {
   createTrainingTurnOpener,
@@ -65,6 +67,22 @@ describe('ouverture d’un tour de Murphy lancé par l’appli', () => {
     // Over: a later press launches again.
     await open({ reason: 'week-review' });
     expect(deps.turnConversation).toHaveBeenCalledTimes(2);
+  });
+
+  it('deux tours différents en même temps se lancent tous les deux (#528)', async () => {
+    const { deps, open } = setup();
+    const PAIN_ID = '77777777-7777-4777-8777-777777777777';
+    const touched: TrainingTurnRequest = {
+      reason: 'pains-morning',
+      sessionId: SESSION_ID,
+      painIds: [PAIN_ID],
+    };
+    const worse: TrainingTurnRequest = { ...touched, answer: 'worse' };
+
+    // Le corps touché, puis « Moins bien » pendant que la discussion s'ouvre.
+    await Promise.all([open(touched), open(worse), open({ ...touched })]);
+
+    expect(deps.startTurn.mock.calls.map(([, request]) => request)).toEqual([touched, worse]);
   });
 
   it('un échec dit pourquoi, sans rien ouvrir', async () => {

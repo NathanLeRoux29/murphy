@@ -18,6 +18,7 @@ import {
   setBriefingOpener,
   setAppUpdateOpener,
   setMailAlertsOpener,
+  setPainsMorningOpener,
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
@@ -45,6 +46,9 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
 // Le toucher du bilan de la semaine (#336) ouvre la discussion de la semaine et y lance le bilan :
 // branché ici, avant la réponse initiale d'une appli ouverte par la notification.
 setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
+// Le toucher du lendemain matin d'une séance (#528), ou son « Moins bien », ouvre la discussion de
+// la séance, où Murphy demande comment vont les douleurs.
+setPainsMorningOpener((turn) => openTrainingTurn(turn));
 // Le toucher du briefing du matin (#386) ouvre la discussion du jour, et y lance le briefing s'il
 // n'est pas encore rédigé.
 setBriefingOpener(openBriefing);

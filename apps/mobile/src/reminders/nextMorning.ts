@@ -7,9 +7,10 @@ import { REMINDERS_CHANNEL } from './plan';
 /**
  * The notification of the next morning (#335): after a session where a followed pain was noted,
  * the phone asks the morning after how it feels — « Mieux », « Pareil » or « Moins bien ». The
- * answer goes through the offline queue of the reminders (`respond.ts`, `queue.ts`). Scheduled
- * only once the server took the feeling (`TrainingFeeling`): it refuses (409) an answer for a
- * session not done or a pain not noted during it.
+ * answer goes through the offline queue of the reminders (`respond.ts`, `queue.ts`). Touched, or
+ * answered « Moins bien », it opens the session's discussion, where Murphy asks how the pains are
+ * (#528). Scheduled only once the server took the feeling (`TrainingFeeling`): it refuses (409) an
+ * answer for a session not done or a pain not noted during it.
  */
 
 /**
