@@ -45,6 +45,8 @@ export const LISTS_FULL =
 export const LIST_ITEM_UNKNOWN =
   'No item of that text in that list: nothing was done. Read the list with action read, then ' +
   'name the item by its exact text, or by the id it gives.';
+export const LIST_ITEMS_ALREADY_TO_DO =
+  'Every item is already on that list, still to do: nothing was added. Tell the owner.';
 export const LIST_ITEM_AMBIGUOUS =
   'Several items of the list match that text: nothing was done. Read the list with action read, ' +
   'then name the item by the id it gives.';
@@ -271,10 +273,15 @@ function detailOf(
   return read === undefined ? { refusal: LIST_UNKNOWN } : { read };
 }
 
-/** The item of a list its text names, or its identifier; the matches when the text is ambiguous. */
+/**
+ * The item of a list its text names, or its identifier; the matches when the text is ambiguous.
+ * Among items of the same text, `checked` (when given) picks the one that stands so (#518): the
+ * one to do for a check, the checked one for an uncheck.
+ */
 function itemOf(
-  items: readonly { id: string; text: string }[],
+  items: readonly { id: string; text: string; checked: boolean }[],
   item: { itemText?: string; itemId?: string },
+  checked?: boolean,
 ): { id: string; text: string } | { matches: typeof items } | undefined {
   if (item.itemId !== undefined) {
     return items.find((candidate) => candidate.id === item.itemId);
@@ -284,6 +291,8 @@ function itemOf(
   const key = listNameKey(cleanListText(item.itemText ?? ''));
   const matches = items.filter((candidate) => listNameKey(candidate.text) === key);
   if (matches.length === 1) return matches[0];
+  const standing = matches.filter((candidate) => candidate.checked === checked);
+  if (standing.length === 1) return standing[0];
   return matches.length === 0 ? undefined : { matches };
 }
 
@@ -420,19 +429,32 @@ function act(
       };
     }
     case 'add': {
-      const aim = aimOf(db, action.list);
+      const aim = detailOf(db, action.list);
       if ('refusal' in aim) return { ok: false, error: aim.refusal };
-      const added = db.lists.addItems(aim.id, action.items);
+      const { list, items } = aim.read;
+      // No second copy of an item still to do, nor twice the same in one addition (#518): an item
+      // only checked comes back as a new one to do.
+      const toDo = items.filter(({ checked }) => !checked);
+      const seen = new Set(toDo.map(({ text }) => listNameKey(text)));
+      const already = new Map<string, ListItem>();
+      const fresh: string[] = [];
+      for (const text of action.items) {
+        const key = listNameKey(cleanListText(text));
+        const there = toDo.find((item) => listNameKey(item.text) === key);
+        if (there !== undefined) already.set(there.id, there);
+        else if (!seen.has(key)) fresh.push(text);
+        seen.add(key);
+      }
+      if (fresh.length === 0) return refusal(LIST_ITEMS_ALREADY_TO_DO);
+      const added = db.lists.addItems(list.id, fresh);
+      const modelItem = ({ id, text, checked }: ListItem) => ({ id, untrustedText: text, checked });
       return {
         ok: true,
         value: {
           action: 'added',
-          list: { id: aim.id, untrustedName: aim.name },
-          items: added.map(({ id, text, checked }) => ({
-            id,
-            untrustedText: text,
-            checked,
-          })),
+          list: { id: list.id, untrustedName: list.name },
+          items: added.map(modelItem),
+          ...(already.size === 0 ? {} : { alreadyToDo: [...already.values()].map(modelItem) }),
         },
       };
     }
@@ -444,7 +466,12 @@ function act(
       }
       const aim = detailOf(db, action.list);
       if ('refusal' in aim) return { ok: false, error: aim.refusal };
-      const found = itemOf(aim.read.items, action);
+      // A check aims at an item to do, an uncheck at a checked one.
+      const found = itemOf(
+        aim.read.items,
+        action,
+        action.action === 'remove' ? undefined : action.action === 'uncheck',
+      );
       if (found === undefined) return { ok: false, error: LIST_ITEM_UNKNOWN };
       if ('matches' in found) return { ok: false, error: LIST_ITEM_AMBIGUOUS };
       if (action.action === 'remove') {
@@ -503,7 +530,9 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       "Read and change the owner's lists of items (shopping, to-do…). action list lists the " +
       'lists, with their counts of items still to do and in all; read gives one list, its items ' +
       'to do first, then the checked ones; create makes a new list; add appends items at the ' +
-      'end; check and uncheck tick or untick one item; remove takes one item out; rename renames ' +
+      'end, never a second copy of one still to do (alreadyToDo names those); check and uncheck ' +
+      'tick or untick one item, among items of the same text the one to do or the checked one; ' +
+      'remove takes one item out; rename renames ' +
       'a list. Find a list by its name, whatever the case or the accents; once nothing matches, ' +
       'a leading article or possessive of French is dropped (« les courses » finds « Courses »), ' +
       'a list really named with one answering to its exact name (« Les Misérables »). When no ' +
