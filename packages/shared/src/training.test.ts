@@ -42,6 +42,7 @@ import {
   trainingProfileSchema,
   trainingProfileUpdateRequestSchema,
   trainingProgramSchema,
+  trainingProgressResponseSchema,
   trainingRunBlockSchema,
   trainingRunLogRequestSchema,
   trainingRunLogSchema,
@@ -1057,6 +1058,87 @@ describe('trainingExerciseProgressResponseSchema', () => {
       }).points;
     expect(points(point({ day: '2026-02-30' }))).toEqual([]);
     expect(points(point({ workloadKg: -1 }))).toEqual([]);
+  });
+});
+
+describe('trainingProgressResponseSchema', () => {
+  const set = (overrides: Record<string, unknown> = {}) => ({
+    reps: 10,
+    loadKg: 40,
+    durationSeconds: null,
+    ...overrides,
+  });
+  const point = (overrides: Record<string, unknown> = {}) => ({
+    sessionId: ID,
+    day: '2026-12-16',
+    value: 40,
+    sets: [set(), set()],
+    ...overrides,
+  });
+  const exercise = (overrides: Record<string, unknown> = {}) => ({
+    key: `exercise:${ID2}`,
+    exerciseId: ID2,
+    name: 'Presse à cuisses',
+    kind: 'load',
+    points: [point()],
+    ...overrides,
+  });
+  const run = (overrides: Record<string, unknown> = {}) => ({
+    sessionId: ID3,
+    day: '2026-12-22',
+    type: 'run',
+    title: 'Footing',
+    distanceMeters: 6_100,
+    durationSeconds: 2_340,
+    elevationGainMeters: null,
+    ...overrides,
+  });
+  const read = (value: Record<string, unknown>) => trainingProgressResponseSchema.parse(value);
+
+  it('reads the curves of the exercises and the runs', () => {
+    const parsed = read({
+      exercises: [
+        exercise(),
+        exercise({ key: 'name:gainage', exerciseId: null, name: 'Gainage', kind: 'duration' }),
+      ],
+      runs: [run(), run({ distanceMeters: null, type: 'trail', elevationGainMeters: 120 })],
+    });
+    expect(parsed.exercises.map((entry) => entry.kind)).toEqual(['load', 'duration']);
+    expect(parsed.runs).toHaveLength(2);
+  });
+
+  it('leaves out a damaged exercise, point or run, and keeps the others', () => {
+    const parsed = read({
+      exercises: [
+        exercise({ kind: 'weight' }),
+        exercise({ points: [point(), point({ day: '2026-02-30' }), point({ value: -1 })] }),
+        exercise({ points: [point({ sets: [] })] }),
+        exercise({ points: [point({ sets: [set({ reps: null, durationSeconds: null })] })] }),
+      ],
+      runs: [run(), run({ type: 'gym' }), run({ durationSeconds: 0 })],
+    });
+    // The second exercise keeps its point alone; the others are left out, the last two without
+    // any point left.
+    expect(parsed.exercises.map((entry) => entry.points.length)).toEqual([1]);
+    expect(parsed.runs).toHaveLength(1);
+  });
+
+  it('holds the sets of an exercise named twice in a session, as many as the session holds', () => {
+    const many = Array.from({ length: MAX_EXERCISES_PER_SESSION * MAX_SETS_PER_EXERCISE }, () =>
+      set(),
+    );
+    expect(
+      read({ exercises: [exercise({ points: [point({ sets: many })] })], runs: [] }).exercises,
+    ).toHaveLength(1);
+    expect(
+      read({ exercises: [exercise({ points: [point({ sets: [...many, set()] })] })], runs: [] })
+        .exercises,
+    ).toEqual([]);
+  });
+
+  it('refuses a response without its lists', () => {
+    refuses(trainingProgressResponseSchema, { exercises: [] });
+    refuses(trainingProgressResponseSchema, { runs: [] });
   });
 });
 

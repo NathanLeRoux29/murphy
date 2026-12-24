@@ -736,7 +736,8 @@ export const trainingExerciseSummarySchema = z.object({
  *   feeling and the pains during: `trainingFeedbackRequestSchema`;
  * - move, postpone or skip a session: `trainingSessionRescheduleRequestSchema`;
  * - the history: `trainingHistoryResponseSchema`; the progress of an exercise,
- *   `trainingExerciseProgressResponseSchema`;
+ *   `trainingExerciseProgressResponseSchema`; of every exercise and of the runs,
+ *   `trainingProgressResponseSchema`;
  * - the answer of the next morning: `trainingNextMorningRequestSchema`;
  * - the catalog: a search, `trainingExerciseSearchQuerySchema` (the query string) answered with
  *   `trainingExerciseSearchResponseSchema`; an entry, `trainingExerciseSchema`.
@@ -871,6 +872,69 @@ export const trainingExerciseProgressResponseSchema = z.object({
   exerciseId: z.uuid(),
   name: trainingTitleSchema,
   points: readEach(exerciseProgressPointSchema),
+});
+
+/**
+ * The kind of an exercise, as its sets done tell it (#529): with a load (a set noted with more
+ * than 0 kg), else timed (a set with a duration), else at body weight.
+ */
+export const trainingProgressKindSchema = z.enum(['load', 'reps', 'duration']);
+
+/**
+ * An exercise in one session done: the measure of its kind — the heaviest load (kg), the most
+ * repetitions in one set, the longest set (s) — and its sets as noted, in order. An exercise
+ * outside the catalog may come twice in a session under the same name: its sets are then all
+ * there.
+ */
+const progressPointSchema = z.object({
+  sessionId: z.uuid(),
+  day: calendarDaySchema,
+  value: z
+    .number()
+    .min(0)
+    .max(Math.max(MAX_TRAINING_LOAD_KG, MAX_TRAINING_REPS, MAX_SET_DURATION_SECONDS)),
+  sets: z
+    .array(trainingSetDoneSchema)
+    .min(1)
+    .max(MAX_EXERCISES_PER_SESSION * MAX_SETS_PER_EXERCISE),
+});
+
+/**
+ * The curve of an exercise: one of the catalog (`exerciseId`), or one outside it, known by its
+ * name; `key` tells them apart. Its points are read one by one, the oldest first; an exercise
+ * without any point left is left out.
+ */
+const progressExerciseSchema = z
+  .object({
+    key: z
+      .string()
+      .min(1)
+      .max(MAX_TRAINING_TITLE_LENGTH + 40),
+    exerciseId: z.uuid().nullable(),
+    name: trainingTitleSchema,
+    kind: trainingProgressKindSchema,
+    points: readEach(progressPointSchema),
+  })
+  .refine((exercise) => exercise.points.length > 0, { error: 'An exercise without any point.' });
+
+/** A run noted of a session done; one without a distance has no pace. */
+const progressRunSchema = z.object({
+  sessionId: z.uuid(),
+  day: calendarDaySchema,
+  type: trainingSessionTypeSchema.refine(isTrainingRunType, { error: 'Not a run.' }),
+  title: trainingTitleSchema,
+  distanceMeters: runDoneFields.distanceMeters,
+  durationSeconds: runDoneFields.durationSeconds,
+  elevationGainMeters: runDoneFields.elevationGainMeters,
+});
+
+/**
+ * The progress of every exercise done and of the runs, in one reading (#529): the exercises the
+ * latest done first, the runs the oldest first; each read one by one.
+ */
+export const trainingProgressResponseSchema = z.object({
+  exercises: readEach(progressExerciseSchema),
+  runs: readEach(progressRunSchema),
 });
 
 const nonEmpty = { error: 'Nothing to change.' } as const;
@@ -1026,6 +1090,11 @@ export type TrainingHistoryResponse = z.infer<typeof trainingHistoryResponseSche
 export type TrainingExerciseProgressResponse = z.infer<
   typeof trainingExerciseProgressResponseSchema
 >;
+export type TrainingProgressKind = z.infer<typeof trainingProgressKindSchema>;
+export type TrainingProgressResponse = z.infer<typeof trainingProgressResponseSchema>;
+export type TrainingProgressExercise = TrainingProgressResponse['exercises'][number];
+export type TrainingProgressPoint = TrainingProgressExercise['points'][number];
+export type TrainingProgressRun = TrainingProgressResponse['runs'][number];
 export type TrainingExerciseSearchQuery = z.infer<typeof trainingExerciseSearchQuerySchema>;
 export type TrainingExerciseSearchResponse = z.infer<typeof trainingExerciseSearchResponseSchema>;
 export type TrainingProfileRequest = z.infer<typeof trainingProfileRequestSchema>;
