@@ -21,7 +21,6 @@ import {
   programProgress,
   programStage,
   programWeekState,
-  progressExerciseOf,
   relativeDay,
   sessionBadge,
   sessionsDoneLabel,
@@ -45,7 +44,6 @@ import {
   activeProgram,
   back,
   fridayIntervals,
-  history,
   knee,
   kneeHistory,
   lastWeekGym,
@@ -291,13 +289,6 @@ describe('l’historique', () => {
     expect(sessionsDoneLabel(2, 5)).toBe('2 séances sur 5');
     expect(sessionsDoneLabel(1, 4)).toBe('1 séance sur 4');
     expect(sessionsDoneLabel(0, 1)).toBe('0 séance sur 1');
-  });
-
-  it('choisit l’exercice du catalogue le plus récent fait avec une charge', () => {
-    // Le serveur range les séances d'une semaine de la plus ancienne à la plus récente : le
-    // développé couché du lundi 21 est plus ancien que le squat du mercredi 23.
-    expect(progressExerciseOf(history)).toBe(lastWeekGym.exercises[0]?.exerciseId);
-    expect(progressExerciseOf({ weeks: [] })).toBeNull();
   });
 });
 

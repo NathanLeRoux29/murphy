@@ -237,6 +237,11 @@ export default function RootLayout() {
             options={{ headerShown: false }}
           />
           <Stack.Screen
+            name="progress/index"
+            // Les progrès dessinent leur en-tête, comme la fiche d'un exercice.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="briefing-settings"
             options={{
               title: 'Briefing du matin',

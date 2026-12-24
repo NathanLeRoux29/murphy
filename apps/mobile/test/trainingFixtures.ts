@@ -1,11 +1,11 @@
 import type {
   TrainingActiveProgramResponse,
-  TrainingExerciseProgressResponse,
   TrainingHistoryResponse,
   TrainingPain,
   TrainingPainHistoryResponse,
   TrainingProfile,
   TrainingProgram,
+  TrainingProgressResponse,
   TrainingSessionDetail,
 } from '@murphy/shared';
 
@@ -19,6 +19,7 @@ export const KNEE_ID = 'a1b2c3d4-0000-4000-8000-0000000000a1';
 export const BACK_ID = 'a1b2c3d4-0000-4000-8000-0000000000a2';
 export const SQUAT_ID = 'a1b2c3d4-0000-4000-8000-0000000000e1';
 export const BENCH_ID = 'a1b2c3d4-0000-4000-8000-0000000000e2';
+export const PRESS_ID = 'a1b2c3d4-0000-4000-8000-0000000000e3';
 
 /** A session id, from its number. */
 function sessionId(n: number): string {
@@ -395,42 +396,133 @@ export const history: TrainingHistoryResponse = {
   ],
 };
 
-/** The squat's progress, from 10 to 16 kg. */
-export const squatProgress: TrainingExerciseProgressResponse = {
-  exerciseId: SQUAT_ID,
-  name: 'Squat avec haltères',
-  points: [
+/** Sets of `reps` repetitions at `loadKg`, one per entry of `reps`. */
+function liftedSets(reps: readonly number[], loadKg: number | null) {
+  return reps.map((count) => ({ reps: count, loadKg, durationSeconds: null }));
+}
+
+/** Sets held `seconds`, one per entry. */
+function heldSets(seconds: readonly number[]) {
+  return seconds.map((durationSeconds) => ({ reps: null, loadKg: null, durationSeconds }));
+}
+
+/** A point of a curve: session `n`, on `day`, its measure and its sets. */
+function point(
+  n: number,
+  day: string,
+  value: number,
+  sets: { reps: number | null; loadKg: number | null; durationSeconds: number | null }[],
+) {
+  return { sessionId: sessionId(n), day, value, sets };
+}
+
+/**
+ * The progress of every exercise and of the runs (#529), as the mockup shows it, the server's
+ * order: the leg press of the catalog (25 to 40 kg), the push-ups at body weight (noted at 0 kg,
+ * or without a load), a squat steady at 30 kg, a timed plank, a bench press going down, a row done
+ * once; four runs, one without a distance.
+ */
+export const progress: TrainingProgressResponse = {
+  exercises: [
     {
-      sessionId: sessionId(20),
-      day: '2026-12-09',
-      sets: 3,
-      reps: 30,
-      workloadKg: 300,
-      maxLoadKg: 10,
+      key: `exercise:${PRESS_ID}`,
+      exerciseId: PRESS_ID,
+      name: 'Presse à cuisses',
+      kind: 'load',
+      points: [
+        point(30, '2026-12-09', 25, liftedSets([10, 10, 10], 25)),
+        point(32, '2026-12-15', 30, liftedSets([10, 10, 8], 30)),
+        point(34, '2026-12-18', 35, liftedSets([10, 10, 10], 35)),
+        point(36, '2026-12-23', 40, liftedSets([10, 10, 10], 40)),
+      ],
     },
     {
-      sessionId: sessionId(21),
-      day: '2026-12-16',
-      sets: 3,
-      reps: 30,
-      workloadKg: 360,
-      maxLoadKg: 12,
+      key: 'name:pompes',
+      exerciseId: null,
+      name: 'Pompes',
+      kind: 'reps',
+      points: [
+        point(30, '2026-12-09', 10, liftedSets([10, 10, 8], 0)),
+        point(32, '2026-12-15', 10, liftedSets([10, 10, 10], null)),
+        point(34, '2026-12-18', 12, liftedSets([12, 10, 10], 0)),
+        point(35, '2026-12-22', 14, liftedSets([14, 12, 12], 0)),
+      ],
     },
     {
-      sessionId: sessionId(12),
-      day: '2026-12-23',
-      sets: 3,
-      reps: 30,
-      workloadKg: 420,
-      maxLoadKg: 14,
+      key: 'name:squat a la barre guidee',
+      exerciseId: null,
+      name: 'Squat à la barre guidée',
+      kind: 'load',
+      points: [
+        point(31, '2026-12-11', 25, liftedSets([10, 10, 10], 25)),
+        point(33, '2026-12-16', 30, liftedSets([10, 10, 10], 30)),
+        point(37, '2026-12-21', 30, liftedSets([10, 10, 10], 30)),
+      ],
     },
     {
-      sessionId: sessionId(22),
-      day: '2026-12-30',
-      sets: 3,
-      reps: 30,
-      workloadKg: 480,
-      maxLoadKg: 16,
+      key: 'name:gainage lateral planche laterale',
+      exerciseId: null,
+      name: 'Gainage latéral (planche latérale)',
+      kind: 'duration',
+      points: [
+        point(33, '2026-12-16', 35, heldSets([35, 35])),
+        point(37, '2026-12-21', 45, heldSets([45, 40, 40])),
+      ],
+    },
+    {
+      key: `exercise:${BENCH_ID}`,
+      exerciseId: BENCH_ID,
+      name: 'Développé couché à la barre guidée',
+      kind: 'load',
+      points: [
+        point(38, '2026-12-14', 25, liftedSets([10, 10, 10], 25)),
+        point(39, '2026-12-19', 22.5, liftedSets([10, 10, 10], 22.5)),
+      ],
+    },
+    {
+      key: 'name:rowing barre buste penche',
+      exerciseId: null,
+      name: 'Rowing barre buste penché',
+      kind: 'load',
+      points: [point(34, '2026-12-18', 30, liftedSets([10, 10, 10], 30))],
+    },
+  ],
+  runs: [
+    {
+      sessionId: sessionId(40),
+      day: '2026-12-11',
+      type: 'run',
+      title: 'Footing',
+      distanceMeters: 5_000,
+      durationSeconds: 2_075,
+      elevationGainMeters: null,
+    },
+    {
+      sessionId: sessionId(41),
+      day: '2026-12-20',
+      type: 'trail',
+      title: 'Sortie longue',
+      distanceMeters: 8_200,
+      durationSeconds: 3_305,
+      elevationGainMeters: 120,
+    },
+    {
+      sessionId: sessionId(42),
+      day: '2026-12-21',
+      type: 'run',
+      title: 'Footing',
+      distanceMeters: null,
+      durationSeconds: 1_800,
+      elevationGainMeters: null,
+    },
+    {
+      sessionId: sessionId(43),
+      day: '2026-12-22',
+      type: 'run',
+      title: 'Footing',
+      distanceMeters: 6_100,
+      durationSeconds: 2_385,
+      elevationGainMeters: null,
     },
   ],
 };

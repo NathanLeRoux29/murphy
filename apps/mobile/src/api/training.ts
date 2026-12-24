@@ -1,18 +1,17 @@
 import {
   trainingActiveProgramResponseSchema,
-  trainingExerciseProgressResponseSchema,
   trainingHistoryResponseSchema,
   trainingPainHistoryResponseSchema,
   trainingPainLogSchema,
   trainingPainSchema,
   trainingPainsResponseSchema,
   trainingProfileResponseSchema,
+  trainingProgressResponseSchema,
   trainingSessionDetailSchema,
   trainingSetLogSchema,
   trainingTurnConversationResponseSchema,
   trainingWeekResponseSchema,
   type TrainingActiveProgramResponse,
-  type TrainingExerciseProgressResponse,
   type TrainingFeedbackRequest,
   type TrainingHistoryResponse,
   type TrainingNextMorningRequest,
@@ -21,6 +20,7 @@ import {
   type TrainingPainHistoryResponse,
   type TrainingPainLog,
   type TrainingProfile,
+  type TrainingProgressResponse,
   type TrainingRunLogRequest,
   type TrainingSessionDetail,
   type TrainingSessionRescheduleRequest,
@@ -51,8 +51,8 @@ export interface TrainingClient {
   createPain(pain: Partial<TrainingPainCreateRequest> & { zone: string }): Promise<TrainingPain>;
   /** The sessions done of the active program, by week, the most recent first. */
   getHistory(): Promise<TrainingHistoryResponse>;
-  /** The workload of an exercise of the catalog, session by session, the oldest first. */
-  getProgress(exerciseId: string): Promise<TrainingExerciseProgressResponse>;
+  /** The progress of every exercise done and of the runs, in one reading (#529). */
+  getProgress(): Promise<TrainingProgressResponse>;
   /** The week `weekNumber` of the active program, its sessions in detail. */
   getWeek(weekNumber: number): Promise<TrainingWeekResponse>;
   /** A session, its exercises and the sets already done of it (#331). */
@@ -146,11 +146,7 @@ export function createTrainingClient(deps: ApiClientDeps): TrainingClient {
       return validate(trainingPainSchema, data);
     },
     getHistory: () => read('/training/history', trainingHistoryResponseSchema),
-    getProgress: (exerciseId) =>
-      read(
-        `/training/progress/${encodeURIComponent(exerciseId)}`,
-        trainingExerciseProgressResponseSchema,
-      ),
+    getProgress: () => read('/training/progress', trainingProgressResponseSchema),
     getWeek: (weekNumber) =>
       read(`/training/weeks/${String(weekNumber)}`, trainingWeekResponseSchema),
     getSession: (id) =>
