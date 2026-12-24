@@ -11,7 +11,6 @@ import { ChevronRight, Plus, Sparkle } from '../components/icons';
 import { MemoryPanel, type FactStep, type MemoryPanelRequest } from '../components/MemoryPanel';
 import { Icon } from '../components/Icon';
 import { Murphy } from '../components/Murphy';
-import { RetryButton } from '../components/TrainingParts';
 import {
   factAccessibilityLabel,
   factDate,
@@ -177,12 +176,17 @@ export default function MemoryScreen() {
           </Text>
           {/* Lue une fois à l'ouverture : après une coupure, sans « Réessayer », il fallait
               quitter l'écran et y revenir (#520). */}
-          <RetryButton
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Réessayer"
+            style={styles.retry}
             onPress={() => {
               setLoad({ stage: 'loading' });
               read();
             }}
-          />
+          >
+            <Text style={styles.retryText}>Réessayer</Text>
+          </Pressable>
         </View>
       )}
       {load.stage === 'ready' && (
@@ -377,6 +381,16 @@ const styles = StyleSheet.create({
   hint: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
   failed: { gap: spacing[2] },
+  retry: {
+    minHeight: MIN_TOUCH,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    paddingHorizontal: spacing[4],
+  },
+  retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   gauge: { gap: spacing[2] },
   gaugeLabels: { flexDirection: 'row', justifyContent: 'space-between' },
   gaugeLabel: {
