@@ -19,7 +19,7 @@ import { attemptListChange, type ListOutcome } from '../../api/lists';
 import { uuidParam } from '../../navigation/params';
 import { failureMessage, failureOf } from '../../api/errors';
 import { BackButton } from '../../components/BackButton';
-import { Check, EllipsisVertical, Plus } from '../../components/icons';
+import { Check, EllipsisVertical, Plus, X } from '../../components/icons';
 import { Icon } from '../../components/Icon';
 import { ListMenuPanel } from '../../components/ListMenuPanel';
 import { ListItemPanel } from '../../components/ListItemPanel';
@@ -36,6 +36,16 @@ type Load =
 interface ItemRequest {
   item: ListItem;
   step: 'modify' | 'delete' | null;
+}
+
+/**
+ * An item added from the field, shown at once at the end of the to-do items (#538): on its way to
+ * the server, or refused by it — then a press sends it again, and « Retirer » drops it.
+ */
+interface PendingItem {
+  key: string;
+  text: string;
+  failed: boolean;
 }
 
 /** What the screen says when no well-formed list id came with the address. */
@@ -71,6 +81,13 @@ export default function ListScreen() {
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
+  // Le texte du champ, tenu à jour aussitôt : un second appui dans la même image, avant que le
+  // champ vidé ne soit rendu, n'envoie rien.
+  const fieldText = useRef('');
+  const [pending, setPending] = useState<PendingItem[]>([]);
+  const pendingCount = useRef(0);
+  /** The added items whose request is on its way, by their key. */
+  const sendingKeys = useRef(new Set<string>());
   const [itemRequest, setItemRequest] = useState<ItemRequest | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   // Les éléments dont la requête est en cours : un nouvel appui sur l'un d'eux attend sa fin
@@ -81,8 +98,6 @@ export default function ListScreen() {
   const wantedChecks = useRef(new Map<string, boolean>());
   /** The checked items are being cleared: one press sends one request. */
   const clearing = useRef(false);
-  // Set at once: a second press in the same frame, before the field is emptied, does nothing.
-  const adding = useRef(false);
   // La relecture lancée hors du focus (élément disparu) : annulée à la fermeture de l'écran,
   // et recouverte par la suivante, pour ne rien écrire de périmé dans un écran démonté.
   const cancelPendingRead = useRef<(() => void) | null>(null);
@@ -207,32 +222,74 @@ export default function ListScreen() {
     return !outcome.ok && outcome.failure.kind === 'server' && outcome.failure.code === 'not_found';
   }
 
-  /** Adds what the field holds, at the end of the to-do items; a failure keeps the text. */
-  async function add(): Promise<void> {
-    if (id === undefined) return;
-    const value = text.trim();
-    if (value === '' || adding.current) return;
-    adding.current = true;
+  /** Changes the field's text, kept at once in `fieldText`. */
+  function editField(value: string): void {
+    fieldText.current = value;
+    setText(value);
+  }
+
+  /**
+   * Adds what the field holds, at the end of the to-do items: shown at once as on its way, the
+   * field emptied for the next one (#538).
+   */
+  function add(): void {
+    const value = fieldText.current.trim();
+    if (id === undefined || value === '') return;
+    editField('');
+    pendingCount.current += 1;
+    const entry: PendingItem = {
+      key: `pending-${String(pendingCount.current)}`,
+      text: value,
+      failed: false,
+    };
+    setPending((current) => [...current, entry]);
+    void send(id, entry);
+  }
+
+  /** Sends an added item; a refusal leaves it shown, marked so, with the message. */
+  async function send(listId: string, entry: PendingItem): Promise<void> {
+    // Deux appuis sur un élément refusé, dans la même image, ne le renvoient qu'une fois.
+    if (sendingKeys.current.has(entry.key)) return;
+    sendingKeys.current.add(entry.key);
     setError(null);
-    // Le texte brut du champ au moment de l'envoi : le clavier d'Android glisse une espace
-    // après le mot suggéré, et seule cette version exacte doit s'effacer après l'ajout.
-    const sent = text;
+    const drop = () => {
+      setPending((current) => current.filter((shown) => shown.key !== entry.key));
+    };
     const outcome = await change(async () => {
-      const added = await listsApi.addItems(id, [value]);
+      const added = await listsApi.addItems(listId, [entry.text]);
+      drop();
       setLoad((current) =>
         current.stage === 'ready' ? { ...current, items: [...current.items, ...added] } : current,
       );
-      AccessibilityInfo.announceForAccessibility(`Ajouté : ${added[0]?.text ?? value}`);
+      AccessibilityInfo.announceForAccessibility(`Ajouté : ${added[0]?.text ?? entry.text}`);
     });
-    adding.current = false;
-    // Ce qui a été tapé pendant la requête reste : seul le texte envoyé s'efface.
-    if (outcome.ok) {
-      setText((current) => (current === sent ? '' : current));
-    } else if (isGone(outcome)) {
+    sendingKeys.current.delete(entry.key);
+    if (outcome.ok) return;
+    if (isGone(outcome)) {
       // La liste a disparu : l'écran se met au jour du serveur plutôt que de raconter le passé.
+      drop();
       setError(null);
       void reread();
-    } else setError(outcome.message);
+      return;
+    }
+    setPending((current) =>
+      current.map((shown) => (shown.key === entry.key ? { ...shown, failed: true } : shown)),
+    );
+    setError(outcome.message);
+  }
+
+  /** Sends a refused item again, shown on its way once more. */
+  function resend(entry: PendingItem): void {
+    if (id === undefined || !entry.failed) return;
+    setPending((current) =>
+      current.map((shown) => (shown.key === entry.key ? { ...shown, failed: false } : shown)),
+    );
+    void send(id, { ...entry, failed: false });
+  }
+
+  /** Drops a refused item from the screen: nothing is sent. */
+  function dropRefused(entry: PendingItem): void {
+    setPending((current) => current.filter((shown) => shown.key !== entry.key));
   }
 
   /** Shows `item` checked or unchecked at once, where the toggle puts it. */
@@ -515,9 +572,7 @@ export default function ListScreen() {
               accessibilityRole="button"
               accessibilityLabel="Ajouter"
               style={styles.addButton}
-              onPress={() => {
-                void add();
-              }}
+              onPress={add}
             >
               <Icon
                 icon={Plus}
@@ -531,10 +586,8 @@ export default function ListScreen() {
               accessibilityLabel="Ajouter un élément"
               style={styles.addFieldInput}
               value={text}
-              onChangeText={setText}
-              onSubmitEditing={() => {
-                void add();
-              }}
+              onChangeText={editField}
+              onSubmitEditing={add}
               // Le clavier reste ouvert pour enchaîner « lait », « pain », « œufs » (#518).
               submitBehavior="submit"
               returnKeyType="done"
@@ -558,6 +611,9 @@ export default function ListScreen() {
                 }}
                 onOpen={setItemRequest}
               />
+            ))}
+            {pending.map((entry) => (
+              <PendingRow key={entry.key} entry={entry} onResend={resend} onDrop={dropRefused} />
             ))}
           </View>
           {checked.length > 0 && (
@@ -674,6 +730,71 @@ function ItemRow({
   );
 }
 
+/**
+ * An added item not yet on the server (#538): its text dimmed, an empty box, and « Envoi… » under
+ * it while on its way. Refused, it says so: a press sends it again, « Retirer » drops it.
+ */
+function PendingRow({
+  entry,
+  onResend,
+  onDrop,
+}: {
+  entry: PendingItem;
+  onResend: (entry: PendingItem) => void;
+  onDrop: (entry: PendingItem) => void;
+}) {
+  const body = (
+    <>
+      <View style={[styles.box, styles.boxPending]} />
+      <View style={styles.pendingBody}>
+        <Text numberOfLines={2} style={[styles.itemText, styles.itemTextPending]}>
+          {entry.text}
+        </Text>
+        <Text style={[styles.pendingNote, entry.failed && styles.pendingNoteFailed]}>
+          {entry.failed ? 'Pas ajouté · toucher pour réessayer' : 'Envoi…'}
+        </Text>
+      </View>
+    </>
+  );
+  if (!entry.failed) {
+    return (
+      <View
+        testID={`list-${entry.key}`}
+        accessible
+        accessibilityLabel={`${entry.text}, en cours d’envoi`}
+        style={styles.item}
+      >
+        {body}
+      </View>
+    );
+  }
+  return (
+    <View testID={`list-${entry.key}`} style={styles.item}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${entry.text}, pas ajouté`}
+        accessibilityHint="Touche pour réessayer"
+        style={styles.pendingPress}
+        onPress={() => {
+          onResend(entry);
+        }}
+      >
+        {body}
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Retirer ${entry.text}`}
+        style={styles.pendingDrop}
+        onPress={() => {
+          onDrop(entry);
+        }}
+      >
+        <Icon icon={X} size={iconSize.medium} color={colors.textSecondary} />
+      </Pressable>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   header: {
@@ -771,6 +892,29 @@ const styles = StyleSheet.create({
   itemTextChecked: {
     color: colors.textSecondary,
     textDecorationLine: 'line-through',
+  },
+  // Un élément pas encore enregistré : case et texte éteints, une ligne d'état dessous.
+  boxPending: { borderColor: colors.borderStrong },
+  pendingBody: { flexShrink: 1 },
+  itemTextPending: { color: colors.textSecondary },
+  pendingNote: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+  },
+  pendingNoteFailed: { color: colors.danger },
+  pendingPress: {
+    flex: 1,
+    minHeight: MIN_TOUCH,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing[3],
+  },
+  pendingDrop: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   checkedHead: {
     flexDirection: 'row',
