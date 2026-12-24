@@ -2,6 +2,11 @@ import * as ExpoNotifications from 'expo-notifications';
 
 import { GOOGLE_EXPIRED_MARK, MAIL_MARK } from '../mail/alerts';
 import {
+  APP_UPDATE_INSTALL_ACTION,
+  APP_UPDATE_LATER_ACTION,
+  APP_UPDATE_MARK,
+} from '../updates/check';
+import {
   capQueue,
   mergeAction,
   parseQueue,
@@ -46,6 +51,11 @@ export interface RespondDeps {
   openMailAlerts?(batchId: string): Promise<void>;
   /** Opens Réglages › Google: the body of the notification of an expired Google access (#443). */
   openGoogleSettings?(): void;
+  /**
+   * Opens the installation of the version ready (#509): the body of its notification, or its
+   * button « Installer ». Never throws: a failure is told to the owner.
+   */
+  openAppUpdate?(): Promise<void>;
   /**
    * Sends the action now, or queues it (`act` below). The title is the notification's own. A list
    * is one press with several answers (the pains of the next morning, #435): all queued before the
@@ -139,6 +149,13 @@ function isGoogleExpired(data: unknown): boolean {
   return murphy === GOOGLE_EXPIRED_MARK;
 }
 
+/** Whether the data are the ones of a version of the app ready (#509), the app's own. */
+function isAppUpdate(data: unknown): boolean {
+  if (typeof data !== 'object' || data === null) return false;
+  const { murphy } = data as Record<string, unknown>;
+  return murphy === APP_UPDATE_MARK;
+}
+
 /** The buttons of the next morning's notification, and the answer each one gives. */
 const MORNING_ANSWERS: ReadonlyMap<string, 'better' | 'same' | 'worse'> = new Map([
   ['better', 'better'],
@@ -230,6 +247,19 @@ export async function respondToData(
     deps.openGoogleSettings();
     return 'opened';
   }
+  if (isAppUpdate(data) && deps.openAppUpdate !== undefined) {
+    // « Plus tard » ferme la notification : elle ne revient pas pour cette version.
+    if (actionIdentifier === APP_UPDATE_LATER_ACTION) {
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      return 'acted';
+    }
+    // « Installer » ne ferme pas sa notification de lui-même, le toucher du corps si.
+    if (actionIdentifier === APP_UPDATE_INSTALL_ACTION && notificationId !== '') {
+      await deps.dismiss(notificationId);
+    }
+    await deps.openAppUpdate();
+    return 'opened';
+  }
   return 'ignored';
 }
 
@@ -306,6 +336,17 @@ export async function respondToResponse(
 }
 
 /**
+ * Whether a touch brings the app to the foreground, and is answered there once the screens are
+ * ready: the body of any notification, and « Installer » of a version ready (#509).
+ */
+export function opensApp(actionIdentifier: string | null | undefined): boolean {
+  return (
+    actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER ||
+    actionIdentifier === APP_UPDATE_INSTALL_ACTION
+  );
+}
+
+/**
  * The touch on a notification that the background task received, read loosely: `undefined` for
  * anything that is not a press on one of the app's buttons — the touch on the *body* opens the
  * app, and is answered there (the listener, or the last response read once the screens are
@@ -328,8 +369,9 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
   if (request === null || typeof request !== 'object') return undefined;
   const content = (request as { content?: unknown }).content;
   if (content === null || typeof content !== 'object') return undefined;
-  // Le toucher du corps ouvre l'appli : l'appli le traite elle-même, la tâche passe.
-  if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
+  // Le toucher du corps ouvre l'appli : l'appli le traite elle-même, la tâche passe. De même pour
+  // « Installer » d'une mise à jour (#509), qui ouvre l'appli : l'installateur part du premier plan.
+  if (opensApp(actionIdentifier)) return undefined;
   const { data, dataString } = content as { data?: unknown; dataString?: unknown };
   let read = data;
   if (read === undefined && typeof dataString === 'string') {

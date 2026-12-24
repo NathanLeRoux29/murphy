@@ -133,14 +133,17 @@ describe('app.json', () => {
     ]);
   });
 
-  it('demande sur Android l’affichage des notifications et les alarmes exactes', () => {
+  it('demande sur Android les notifications, les alarmes exactes et l’installation des mises à jour', () => {
     // POST_NOTIFICATIONS est demandé à la première création d'un rappel. Les alarmes exactes
     // passent par SCHEDULE_EXACT_ALARM : USE_EXACT_ALARM est réservé par le Play Store aux
     // applis réveil ou agenda, et absent d'Android 12 et 12L. Le refus est demandé comme les
     // notifications, et la programmation continue sans (horaires alors approximatifs).
+    // REQUEST_INSTALL_PACKAGES (#509) : sans elle, Android ne propose même pas « Autoriser depuis
+    // cette source » et l'installateur refuse les nouvelles versions téléchargées par Murphy.
     expect(expo.android.permissions).toEqual([
       'android.permission.POST_NOTIFICATIONS',
       'android.permission.SCHEDULE_EXACT_ALARM',
+      'android.permission.REQUEST_INSTALL_PACKAGES',
     ]);
   });
 

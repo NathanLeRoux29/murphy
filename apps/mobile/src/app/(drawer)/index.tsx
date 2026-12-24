@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AppUpdateBanner } from '../../components/AppUpdateBanner';
 import { Composer } from '../../components/Composer';
 import { HandsFreeButton } from '../../components/HandsFreeButton';
 import { MenuButton } from '../../components/MenuButton';
@@ -306,6 +307,8 @@ export default function NewConversationScreen() {
           <ToolsMenu />
         </View>
       </View>
+      {/* Une nouvelle version prête (#509) : tant qu'elle n'est pas installée, ou cachée. */}
+      <AppUpdateBanner />
 
       {offline ? (
         // Le serveur est injoignable (#298) : « Murphy fait dodo » en grand, à la place de la

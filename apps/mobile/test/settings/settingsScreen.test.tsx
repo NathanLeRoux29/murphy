@@ -1294,9 +1294,10 @@ describe('ligne Briefing du matin (#385)', () => {
       .map((element) => element.props['accessibilityLabel'] as string);
     const calendar = names.findIndex((name) => name.startsWith('Google'));
     expect(names.indexOf('Briefing du matin, 7 h 30')).toBe(calendar + 1);
-    // Puis la ligne « Voix » (#414), avant les crédits.
+    // Puis la ligne « Voix » (#414), la section Application (#509), et les crédits.
     expect(names.indexOf('Voix')).toBe(calendar + 2);
-    expect(names.indexOf('Crédits')).toBe(calendar + 3);
+    expect(names.indexOf('Vérifier maintenant')).toBe(calendar + 3);
+    expect(names.indexOf('Crédits')).toBe(calendar + 4);
   });
 
   it('montre « Désactivé » quand le briefing est coupé', async () => {
