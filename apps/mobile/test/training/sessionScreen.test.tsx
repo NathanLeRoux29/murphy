@@ -2,7 +2,7 @@ import type { TrainingActiveProgramResponse, TrainingSessionDetail } from '@murp
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { scheduleNotificationAsync } from 'expo-notifications';
-import { AccessibilityInfo, Vibration } from 'react-native';
+import { AccessibilityInfo, DeviceEventEmitter, Vibration } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { queuedTrainingRun, queuedTrainingSets } from '../../src/reminders/app';
@@ -213,10 +213,37 @@ beforeEach(() => {
     .mockResolvedValue({ ok: true, value: [] });
 });
 
-afterEach(() => {
+afterEach(async () => {
   jest.restoreAllMocks();
   useSessionTimer.getState().clear(wednesdayGym.id);
+  // The keyboard of a test never stays open for the next one.
+  await emitKeyboard('Hide', 800, 0);
 });
+
+/** The keyboard events, sent on both platforms (iOS listens to `will`, Android to `did`). */
+async function emitKeyboard(name: 'Show' | 'Hide', screenY: number, height: number) {
+  const event = {
+    duration: 0,
+    easing: 'keyboard',
+    endCoordinates: { screenX: 0, screenY, width: 400, height },
+    startCoordinates: { screenX: 0, screenY: screenY + height, width: 400, height },
+    isEventFromThisApp: true,
+  };
+  await act(async () => {
+    DeviceEventEmitter.emit(`keyboardWill${name}`, event);
+    DeviceEventEmitter.emit(`keyboardDid${name}`, event);
+    await Promise.resolve();
+  });
+}
+
+/** Lays the screen out over an 800 px display, then opens a keyboard over its bottom part. */
+async function showKeyboard(keyboardHeight: number): Promise<void> {
+  await fireEvent(screen.getByTestId('session-screen'), 'layout', {
+    nativeEvent: { layout: { x: 0, y: 0, width: 400, height: 800 } },
+    persist: () => undefined,
+  });
+  await emitKeyboard('Show', 800 - keyboardHeight, keyboardHeight);
+}
 
 function announced(): unknown[] {
   return announce.mock.calls.map((call) => call[0]);
@@ -242,7 +269,7 @@ describe('écran de séance', () => {
     );
   });
 
-  it('cocher envoie la série ; le repos part une fois la série notée, annoncé au début et à la fin', async () => {
+  it('cocher envoie la série ; le repos part dès le coche, sans attendre la réponse, annoncé au début et à la fin (#517)', async () => {
     const later = deferred();
     const requests = await openSession({ ...defaultServer(), logSet: later.answer });
 
@@ -250,13 +277,14 @@ describe('écran de séance', () => {
 
     expect(checkbox(SQUAT, 1)).toBeChecked();
     expect(posts(requests, '/sets')).toEqual([squatBody(1, 10, 16)]);
-    // Pas encore de repos : la série n'est ni notée ni en file.
-    expect(screen.queryByTestId('session-rest')).toBeNull();
-
-    later.give(json(squatSetDone(1, 10, 16)));
-    const rest = await screen.findByTestId('session-rest');
+    // La réponse n'est pas arrivée (une synchronisation peut la retenir) : le repos part déjà.
+    const rest = screen.getByTestId('session-rest');
     expect(within(rest).getByText('1:30')).toBeOnTheScreen();
     expect(announced()).toContain('Repos : 1 min 30.');
+
+    later.give(json(squatSetDone(1, 10, 16)));
+    await settle();
+    expect(within(screen.getByTestId('session-rest')).getByText('1:30')).toBeOnTheScreen();
 
     await act(async () => {
       await jest.advanceTimersByTimeAsync(18_000);
@@ -268,6 +296,24 @@ describe('écran de séance', () => {
     });
     expect(screen.queryByTestId('session-rest')).toBeNull();
     expect(announced()).toContain('Repos fini.');
+  });
+
+  it('deux séries cochées de suite : le refus de la première n’arrête pas le repos de la seconde', async () => {
+    const first = deferred();
+    const state: SessionServer = { ...defaultServer(), logSet: first.answer };
+    await openSession(state);
+
+    await fireEvent.press(checkbox(SQUAT, 1));
+    await wait(1_000);
+    state.logSet = keptSet;
+    await fireEvent.press(checkbox(SQUAT, 2));
+    await settle();
+    first.give(envelope(409, 'conflict', 'Cette séance a été sautée.'));
+
+    expect(
+      await screen.findByText(`Série 1 de « ${SQUAT} » non notée : Cette séance a été sautée.`),
+    ).toBeOnTheScreen();
+    expect(within(screen.getByTestId('session-rest')).getByText('1:30')).toBeOnTheScreen();
   });
 
   it('« Passer » arrête le repos', async () => {
@@ -410,13 +456,13 @@ describe('écran de séance', () => {
     expect(loadField(1)).toHaveDisplayValue('14');
   });
 
-  it('une série refusée se décoche, sans repos, et le message nomme la série', async () => {
-    await openSession({
-      ...defaultServer(),
-      logSet: () => envelope(409, 'conflict', 'Cette séance a été sautée.'),
-    });
+  it('une série refusée se décoche, son repos s’arrête, et le message nomme la série', async () => {
+    const later = deferred();
+    await openSession({ ...defaultServer(), logSet: later.answer });
 
     await fireEvent.press(checkbox(SQUAT, 1));
+    expect(screen.getByTestId('session-rest')).toBeOnTheScreen();
+    later.give(envelope(409, 'conflict', 'Cette séance a été sautée.'));
 
     expect(
       await screen.findByText(`Série 1 de « ${SQUAT} » non notée : Cette séance a été sautée.`),
@@ -481,6 +527,21 @@ describe('écran de séance', () => {
     expect(screen.getByText(said)).toBeOnTheScreen();
     expect(checkbox(SQUAT, 1)).toBeDisabled();
     expect(repsField(1)).toHaveProp('editable', false);
+  });
+
+  it('le clavier ouvert, l’écran s’arrête au-dessus de lui, sans la marge de la barre de gestes (#517)', async () => {
+    await openSession();
+
+    await fireEvent(loadField(3), 'focus');
+    await showKeyboard(300);
+
+    // En « padding », la marge basse de l'écran vaut la part de l'écran couverte par le clavier.
+    expect(screen.getByTestId('session-screen')).toHaveStyle({ paddingBottom: 300 });
+    // Le clavier couvre déjà la barre de gestes.
+    expect(screen.getByTestId('session-content')).toHaveProp(
+      'contentContainerStyle',
+      expect.arrayContaining([{ paddingBottom: spacing[4] }]),
+    );
   });
 
   it('un exercice du catalogue ouvre sa fiche, avec le conseil lu dans la séance', async () => {
