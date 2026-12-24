@@ -1,3 +1,4 @@
+import type { TrainingTurnRequest } from '@murphy/shared';
 import * as ExpoNotifications from 'expo-notifications';
 
 import { GOOGLE_EXPIRED_MARK, MAIL_MARK } from '../mail/alerts';
@@ -6,6 +7,7 @@ import {
   APP_UPDATE_LATER_ACTION,
   APP_UPDATE_MARK,
 } from '../updates/check';
+import { NEXT_MORNING_WORSE_ACTION } from './notifier';
 import {
   capQueue,
   mergeAction,
@@ -17,8 +19,8 @@ import {
 } from './queue';
 
 /**
- * What a touch on a notification asks: the body opens the Rappels page; a button acts without
- * opening the app — sent to the server as soon as it can be reached, queued otherwise — and the
+ * What a touch on a notification asks: the body opens the Rappels page (or the screen of its
+ * kind); a button acts without opening the app — sent to the server as soon as it can be reached, queued otherwise — and the
  * notification is closed. The data read here are the ones the app itself put on the
  * notification, so a foreign notification is left alone.
  */
@@ -30,8 +32,12 @@ export const RESPONSE_TASK = 'murphy-reminders-response';
 export interface RespondDeps {
   /** Opens the Rappels page (`/reminders`). */
   openPage(): void;
-  /** Opens the Entraînement page (`/training`): the body of the next morning's notification. */
-  openTraining?(): void;
+  /**
+   * Opens the conversation of the session and launches Murphy's turn about its pains there
+   * (#528): the body of the next morning's notification, or its « Moins bien » once the answer is
+   * handed over. Never throws: a failure is told to the owner.
+   */
+  openPainsMorning?(turn: PainsMorningTurn): Promise<void>;
   /**
    * Opens the conversation of the week and launches the review there (#336): the body of the
    * review's notification. Never throws: a failure is told to the owner.
@@ -71,6 +77,9 @@ export interface RespondDeps {
    */
   seen?: QueueStorage;
 }
+
+/** The turn of Murphy about the pains of the next morning (#528). */
+export type PainsMorningTurn = Extract<TrainingTurnRequest, { reason: 'pains-morning' }>;
 
 /** The shape of a response the app reads: the subset of `expo-notifications`' one. */
 export interface ResponseLike {
@@ -210,24 +219,39 @@ export async function respondToData(
   }
   const morning = morningOfData(data);
   if (morning !== undefined) {
+    const turn: PainsMorningTurn = {
+      reason: 'pains-morning',
+      sessionId: morning.sessionId,
+      painIds: morning.painIds,
+    };
     const value = MORNING_ANSWERS.get(actionIdentifier ?? '');
-    if (value !== undefined) {
-      // Le moment de la réponse part avec elle : rejouée plus tard, elle garde l'heure du matin.
-      // La même réponse pour chaque douleur de la séance (#435), en un seul appel.
-      const at = new Date().toISOString();
-      await deps.act(
-        morning.painIds.map((painId) => ({
-          kind: 'training-morning' as const,
-          painId,
-          sessionId: morning.sessionId,
-          value,
-          at,
-        })),
-      );
+    if (value === undefined) {
+      // Le corps ouvre la discussion où Murphy demande comment vont les douleurs (#528).
+      await deps.openPainsMorning?.(turn);
+      return 'opened';
+    }
+    // Le moment de la réponse part avec elle : rejouée plus tard, elle garde l'heure du matin.
+    // La même réponse pour chaque douleur de la séance (#435), en un seul appel.
+    const at = new Date().toISOString();
+    const answered = deps.act(
+      morning.painIds.map((painId) => ({
+        kind: 'training-morning' as const,
+        painId,
+        sessionId: morning.sessionId,
+        value,
+        at,
+      })),
+    );
+    if (value !== 'worse') {
+      await answered;
       if (notificationId !== '') await deps.dismiss(notificationId);
       return 'acted';
     }
-    deps.openTraining?.();
+    // « Moins bien » (#528) : la réponse est confiée d'abord, puis la discussion s'ouvre, qui le
+    // sait — sans attendre l'envoi, qui peut attendre derrière une synchronisation.
+    await deps.openPainsMorning?.({ ...turn, answer: 'worse' });
+    await answered;
+    if (notificationId !== '') await deps.dismiss(notificationId);
     return 'opened';
   }
   if (isWeekReview(data) && deps.openWeekReview !== undefined) {
@@ -337,12 +361,14 @@ export async function respondToResponse(
 
 /**
  * Whether a touch brings the app to the foreground, and is answered there once the screens are
- * ready: the body of any notification, and « Installer » of a version ready (#509).
+ * ready: the body of any notification, « Installer » of a version ready (#509), and « Moins
+ * bien » of the next morning (#528).
  */
 export function opensApp(actionIdentifier: string | null | undefined): boolean {
   return (
     actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER ||
-    actionIdentifier === APP_UPDATE_INSTALL_ACTION
+    actionIdentifier === APP_UPDATE_INSTALL_ACTION ||
+    actionIdentifier === NEXT_MORNING_WORSE_ACTION
   );
 }
 

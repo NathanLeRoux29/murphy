@@ -15,6 +15,7 @@ import {
   respondDeps,
   scheduleTrainingNextMorning,
   setBriefingOpener,
+  setPainsMorningOpener,
   startReminders,
   setWeekReviewOpener,
   stopTimer,
@@ -184,6 +185,12 @@ describe('le démarrage des rappels', () => {
     expect(expoNotificationsMemory.categories.has('rappel')).toBe(true);
     expect(expoNotificationsMemory.categories.get('minuteur')).toEqual([
       { identifier: 'stop', buttonTitle: 'Arrêter', options: { opensAppToForeground: false } },
+    ]);
+    // « Moins bien » ouvre l'appli : la discussion des douleurs suit sa réponse (#528).
+    expect(expoNotificationsMemory.categories.get('lendemain')).toEqual([
+      { identifier: 'better', buttonTitle: 'Mieux', options: { opensAppToForeground: false } },
+      { identifier: 'same', buttonTitle: 'Pareil', options: { opensAppToForeground: false } },
+      { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: true } },
     ]);
     expect(expoNotificationsMemory.handler).not.toBeNull();
     // Aucun minuteur ne vit au démarrage : la sonnerie orpheline part, le reste demeure.
@@ -617,9 +624,69 @@ describe('la notification du lendemain matin (#335)', () => {
     expect(dismissed).toEqual(['scheduled-worse']);
   });
 
-  it('le corps ouvre la page Entraînement', async () => {
+  afterEach(() => {
+    setPainsMorningOpener(undefined);
+  });
+
+  it('le corps ouvre la discussion des douleurs avec Murphy, pas l’Entraînement (#528)', async () => {
+    const opener = jest.fn(() =>
+      Promise.resolve({
+        ok: true as const,
+        conversationId: '0b6c1a3e-5f2d-4c8a-9e7b-1d2f3a4b5c6d',
+      }),
+    );
+    setPainsMorningOpener(opener);
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     await respondToResponse(morning(ExpoNotifications.DEFAULT_ACTION_IDENTIFIER), respondDeps());
-    expect(router.push).toHaveBeenCalledWith('/training');
+    expect(opener).toHaveBeenCalledWith({
+      reason: 'pains-morning',
+      sessionId: SESSION_ID,
+      painIds: [PAIN_ID],
+    });
+    expect(router.push).not.toHaveBeenCalledWith('/training');
+    expect(alert).not.toHaveBeenCalled();
+  });
+
+  it('« Moins bien » met la réponse en file, puis ouvre la discussion qui le sait (#528)', async () => {
+    const opener = jest.fn(() => Promise.resolve({ ok: false as const, message: 'x' }));
+    setPainsMorningOpener(opener);
+    jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const deps = respondDeps();
+    deps.dismiss = () => Promise.resolve();
+    await respondToResponse(morning('worse'), deps);
+    expect(JSON.parse(secureStoreData.get('murphy.reminders.queue') ?? '[]')).toEqual([
+      expect.objectContaining({ kind: 'training-morning', value: 'worse' }),
+    ]);
+    expect(opener).toHaveBeenCalledWith({
+      reason: 'pains-morning',
+      sessionId: SESSION_ID,
+      painIds: [PAIN_ID],
+      answer: 'worse',
+    });
+  });
+
+  it.each([
+    ['sans réseau', 'Murphy est injoignable.'],
+    ['refusé par le serveur', 'Murphy a déjà répondu.'],
+  ])('%s : le message est dit, rien ne plante (#528)', async (_case, message) => {
+    setPainsMorningOpener(() => Promise.resolve({ ok: false, message }));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await expect(
+      respondToResponse(morning(ExpoNotifications.DEFAULT_ACTION_IDENTIFIER), respondDeps()),
+    ).resolves.toBe('opened');
+    expect(alert).toHaveBeenCalledWith('Douleurs du matin', message);
+  });
+
+  it('une ouverture qui lève est dite aussi, sans planter (#528)', async () => {
+    setPainsMorningOpener(() => Promise.reject(new Error('boum')));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await expect(
+      respondToResponse(morning(ExpoNotifications.DEFAULT_ACTION_IDENTIFIER), respondDeps()),
+    ).resolves.toBe('opened');
+    expect(alert).toHaveBeenCalledWith(
+      'Douleurs du matin',
+      'Murphy n’a pas pu ouvrir la discussion.',
+    );
   });
 
   describe('une seule notification pour toutes les douleurs de la séance (#435)', () => {
@@ -1399,7 +1466,9 @@ describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', 
     expect(router.push).toHaveBeenCalledWith('/reminders');
   });
 
-  it('la notification du lendemain ouvre la page Entraînement', async () => {
+  it('la notification du lendemain ouvre la discussion des douleurs (#528)', async () => {
+    const opener = jest.fn(() => Promise.resolve({ ok: false as const, message: 'x' }));
+    setPainsMorningOpener(opener);
     listener()(
       bodyTouch('next-morning', {
         murphy: 'training-morning',
@@ -1408,7 +1477,13 @@ describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', 
       }),
     );
     await flush();
-    expect(router.push).toHaveBeenCalledWith('/training');
+    setPainsMorningOpener(undefined);
+    expect(opener).toHaveBeenCalledWith({
+      reason: 'pains-morning',
+      sessionId: SESSION_ID,
+      painIds: [PAIN_ID],
+    });
+    expect(router.push).not.toHaveBeenCalledWith('/training');
   });
 
   it('au retour au premier plan, la dernière réponse est relue : le toucher n’est pas perdu', async () => {

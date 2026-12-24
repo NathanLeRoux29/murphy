@@ -89,13 +89,14 @@ describe('les catégories de boutons demandées à Android', () => {
 });
 
 describe('la catégorie du lendemain matin (#335)', () => {
-  it('crée « lendemain » : « Mieux », « Pareil », « Moins bien », sans ouvrir l’appli', async () => {
+  it('crée « lendemain » : « Mieux », « Pareil » sans ouvrir l’appli, « Moins bien » l’ouvre (#528)', async () => {
     const notifications = fakeNotifications();
     await ensureCategories({ notifications });
     expect(notifications.categories[2]?.actions).toEqual([
       { identifier: 'better', buttonTitle: 'Mieux', options: { opensAppToForeground: false } },
       { identifier: 'same', buttonTitle: 'Pareil', options: { opensAppToForeground: false } },
-      { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: false } },
+      // La discussion des douleurs suit la réponse « Moins bien » (#528).
+      { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: true } },
     ]);
   });
 });

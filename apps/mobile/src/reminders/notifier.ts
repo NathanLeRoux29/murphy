@@ -103,12 +103,23 @@ export async function ensureCategories({ notifications }: NotifierDeps): Promise
   await notifications.setNotificationCategoryAsync(NEXT_MORNING_CATEGORY, [
     { identifier: 'better', buttonTitle: 'Mieux', options: { opensAppToForeground: false } },
     { identifier: 'same', buttonTitle: 'Pareil', options: { opensAppToForeground: false } },
-    { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: false } },
+    // « Moins bien » ouvre l'appli : la réponse part, puis la discussion des douleurs (#528).
+    {
+      identifier: NEXT_MORNING_WORSE_ACTION,
+      buttonTitle: 'Moins bien',
+      options: { opensAppToForeground: true },
+    },
   ]);
 }
 
 /** The category of the buttons of the next morning's notification (#335). */
 export const NEXT_MORNING_CATEGORY = 'lendemain';
+
+/**
+ * « Moins bien » on the next morning's notification: it opens the app, where the answer is sent
+ * and the discussion of the pains opens (#528).
+ */
+export const NEXT_MORNING_WORSE_ACTION = 'worse';
 
 /** The category of buttons that goes with a channel: the reminder's, or the timer's. */
 function categoryOf(channelId: string): string {

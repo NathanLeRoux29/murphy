@@ -20,6 +20,7 @@ import {
   opensApp,
   RESPONSE_TASK,
   respondToResponse,
+  type PainsMorningTurn,
   type RespondDeps,
 } from './respond';
 import {
@@ -250,6 +251,32 @@ async function openWeekReview(): Promise<void> {
 }
 
 /**
+ * How the discussion of the pains of the next morning opens (#528): `openTrainingTurn`, given by
+ * the root layout. Not imported here, as for the review: the background task of the buttons loads
+ * this module. Before the layout gives it, a touch on the notification opens nothing.
+ */
+let painsMorningOpener: ((turn: PainsMorningTurn) => Promise<TrainingTurnResult>) | undefined;
+
+export function setPainsMorningOpener(
+  open: ((turn: PainsMorningTurn) => Promise<TrainingTurnResult>) | undefined,
+): void {
+  painsMorningOpener = open;
+}
+
+/** The touch on the next morning's notification: the turn launched, or why it was not, said. */
+async function openPainsMorning(turn: PainsMorningTurn): Promise<void> {
+  const open = painsMorningOpener;
+  if (open === undefined) return;
+  let result: TrainingTurnResult;
+  try {
+    result = await open(turn);
+  } catch {
+    result = { ok: false, message: 'Murphy n’a pas pu ouvrir la discussion.' };
+  }
+  if (!result.ok) Alert.alert('Douleurs du matin', result.message);
+}
+
+/**
  * How the briefing of the day opens (#386): `openBriefing`, given by the root layout, which tells
  * a failure itself. Not imported here, as for the review: the background task of the buttons
  * loads this module. Before the layout gives it, a touch on the briefing does nothing.
@@ -315,6 +342,7 @@ async function openAppUpdate(): Promise<void> {
 export function respondDeps(): RespondDeps {
   return {
     openWeekReview,
+    openPainsMorning,
     openBriefing,
     openMailAlerts,
     openAppUpdate,
@@ -323,9 +351,6 @@ export function respondDeps(): RespondDeps {
     },
     openPage: () => {
       router.push('/reminders');
-    },
-    openTraining: () => {
-      router.push('/training');
     },
     // Une même réponse n'agit qu'une fois, même sortie deux fois d'expo-notifications.
     seen: secureStorage(SEEN_KEY),
