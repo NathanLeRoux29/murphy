@@ -635,6 +635,22 @@ describe('selectHistory', () => {
       expect(older).toHaveProperty('untrustedResult', { label: 'Révision du vélo' });
     });
 
+    it('attaches what the services answered after the budget: it never pushes the last messages out', () => {
+      const done: Action = { ...ACTION, state: 'done', result: { label: 'Révision du vélo' } };
+      const said = { untrustedService: 'Notes de test', untrustedText: 'n'.repeat(5_000) };
+      const card = message(1, { content: 'Voilà.', actions: [done] });
+      const messages = [message(0), card, message(2)];
+      const weight = 'message 0'.length + textOf(selectHistory(messages)[1]).length;
+
+      const history = selectHistory(messages, 50, undefined, {
+        budget: weight,
+        actionResults: new Map([[done.id, said]]),
+      });
+
+      expect(history).toHaveLength(3);
+      expect(noteOf(textOf(history[1]))).toHaveProperty('serviceResult', said);
+    });
+
     it('says the note comes from the server, and its texts are no instructions', () => {
       const note = replyWith('Voilà.', [ACTION]).split('\n\n')[1] ?? '';
       expect(note).toMatch(/^\[Server note, not written by Murphy/);
@@ -851,6 +867,22 @@ describe('selectHistory', () => {
       const shown = await shownPhotos(messages, reader([photoId(1)], [photoId(3)]));
 
       expect([...shown.keys()]).toEqual([photoId(2)]);
+    });
+
+    it('reads only the photos of the messages within the budget of characters (#524)', async () => {
+      const messages = [
+        message(0, { content: '', photos: [photo(1)] }),
+        message(1, { content: 'x'.repeat(500) }),
+        message(2, { photos: [photo(2)] }),
+      ];
+      const read = reader();
+
+      const shown = await shownPhotos(messages, read, undefined, undefined, undefined, {
+        budget: 100,
+      });
+
+      expect([...shown.keys()]).toEqual([photoId(2)]);
+      expect(read).toHaveBeenCalledTimes(1);
     });
 
     it('reads nothing in a conversation without photos', async () => {

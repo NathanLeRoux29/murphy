@@ -419,9 +419,12 @@ export async function shownPhotos(
   limit = HISTORY_LIMIT,
   excludeId?: string,
   prompts?: ReadonlyMap<string, string>,
+  /** As given to `selectHistory`: its budget of characters, and how it lists the sources. */
+  options: BudgetOptions = {},
 ): Promise<Map<string, Buffer>> {
-  // The window of `selectHistory`: a photo out of it never reaches the model, nor is it read.
-  const ids = historyWindow(messages, limit, excludeId, prompts)
+  // The window of `selectHistory`, within its budget: a photo out of it never reaches the model,
+  // nor is it read.
+  const ids = budgetedWindow(historyWindow(messages, limit, excludeId, prompts), options)
     .filter(({ role, photos }) => role === 'user' && photos !== undefined && photos.length > 0)
     .slice(-SHOWN_PHOTO_MESSAGES)
     .flatMap(({ photos }) => (photos ?? []).map(({ id }) => id));
@@ -471,26 +474,47 @@ export interface HistoryOptions {
   budget?: number;
 }
 
-/** What a message weighs, in characters of its text: an image counts for nothing. */
-function weightOf({ content }: ChatMessage): number {
-  if (typeof content === 'string') return content.length;
-  return content.reduce((sum, part) => sum + (part.type === 'text' ? part.text.length : 0), 0);
+/** What the budget of the history reads: `selectHistory` and `shownPhotos` give the same. */
+type BudgetOptions = Pick<HistoryOptions, 'budget' | 'timeZone' | 'conversationExists'>;
+
+/**
+ * What a message weighs, in characters of the text the model gets of it: neither its photos, an
+ * image counting for nothing, nor what the services answered (#524), attached after the budget to
+ * the last messages kept.
+ */
+function weightOf(message: Message, options: SourceOptions): number {
+  if (message.role !== 'user') {
+    return replyContentOf(message, options, NO_ACTION_RESULTS).length;
+  }
+  const documents = (message.documents ?? []).map((document) => earlierDocumentPart(document));
+  return documents.reduce(
+    (sum, part) => sum + (part.type === 'text' ? part.text.length : 0),
+    message.content.length,
+  );
 }
 
 /**
- * The last messages within the budget: the last one always, then those before it, from the most
- * recent, as long as they fit together; then from a message of the owner, as the window starts.
+ * The messages of the window within the budget: the last one always, then those before it, from
+ * the most recent, as long as they fit together; then from a message of the owner, as the window
+ * starts.
  */
-function withinBudget(messages: readonly ChatMessage[], budget: number): ChatMessage[] {
-  const last = messages.length - 1;
+function budgetedWindow(
+  window: readonly Message[],
+  {
+    budget = HISTORY_CHAR_BUDGET,
+    timeZone = serverTimeZone(),
+    conversationExists = () => true,
+  }: BudgetOptions,
+): Message[] {
+  const last = window.length - 1;
   let from = last;
   let weight = 0;
-  for (const message of messages.slice(0, Math.max(last, 0)).reverse()) {
-    weight += weightOf(message);
+  for (const message of window.slice(0, Math.max(last, 0)).reverse()) {
+    weight += weightOf(message, { timeZone, conversationExists });
     if (weight > budget) break;
     from -= 1;
   }
-  const kept = messages.slice(Math.max(from, 0));
+  const kept = window.slice(Math.max(from, 0));
   const firstUser = kept.findIndex(({ role }) => role === 'user');
   return firstUser === -1 ? [] : kept.slice(firstUser);
 }
@@ -515,10 +539,14 @@ export function selectHistory(
     budget = HISTORY_CHAR_BUDGET,
   }: HistoryOptions = {},
 ): ChatMessage[] {
-  const window = historyWindow(messages, limit, excludeId, prompts);
-  // Counted on the window before the budget: the same last messages keep their results.
+  // The budget first: what the services answered, attached after, never pushes a message out.
+  const window = budgetedWindow(historyWindow(messages, limit, excludeId, prompts), {
+    budget,
+    timeZone,
+    conversationExists,
+  });
   const recentFrom = window.length - SERVICE_RESULT_MESSAGES;
-  const told = window.map((message, index): ChatMessage => {
+  return window.map((message, index): ChatMessage => {
     if (message.role === 'user') {
       return { role: 'user', content: userContentOf(message, photos, documents) };
     }
@@ -528,5 +556,4 @@ export function selectHistory(
       content: replyContentOf(message, { timeZone, conversationExists }, results),
     };
   });
-  return withinBudget(told, budget);
 }

@@ -1962,10 +1962,21 @@ describe('streamChat with tools: tools held back until a reading (#524)', () => 
       { kind: 'stream', chunks: ['Fini.'] },
     );
 
-    const { chunks } = await streamHeld([lookupTool(found('a')), noteTool(execute)]);
+    const { chunks, error } = await streamHeld([lookupTool(found('a')), noteTool(execute)]);
 
     expect(execute).not.toHaveBeenCalled();
     expect(chunks.filter((chunk) => chunk.type === 'tool-start')).toEqual([]);
+    // The reply goes on: the model gets a result for its call, which tells it to read first.
+    expect(error).toBeUndefined();
+    expect(chunks).toContainEqual({ type: 'text', text: 'Fini.' });
+    const results = toolTurnOf(1).filter(
+      (message): message is { role: 'tool'; tool_call_id: string; content: string } =>
+        (message as { role: string }).role === 'tool',
+    );
+    expect(results).toEqual([expect.objectContaining({ tool_call_id: 'call_a' })]);
+    expect(results[0]?.content).toContain(
+      "Cet outil n'est disponible qu'après lookup : appelle-le d'abord, puis réessaie.",
+    );
   });
 });
 

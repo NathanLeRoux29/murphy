@@ -518,14 +518,17 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       }
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const sent = history.find(({ id }) => id === context.userMessageId)?.documents ?? [];
+      const conversationExists = (id: string) => db.conversations.get(id) !== undefined;
       const messages = selectHistory(history, undefined, assistantMessageId, {
-        conversationExists: (id) => db.conversations.get(id) !== undefined,
+        conversationExists,
+        // Within the same budget as the history: a photo of a message left out is not read.
         photos: await shownPhotos(
           history,
           context.readPhoto,
           undefined,
           assistantMessageId,
           prompts,
+          { conversationExists },
         ),
         // The text of the documents sent with the message answered; awaited only when there are.
         documents:

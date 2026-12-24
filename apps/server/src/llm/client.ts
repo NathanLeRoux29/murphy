@@ -16,6 +16,7 @@ import {
   generateText,
   InvalidResponseDataError,
   isStepCount,
+  NoSuchToolError,
   streamText,
   type JSONValue,
   type TextStreamPart,
@@ -505,7 +506,19 @@ function toolLoop(tools: ChatTools, signal: AbortSignal) {
       stepNumber >= MAX_TOOL_ROUNDS
         ? { activeTools: [] }
         : heldStep(tools.definitions, tools.held, steps),
+    // A held tool called before its reading (a name guessed, an earlier reply remembered): the
+    // model gets a result that tells it to read first, and the reply goes on.
+    repairToolCall: ({ toolCall, error }: { toolCall: { toolName: string }; error: unknown }) => {
+      const group = tools.held?.groups.find((known) => known.tools.includes(toolCall.toolName));
+      if (group === undefined || !NoSuchToolError.isInstance(error)) return Promise.resolve(null);
+      throw new Error(heldRefusal(group.after));
+    },
   };
+}
+
+/** What the model gets for a held tool it calls before one of `after` (`ChatTools.held`). */
+function heldRefusal(after: readonly string[]): string {
+  return `Cet outil n'est disponible qu'après ${after.join(' ou ')} : appelle-le d'abord, puis réessaie.`;
 }
 
 /** What `heldStep` reads of a round done: the tools its response called. */

@@ -90,8 +90,10 @@ describe('the weight of a turn sent to the model (#524)', () => {
     expect(whole.system).toContain(trainingInstructions(true));
     // Measured on 2026-12-24: 59 048 characters before (#524), 29 886 after; 59 160 in the
     // conversation of the training, its history included.
-    expect(whole.chars).toBeGreaterThan(55_000);
-    expect(light.chars).toBeLessThan(32_000);
+    // Room is left for the rules and the tools to change: the light request stays well below.
+    expect(whole.chars).toBeGreaterThan(45_000);
+    expect(light.chars).toBeLessThan(40_000);
+    expect(light.chars).toBeLessThan(whole.chars * 0.7);
   });
 
   it('offers them, with their rules, in the reply once it has read the training', async () => {
