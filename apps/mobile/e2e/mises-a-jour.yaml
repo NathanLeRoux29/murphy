@@ -68,7 +68,13 @@ onFlowComplete:
 - assertNotVisible: Vérifier maintenant
 - takeScreenshot: mise-a-jour-prete
 
-# Le bandeau de l'accueil, puis l'explication de l'autorisation.
+# Le bandeau de l'accueil, puis l'explication de l'autorisation. Réglages est un écran empilé,
+# sans menu : retour d'abord.
+- back
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
 - tapOn: Ouvrir le menu
 - tapOn: Nouvelle discussion
 - extendedWaitUntil:
