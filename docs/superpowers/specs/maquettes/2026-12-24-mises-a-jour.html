@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Murphy · maquette · mises à jour de l'appli</title>
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--danger:#F87171;--ok:#86EFAC;--warn:#FCD34D}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:560px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:20px;font-weight:800;color:var(--strong)}
+.top .ic{width:44px;height:44px;display:grid;place-items:center}
+.lbl{font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:10px 0 0}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.line{display:flex;align-items:center;gap:12px;padding:12px 14px;min-height:56px;border-bottom:1px solid var(--line)}
+.line:last-child{border-bottom:0}
+.line .tx{flex:1;min-width:0}
+.line .k{color:var(--strong);font-weight:600;font-size:15px}
+.line .v{color:var(--muted);font-size:13px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.err{color:var(--danger)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 16px;border-radius:12px;border:0;font:600 15px system-ui,sans-serif;cursor:pointer}
+.btn.p{background:var(--accent);color:#000}
+.btn.s{background:var(--bubble);color:var(--strong)}
+.btn.full{width:100%}
+.bar{height:6px;border-radius:3px;background:#ffffff1f;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.dim{opacity:.35}
+/* volet des notifications Android */
+.shade{background:#1c1b1f;border-radius:22px;padding:14px;display:flex;flex-direction:column;gap:8px}
+.clock{display:flex;justify-content:space-between;color:#e6e1e5;font-size:13px;padding:0 4px 6px}
+.notif{background:#2b2930;border-radius:18px;padding:12px 14px}
+.nh{display:flex;align-items:center;gap:6px;font-size:12px;color:#cac4d0}
+.nh .app{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--accent);color:#000;font-weight:800;font-size:11px}
+.nt{color:#e6e1e5;font-weight:600;font-size:15px;margin-top:4px}
+.nb{color:#cac4d0;font-size:14px}
+.na{display:flex;gap:18px;margin-top:8px;font-size:14px;font-weight:600;color:var(--accent)}
+.other{opacity:.5}
+/* boîte système */
+.sys{position:absolute;left:16px;right:16px;bottom:24px;background:#2b2930;border-radius:26px;padding:22px 20px 14px;color:#e6e1e5}
+.sys .st{font-size:20px;margin:6px 0 8px}
+.sys .sb{font-size:14px;color:#cac4d0}
+.sys .sa{display:flex;justify-content:flex-end;gap:22px;margin-top:20px;font-weight:600;color:#d0bcff;font-size:14px}
+.veil{position:absolute;inset:0;background:#000a}
+.sheet{background:var(--surface);border:1px solid var(--line2);border-radius:18px;padding:18px 16px;display:flex;flex-direction:column;gap:10px}
+.sheet h4{margin:0;color:var(--strong);font-size:18px}
+.sheet p{margin:0;color:var(--ink);font-size:14px}
+.chat{flex:1;display:flex;flex-direction:column;justify-content:flex-end;gap:8px}
+.msg{background:var(--bubble);border-radius:16px;padding:10px 12px;font-size:14px;align-self:flex-end;max-width:80%}
+.msg.m{align-self:flex-start;background:none;padding:0}
+.banner{display:flex;align-items:center;gap:10px;background:var(--accent-dim);border:1px solid #3b2f5c;border-radius:14px;padding:10px 12px;font-size:14px}
+.banner b{color:var(--strong)}
+.banner .btn{min-height:36px;padding:0 12px;font-size:14px;margin-left:auto}
+table{border-collapse:collapse;margin-top:16px;font-size:14px}
+td,th{border-bottom:1px solid var(--line2);padding:8px 12px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+ul.plain{margin:8px 0 0;padding-left:20px;color:var(--ink);max-width:80ch}
+ul.plain li{margin:4px 0}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="dl" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 21h14"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></symbol>
+</svg>
+<div class="band">
+  <h1>Mises à jour de l'appli</h1>
+  <p class="lead">Issue #502. <b>Ce que tu as choisi</b> : le PC construit tout seul une nouvelle version quand l'appli change sur dev ; le téléphone la <b>télécharge tout seul</b>, sur n'importe quel réseau, puis une <b>notification</b> te propose de l'installer. Android impose toujours un appui sur « Mettre à jour » : aucune appli ne peut s'installer en silence.</p>
+  <ul class="toc">
+    <li><a href="#p1">1. La notification</a></li>
+    <li><a href="#p2">2. La première fois</a></li>
+    <li><a href="#p3">3. L'installation</a></li>
+    <li><a href="#p4">4. Dans Réglages</a></li>
+    <li><a href="#p5">5. Ce qui se passe derrière</a></li>
+  </ul>
+
+  <h2 id="p1">1. La notification</h2>
+  <p class="lead">Le téléphone vérifie à l'ouverture de l'appli et en tâche de fond (la même tâche que les mails, environ toutes les 15 minutes). Une nouvelle version se télécharge sans rien dire ; une fois prête, <b>une seule notification</b>, silencieuse la nuit comme celles des mails.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Mise à jour prête</h3>
+      <p>Un appui sur la notification ou sur « Installer » ouvre directement l'installation (partie 3).</p>
+      <div class="phone">
+        <div class="shade">
+          <div class="clock"><span>10:42</span><span>mer. 24 déc.</span></div>
+          <div class="notif">
+            <div class="nh"><span class="app">M</span> Murphy · maintenant</div>
+            <div class="nt">Mise à jour de Murphy prête</div>
+            <div class="nb">Version 0.1.262. Appuie pour l'installer.</div>
+            <div class="na"><span>Installer</span><span>Plus tard</span></div>
+          </div>
+          <div class="notif other">
+            <div class="nh"><span class="app">M</span> Murphy · il y a 1 h</div>
+            <div class="nt">2 nouveaux mails</div>
+            <div class="nb">Banque · Colis livré</div>
+          </div>
+        </div>
+      </div>
+      <p class="note"><b>« Plus tard »</b> ferme la notification ; elle ne revient pas pour cette version. La mise à jour reste proposée dans Réglages (partie 4) et par un bandeau à l'ouverture de l'appli (à droite).</p>
+    </div>
+    <div class="opt">
+      <h3>À l'ouverture de l'appli</h3>
+      <p>Tant qu'une version prête n'est pas installée, un bandeau discret en haut de l'accueil. Une croix le cache jusqu'à la version suivante.</p>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Murphy</span></div>
+        <div class="banner"><svg class="i" style="color:var(--accent)"><use href="#dl"/></svg><span><b>Version 0.1.262</b> prête</span><button class="btn p">Installer</button><span aria-label="Cacher" style="color:var(--muted);padding:0 4px">✕</span></div>
+        <div class="chat">
+          <div class="msg">Ajoute du lait à la liste des courses</div>
+          <div class="msg m">C'est fait : lait ajouté à « Courses ».</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2 id="p2">2. La première fois</h2>
+  <p class="lead">Android demande d'autoriser Murphy à installer des applis, <b>une seule fois</b>. Avant de t'envoyer dans le réglage d'Android, Murphy explique pourquoi.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>L'explication</h3>
+      <p>Au premier « Installer », si l'autorisation manque.</p>
+      <div class="phone">
+        <div class="chat"></div>
+        <div class="veil"></div>
+        <div class="sheet" style="position:absolute;left:12px;right:12px;bottom:20px">
+          <h4>Autoriser les mises à jour</h4>
+          <p>Pour installer ses nouvelles versions, Murphy a besoin d'une autorisation d'Android, à donner une seule fois : « Autoriser depuis cette source ».</p>
+          <p style="color:var(--muted)">Les versions viennent uniquement de ton serveur, et Android vérifie qu'elles sont signées comme celle-ci.</p>
+          <button class="btn p full">Ouvrir le réglage</button>
+          <button class="btn s full">Pas maintenant</button>
+        </div>
+      </div>
+    </div>
+    <div class="opt">
+      <h3>Le réglage d'Android</h3>
+      <p>Écran d'Android, pas de Murphy. Au retour dans l'appli, l'installation se lance toute seule.</p>
+      <div class="phone" style="background:#1c1b1f">
+        <div class="top" style="color:#e6e1e5"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t" style="color:#e6e1e5;font-weight:500">Installer applis inconnues</span></div>
+        <div style="display:flex;align-items:center;gap:12px;padding:12px 4px"><span class="nh"><span class="app" style="width:40px;height:40px;font-size:18px">M</span></span><div><div style="color:#e6e1e5">Murphy</div><div style="color:#cac4d0;font-size:13px">0.1.254</div></div></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;background:#2b2930;border-radius:22px;padding:16px 18px;color:#e6e1e5">Autoriser depuis cette source <span style="width:46px;height:26px;border-radius:13px;background:#d0bcff;display:inline-block;position:relative"><i style="position:absolute;right:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#381e72"></i></span></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 id="p3">3. L'installation</h2>
+  <p class="lead">La boîte est celle d'Android. Les conversations, réglages et données restent : seule l'appli change. Murphy se ferme et se rouvre à jour.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>La boîte d'Android</h3>
+      <div class="phone">
+        <div class="chat"></div>
+        <div class="veil"></div>
+        <div class="sys">
+          <div class="nh"><span class="app" style="width:28px;height:28px;font-size:14px">M</span></div>
+          <div class="st">Murphy</div>
+          <div class="sb">Voulez-vous mettre à jour cette application ?</div>
+          <div class="sa"><span>Annuler</span><span>Mettre à jour</span></div>
+        </div>
+      </div>
+      <p class="note"><b>« Annuler »</b> : rien ne change, la version reste prête dans Réglages et le bandeau.</p>
+    </div>
+  </div>
+
+  <h2 id="p4">4. Dans Réglages</h2>
+  <p class="lead">Une section <b>Application</b>, en bas de Réglages, avant Crédits. Elle dit la version installée et l'état de la suivante. « Vérifier maintenant » relance la vérification à la main.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>À jour</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages</span></div>
+        <div class="dim card"><div class="line"><div class="tx"><div class="k">Services</div><div class="v">1 serveur</div></div></div><div class="line"><div class="tx"><div class="k">Voix</div></div></div></div>
+        <div class="lbl">Application</div>
+        <div class="card">
+          <div class="line"><div class="tx"><div class="k">Version 0.1.262</div><div class="v ok"><svg class="i"><use href="#check"/></svg> À jour · vérifié à 10 h 42</div></div></div>
+          <div class="line"><button class="btn s full"><svg class="i"><use href="#refresh"/></svg> Vérifier maintenant</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="opt">
+      <h3>En téléchargement</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages</span></div>
+        <div class="lbl">Application</div>
+        <div class="card">
+          <div class="line"><div class="tx"><div class="k">Version 0.1.254</div><div class="v">Version 0.1.262 en téléchargement · 17 Mo sur 38</div><div class="bar"><i style="width:45%"></i></div></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="opt">
+      <h3>Prête</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages</span></div>
+        <div class="lbl">Application</div>
+        <div class="card">
+          <div class="line"><div class="tx"><div class="k">Version 0.1.254</div><div class="v">Version 0.1.262 prête</div></div></div>
+          <div class="line"><button class="btn p full"><svg class="i"><use href="#dl"/></svg> Installer la version 0.1.262</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="opt">
+      <h3>Échec</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages</span></div>
+        <div class="lbl">Application</div>
+        <div class="card">
+          <div class="line"><div class="tx"><div class="k">Version 0.1.254</div><div class="v err"><svg class="i"><use href="#alert"/></svg> Le téléchargement de la version 0.1.262 a échoué. Nouvel essai à la prochaine vérification.</div></div></div>
+          <div class="line"><button class="btn s full"><svg class="i"><use href="#refresh"/></svg> Réessayer</button></div>
+        </div>
+      </div>
+      <p class="note">Même chose si le fichier reçu est abîmé (empreinte différente) : il est jeté, jamais installé.</p>
+    </div>
+  </div>
+
+  <h2 id="p5">5. Ce qui se passe derrière</h2>
+  <ul class="plain">
+    <li><b>Sur le PC</b> : la mise à jour automatique (toutes les 5 min) voit qu'un commit de dev touche l'appli ; elle construit l'APK (3 à 5 min, un seul à la fois) et le range dans <code>~/murphy/apk</code>, avec sa version et son empreinte. Les 3 derniers sont gardés.</li>
+    <li><b>Sur le serveur</b> : deux routes derrière le code d'accès : « quelle est la dernière version ? » (numéro, taille, empreinte) et le fichier lui-même. Le serveur lit le dossier des APK en lecture seule.</li>
+    <li><b>Sur le téléphone</b> : il compare le numéro à celui de l'appli installée, télécharge seulement s'il est plus grand, vérifie l'empreinte, puis notifie. Android refuse de lui-même un APK qui n'est pas signé avec la même clé.</li>
+    <li><b>Pas dans cette étape</b> : la liste de ce qui change dans la version (« nouveautés »), revenir à une version précédente depuis l'appli, les mises à jour sur iPhone.</li>
+  </ul>
+  <table>
+    <tr><th>Cas</th><th>Ce qui se passe</th></tr>
+    <tr><td>Serveur injoignable</td><td>Rien, nouvel essai à la vérification suivante.</td></tr>
+    <tr><td>Téléchargement coupé</td><td>Fichier jeté, nouvel essai plus tard ; « Échec » dans Réglages.</td></tr>
+    <tr><td>Construction ratée sur le PC</td><td>Aucune nouvelle version proposée ; l'erreur va dans le journal de la mise à jour automatique.</td></tr>
+    <tr><td>Version déjà installée par câble</td><td>Le numéro n'est pas plus grand : rien n'est proposé.</td></tr>
+  </table>
+</div>
+</body>
+</html>
