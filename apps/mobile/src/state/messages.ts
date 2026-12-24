@@ -718,6 +718,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * there, while their conversation is read and nothing streams yet to stop (#522).
    */
   const launches = new Set<{ stopped: boolean }>();
+  /**
+   * The first read of the conversation `open` left for, while it runs: a second `open` of the
+   * same conversation shares it rather than leave again, which would make it out of date (#538).
+   * The briefing opens the screen as soon as it knows the conversation, its turn reading it.
+   */
+  let opening: { generation: number; done: Promise<void> } | null = null;
 
   return create<MessagesState>()((set, get) => {
     /** Tells `turnsStarting` afresh. */
@@ -1712,8 +1718,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           if (replyWatched) return readReply();
           return state.replying ? Promise.resolve() : read();
         }
+        // Opened a moment ago, its first read still on its way: the same read answers both.
+        if (conversationId === state.conversationId && opening?.generation === generation) {
+          return opening.done;
+        }
         leave(conversationId);
-        return read();
+        const done = read().finally(() => {
+          if (opening?.done === done) opening = null;
+        });
+        opening = { generation, done };
+        return done;
       },
 
       reload() {

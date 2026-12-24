@@ -28,8 +28,8 @@ export interface BriefingOpenerDeps {
 
 /**
  * The opening of the briefing of the day (#386), from its notification or the tools menu: finds
- * the conversation « Briefing du … » of the phone's day, launches the briefing there unless it is
- * already written, then opens it. One at a time: a press while one is opening gets the same
+ * the conversation « Briefing du … » of the phone's day, opens it, then launches the briefing
+ * there unless it is already written. One at a time: a press while one is opening gets the same
  * answer, and launches nothing more. A failure is told to the owner, nothing opens.
  */
 export function createBriefingOpener(deps: BriefingOpenerDeps): () => Promise<BriefingResult> {
@@ -45,11 +45,12 @@ export function createBriefingOpener(deps: BriefingOpenerDeps): () => Promise<Br
       return { ok: false, message };
     }
     const { conversationId } = found;
-    // Lancé avant l'ouverture de l'écran : l'écran trouve la réponse en cours, et la garde. Un
+    // L'écran s'ouvre dès que la discussion est connue (#520, point 24), puis le tour part : il
+    // partage la lecture de l'écran (`open`, #538), et l'écran montre la réponse en cours. Un
     // briefing déjà rédigé se rouvre tel quel, sans relancer Murphy.
-    if (!found.written) await deps.startTurn(conversationId);
     void deps.refreshConversations();
     deps.navigate(conversationId);
+    if (!found.written) await deps.startTurn(conversationId);
     return { ok: true, conversationId };
   }
 
