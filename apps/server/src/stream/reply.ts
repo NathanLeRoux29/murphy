@@ -34,8 +34,12 @@ import type { McpTools } from '../mcp/tools.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
-/** Why a reply was aborted before its end. */
-type StopReason = 'client' | 'idle' | 'delete' | 'shutdown';
+/**
+ * Why a reply was aborted before its end: `user`, the owner stopped it (`POST
+ * /conversations/:id/stop`). A client that leaves no longer stops it (#526): the reply goes on to
+ * its end, and the app reads it again. `given-up`, the client left before the stream opened.
+ */
+type StopReason = 'user' | 'given-up' | 'idle' | 'delete' | 'shutdown';
 
 /** The value given to `AbortController.abort`: the model call fails the same way whatever the reason. */
 interface ReplyAbort {
@@ -111,6 +115,20 @@ export class ActiveReplies {
     if (this.#controllers.get(conversationId) === controller) {
       this.#controllers.delete(conversationId);
     }
+  }
+
+  /**
+   * Whether a reply of the conversation is in progress: its row, the last of the conversation,
+   * is not written yet (#526).
+   */
+  running(conversationId: string): boolean {
+    return this.#controllers.has(conversationId);
+  }
+
+  /** The owner stops the reply of the conversation, if one is in progress (#526). */
+  stop(conversationId: string): void {
+    const controller = this.#controllers.get(conversationId);
+    if (controller !== undefined) stopReply(controller, 'user');
   }
 
   /** The conversation is being deleted. */
@@ -279,7 +297,7 @@ const FAILURE_MESSAGES: Record<FailureCode, string> = {
  * `stopped`: the client left. `interrupted`: the server stopped the reply
  * (deletion, shutdown). `error:<code>`: the reply failed with that error event.
  */
-type ReplyOutcome = 'complete' | 'stopped' | 'interrupted' | `error:${FailureCode}`;
+type ReplyOutcome = 'complete' | 'stopped' | 'given-up' | 'interrupted' | `error:${FailureCode}`;
 
 /** How a reply that did not complete ends. */
 interface Failure {
@@ -314,6 +332,12 @@ function describeFailure(
   return { ...failure, row };
 }
 
+/** What the log says of a reply aborted for `reason`. */
+function outcomeOfStop(reason: StopReason): ReplyOutcome {
+  if (reason === 'user') return 'stopped';
+  return reason === 'given-up' ? 'given-up' : 'interrupted';
+}
+
 /**
  * How a reply whose row held nothing before fails. Decided from why the call
  * was aborted, never from the error: the model call fails with the same
@@ -325,10 +349,10 @@ function failureOfNewReply(
   text: string,
 ): Failure & Required<Pick<Failure, 'row'>> {
   if (reason !== undefined && reason !== 'idle') {
-    // The client left, the conversation is being deleted or the server is closing: no event.
+    // The owner stopped it, the conversation is being deleted or the server is closing: no event.
     return {
       row: { status: error instanceof LlmError ? 'interrupted' : 'error', content: text },
-      outcome: reason === 'client' ? 'stopped' : 'interrupted',
+      outcome: outcomeOfStop(reason),
     };
   }
   if (!(error instanceof LlmError)) {
@@ -475,9 +499,6 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let sourcesSent = 0;
   // Whether this reply wrote its bubbles to the row: a row left as it was gets its own back.
   let activitySaved = false;
-  // Set at the end of the reply: a client leaving afterwards no longer stops anything.
-  // It documents intent: `controller.abort()` right after it already makes that callback a no-op.
-  let replyOver = false;
   // Until the reply is over: a decision on its action then goes into its stream.
   const stopWatching = context.actionWatchers.watch(assistantMessageId, (action) => {
     stream.send({ type: 'action-decided', action });
@@ -493,9 +514,10 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   };
   try {
     try {
-      stream.onClientClose(() => {
-        if (!replyOver) stopReply(controller, 'client');
-      });
+      // A client that leaves no longer stops the reply (#526): it goes on to its end, saved for
+      // the app to read again. Only one gone before the stream opened stops it: its request was
+      // given up before any answer, as a stop before the lock would be lost.
+      if (stream.closed) stopReply(controller, 'given-up');
       stream.send({
         type: 'start',
         ...(context.userMessageId === undefined ? {} : { userMessageId: context.userMessageId }),
@@ -756,7 +778,6 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
 
     // The reply is over, whatever its end. All synchronous: no other request
     // can come in between.
-    replyOver = true;
     stopWatching();
     timers.clearTimeout(idleTimer);
     controller.abort();

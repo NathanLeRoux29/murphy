@@ -91,6 +91,11 @@ export const messageSchema = z.object({
    * message without any.
    */
   documents: z.array(documentSchema).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+  /**
+   * The reply the server is still writing (#526), in a read of the conversation only: its row
+   * holds what it had before. Absent for any other message.
+   */
+  replying: z.literal(true).optional(),
 });
 
 // Length limits are counted in Unicode code points (zod 4), not UTF-16 code units, after trimming.

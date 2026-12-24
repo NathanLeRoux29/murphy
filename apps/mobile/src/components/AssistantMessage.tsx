@@ -19,6 +19,7 @@ import { useMarkdown } from 'react-native-marked';
 
 import { currentStep, pickAccessory, workingStep } from '../format/activity';
 import { withoutRepeatedSources } from '../format/repeatedSources';
+import { streamedBlocks } from '../format/streamedBlocks';
 import type { ActionCardHandlers } from '../state/actionCard';
 import type { MemoryLineActions } from '../state/memoryLine';
 import {
@@ -36,7 +37,13 @@ import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
 import { ListCards } from './ListCards';
 import { MailCards } from './MailCards';
-import { markdownStyles, markdownTheme, REPLY_PADDING, replyMarkdown } from './markdown';
+import {
+  markdownStyles,
+  markdownTheme,
+  REPLY_PADDING,
+  ReplyLongPress,
+  replyMarkdown,
+} from './markdown';
 import { MemoryLines } from './MemoryLines';
 import { ReminderCards, type ReminderCardItem } from './ReminderCards';
 import { Murphy, MURPHY_LABELS, type MurphyMood } from './Murphy';
@@ -399,10 +406,21 @@ export const AssistantMessage = memo(function AssistantMessage({
     () => withoutRepeatedSources(content, sources, complete),
     [content, sources, complete],
   );
-  // One renderer per text: see `replyMarkdown`.
+  // While the reply comes in, the blocks already finished keep their elements: only the last one
+  // is read again at each piece of the stream (#525). Once it is over, the whole text is, in one go.
+  const { done, tail } = useMemo(
+    () => (complete ? { done: shown, tail: '' } : streamedBlocks(shown)),
+    [shown, complete],
+  );
+  // One renderer per text: see `replyMarkdown`. The last block's goes on from the keys of the
+  // blocks before it.
   const markdown = useMemo(
-    () => replyMarkdown(shown, sources, onShowSource, copy),
-    [shown, sources, onShowSource, copy],
+    () => replyMarkdown(done, sources, onShowSource),
+    [done, sources, onShowSource],
+  );
+  const lastBlock = useMemo(
+    () => replyMarkdown(tail, sources, onShowSource, markdown.renderer),
+    [tail, sources, onShowSource, markdown],
   );
   // The cell is one element for screen readers, which do not reach the numbers in it: it shows
   // each source through an action of its own.
@@ -417,8 +435,15 @@ export const AssistantMessage = memo(function AssistantMessage({
     },
     [onShowSource],
   );
-  const elements = useMarkdown(markdown.text, {
+  const doneElements = useMarkdown(markdown.text, {
     renderer: markdown.renderer,
+    styles: markdownStyles,
+    theme: markdownTheme,
+    colorScheme: 'dark',
+  });
+  // Rendered after the blocks before it: its keys follow theirs.
+  const lastElements = useMarkdown(lastBlock.text, {
+    renderer: lastBlock.renderer,
     styles: markdownStyles,
     theme: markdownTheme,
     colorScheme: 'dark',
@@ -522,7 +547,9 @@ export const AssistantMessage = memo(function AssistantMessage({
               {mood === 'reflechit' && looking === undefined && <ThinkingStatus />}
             </View>
           </View>
-          {content !== '' && elements}
+          {content !== '' && (
+            <ReplyLongPress value={copy}>{[...doneElements, ...lastElements]}</ReplyLongPress>
+          )}
           {writing && <Caret />}
           {note !== null && <Text style={styles.secondary}>{note}</Text>}
         </Pressable>

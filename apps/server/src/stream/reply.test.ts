@@ -125,6 +125,22 @@ describe('ActiveReplies', () => {
     expect(replies.start('a')).toBeUndefined();
   });
 
+  it('stops the reply of a conversation for its owner, and tells whether one runs (#526)', () => {
+    const replies = new ActiveReplies();
+    const a = lock(replies, 'a');
+    const b = lock(replies, 'b');
+    expect(replies.running('a')).toBe(true);
+    expect(replies.running('c')).toBe(false);
+    replies.stop('a');
+    replies.stop('c');
+    expect(a.signal.reason).toEqual({ kind: 'user' });
+    expect(b.signal.aborted).toBe(false);
+    // Stopped, it still runs until it finishes: its row is not written yet.
+    expect(replies.running('a')).toBe(true);
+    replies.finish('a', a);
+    expect(replies.running('a')).toBe(false);
+  });
+
   it('ignores an unknown conversation on abort and finish', () => {
     const replies = new ActiveReplies();
     replies.abort('unknown');
@@ -622,6 +638,10 @@ async function setup(
     reply,
     expectAllReleased,
     ended,
+    /** The owner stops the reply (`POST /conversations/:id/stop`). */
+    userStops: () => {
+      activeReplies.stop(conversation.id);
+    },
   };
 }
 
@@ -1067,9 +1087,9 @@ describe('streamAssistantReply', () => {
 
   it.each([
     {
-      name: 'stopped when the client leaves',
+      name: 'stopped when the owner stops it',
       stop: (t: Setup) => {
-        t.clientLeaves();
+        t.userStops();
       },
       outcome: 'stopped',
     },
@@ -1325,31 +1345,86 @@ describe('streamAssistantReply', () => {
     t.expectAllReleased();
   });
 
+  describe('when the client leaves (#526)', () => {
+    it('goes on to its end and saves the whole reply', async () => {
+      const rest = deferred<undefined>();
+      const llm: LlmClient = {
+        async *streamChat() {
+          yield text('Il est ');
+          await rest.promise;
+          yield text('midi.');
+        },
+        complete: () => Promise.resolve(''),
+      };
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      t.clientLeaves();
+      rest.resolve(undefined);
+      await finished;
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
+      expect(t.reply()).toMatchObject({ content: 'Il est midi.', status: 'complete' });
+      expect(t.ended()).toMatchObject({ outcome: 'complete' });
+      t.expectAllReleased();
+    });
+
+    it('is still stopped by the owner afterwards', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      t.clientLeaves();
+      expect(t.controller.signal.aborted).toBe(false);
+      t.userStops();
+      await finished;
+
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+      t.expectAllReleased();
+    });
+
+    it('stops at once a reply whose client left before the stream opened', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      t.clientLeaves();
+      await streamAssistantReply(t.context);
+
+      // Its own reason in the logs: nobody pressed stop.
+      expect(t.controller.signal.reason).toEqual({ kind: 'given-up' });
+      expect(t.reply()).toMatchObject({ status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'given-up' });
+      t.expectAllReleased();
+    });
+  });
+
   describe('when the reply is stopped', () => {
-    it('aborts the model call when the client leaves, and keeps the text received', async () => {
+    it('aborts the model call when the owner stops it, and keeps the text received', async () => {
       const t = await setup(silentLlm([text('Il est ')]));
       const finished = streamAssistantReply(t.context);
       await vi.waitFor(() => {
         expect(t.events).toHaveLength(2);
       });
       expect(t.controller.signal.aborted).toBe(false);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
-      expect(t.controller.signal.reason).toEqual({ kind: 'client' });
+      expect(t.controller.signal.reason).toEqual({ kind: 'user' });
       expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
       expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
       expect(t.ended()).toMatchObject({ outcome: 'stopped' });
       t.expectAllReleased();
     });
 
-    it('marks the reply interrupted when the client leaves before any text', async () => {
+    it('marks the reply interrupted when the owner stops it before any text', async () => {
       const t = await setup(silentLlm());
       const finished = streamAssistantReply(t.context);
       await vi.waitFor(() => {
         expect(t.events).toEqual([t.start]);
       });
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.reply()).toMatchObject({ content: '', status: 'interrupted' });
@@ -1357,17 +1432,17 @@ describe('streamAssistantReply', () => {
       t.expectAllReleased();
     });
 
-    it('stays a client stop when the idle timeout falls due afterwards', async () => {
+    it('stays a stop of the owner when the idle timeout falls due afterwards', async () => {
       const t = await setup(silentLlm());
       const finished = streamAssistantReply(t.context);
       await vi.waitFor(() => {
         expect(t.events).toEqual([t.start]);
       });
-      t.clientLeaves();
+      t.userStops();
       t.timers.advance(IDLE_TIMEOUT_MS);
       await finished;
 
-      expect(t.controller.signal.reason).toEqual({ kind: 'client' });
+      expect(t.controller.signal.reason).toEqual({ kind: 'user' });
       expect(t.reply()).toMatchObject({ content: '', status: 'interrupted' });
       expect(t.ended()).toMatchObject({ outcome: 'stopped' });
     });
@@ -1504,7 +1579,7 @@ describe('streamAssistantReply', () => {
       expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure });
     });
 
-    it('saves the reply as an error, without any event, when it fails after the client left', async () => {
+    it('saves the reply as an error, without any event, when it fails after the owner stopped it', async () => {
       const failure = new Error('bug');
       const llm: LlmClient = {
         async *streamChat({ signal }) {
@@ -1527,7 +1602,7 @@ describe('streamAssistantReply', () => {
       await vi.waitFor(() => {
         expect(t.events).toHaveLength(2);
       });
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
@@ -1632,10 +1707,10 @@ describe('streamAssistantReply', () => {
         outcome: 'error:llm_timeout',
       },
       {
-        name: 'the client leaving',
+        name: 'the owner stopping it',
         llm: () => silentLlm(),
         act: (t) => {
-          t.clientLeaves();
+          t.userStops();
         },
         outcome: 'stopped',
       },
@@ -1679,12 +1754,12 @@ describe('streamAssistantReply', () => {
       },
     );
 
-    it('keeps a previous error as an error when the client leaves before any text', async () => {
+    it('keeps a previous error as an error when the owner stops before any text', async () => {
       const previous = { content: '', status: 'error' } as const;
       const t = await setupRetry(silentLlm(), previous);
       const finished = streamAssistantReply(t.context);
       await started(t);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.reply()).toMatchObject(previous);
@@ -1708,7 +1783,7 @@ describe('streamAssistantReply', () => {
       t.expectAllReleased();
     });
 
-    it('keeps the previous text and status when the client left before an unexpected error', async () => {
+    it('keeps the previous text and status when the owner stopped before an unexpected error', async () => {
       const llm: LlmClient = {
         async *streamChat({ signal }) {
           await new Promise<void>((resolve) => {
@@ -1728,7 +1803,7 @@ describe('streamAssistantReply', () => {
       const t = await setupRetry(llm);
       const finished = streamAssistantReply(t.context);
       await started(t);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.events).toEqual([t.start]);
@@ -1746,11 +1821,11 @@ describe('streamAssistantReply', () => {
       expect(t.ended()).toMatchObject({ outcome: 'error:interrupted' });
     });
 
-    it('replaces the previous text with the new partial text when the client leaves', async () => {
+    it('replaces the previous text with the new partial text when the owner stops', async () => {
       const t = await setupRetry(silentLlm([text('Midi')]));
       const finished = streamAssistantReply(t.context);
       await started(t, 2);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.reply()).toMatchObject({ content: 'Midi', status: 'interrupted' });
@@ -2005,9 +2080,9 @@ describe('streamAssistantReply, relaying the tools', () => {
 
   it.each([
     {
-      name: 'the client leaves',
+      name: 'the owner stops it',
       stop: (t: Setup) => {
-        t.clientLeaves();
+        t.userStops();
       },
       row: { status: 'interrupted' },
       outcome: 'stopped',
@@ -2327,7 +2402,7 @@ describe('streamAssistantReply, naming the conversation', () => {
     expect(t.db.conversations.get(t.conversation.id)?.title).toBe(MODEL_TITLE);
     expect(llm.titleCalls).toHaveLength(1);
     expect(llm.titleCalls[0]?.prompt).toBe(QUESTION);
-    // Its own signal: never the reply's, which the client leaving aborts.
+    // Its own signal: never the reply's, which a stop of the owner aborts.
     expect(llm.titleCalls[0]?.signal).not.toBe(t.controller.signal);
     expect(llm.titleCalls[0]?.signal.aborted).toBe(false);
     expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
@@ -2755,14 +2830,14 @@ describe('streamAssistantReply, citing sources', () => {
     expect(t.reply()).not.toHaveProperty('sources');
   });
 
-  it('keeps the cited sources of a reply the client stops', async () => {
+  it('keeps the cited sources of a reply the owner stops', async () => {
     const { llm } = searchingLlm([...search(CALL_A, 1, 2), text('Doux [2]'), 'hang']);
     const t = await setup(llm);
     const finished = streamAssistantReply(t.context);
     await vi.waitFor(() => {
       expect(t.events.at(-1)).toEqual({ type: 'delta', text: 'Doux [2]' });
     });
-    t.clientLeaves();
+    t.userStops();
     await finished;
 
     expect(t.reply()).toMatchObject({

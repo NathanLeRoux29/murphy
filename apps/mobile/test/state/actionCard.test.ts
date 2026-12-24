@@ -137,7 +137,11 @@ describe('actions de la carte', () => {
     const client = fakeClient();
     client.decideAction.mockResolvedValue(createdIssue());
     const store = createMessageStore({
-      api: { listMessages: jest.fn(() => Promise.resolve([])), uploadPhoto: jest.fn() },
+      api: {
+        listMessages: jest.fn(() => Promise.resolve([])),
+        uploadPhoto: jest.fn(),
+        stopReply: jest.fn(),
+      },
       stream: {
         getSettings: () => ({ serverUrl: 'http://h:3000', accessToken: 'code-de-test' }),
         fetch: jest.fn(),
