@@ -1350,33 +1350,173 @@ describe('fin d’une réponse', () => {
       expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Voici les gaufres.', 'complete']);
     });
 
-    it('relit encore après une relecture qui échoue', async () => {
+    /** The server answers `reads` in order while `online()`, offline otherwise. */
+    function flakyServer(online: () => boolean) {
       let count = 0;
-      const harness = setup((request) => {
+      return (request: Request) => {
         if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+        if (!online()) return OFFLINE_ERROR();
         count += 1;
-        if (count === 2) return OFFLINE_ERROR();
         return json({
           messages: count === 1 ? [...history, question, writing] : [...history, question, written],
         });
-      });
-      await openConversation(harness);
+      };
+    }
 
+    it('sur échec, relit de moins en moins souvent, 30 s au plus, sans redire l’erreur', async () => {
+      let online = true;
+      const harness = setup(flakyServer(() => online));
+      await openConversation(harness);
+      online = false;
+      const reads = () => countRequests(harness, 'GET', MESSAGES_PATH);
+
+      // 2 s, puis 4, 8, 16, et 30 s au plus.
+      for (const [index, delay] of [2_000, 4_000, 8_000, 16_000, 30_000, 30_000].entries()) {
+        harness.timers.advance(delay - 1);
+        await new Promise<void>((resolve) => {
+          setImmediate(resolve);
+        });
+        expect(reads()).toBe(index + 1);
+        harness.timers.advance(1);
+        await waitFor(() => {
+          expect(reads()).toBe(index + 2);
+        });
+      }
+      await waitFor(() => {
+        expect(harness.store.getState().errorKind).toBe('offline');
+      });
+      // L'erreur n'est dite qu'une fois, pas à chaque relecture.
+      expect(harness.onFailure).toHaveBeenCalledTimes(1);
+      expect(harness.store.getState().replying).toBe(true);
+    });
+
+    it('le retour du réseau relit aussitôt, sans attendre la prochaine relecture', async () => {
+      let online = true;
+      const harness = setup(flakyServer(() => online));
+      await openConversation(harness);
+      online = false;
       harness.timers.advance(REPLY_POLL_MS);
       await waitFor(() => {
         expect(harness.store.getState().errorKind).toBe('offline');
       });
-      harness.timers.advance(REPLY_POLL_MS);
+      online = true;
 
-      await waitFor(() => {
+      // Ce que fait la reconnexion (`refresh`).
+      await harness.store.getState().reload();
+
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Voici les gaufres.', 'complete']);
+      expect(harness.store.getState().replying).toBe(false);
+      expect(harness.store.getState().error).toBeNull();
+      expect(harness.timers.pending()).toBe(0);
+    });
+
+    it('revenir sur la discussion relit aussitôt', async () => {
+      const harness = setup(
+        serverReads([
+          [...history, question, writing],
+          [...history, question, written],
+        ]),
+      );
+      await openConversation(harness);
+
+      await openConversation(harness);
+
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Voici les gaufres.', 'complete']);
+      expect(harness.store.getState().replying).toBe(false);
+    });
+
+    describe('un tour demandé pendant ce temps (mail, briefing…)', () => {
+      const MAIL_PATH = `/conversations/${CONVERSATION_ID}/mail-turn`;
+
+      function setupMail(refusal?: () => Response) {
+        const streams: FakeStream[] = [];
+        /** The server is done with the reply. */
+        let over = false;
+        const harness = setup((request) => {
+          if (request.method === 'POST' && request.path === MAIL_PATH) {
+            if (refusal !== undefined) return refusal();
+            const stream = fakeStream(request.signal);
+            streams.push(stream);
+            return stream.response;
+          }
+          if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+          return json({ messages: [...history, question, over ? written : writing] });
+        });
+        const finish = () => {
+          over = true;
+        };
+        return { harness, streams, finish };
+      }
+
+      it('attend la fin de la réponse au lieu d’être perdu', async () => {
+        const { harness, streams, finish } = setupMail();
+        await openConversation(harness);
+
+        await expect(
+          harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'mail' }),
+        ).resolves.toBe(true);
+        expect(countRequests(harness, 'POST', MAIL_PATH)).toBe(0);
+
+        finish();
+        harness.timers.advance(REPLY_POLL_MS);
+
+        await waitFor(() => {
+          expect(streams).toHaveLength(1);
+        });
+        expect(countRequests(harness, 'POST', MAIL_PATH)).toBe(1);
+      });
+
+      it('n’est mis qu’une fois en attente', async () => {
+        const { harness, streams, finish } = setupMail();
+        await openConversation(harness);
+        const store = harness.store.getState();
+
+        await store.startTurn(CONVERSATION_ID, { reason: 'mail' });
+        await expect(store.startTurn(CONVERSATION_ID, { reason: 'mail' })).resolves.toBe(false);
+        finish();
+        harness.timers.advance(REPLY_POLL_MS);
+
+        await waitFor(() => {
+          expect(streams).toHaveLength(1);
+        });
+        const stream = streams[0];
+        if (stream === undefined) throw new Error('Flux absent');
+        stream.push(
+          { type: 'start', assistantMessageId: ASSISTANT_ID },
+          delta('Deux mails.'),
+          done,
+        );
+        stream.close();
+        await waitFor(() => {
+          expect(harness.store.getState().replying).toBe(false);
+        });
+        expect(countRequests(harness, 'POST', MAIL_PATH)).toBe(1);
+      });
+
+      it('refusé ensuite parce que déjà fait (409), il ne dit pas d’erreur', async () => {
+        const { harness, finish } = setupMail(() =>
+          envelope(409, 'conflict', 'Murphy a déjà répondu.'),
+        );
+        await openConversation(harness);
+        await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'mail' });
+
+        finish();
+        harness.timers.advance(REPLY_POLL_MS);
+
+        // Une seconde fois après 300 ms, comme tout 409 (`CONFLICT_RETRY_DELAY_MS`).
+        await waitFor(() => {
+          expect(countRequests(harness, 'POST', MAIL_PATH)).toBe(2);
+        });
+        await waitFor(() => {
+          expect(harness.store.getState().replying).toBe(false);
+        });
+        expect(harness.store.getState().error).toBeNull();
         expect(shown(harness.store).at(-1)).toEqual([
           'assistant',
           'Voici les gaufres.',
           'complete',
         ]);
       });
-      expect(harness.store.getState().replying).toBe(false);
-      expect(harness.store.getState().error).toBeNull();
     });
 
     it('stop : demande l’arrêt au serveur, puis relit aussitôt', async () => {

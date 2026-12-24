@@ -36,9 +36,9 @@ import type { SseStream } from './sse.js';
 /**
  * Why a reply was aborted before its end: `user`, the owner stopped it (`POST
  * /conversations/:id/stop`). A client that leaves no longer stops it (#526): the reply goes on to
- * its end, and the app reads it again.
+ * its end, and the app reads it again. `given-up`, the client left before the stream opened.
  */
-type StopReason = 'user' | 'idle' | 'delete' | 'shutdown';
+type StopReason = 'user' | 'given-up' | 'idle' | 'delete' | 'shutdown';
 
 /** The value given to `AbortController.abort`: the model call fails the same way whatever the reason. */
 interface ReplyAbort {
@@ -296,7 +296,7 @@ const FAILURE_MESSAGES: Record<FailureCode, string> = {
  * `stopped`: the client left. `interrupted`: the server stopped the reply
  * (deletion, shutdown). `error:<code>`: the reply failed with that error event.
  */
-type ReplyOutcome = 'complete' | 'stopped' | 'interrupted' | `error:${FailureCode}`;
+type ReplyOutcome = 'complete' | 'stopped' | 'given-up' | 'interrupted' | `error:${FailureCode}`;
 
 /** How a reply that did not complete ends. */
 interface Failure {
@@ -331,6 +331,12 @@ function describeFailure(
   return { ...failure, row };
 }
 
+/** What the log says of a reply aborted for `reason`. */
+function outcomeOfStop(reason: StopReason): ReplyOutcome {
+  if (reason === 'user') return 'stopped';
+  return reason === 'given-up' ? 'given-up' : 'interrupted';
+}
+
 /**
  * How a reply whose row held nothing before fails. Decided from why the call
  * was aborted, never from the error: the model call fails with the same
@@ -345,7 +351,7 @@ function failureOfNewReply(
     // The owner stopped it, the conversation is being deleted or the server is closing: no event.
     return {
       row: { status: error instanceof LlmError ? 'interrupted' : 'error', content: text },
-      outcome: reason === 'user' ? 'stopped' : 'interrupted',
+      outcome: outcomeOfStop(reason),
     };
   }
   if (!(error instanceof LlmError)) {
@@ -510,7 +516,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       // A client that leaves no longer stops the reply (#526): it goes on to its end, saved for
       // the app to read again. Only one gone before the stream opened stops it: its request was
       // given up before any answer, as a stop before the lock would be lost.
-      if (stream.closed) stopReply(controller, 'user');
+      if (stream.closed) stopReply(controller, 'given-up');
       stream.send({
         type: 'start',
         ...(context.userMessageId === undefined ? {} : { userMessageId: context.userMessageId }),

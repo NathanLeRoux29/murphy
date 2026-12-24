@@ -192,7 +192,8 @@ interface MessagesState {
    * turn of the training in the conversation of a week (#333), or the morning briefing in the
    * conversation of a day (#386). No bubble of the owner, the reply streams at the end. Resolves
    * `false`, launching nothing, when the conversation could not be read, another one opened
-   * meanwhile, or a reply is coming (a second press). The server refusing it (409: a turn under
+   * meanwhile, or a reply is coming that answers this very turn (a second press). During another
+   * reply, the turn waits for its end, once (#526). The server refusing it (409: a turn under
    * way, or this one already answered) shows no error: the conversation is read again, as it
    * stands.
    */
@@ -349,6 +350,12 @@ export const MAX_ACTION_POLLS = 24;
  * until the reply is over.
  */
 export const REPLY_POLL_MS = 2_000;
+
+/**
+ * Reads of that reply that fail wait twice as long each time, up to this, in ms: the network may
+ * be gone for a while. Its return (`reload`) or the conversation opened again reads at once.
+ */
+const REPLY_POLL_MAX_MS = 30_000;
 
 /** Like the server, a reply counts as written from its first visible character on. */
 const VISIBLE = /\S/;
@@ -677,6 +684,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
   let replyWatched = false;
   /** The next read of that reply, `null` when none is planned. */
   let replyTimer: unknown = null;
+  /** The reads of that reply that failed in a row: the next one waits longer. */
+  let replyFailures = 0;
+  /** The turn the reply followed answers (`startTurn`): asked again meanwhile, it does not wait. */
+  let followedTurn: AppTurn | null = null;
   /** Actions read again during a reply: the read is done at its end. */
   let readAfterReply = false;
   /** What waits for that read, called once it is done; gone with the conversation left. */
@@ -747,14 +758,35 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     /** Plans the next read of the reply the server writes, unless one is planned or paused. */
     function planReplyRead(): void {
       if (!replyWatched || replyTimer !== null || watchPauses.size > 0) return;
+      const delay = Math.min(REPLY_POLL_MS * 2 ** replyFailures, REPLY_POLL_MAX_MS);
       replyTimer = deps.timers.setTimeout(() => {
         replyTimer = null;
-        void read();
-      }, REPLY_POLL_MS);
+        void readReply();
+      }, delay);
+    }
+
+    /**
+     * Reads the reply the server writes, now. A failure is said once for the reads that fail in a
+     * row, and the next read waits longer (`planReplyRead`).
+     */
+    async function readReply(): Promise<void> {
+      deps.timers.clearTimeout(replyTimer);
+      replyTimer = null;
+      const result = await fetchMessages();
+      if (result === null || !replyWatched) return;
+      if (!result.ok) {
+        if (replyFailures === 0) fail(result.failure, result.conversationId);
+        replyFailures += 1;
+        planReplyRead();
+        return;
+      }
+      replyFailures = 0;
+      showMessages(result.messages, result.seq);
     }
 
     function endReplyWatch(): void {
       replyWatched = false;
+      replyFailures = 0;
       deps.timers.clearTimeout(replyTimer);
       replyTimer = null;
     }
@@ -771,9 +803,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         // The reply goes on: the next read shows it.
       }
       if (!replyWatched || get().conversationId !== conversationId) return;
-      deps.timers.clearTimeout(replyTimer);
-      replyTimer = null;
-      void read();
+      void readReply();
     }
 
     function patch(key: string, change: Partial<ChatMessage>): void {
@@ -876,6 +906,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     /** The reply, or the upload of its photos, is over for the user: the send button comes back. */
     function replyOver(): void {
       active = null;
+      followedTurn = null;
       set({ replying: false });
       // The stream no longer brings the decisions: an action still running is read again, the
       // count afresh, and a read asked during the reply is done now — its follow-ups once the
@@ -886,7 +917,71 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       // A turn asked meanwhile starts now (#499): its own end launches the next one.
       const { conversationId } = get();
       const next = turnsAfterReply.shift();
-      if (next !== undefined && conversationId !== null) void get().startTurn(conversationId, next);
+      if (next !== undefined && conversationId !== null)
+        void launchTurn(conversationId, next, true);
+    }
+
+    /**
+     * Keeps `turn` for the end of the reply in progress (#526), once: not when it waits already,
+     * nor when it is the turn that reply answers (a second press). `false` when it is not kept.
+     */
+    function waitForReply(turn: AppTurn): boolean {
+      const same = (known: AppTurn | null) => JSON.stringify(known) === JSON.stringify(turn);
+      if (same(followedTurn) || turnsAfterReply.some(same)) return false;
+      turnsAfterReply.push(turn);
+      return true;
+    }
+
+    /**
+     * `startTurn`; `queued`, a turn that waited for the end of a reply: refused then (409), it
+     * was most often answered by that very reply, and says nothing.
+     */
+    async function launchTurn(
+      conversationId: string,
+      turn: AppTurn,
+      queued: boolean,
+    ): Promise<boolean> {
+      await get().open(conversationId);
+      if (get().conversationId !== conversationId) return false;
+      // A reply in progress there, followed or written by the server (#526): the turn waits.
+      if (get().replying) return waitForReply(turn);
+      if (!canSend()) return false;
+      localCount += 1;
+      const replyKey = `local-reply-${String(localCount)}`;
+      set({
+        keys: [...get().keys, replyKey],
+        messages: {
+          ...get().messages,
+          [replyKey]: {
+            key: replyKey,
+            id: null,
+            role: 'assistant',
+            content: '',
+            status: 'streaming',
+          },
+        },
+      });
+      follow(
+        {
+          conversationId,
+          userKey: null,
+          replyKey,
+          previousStatus: null,
+          onFailure(failure) {
+            remove(replyKey);
+            // 409 : un tour déjà fait ou en cours, une semaine qui n'est plus celle du
+            // programme (#336), ou une discussion qui n'est pas celle d'un briefing (#386). La
+            // discussion est relue pour montrer où en est le serveur ; son message reste à
+            // l'écran, sauf pour un tour qui attendait la fin d'une réponse.
+            const refused = failure.kind === 'server' && failure.status === 409;
+            if (!(queued && refused)) fail(failure, conversationId);
+            if (refused) void read(true);
+          },
+        },
+        (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
+      );
+      followedTurn = turn;
+      return true;
     }
 
     /** Whether a send, a resend or a retry may start now. */
@@ -972,8 +1067,6 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       if (!result.ok) {
         fail(result.failure, result.conversationId);
-        // The reply the server writes is read again all the same.
-        planReplyRead();
         return;
       }
       showMessages(
@@ -1324,6 +1417,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       stopPolling();
       polls = 0;
       endReplyWatch();
+      followedTurn = null;
       readAfterReply = false;
       afterReplyRead = [];
       confirmedDuringReply.clear();
@@ -1567,6 +1661,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           // a reply in progress goes on. Outside a reply, its messages are read again. Its running
           // actions are read again from zero, once this read or the stream ends.
           polls = 0;
+          if (replyWatched) return readReply();
           return state.replying ? Promise.resolve() : read();
         }
         leave(conversationId);
@@ -1574,7 +1669,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       reload() {
-        // Like `open`: the reply in progress is not read over.
+        // Like `open`: the reply in progress is not read over; the one the server writes is read
+        // at once (#526): the network came back, the app is back in the foreground.
+        if (replyWatched) return readReply();
         if (get().replying) return Promise.resolve();
         return read();
       },
@@ -1647,43 +1744,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         return true;
       },
 
-      async startTurn(conversationId, turn) {
-        await get().open(conversationId);
-        if (get().conversationId !== conversationId || !canSend()) return false;
-        localCount += 1;
-        const replyKey = `local-reply-${String(localCount)}`;
-        set({
-          keys: [...get().keys, replyKey],
-          messages: {
-            ...get().messages,
-            [replyKey]: {
-              key: replyKey,
-              id: null,
-              role: 'assistant',
-              content: '',
-              status: 'streaming',
-            },
-          },
-        });
-        follow(
-          {
-            conversationId,
-            userKey: null,
-            replyKey,
-            previousStatus: null,
-            onFailure(failure) {
-              remove(replyKey);
-              fail(failure, conversationId);
-              // 409 : un tour déjà fait ou en cours, une semaine qui n'est plus celle du
-              // programme (#336), ou une discussion qui n'est pas celle d'un briefing (#386). La
-              // discussion est relue pour montrer où en est le serveur ; son message reste à
-              // l'écran.
-              if (failure.kind === 'server' && failure.status === 409) void read(true);
-            },
-          },
-          (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
-        );
-        return true;
+      startTurn(conversationId, turn) {
+        return launchTurn(conversationId, turn, false);
       },
 
       startTurnAfterReply(conversationId, turn) {

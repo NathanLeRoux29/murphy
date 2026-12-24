@@ -1338,8 +1338,10 @@ describe('streamAssistantReply', () => {
       t.clientLeaves();
       await streamAssistantReply(t.context);
 
-      expect(t.controller.signal.reason).toEqual({ kind: 'user' });
-      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+      // Its own reason in the logs: nobody pressed stop.
+      expect(t.controller.signal.reason).toEqual({ kind: 'given-up' });
+      expect(t.reply()).toMatchObject({ status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'given-up' });
       t.expectAllReleased();
     });
   });

@@ -2406,7 +2406,7 @@ Le serveur écrit ses journaux sur la sortie standard, une ligne JSON par évén
 - le niveau, l'heure, le numéro de processus et le nom de la machine ;
 - au démarrage, les adresses d'écoute (`Server listening at …`) puis `server ready` avec le port ;
 - pour chaque requête : la méthode, le chemin **sans** la partie `?…`, un identifiant de requête, le statut et la durée. `/health` n'écrit rien au niveau `info` ;
-- pour chaque flux de réponse, une ligne `reply stream ended` : identifiant de conversation, issue (`complete`, `stopped` pour un stop du client, `interrupted` pour une suppression ou un arrêt du serveur, `error:llm_error`, `error:llm_timeout`, `error:interrupted` ou `error:internal`), titre généré ou non, durée totale, délai du premier mot et nombre de caractères ;
+- pour chaque flux de réponse, une ligne `reply stream ended` : identifiant de conversation, issue (`complete`, `stopped` pour un stop du propriétaire, `given-up` pour un client parti avant l'ouverture du flux, `interrupted` pour une suppression ou un arrêt du serveur, `error:llm_error`, `error:llm_timeout`, `error:interrupted` ou `error:internal`), titre généré ou non, durée totale, délai du premier mot et nombre de caractères ;
 - une erreur du modèle n'est pas détaillée : la ligne `reply stream ended` donne seulement l'issue (`error:llm_error`, `error:llm_timeout`…), sans statut HTTP. Pour en connaître la cause, lance `pnpm smoke`. Une erreur inattendue du serveur écrit à la place une ligne `reply stream failed`, au niveau `error`, avec le type, le message et la pile d'appels de l'erreur.
 
 Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine ni l'identifiant de requête) :
