@@ -136,7 +136,7 @@ export function ExerciseProgress({ progressKey }: { progressKey: string }) {
   return (
     <ProgressFrame
       testID="progress-exercise-screen"
-      title={exercise?.name ?? 'Exercice'}
+      title={exercise?.name ?? 'Progrès'}
       load={load}
       retry={retry}
     >

@@ -127,13 +127,39 @@ describe('progressLines', () => {
   });
 
   it('dit une allure plus lente en recul', () => {
-    const [first, second] = progress.runs;
-    if (first === undefined || second === undefined) throw new Error('Sorties incomplètes');
-    const line = lineOf(
-      progressLines({ exercises: [], runs: [second, { ...first, day: '2026-12-24' }] }),
-      RUN_PROGRESS_KEY,
+    // Dans l'ordre du serveur, la plus ancienne d'abord : la dernière sortie, plus lente (7:00 /km
+    // contre 6:43 /km pour la sortie longue).
+    const runs = progress.runs.map((run) =>
+      run.day === '2026-12-22' ? { ...run, durationSeconds: 2_562 } : run,
     );
-    expect(line.trend).toEqual({ tone: 'worse', text: '+12 s' });
+    const line = lineOf(progressLines({ exercises: [], runs }), RUN_PROGRESS_KEY);
+    expect(line).toMatchObject({ value: '7:00 /km', trend: { tone: 'worse', text: '+17 s' } });
+  });
+
+  it('date l’allure quand la toute dernière sortie n’a pas de distance', () => {
+    // La sortie du 23 sans distance : la ligne montre l'allure du 22, et le dit.
+    const runs = [
+      ...progress.runs,
+      {
+        sessionId: '00000000-0000-4000-8000-000000000044',
+        day: '2026-12-23',
+        type: 'run' as const,
+        title: 'Footing',
+        distanceMeters: null,
+        durationSeconds: 1_800,
+        elevationGainMeters: null,
+      },
+    ];
+    const line = lineOf(progressLines({ exercises: [], runs }), RUN_PROGRESS_KEY);
+    expect(line).toMatchObject({
+      measure: 'Allure moyenne du 22 déc.',
+      count: '5 sorties',
+      value: '6:31 /km',
+      lastDay: '2026-12-23',
+    });
+    expect(progressRowLabel(line)).toBe(
+      'Course, allure moyenne du 22 déc., 5 sorties : 6:31 /km, en progrès de −12 s',
+    );
   });
 
   it('garde la ligne Course sans aucune allure, sans valeur ni tendance', () => {

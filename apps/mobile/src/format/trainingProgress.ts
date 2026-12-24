@@ -41,7 +41,8 @@ export interface ProgressLine {
   /** The entry of the catalog behind it, `null` for a free exercise or the runs. */
   exerciseId: string | null;
   name: string;
-  /** « Charge max », « Répétitions max », « Durée max », « Allure moyenne ». */
+  /** « Charge max », « Répétitions max », « Durée max », « Allure moyenne » (« du 22 déc. » after it
+   * when the very last run has no distance). */
   measure: string;
   /** « 4 séances », « 3 sorties ». */
   count: string;
@@ -139,7 +140,10 @@ function runPace(run: TrainingProgressRun): number | null {
     : Math.round(run.durationSeconds / (run.distanceMeters / 1000));
 }
 
-/** The line « Course »: the pace of the runs with a distance; every run counts. */
+/**
+ * The line « Course »: the pace of the runs with a distance; every run counts. When the very last
+ * run has no distance, the pace shown is that of an older run: the measure gives its day.
+ */
 function runLine(runs: readonly TrainingProgressRun[]): ProgressLine {
   const paced = runs.filter((run) => run.distanceMeters !== null);
   const values = paced.flatMap((run) => {
@@ -147,12 +151,13 @@ function runLine(runs: readonly TrainingProgressRun[]): ProgressLine {
     return pace === null ? [] : [pace];
   });
   const last = paced.at(-1);
+  const older = last !== undefined && last !== runs.at(-1);
   return {
     key: RUN_PROGRESS_KEY,
     kind: 'run',
     exerciseId: null,
     name: 'Course',
-    measure: MEASURES.run,
+    measure: older ? `${MEASURES.run} du ${shortMonthDate(last.day)}` : MEASURES.run,
     count: plural(runs.length, 'sortie', 'sorties'),
     values,
     value:
