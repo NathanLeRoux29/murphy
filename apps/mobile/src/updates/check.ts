@@ -158,9 +158,7 @@ async function ensureUpdateNotifications({
 
 /** Whether two announces speak of the same APK. */
 function sameRelease(a: AppRelease | null, b: AppRelease): boolean {
-  return (
-    a !== null && a.versionCode === b.versionCode && a.sha256 === b.sha256 && a.size === b.size
-  );
+  return a?.versionCode === b.versionCode && a.sha256 === b.sha256 && a.size === b.size;
 }
 
 /**
