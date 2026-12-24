@@ -111,6 +111,7 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
     }),
     onLevel: jest.fn<undefined, [number]>(),
     buzz: jest.fn(),
+    chime: jest.fn(() => Promise.resolve()),
   } satisfies HandsFreeDeps;
   const store = createHandsFree(deps);
   return {
@@ -414,6 +415,55 @@ describe('mains libres : la boucle (#415)', () => {
     expect(harness.store.getState()).toMatchObject({ phase: 'listening', mood: 'ecoute' });
   });
 
+  it('un petit son dit que le micro s’ouvre : joué jusqu’au bout avant d’enregistrer (#538)', async () => {
+    const harness = setup();
+    let ended: () => void = () => undefined;
+    harness.deps.chime.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          ended = resolve;
+        }),
+    );
+
+    harness.store.getState().start();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.deps.chime).toHaveBeenCalledTimes(1);
+    // Le micro n'entend pas le son : il ne s'ouvre qu'une fois le son fini.
+    expect(harness.recorder.start).not.toHaveBeenCalled();
+    expect(harness.store.getState().phase).toBe('opening');
+
+    ended();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+
+  it('après sa voix, le son part pendant l’attente de l’écho, sans l’allonger (#538)', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Quel temps fait-il ?');
+    await reply(harness, 'Il fait beau.');
+    harness.deps.chime.mockClear();
+
+    last(harness.speeches).resolve('done');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.deps.chime).toHaveBeenCalledTimes(1);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('un son qui ne peut pas jouer n’empêche pas d’écouter (#538)', async () => {
+    const harness = setup();
+    harness.deps.chime.mockImplementationOnce(() => Promise.reject(new Error('Pas de son.')));
+
+    await open(harness);
+
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+
   it('personne ne parle longtemps : l’enregistrement repart de zéro, sans rien envoyer', async () => {
     const harness = setup();
     await open(harness);
@@ -423,6 +473,8 @@ describe('mains libres : la boucle (#415)', () => {
     expect(harness.deps.transcribe).not.toHaveBeenCalled();
     expect(harness.deps.discard).toHaveBeenCalledWith('file:///cache/rec-1.m4a');
     expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+    // La même écoute qui continue : le son ne revient pas (#538).
+    expect(harness.deps.chime).toHaveBeenCalledTimes(1);
   });
 
   it('micro refusé : le dit, l’air désolé, et attend', async () => {
