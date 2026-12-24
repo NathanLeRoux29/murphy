@@ -3,8 +3,10 @@
 # la carte « Créer le programme » dit l'objectif, le matériel, les jours exclus et le bilan,
 # « Voir la semaine type » déplie les séances, puis « Créer le programme » replie la carte en
 # ligne « Programme créé », qui rouvre le détail. Un passage précédent a pu laisser un programme
-# et un profil : la carte dit alors qu'elle les archive et le remplace, ce que le parcours ne
-# vérifie pas — il ne dépend pas de ce que les passages précédents ont laissé.
+# et un profil (entrainement-programme.yaml, ou celui que sèment les parcours des progrès,
+# sur le même serveur) : la carte dit alors en jaune, au-dessus de ses boutons, qu'elle les archive
+# et les remplace. Le parcours ne le vérifie pas, et va chercher « Voir la semaine type » que ces
+# lignes poussent hors de l'écran : il ne dépend pas de ce que les passages précédents ont laissé.
 appId: dev.murphy.app
 name: Carte « Créer le programme »
 tags:
@@ -28,15 +30,19 @@ env:
     timeout: 30000
 # Pas de hideKeyboard : l'envoi a fermé le clavier, et sans clavier ouvert, Android le prend pour
 # un retour, qui ramène à « Nouvelle discussion ».
-# Le bas de la carte d'abord : ses boutons, celui de la semaine type.
+# Le bas de la carte d'abord : ses boutons, puis celui de la semaine type, juste au-dessus (ou
+# au-dessus des lignes en jaune, qu'un programme déjà là ajoute).
 - extendedWaitUntil:
     visible:
       id: action-card-confirm
       text: Créer le programme
     timeout: 15000
-- assertVisible:
-    id: action-card-plan-toggle
-    text: Voir la semaine type
+- scrollUntilVisible:
+    element:
+      id: action-card-plan-toggle
+      text: Voir la semaine type
+    direction: UP
+    timeout: 10000
 # La réponse et le haut de la carte, au-dessus : la carte est longue, on y remonte.
 - scrollUntilVisible:
     element: 'Voici ce que je te propose\. On commence doucement : 3 semaines de reprise avant d’augmenter\.'
@@ -57,7 +63,12 @@ env:
 - takeScreenshot: entrainement-carte-programme
 
 # « Voir la semaine type » : les séances, leurs exercices, le conseil pour la douleur et les blocs
-# de course.
+# de course. Le bouton vient juste sous « Semaine 1 », peut-être encore sous le bord de l'écran.
+- scrollUntilVisible:
+    element:
+      id: action-card-plan-toggle
+    direction: DOWN
+    timeout: 10000
 - tapOn:
     id: action-card-plan-toggle
 # Le bouton dit maintenant ce qu'il fait, avant que la liste dépliée ne le pousse vers le haut.
