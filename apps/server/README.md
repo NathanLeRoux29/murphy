@@ -854,8 +854,9 @@ Le dossier [`deploy/`](../../deploy/) du dépôt rassemble tout ce qu'il faut po
 - [`compose.yaml`](../../deploy/compose.yaml) : les deux conteneurs côte à côte — `murphy`, construit depuis `apps/server/Dockerfile`, et `searxng`, avec la même image épinglée et le même `settings.yml` que dans ce guide ;
 - [`murphy-update`](../../deploy/murphy-update) : le script de mise à jour, lancé par un minuteur ;
 - [`murphy-update.service`](../../deploy/murphy-update.service) et [`murphy-update.timer`](../../deploy/murphy-update.timer) : les unités systemd utilisateur qui le lancent toutes les 5 minutes et au démarrage du PC.
+- [`murphy-apk`](../../deploy/murphy-apk), [`murphy-apk.service`](../../deploy/murphy-apk.service) et [`murphy-apk.timer`](../../deploy/murphy-apk.timer) : la construction de l'APK de l'appli, signé par la clé de Murphy, toutes les 10 minutes (voir [L'APK de l'appli : `murphy-apk`](#lapk-de-lappli--murphy-apk)).
 
-Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `apk`, les APK de l'appli et leur `latest.json` (voir [Mises à jour de l'appli](#mises-à-jour-de-lappli)), monté en lecture seule dans `murphy` et créé par le script de mise à jour s'il manque ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour. Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
+Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `apk`, les APK de l'appli et leur `latest.json` (voir [Mises à jour de l'appli](#mises-à-jour-de-lappli)), monté en lecture seule dans `murphy` et créé par le script de mise à jour s'il manque ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour ; `apk-src`, le clone qui sert à construire l'APK, et `keys`, la clé de signature de l'appli (voir plus bas). Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
 
 Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecStart=` de `murphy-update.service` (ou ajoute-lui une ligne `Environment=MURPHY_HOME=…`) : le chemin du script à lancer y est écrit avec `%h/murphy`.
 
@@ -924,6 +925,101 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
 Le script écrit dans `update.log` les changements et les erreurs : le commit visé, la construction, la sauvegarde, le résultat, les retours en arrière. Les passages de 5 minutes sans rien à faire n'y écrivent rien, et seules les 1000 dernières lignes sont gardées. Jamais de secret dedans.
 
 Si un commit n'a jamais abouti (construction ratée, ou contrôle de santé jamais au vert), le script ne le retente pas à chaque passage : il attend un nouveau commit sur `dev`. Pour retenter quand même (par exemple si le problème venait d'ailleurs), retire `~/murphy/.update-failed` et relance le script.
+
+#### L'APK de l'appli : `murphy-apk`
+
+Le script [`murphy-apk`](../../deploy/murphy-apk) construit l'APK de l'appli quand un commit de `dev` la change, le signe avec **la clé de Murphy** et le range dans `~/murphy/apk` pour [les mises à jour de l'appli](#mises-à-jour-de-lappli) :
+
+- **Son clone** : `~/murphy/apk-src`, mis sur `origin/dev` à chaque construction. Il ne construit que si un commit depuis le dernier APK touche `apps/mobile/`, `packages/shared/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` ou le `package.json` racine ; sinon il ne fait rien, sans rien écrire au journal.
+- **La construction**, comme à la main : `pnpm install`, `expo prebuild`, puis Gradle `assembleRelease` pour `arm64-v8a` (3 à 5 minutes), un seul à la fois, 30 minutes au plus (au-delà, systemd l'arrête), avec une priorité basse pour ne pas gêner le PC. Node vient de nvm (`~/.nvm`, version de `.nvmrc`), le SDK Android de `ANDROID_HOME` (défaut `~/Android/Sdk`), le JDK de `JAVA_HOME` (défaut : celui d'Android Studio, dans `/opt/android-studio/jbr`, `~/android-studio/jbr` ou `/snap/android-studio/current/jbr`). Ailleurs : `systemctl --user edit murphy-apk.service`, puis `Environment=ANDROID_HOME=…` ou `Environment=JAVA_HOME=…` sous `[Service]`.
+- **Ce qu'il range** dans `~/murphy/apk` : `murphy-0.1.N.apk`, puis `latest.json`, écrit en dernier, par renommage (jamais à moitié). Il garde les 3 derniers APK de cette forme et ne touche à aucun autre fichier (les `murphy-dev-*.apk` faits à la main restent).
+- **Sans clé**, il ne construit rien et le dit une fois dans son journal. Une construction ratée ou interrompue laisse `latest.json` tel quel : aucune version n'est proposée, et le commit n'est retenté qu'au commit suivant.
+
+##### Créer la clé de signature (une fois)
+
+Jusqu'ici, l'APK était signé avec la clé de débogage du gabarit d'Expo, qui est publique : n'importe qui pourrait signer un APK qu'Android accepterait par-dessus Murphy. La clé de Murphy se crée une fois, sur le PC, **hors du dépôt** :
+
+```bash
+mkdir -p ~/murphy/keys && chmod 700 ~/murphy/keys
+keytool -genkeypair -v -keystore ~/murphy/keys/murphy-release.jks -storetype PKCS12 \
+  -alias murphy -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Murphy"
+chmod 600 ~/murphy/keys/murphy-release.jks
+```
+
+`keytool` est dans le JDK d'Android Studio (`/opt/android-studio/jbr/bin/keytool`, par exemple). Il demande le mot de passe lui-même : il n'apparaît ni à l'écran ni dans l'historique du terminal. Choisis-le long. La clé vaut 10 000 jours (plus de 27 ans) : Android n'accepte une mise à jour que signée par la même clé, et une clé ne se renouvelle pas.
+
+Puis le fichier qui la décrit, lisible par toi seul (le script refuse des droits plus larges que `600`) :
+
+```bash
+install -m 600 /dev/null ~/murphy/keys/murphy-release.env
+nano ~/murphy/keys/murphy-release.env
+```
+
+```bash
+MURPHY_RELEASE_STORE_FILE=murphy-release.jks
+MURPHY_RELEASE_STORE_PASSWORD=<le mot de passe donné à keytool>
+MURPHY_RELEASE_KEY_ALIAS=murphy
+MURPHY_RELEASE_KEY_PASSWORD=<le même mot de passe>
+```
+
+Un magasin PKCS12 n'a qu'un mot de passe : celui de la clé est le même. `MURPHY_RELEASE_STORE_FILE` est relatif au dossier `keys` (un chemin absolu marche aussi). Le script lit ce fichier ligne à ligne, sans jamais l'exécuter ni en écrire le contenu nulle part, et passe les mots de passe à Gradle par l'environnement (`ORG_GRADLE_PROJECT_…`), jamais sur une ligne de commande (visible dans `ps`). Sans ces quatre valeurs, une construction `release` garde la clé de débogage : c'est le cas du CI, qui n'a jamais la clé.
+
+**Sauvegarde `~/murphy/keys`** (les deux fichiers) hors du PC, avec le reste de `~/murphy` : sur une clé USB chiffrée, par exemple, et le mot de passe dans un gestionnaire de mots de passe. Clé perdue : plus aucune mise à jour possible par-dessus l'appli installée, il faudra une nouvelle clé et une désinstallation de plus.
+
+##### Le clone et le premier APK
+
+Comme pour `src`, un clone **complet** (sans `--depth`) : la version `0.1.N` compte ses commits, et le script refuse de construire sans elle.
+
+```bash
+git clone https://github.com/<propriétaire>/murphy.git ~/murphy/apk-src
+~/murphy/src/deploy/murphy-apk
+tail -n 5 ~/murphy/apk.log
+cat ~/murphy/apk/latest.json
+```
+
+Pour vérifier la signature de l'APK, `apksigner` (dans `~/Android/Sdk/build-tools/<version>/`) doit donner le même certificat que `keytool` :
+
+```bash
+~/Android/Sdk/build-tools/*/apksigner verify --print-certs ~/murphy/apk/murphy-0.1.N.apk | grep SHA-256
+keytool -list -v -keystore ~/murphy/keys/murphy-release.jks -alias murphy | grep SHA256
+```
+
+##### La réinstallation de l'appli (une seule fois)
+
+Android refuse d'installer par-dessus une appli signée par une autre clé. Une seule fois, donc :
+
+1. Sur le téléphone : Réglages d'Android › Applis › Murphy › **Désinstaller** (l'ancienne, signée par la clé de débogage).
+2. Copie le premier APK signé par la clé de Murphy (`~/murphy/apk/murphy-0.1.N.apk`, le nom est dans `latest.json`) sur le téléphone par câble, et installe-le.
+3. Ouvre Murphy et ressaisis l'adresse du serveur et le code d'accès. Les discussions, la mémoire, les listes et le reste sont sur le serveur : rien n'est perdu.
+
+Ensuite, chaque APK construit par `murphy-apk` s'installe par-dessus. Un APK signé par la clé de débogage (un `assembleRelease` lancé sans la clé, l'APK d'un CI), lui, ne s'installe plus par-dessus.
+
+##### Le minuteur
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp ~/murphy/src/deploy/murphy-apk.service ~/murphy/src/deploy/murphy-apk.timer \
+  ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now murphy-apk.timer
+systemctl --user list-timers murphy-apk.timer
+```
+
+Le service lance le script de `~/murphy/src`, le clone que `murphy-update` tient à jour : une nouvelle version du script arrive avec le serveur. Comme pour `murphy-update`, la session doit rester active (« linger ») pour que le minuteur tourne sans connexion graphique.
+
+##### Journaux et état de l'APK
+
+| Quoi                                 | Comment                                                                     |
+| ------------------------------------ | --------------------------------------------------------------------------- |
+| Journal des constructions            | `tail -f ~/murphy/apk.log`                                                  |
+| Sortie complète de la dernière       | `less ~/murphy/apk-build.log` (pnpm, prebuild, Gradle)                      |
+| Sortie du dernier passage du service | `journalctl --user -u murphy-apk.service`                                   |
+| Dernière version proposée            | `cat ~/murphy/apk/latest.json`                                              |
+| Commit du dernier APK                | `cat ~/murphy/.apk-state`                                                   |
+| Commit en attente de réessai         | `cat ~/murphy/.apk-failed` (vide ou absent : rien en attente)               |
+| Construire tout de suite             | `systemctl --user start murphy-apk.service` (ou lancer le script à la main) |
+
+`apk.log` dit le début de chaque construction, l'APK rangé (version, taille, commit) et les erreurs ; il garde les 1000 dernières lignes, jamais un secret. Pour retenter un commit raté sans attendre le suivant : retire `~/murphy/.apk-failed` et relance le script.
 
 #### Connexion du compte Google
 
@@ -2200,7 +2296,7 @@ Les tests n'appellent aucun vrai serveur : ils passent par le serveur MCP de tes
 
 ## Mises à jour de l'appli
 
-Le PC construit l'APK de l'appli quand `dev` la change (`deploy/murphy-apk`, voir la [spec](../../docs/superpowers/specs/2026-12-24-mises-a-jour-design.md)) et le range dans `~/murphy/apk`, avec `latest.json` écrit en dernier : `{ "version", "versionCode", "size", "sha256", "commit", "builtAt" }`. Le serveur ne fait que lire ce dossier, que `deploy/compose.yaml` monte **en lecture seule** sur `/apk` (variable `APP_UPDATES_DIR`). Le téléphone demande `GET /app/latest`, compare le `versionCode` au sien, puis télécharge `GET /app/apk/:versionCode` et vérifie la taille et l'empreinte.
+Le PC construit l'APK de l'appli quand `dev` la change (`deploy/murphy-apk`, voir [L'APK de l'appli : `murphy-apk`](#lapk-de-lappli--murphy-apk) et la [spec](../../docs/superpowers/specs/2026-12-24-mises-a-jour-design.md)) et le range dans `~/murphy/apk`, avec `latest.json` écrit en dernier : `{ "version", "versionCode", "size", "sha256", "commit", "builtAt" }`. Le serveur ne fait que lire ce dossier, que `deploy/compose.yaml` monte **en lecture seule** sur `/apk` (variable `APP_UPDATES_DIR`). Le téléphone demande `GET /app/latest`, compare le `versionCode` au sien, puis télécharge `GET /app/apk/:versionCode` et vérifie la taille et l'empreinte.
 
 - **Sans version** : sans `APP_UPDATES_DIR`, sans `latest.json`, ou avec un `latest.json` illisible (pas du JSON, plus de 4 Ko, un lien, un champ manquant ou faux), les deux routes répondent `404` (`not_found`). `latest.json` est relu à chaque appel : une nouvelle construction est proposée aussitôt.
 - **Ce qui est servi** : seule la version de `latest.json`, sous le nom qu'il donne, `murphy-<version>.apk` (`<version>` en chiffres seulement, `X.Y.N`, dont `N` est le `versionCode`). L'adresse ne choisit jamais un fichier : un autre `versionCode`, un autre nom ou un chemin répondent `404`. Le fichier est ouvert sans suivre de lien (`O_NOFOLLOW`), doit être un fichier ordinaire et avoir la taille annoncée, sinon `404` ; il part en flux, `Cache-Control: no-store`.

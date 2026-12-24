@@ -1,0 +1,12 @@
+[Unit]
+Description=Regarde toutes les 10 minutes si dev a changé l'appli, pour construire son APK
+
+[Timer]
+Unit=murphy-apk.service
+# Au démarrage du PC, puis toutes les 10 minutes ; tant qu'une construction
+# tourne, systemd n'en lance pas une deuxième.
+OnBootSec=15min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
