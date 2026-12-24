@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
 import { GREETINGS_STATE_KEY } from '../db/greetings.js';
 import { memoryCardSection } from '../llm/chatInstructions.js';
-import { LlmError, type LlmClient } from '../llm/client.js';
+import { LlmError, NO_THINKING, type LlmClient } from '../llm/client.js';
 import type { CardFact } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { formatFrenchDate, previousDay, seasonOf, utcDate } from './dates.js';
@@ -211,7 +211,13 @@ export function createGreetings(deps: {
       }));
       const prompt = greetingPrompt(date, card);
       const signal = AbortSignal.any([timeout.signal, own.signal]);
-      const raw = await llm.complete({ instructions: GREETING_INSTRUCTIONS, prompt, signal });
+      // Short phrases, and their review below: no reasoning needed (#523).
+      const raw = await llm.complete({
+        instructions: GREETING_INSTRUCTIONS,
+        prompt,
+        signal,
+        extraBody: NO_THINKING,
+      });
       // The generation answered: its deadline no longer counts, and must not mislabel a later
       // failure of the review or of the save.
       timers.clearTimeout(timer);
@@ -234,6 +240,7 @@ export function createGreetings(deps: {
         instructions: GREETING_REVIEW_INSTRUCTIONS,
         prompt: JSON.stringify({ greetings: ordered }),
         signal: AbortSignal.any([reviewTimeout.signal, own.signal]),
+        extraBody: NO_THINKING,
       });
       // The review answered: its deadline no longer counts either.
       timers.clearTimeout(reviewTimer);

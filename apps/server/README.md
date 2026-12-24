@@ -140,14 +140,14 @@ Il fait ces essais, l'un après l'autre, chaque requête avec un délai maximal 
 1. **Streaming** : il demande « Réponds par le mot : pong » et mesure le délai avant le premier mot et la durée totale. C'est le seul essai qui compte pour le résultat.
 2. **Appels d'outils, sans streaming** (informatif) : il déclare un outil `get_time` et regarde si le modèle l'appelle. Cela prépare l'étape 2. Un « OUI » ne garantit pas que les appels d'outils marchent aussi en streaming.
 3. **Deux messages utilisateur consécutifs** (informatif) : c'est la forme d'une conversation après une réponse en erreur. Il regarde si le modèle l'accepte.
-4. **Titres** (informatif) : il demande plusieurs fois (5 par défaut) le titre d'une même question, avec exactement la requête de l'appli, et résume les durées et les réponses vides (voir ci-dessous).
+4. **Titres** (informatif) : il demande plusieurs fois (5 par défaut) le titre d'une même question, avec la requête de l'appli mais sans couper la réflexion (l'appli la coupe, voir `--no-thinking`), et résume les durées et les réponses vides (voir ci-dessous).
 
 Options (à mettre après `pnpm smoke`, avec ou sans `--`) :
 
-| Option                  | Effet                                                                                                                                                                        |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--titles=<n>`          | Nombre de demandes de titre, de 0 à 50 (5 par défaut). `0` saute l'essai des titres.                                                                                         |
-| `--no-thinking=<champ>` | Ajoute une seconde série de titres, de même taille, dont chaque requête porte un champ qui demande au serveur du modèle de ne pas réfléchir. L'appli, elle, ne l'envoie pas. |
+| Option                  | Effet                                                                                                                                                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--titles=<n>`          | Nombre de demandes de titre, de 0 à 50 (5 par défaut). `0` saute l'essai des titres.                                                                                                                                                                            |
+| `--no-thinking=<champ>` | Ajoute une seconde série de titres, de même taille, dont chaque requête porte un champ qui demande au serveur du modèle de ne pas réfléchir. L'appli envoie `chat_template_kwargs` pour ses titres, ses salutations, le tri des mails et les réponses à l'oral. |
 
 Les champs de `--no-thinking` ne sont pas standard : chaque serveur reconnaît le sien, et peut refuser (erreur HTTP 400) ou ignorer les autres.
 

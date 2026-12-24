@@ -1,0 +1,1 @@
+CREATE INDEX `memory_events_replaced_by_idx` ON `memory_events` (`replaced_by`);

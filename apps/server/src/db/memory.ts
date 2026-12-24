@@ -66,6 +66,11 @@ export interface MemoryStore {
   remove(id: string): boolean;
   /** Empties the card and every event; the conversations stay. */
   clear(): void;
+  /**
+   * The fact of the card that says the same as `text` (`sameText`): Murphy gives its ref back
+   * instead of saving a second copy (#527). `undefined` when none does.
+   */
+  same(text: string): MemoryFact | undefined;
   /** Murphy saves a fact learned in the conversation of the reply `messageId`. */
   remember(input: { messageId: string; text: string; origin: MurphyOrigin }): MemoryWrite;
   /** Murphy rewrites a fact, with the origin given: never the fact's old one by default. */
@@ -125,6 +130,22 @@ function checkedText(text: string): string {
   if (!parsed.success) throw new MemoryError('invalid', MESSAGES.invalid);
   if (findSecret(parsed.data) !== undefined) throw new MemoryError('secret', MESSAGES.secret);
   return parsed.data;
+}
+
+/**
+ * A fact's text as two facts are compared (#527): without accents, case, apostrophes of another
+ * kind, repeated spaces, nor the punctuation that ends it. « Habite à Brest » and « habite a
+ * brest. » say the same.
+ */
+function sameText(text: string): string {
+  return text
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[\s.!?…;,]+$/u, '')
+    .trim();
 }
 
 function toFact(row: FactWithTitle): MemoryFact {
@@ -404,6 +425,13 @@ export function createMemoryStore(
       return row === undefined ? undefined : toFact(row);
     },
     count: factCount,
+    same(text) {
+      const wanted = sameText(text);
+      const row = selectFacts()
+        .all()
+        .find((fact) => sameText(fact.text) === wanted);
+      return row === undefined ? undefined : toFact(row);
+    },
     add(text) {
       const checked = checkedText(text);
       return db.transaction(() => {

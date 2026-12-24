@@ -125,6 +125,13 @@ interface MessagesState {
   loaded: boolean;
   /** From a send until `done` or the end of its stream: the send button is a stop button. */
   replying: boolean;
+  /**
+   * The turns of Murphy the app asked for (`startTurn`, `startTurnAfterReply`) whose reply does
+   * not stream yet: their conversation read first, or the reply in progress to end. Counted until
+   * their own reply starts (`replying`), so that the two are never both idle in between: the
+   * hands-free mode follows the turn a decision starts (#522).
+   */
+  turnsStarting: number;
   /** The last error, one line of French text. Cleared by the next send or a successful read. */
   error: string | null;
   /**
@@ -204,7 +211,10 @@ interface MessagesState {
    * launched one after the other, never two at once, and forgotten with the conversation left.
    */
   startTurnAfterReply(conversationId: string, turn: AppTurn): void;
-  /** Stops the reply in progress, on the server too (#526): the partial text stays. */
+  /**
+   * Stops the reply in progress, on the server too (#526): the partial text stays. A turn of
+   * `startTurn` whose reply does not stream yet never starts.
+   */
   stop(): void;
   /**
    * Leaves the open conversation, deleted: stops the reply in progress, ignores what its stream
@@ -703,8 +713,18 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * with the conversation left.
    */
   let turnsAfterReply: AppTurn[] = [];
+  /**
+   * The `startTurn` under way, before their reply streams or they give up: `stop` cancels them
+   * there, while their conversation is read and nothing streams yet to stop (#522).
+   */
+  const launches = new Set<{ stopped: boolean }>();
 
   return create<MessagesState>()((set, get) => {
+    /** Tells `turnsStarting` afresh. */
+    function countTurns(): void {
+      set({ turnsStarting: launches.size + turnsAfterReply.length });
+    }
+
     function stopPolling(): void {
       deps.timers.clearTimeout(pollTimer);
       pollTimer = null;
@@ -917,8 +937,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       // A turn asked meanwhile starts now (#499): its own end launches the next one.
       const { conversationId } = get();
       const next = turnsAfterReply.shift();
-      if (next !== undefined && conversationId !== null)
-        void launchTurn(conversationId, next, true);
+      if (next !== undefined && conversationId !== null) {
+        void startTurnWith(conversationId, next, true);
+      }
+      countTurns();
     }
 
     /**
@@ -929,20 +951,44 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const same = (known: AppTurn | null) => JSON.stringify(known) === JSON.stringify(turn);
       if (same(followedTurn) || turnsAfterReply.some(same)) return false;
       turnsAfterReply.push(turn);
+      countTurns();
       return true;
     }
 
     /**
-     * `startTurn`; `queued`, a turn that waited for the end of a reply: refused then (409), it
-     * was most often answered by that very reply, and says nothing.
+     * `startTurn`, counted among the turns starting (`turnsStarting`) until its reply streams or it
+     * gives up. `queued`: a turn that waited for the end of a reply.
      */
-    async function launchTurn(
+    async function startTurnWith(
       conversationId: string,
       turn: AppTurn,
       queued: boolean,
     ): Promise<boolean> {
+      const launch = { stopped: false };
+      launches.add(launch);
+      countTurns();
+      try {
+        return await launchTurn(conversationId, turn, launch, queued);
+      } finally {
+        // Its reply streams by now, or it gave up.
+        launches.delete(launch);
+        countTurns();
+      }
+    }
+
+    /**
+     * Launches a turn asked by the app (`startTurn`), once its conversation is read, unless
+     * `launch` was stopped meanwhile. `queued`, a turn that waited for the end of a reply: refused
+     * then (409), it was most often answered by that very reply, and says nothing.
+     */
+    async function launchTurn(
+      conversationId: string,
+      turn: AppTurn,
+      launch: { stopped: boolean },
+      queued: boolean,
+    ): Promise<boolean> {
       await get().open(conversationId);
-      if (get().conversationId !== conversationId) return false;
+      if (launch.stopped || get().conversationId !== conversationId) return false;
       // A reply in progress there, followed or written by the server (#526): the turn waits.
       if (get().replying) return waitForReply(turn);
       if (!canSend()) return false;
@@ -1433,6 +1479,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         messages: {},
         loaded,
         replying: false,
+        turnsStarting: launches.size,
         error: null,
         errorCode: null,
         errorKind: null,
@@ -1649,6 +1696,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       messages: {},
       loaded: false,
       replying: false,
+      turnsStarting: 0,
       error: null,
       errorCode: null,
       errorKind: null,
@@ -1745,13 +1793,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       startTurn(conversationId, turn) {
-        return launchTurn(conversationId, turn, false);
+        return startTurnWith(conversationId, turn, false);
       },
 
       startTurnAfterReply(conversationId, turn) {
         const { conversationId: open, replying } = get();
         if (open === conversationId && replying) {
           turnsAfterReply.push(turn);
+          countTurns();
           return;
         }
         void get().startTurn(conversationId, turn);
@@ -1761,6 +1810,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const { conversationId, replying } = get();
         // The server goes on with a reply this app leaves (#526): only this asks it to stop.
         if (conversationId !== null && replying) void stopOnServer(conversationId);
+        // A turn still reading its conversation never starts (#522).
+        for (const launch of launches) launch.stopped = true;
         active?.stop();
       },
 

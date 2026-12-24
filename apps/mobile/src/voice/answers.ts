@@ -87,6 +87,18 @@ export function answerOf(heard: string, { strict = false } = {}): 'yes' | 'no' |
 }
 
 /**
+ * How many words an answer to a card may have, at most, to be asked again « oui ou non ? » when it
+ * is neither (#522): a longer one is a request of its own, sent to Murphy.
+ */
+const SHORT_ANSWER_WORDS = 3;
+
+/** Whether what was heard is a short answer, or nothing: a hesitation, not a request. */
+export function isShortAnswer(heard: string): boolean {
+  const said = plainWords(heard);
+  return said === '' || said.split(' ').length <= SHORT_ANSWER_WORDS;
+}
+
+/**
  * What the recognition (Whisper) is known to write over noise or silence, taken from the videos
  * it learnt on: never said by the owner. Compared written plainly, anywhere in what was heard.
  */

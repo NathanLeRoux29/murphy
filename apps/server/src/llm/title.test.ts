@@ -323,6 +323,14 @@ describe('generateTitle', () => {
     expect(body.messages.find((message) => message.role === 'user')?.content).toBe(QUESTION);
   });
 
+  it('turns the reasoning off: a title needs none (#523)', async () => {
+    const t = await setup();
+    await t.generate();
+
+    const body = t.fake.requests[0]?.body as Record<string, unknown>;
+    expect(body['chat_template_kwargs']).toEqual({ enable_thinking: false });
+  });
+
   it('sends at most the first 2000 characters of the message', async () => {
     const t = await setup();
     // Emoji: 2 UTF-16 units each, so the cut is in code points.

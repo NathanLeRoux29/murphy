@@ -334,7 +334,7 @@ describe('formatSmokeReport', () => {
 describe('probeTitle', () => {
   it('sends the very request of the app, and returns the cleaned title with its duration', async () => {
     fake.enqueueJson({ kind: 'json', content: '« Tarte au citron meringuée ».' });
-    const run = await probeTitle(configFor(fake.baseUrl), signal);
+    const run = await probeTitle(configFor(fake.baseUrl), signal, 'chat_template_kwargs');
     expect(run).toMatchObject({ outcome: 'title', title: 'Tarte au citron meringuée' });
     expect(run.ms).toBeGreaterThanOrEqual(0);
 

@@ -2,6 +2,7 @@ import {
   createReminderRequestSchema,
   createTimerRequestSchema,
   MAX_REMINDER_TEXT_LENGTH,
+  pastRemindersQuerySchema,
   reminderDoneRequestSchema,
   snoozeReminderRequestSchema,
   updateReminderRequestSchema,
@@ -65,7 +66,12 @@ function instantOf(dueAt: string): number {
 export const reminderRoutes: FastifyPluginCallback<ReminderRoutesOptions> = (app, { db }, done) => {
   app.get('/reminders', (): ReminderListResponse => ({ reminders: db.reminders.list() }));
 
-  app.get('/reminders/past', (): ReminderListResponse => ({ reminders: db.reminders.listPast() }));
+  app.get('/reminders/past', (request): ReminderListResponse => {
+    const query = pastRemindersQuerySchema.safeParse(request.query);
+    if (!query.success) throw invalidRequest(INVALID_BODY);
+    const { ids } = query.data;
+    return { reminders: db.reminders.listPast(ids === undefined ? {} : { ids }) };
+  });
 
   app.post('/reminders', (request, reply): Reminder => {
     const parsed = createReminderRequestSchema.safeParse(request.body);
