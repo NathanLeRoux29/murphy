@@ -2,6 +2,7 @@ import {
   cleanLine,
   MAX_ALERT_SENDER_LENGTH,
   MAX_ALERT_SUBJECT_LENGTH,
+  MAX_MAILS_SHOWN,
   MAX_MAIL_SUMMARY_LENGTH,
   MAX_TITLE_LENGTH,
 } from '@murphy/shared';
@@ -87,9 +88,10 @@ export interface MailAlertStore {
   failAttempt(ids: readonly string[], maxAttempts: number): void;
   /**
    * The claim `claimId` of the phone, in one transaction: the batch it already took, or a new one
-   * that gathers every alert not delivered (`null` without any), delivered from then on. Its
-   * `accessExpired` is `expired` the first time only, until the reading starts again on a new
-   * connection; the same claim gives back the same answer.
+   * that gathers the alerts not delivered, the oldest first and as many as `gmail_show` shows
+   * (`MAX_MAILS_SHOWN`), the rest left to the next claim (`null` without any), delivered from
+   * then on. Its `accessExpired` is `expired` the first time only, until the reading starts
+   * again on a new connection; the same claim gives back the same answer.
    */
   claim(claimId: string, expired: boolean): Claim;
   /**
@@ -317,7 +319,18 @@ export function createMailAlertStore(
         if (accessExpired) writeWatch({ expiryNotified: true });
         const id = newId();
         tx.insert(mailAlertBatches).values({ id, claimId, accessExpired, createdAt: now() }).run();
-        tx.update(mailAlerts).set({ batchId: id }).where(isNull(mailAlerts.batchId)).run();
+        // As many as gmail_show shows (#519): the rest waits for the next claim, oldest first.
+        const batched = tx
+          .select({ id: mailAlerts.id })
+          .from(mailAlerts)
+          .where(isNull(mailAlerts.batchId))
+          .orderBy(asc(mailAlerts.seq))
+          .limit(MAX_MAILS_SHOWN)
+          .all()
+          .map((alert) => alert.id);
+        if (batched.length > 0) {
+          tx.update(mailAlerts).set({ batchId: id }).where(inArray(mailAlerts.id, batched)).run();
+        }
         const alerts = alertsOf(id);
         return { batch: alerts.length === 0 ? null : { id, alerts }, accessExpired };
       });

@@ -37,6 +37,17 @@ describe('createDateTimeTool', () => {
     );
   });
 
+  it('tells the model the day, the time and the weekday are local, the iso form in UTC (#516)', () => {
+    const { description } = createDateTimeTool();
+    for (const part of ['`day`', '`time`', '`weekday`', 'UTC']) {
+      expect(description).toContain(part);
+    }
+    // The date of the day is in the instructions: the tool reads the exact time again.
+    expect(description).not.toContain('any question about today');
+    expect(description).toContain('in the instructions');
+    expect(description).toContain('exact time');
+  });
+
   it('words the bubble in French, without arguments', () => {
     const tool = createDateTimeTool();
     expect(tool.labels[0]?.({})).toEqual({
@@ -53,6 +64,9 @@ describe('createDateTimeTool', () => {
       value: {
         iso: '2026-03-04T05:06:07.000Z',
         local: 'mercredi 4 mars 2026 à 05:06',
+        day: '2026-03-04',
+        time: '05:06',
+        weekday: 'mercredi',
         timeZone: 'UTC',
       },
     });
@@ -66,6 +80,9 @@ describe('createDateTimeTool', () => {
       value: {
         iso: '2026-03-04T05:06:07.000Z',
         local: 'mardi 3 mars 2026 à 19:06',
+        day: '2026-03-03',
+        time: '19:06',
+        weekday: 'mardi',
         timeZone: 'Etc/GMT+10',
       },
     });

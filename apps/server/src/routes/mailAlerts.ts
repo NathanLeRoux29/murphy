@@ -60,8 +60,9 @@ export const mailAlertRoutes: FastifyPluginCallback<MailAlertRoutesOptions> = (
   });
 
   /**
-   * The phone takes the alerts not delivered yet, in one batch: the same `claimId` gives back the
-   * same batch, and never an alert twice. An expired access is told once, while the switch is on.
+   * The phone takes the alerts not delivered yet, in one batch of 5 at most (#519), the rest at
+   * its next claim: the same `claimId` gives back the same batch, and never an alert twice. An
+   * expired access is told once, while the switch is on.
    */
   app.post(
     '/mail/alerts/claim',

@@ -667,6 +667,12 @@ describe('createListsTool: the fixed list « À faire » (#457)', () => {
     expect(tool.description).toContain('nature of the item');
   });
 
+  it('leaves what to ask the owner to the instructions, not to the description (#519)', () => {
+    expect(tool.description).not.toContain('ask the owner');
+    expect(tool.description).not.toContain('a film');
+    expect(LISTS_INSTRUCTIONS).toContain('demande-lui laquelle au lieu de deviner');
+  });
+
   it('hands the model the rule of the things to do and of the reminders', () => {
     expect(LISTS_INSTRUCTIONS).toContain('« À faire »');
     expect(LISTS_INSTRUCTIONS).toContain('sans nommer de liste');
