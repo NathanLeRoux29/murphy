@@ -8,6 +8,7 @@ import { AppState } from 'react-native';
 
 import type { Settings } from '../api/client';
 import { offlineBannerLayout } from '../components/OfflineBanner';
+import { AppUpdateSheet } from '../components/AppUpdateSheet';
 import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
@@ -15,6 +16,7 @@ import { useShareReceiver } from '../share/useShareReceiver';
 import {
   handleInitialResponse,
   setBriefingOpener,
+  setAppUpdateOpener,
   setMailAlertsOpener,
   setWeekReviewOpener,
   startReminders,
@@ -23,6 +25,7 @@ import {
   syncTrainingReview,
 } from '../reminders/app';
 import { syncMailAlerts } from '../mail/app';
+import { installAppUpdate, syncAppUpdates } from '../updates/app';
 import { openBriefing } from '../state/briefing';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { openMailAlerts } from '../state/mailAlerts';
@@ -47,6 +50,8 @@ setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
 setBriefingOpener(openBriefing);
 // Le toucher des mails importants (#443) ouvre la discussion du lot, et y lance le tour de Murphy.
 setMailAlertsOpener(openMailAlerts);
+// Le toucher d'une mise à jour prête (#509), ou son bouton « Installer », ouvre l'installation.
+setAppUpdateOpener(installAppUpdate);
 
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;
@@ -64,6 +69,8 @@ function useRefresh(settings: Settings | null | undefined): void {
       // La tâche de fond des mails importants suit l'interrupteur, et une relève part tout de
       // suite (#443).
       void syncMailAlerts();
+      // Une nouvelle version de l'appli (#509) : à l'ouverture, puis une fois par heure au plus.
+      void syncAppUpdates();
       // Le micro et le haut-parleur suivent les services vocaux du serveur (#413) : relus sans le
       // cache, le serveur a pu changer avec les réglages.
       void useVoiceStore.getState().refresh({ force: true });
@@ -84,6 +91,7 @@ function useRefresh(settings: Settings | null | undefined): void {
           void syncTrainingReview();
           void syncBriefing();
           void syncMailAlerts();
+          void syncAppUpdates();
           void useVoiceStore.getState().refresh();
         },
         // In the background, a running action is no longer read again: it is at the return.
@@ -303,6 +311,8 @@ export default function RootLayout() {
   return (
     <>
       {screens}
+      {/* L'explication avant le réglage d'Android des installations (#509), par-dessus tout écran. */}
+      <AppUpdateSheet />
       {!startupDone && <StartupSplash onDone={finishStartup} />}
     </>
   );

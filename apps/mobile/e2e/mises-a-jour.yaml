@@ -1,0 +1,106 @@
+# Les mises à jour de l'appli (#509, spec 2026-12-24-mises-a-jour-design.md, maquette parties 1
+# à 4). Sans version proposée, Réglages › Application dit « À jour ». La route de test du serveur
+# de bout en bout annonce ensuite la version 0.1.99999 (E2E_APP_UPDATE_ROUTE, dans
+# apps/server/test/e2eAppUpdates.ts) : « Vérifier maintenant » la télécharge (un faux APK de
+# quelques octets, vérifié par son empreinte) et propose « Installer la version 0.1.99999 ». Le
+# bandeau de l'accueil la propose aussi ; « Installer » explique d'abord l'autorisation d'Android
+# (l'appli installée par adb ne l'a pas) : « Pas maintenant » referme sans rien ouvrir. La croix
+# cache le bandeau.
+# La version annoncée est retirée au début et à la fin, même en cas d'échec : les parcours suivants
+# du même émulateur (qui repartent d'une appli effacée, clearState) ne la voient pas.
+# Les requêtes de test partent de la machine qui lance Maestro (evalScript) : le serveur y est en
+# 127.0.0.1, et non en 10.0.2.2 comme pour l'émulateur.
+appId: dev.murphy.app
+name: Mise à jour de l’appli
+tags:
+  - mises-a-jour
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+onFlowStart:
+  - evalScript: "${http.request(HOST_SERVER_URL + '/e2e/app/update', { method: 'DELETE', headers: { Authorization: 'Bearer ' + ACCESS_CODE } })}"
+onFlowComplete:
+  - evalScript: "${http.request(HOST_SERVER_URL + '/e2e/app/update', { method: 'DELETE', headers: { Authorization: 'Bearer ' + ACCESS_CODE } })}"
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+- runFlow:
+    when:
+      visible: Plus tard
+    commands:
+      - tapOn: Plus tard
+
+# Réglages › Application : à jour (la première vérification part au lancement).
+- tapOn: Ouvrir le menu
+- tapOn: Réglages
+- extendedWaitUntil:
+    visible:
+      id: settings-screen
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      id: app-update-section
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      text: Vérifier maintenant
+    timeout: 5000
+# « 10 h 42 », ou « 10 h » à l'heure pile.
+- extendedWaitUntil:
+    visible: 'À jour · vérifié à \d{1,2} h( \d{2})?'
+    timeout: 15000
+- assertVisible: 'Version 0\.1\.\S+'
+- takeScreenshot: mise-a-jour-a-jour
+
+# Une nouvelle version, téléchargée par « Vérifier maintenant ».
+- evalScript: "${output.announce = http.post(HOST_SERVER_URL + '/e2e/app/update', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: JSON.stringify({ versionCode: 99999 }) }).status}"
+- assertTrue: '${output.announce == 200}'
+- tapOn: Vérifier maintenant
+- extendedWaitUntil:
+    visible: Version 0\.1\.99999 prête
+    timeout: 30000
+- assertVisible: Installer la version 0\.1\.99999
+- assertNotVisible: Vérifier maintenant
+- takeScreenshot: mise-a-jour-prete
+
+# Le bandeau de l'accueil, puis l'explication de l'autorisation. Réglages est un écran empilé,
+# sans menu : retour d'abord.
+- back
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+- tapOn: Ouvrir le menu
+- tapOn: Nouvelle discussion
+- extendedWaitUntil:
+    visible:
+      id: home-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: update-banner
+    timeout: 15000
+- assertVisible: Version 0\.1\.99999 prête
+- takeScreenshot: mise-a-jour-bandeau
+- tapOn: Installer la version 0\.1\.99999
+- extendedWaitUntil:
+    visible: Autoriser les mises à jour
+    timeout: 15000
+- assertVisible: Ouvrir le réglage
+- takeScreenshot: mise-a-jour-autorisation
+- tapOn: Pas maintenant
+- extendedWaitUntil:
+    notVisible: Autoriser les mises à jour
+    timeout: 15000
+
+# La croix cache le bandeau de cette version.
+- tapOn: Cacher la mise à jour
+- extendedWaitUntil:
+    notVisible:
+      id: update-banner
+    timeout: 15000

@@ -1,4 +1,3 @@
-import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -8,6 +7,7 @@ import { briefingApi, googleApi, mcpApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
+import { AppUpdateSection } from '../components/AppUpdateSection';
 import { GoogleRow } from '../components/GoogleRow';
 import { ServicesRow } from '../components/ServicesRow';
 import { useFocusRead } from '../components/useFocusRead';
@@ -127,8 +127,6 @@ export default function SettingsScreen() {
     if (router.canDismiss()) router.dismiss();
     else router.dismissTo('/');
   }
-
-  const version = Constants.expoConfig?.version ?? 'inconnue';
 
   return (
     <ScrollView
@@ -316,6 +314,9 @@ export default function SettingsScreen() {
         <Text style={styles.linkButtonText}>Voix</Text>
       </Pressable>
 
+      {/* La version installée et les mises à jour (#509) : avant les crédits. */}
+      <AppUpdateSection />
+
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Crédits"
@@ -326,8 +327,6 @@ export default function SettingsScreen() {
       >
         <Text style={styles.linkButtonText}>Crédits</Text>
       </Pressable>
-
-      <Text style={styles.version}>Version {version}</Text>
     </ScrollView>
   );
 }
@@ -409,11 +408,4 @@ const styles = StyleSheet.create({
   },
   successText: { color: colors.success, fontFamily: fontFamily.medium, fontSize: fontSize.body },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
-  version: {
-    marginTop: spacing[6],
-    textAlign: 'center',
-    color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.caption,
-  },
 });

@@ -59,6 +59,7 @@ describe('couleurs du thème (spec §3.2)', () => {
       textSecondary: '#A1A1A1',
       accent: '#A78BFA',
       accentDim: '#2A2140',
+      accentBorder: '#3B2F5C',
       danger: '#F87171',
       success: '#86EFAC',
       successBackground: '#052E16',

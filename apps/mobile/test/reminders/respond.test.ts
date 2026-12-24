@@ -839,3 +839,69 @@ describe('toucher la notification des mails importants (#443)', () => {
     expect(opened).toBe(1);
   });
 });
+
+describe('toucher la notification d’une mise à jour prête (#509)', () => {
+  const updateData = { murphy: 'app-update', versionCode: 262 };
+
+  function withOpener() {
+    const built = deps();
+    let opened = 0;
+    built.openAppUpdate = () => {
+      opened += 1;
+      return Promise.resolve();
+    };
+    return {
+      built,
+      get opened() {
+        return opened;
+      },
+    };
+  }
+
+  it('le corps ouvre l’installation', async () => {
+    const touched = withOpener();
+    await expect(
+      respondToData(
+        updateData,
+        'expo.modules.notifications.actions.DEFAULT',
+        touched.built,
+        NOTIFICATION_ID,
+      ),
+    ).resolves.toBe('opened');
+    expect(touched.opened).toBe(1);
+  });
+
+  it('« Installer » ouvre l’installation et ferme la notification', async () => {
+    const touched = withOpener();
+    await expect(
+      respondToData(updateData, 'install', touched.built, NOTIFICATION_ID),
+    ).resolves.toBe('opened');
+    expect(touched.opened).toBe(1);
+    expect(touched.built.dismissed).toEqual([NOTIFICATION_ID]);
+  });
+
+  it('« Plus tard » ferme la notification, sans rien ouvrir ni envoyer', async () => {
+    const touched = withOpener();
+    await expect(respondToData(updateData, 'later', touched.built, NOTIFICATION_ID)).resolves.toBe(
+      'acted',
+    );
+    expect(touched.opened).toBe(0);
+    expect(touched.built.dismissed).toEqual([NOTIFICATION_ID]);
+    expect(touched.built.actions).toEqual([]);
+  });
+
+  it('sans ouverture branchée, ne fait rien', async () => {
+    await expect(respondToData(updateData, null, deps())).resolves.toBe('ignored');
+  });
+
+  it('la tâche d’arrière-plan laisse « Installer » à l’appli, qu’il ouvre, et prend « Plus tard »', () => {
+    const payload = (actionIdentifier: string) => ({
+      actionIdentifier,
+      notification: {
+        request: { identifier: NOTIFICATION_ID, content: { data: updateData } },
+      },
+    });
+    expect(responseOfTask(payload('install'))).toBeUndefined();
+    expect(responseOfTask(payload('later'))?.actionIdentifier).toBe('later');
+  });
+});

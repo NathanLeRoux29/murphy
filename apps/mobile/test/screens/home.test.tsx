@@ -537,6 +537,8 @@ describe('ouverture de l’appli', () => {
       'GET /voice',
       // L'interrupteur des notifications des mails importants (#443).
       'GET /google/status',
+      // Une nouvelle version de l'appli (#509).
+      'GET /app/latest',
       'GET /reminders',
       'GET /timers',
     ]);
@@ -763,13 +765,15 @@ describe('premier envoi', () => {
       'GET /voice',
       // L'interrupteur des notifications des mails importants (#443).
       'GET /google/status',
+      // Une nouvelle version de l'appli (#509).
+      'GET /app/latest',
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[9]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[10]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -890,6 +894,8 @@ describe('échec de la création', () => {
       'GET /voice',
       // L'interrupteur des notifications des mails importants (#443).
       'GET /google/status',
+      // Une nouvelle version de l'appli (#509).
+      'GET /app/latest',
       'GET /reminders',
       'GET /timers',
       'POST /conversations',
@@ -911,7 +917,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(8)).toEqual([
+    expect(summary(server.requests).slice(9)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

@@ -17,7 +17,8 @@
     "briefing": "Briefing du matin : interrupteur de son écran dans les Réglages, entrée « Briefing du jour » du menu des outils, briefing du faux modèle, réouverture sans nouveau tour",
     "voix": "Voix : dictée depuis la barre de saisie (micro, enregistrement, texte du faux service vocal dans le champ), haut-parleur d’une réponse (WAV en flux du faux service), écran Réglages › Voix (état des services, choix de la voix, phrase d’essai), mode mains libres ouvert depuis l’accueil puis une discussion (« Je t’écoute… », Pause, Reprendre, Terminer et retour à l’écran d’avant)",
     "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier",
-    "services": "Serveurs MCP : Réglages › Services (ligne, liste vide, ajout refusé en http://, « Notes de test » en ligne, ses outils et badges, « Demander une validation » coupée, serveur local arrêté au démarrage avec sa dernière ligne puis connecté), outils d’un service dans la discussion (étape sans validation et ses arguments, carte, « Voir tel quel », « Fait », « Annulé », « Échec » sans « Réessayer »), description changée, « J’ai lu », retrait du serveur"
+    "services": "Serveurs MCP : Réglages › Services (ligne, liste vide, ajout refusé en http://, « Notes de test » en ligne, ses outils et badges, « Demander une validation » coupée, serveur local arrêté au démarrage avec sa dernière ligne puis connecté), outils d’un service dans la discussion (étape sans validation et ses arguments, carte, « Voir tel quel », « Fait », « Annulé », « Échec » sans « Réessayer »), description changée, « J’ai lu », retrait du serveur",
+    "mises-a-jour": "Mises à jour de l’appli : Réglages › Application « À jour », nouvelle version téléchargée par « Vérifier maintenant » puis « Installer la version … », bandeau de l’accueil, explication de l’autorisation et « Pas maintenant », croix du bandeau"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -988,6 +989,7 @@
     "memoire-ecran.yaml": 100,
     "memoire-fait-retenu.yaml": 100,
     "message.yaml": 50,
+    "mises-a-jour.yaml": 70,
     "outils-echec.yaml": 70,
     "outils-etapes.yaml": 80,
     "photos.yaml": 57,
