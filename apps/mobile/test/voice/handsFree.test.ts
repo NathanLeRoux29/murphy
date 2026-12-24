@@ -5,8 +5,12 @@ import {
   CARD_LEFT,
   createHandsFree,
   ECHO_GUARD_MS,
+  IDLE_PAUSE_MS,
+  IDLE_PAUSED,
   IGNORED_BEFORE_PAUSE,
+  LONG_REPLY_CHARS,
   NOT_UNDERSTOOD,
+  spokenPart,
   type DecideOutcome,
   type HandsFreeDeps,
   type ReplyOutcome,
@@ -65,6 +69,8 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
   const replies: Deferred<ReplyOutcome>[] = [];
   const speeches: Deferred<SpeakOutcome>[] = [];
   const decisions: Deferred<DecideOutcome>[] = [];
+  const chains: Deferred<ReplyOutcome>[] = [];
+  let chaining = false;
   const pending = new Set<string>();
   const deps = {
     recorder,
@@ -93,6 +99,12 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
       return answer.promise;
     }),
     stillPending: (id: string) => pending.has(id),
+    followUp: jest.fn<Promise<ReplyOutcome> | null, []>(() => {
+      if (!chaining) return null;
+      const answer = deferred<ReplyOutcome>();
+      chains.push(answer);
+      return answer.promise;
+    }),
     onLevel: jest.fn<undefined, [number]>(),
     buzz: jest.fn(),
   } satisfies HandsFreeDeps;
@@ -106,9 +118,14 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
     replies,
     speeches,
     decisions,
+    chains,
     pending,
     setLevel(next: number) {
       level = next;
+    },
+    /** The next decisions start a turn of Murphy (a card of a service, a week validated). */
+    chain() {
+      chaining = true;
     },
   };
 }
@@ -727,7 +744,7 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
     await spoken(harness);
     expect(harness.store.getState().phase).toBe('listening');
 
-    await say(harness, 'Euh, je ne sais pas.');
+    await say(harness, 'Euh, attends.');
 
     expect(CARD_LEFT).toBe('Je laisse la carte à l’écran.');
     expect(harness.deps.speak).toHaveBeenLastCalledWith(CARD_LEFT);
@@ -986,5 +1003,240 @@ describe('mains libres : une panne qui dure (#515)', () => {
     expect(harness.deps.speak).toHaveBeenLastCalledWith('Murphy ne répond pas.');
     await spoken(harness);
     expect(harness.store.getState().phase).toBe('listening');
+  });
+});
+
+describe('mains libres : une autre demande pendant qu’une carte attend (#522)', () => {
+  /** Murphy proposed the card `a1` and finished reading it: he waits for « oui » or « non ». */
+  async function asked(harness: Harness, strict = false): Promise<void> {
+    await open(harness);
+    await say(harness, 'Ajoute le dentiste jeudi à dix heures.');
+    await reply(harness, 'J’ajoute « Dentiste » jeudi à dix heures. Je confirme ?', [
+      { id: 'a1', strict },
+    ]);
+    await spoken(harness);
+  }
+
+  it('une phrase qui n’est ni oui ni non part comme un message, sans rien décider', async () => {
+    const harness = setup();
+    await asked(harness);
+
+    await say(harness, 'Non, mets-le plutôt à onze heures.');
+
+    expect(harness.deps.decide).not.toHaveBeenCalled();
+    expect(harness.deps.speak).not.toHaveBeenCalledWith(NOT_UNDERSTOOD);
+    expect(harness.deps.send).toHaveBeenLastCalledWith('Non, mets-le plutôt à onze heures.');
+    // La carte, toujours à décider, reste à l'écran pendant qu'il réfléchit.
+    expect(harness.store.getState()).toMatchObject({
+      phase: 'thinking',
+      asking: [],
+      cards: ['a1'],
+    });
+
+    await reply(harness, 'J’ajoute « Dentiste » jeudi à onze heures. Je confirme ?', [
+      { id: 'a2' },
+    ]);
+    expect(harness.store.getState()).toMatchObject({
+      asking: [{ id: 'a2', strict: false }],
+      cards: ['a2'],
+    });
+  });
+
+  it('une réponse sans nouvelle carte : la carte en attente reste affichée', async () => {
+    const harness = setup();
+    await asked(harness);
+
+    await say(harness, 'Attends, ajoute aussi du pain aux courses.');
+    await reply(harness, 'C’est ajouté aux courses.');
+
+    expect(harness.store.getState()).toMatchObject({ asking: [], cards: ['a1'] });
+  });
+
+  it('une suppression : une phrase qui commence par « oui » mais va plus loin ne confirme rien', async () => {
+    const harness = setup();
+    await asked(harness, true);
+
+    await say(harness, 'Oui, supprime-la, et la suivante aussi.');
+
+    expect(harness.deps.decide).not.toHaveBeenCalled();
+    expect(harness.deps.send).toHaveBeenLastCalledWith('Oui, supprime-la, et la suivante aussi.');
+  });
+
+  it('une réponse courte incomprise : il redemande « oui ou non ? »', async () => {
+    const harness = setup();
+    await asked(harness);
+
+    await say(harness, 'Euh, attends voir.');
+
+    expect(harness.deps.send).toHaveBeenCalledTimes(1);
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(NOT_UNDERSTOOD);
+  });
+});
+
+describe('mains libres : la suite de Murphy après une décision à la voix (#522)', () => {
+  /** Murphy proposed the card `a1`; « oui » is said, and its decision starts a turn of Murphy. */
+  async function confirmedWithTurn(harness: Harness): Promise<void> {
+    await open(harness);
+    await say(harness, 'Crée la page dans Notion.');
+    await reply(harness, 'Je crée la page « Courses ». Je confirme ?', [{ id: 'a1' }]);
+    await spoken(harness);
+    harness.chain();
+    await say(harness, 'Oui.');
+    last(harness.decisions).resolve(DECIDED);
+    await jest.advanceTimersByTimeAsync(0);
+  }
+
+  it('il dit « C’est noté. », puis lit le tour qui suit, et ses cartes attendent à leur tour', async () => {
+    const harness = setup();
+    await confirmedWithTurn(harness);
+
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(CARD_CONFIRMED);
+    await spoken(harness);
+    // Il attend la suite au lieu de réécouter.
+    expect(harness.store.getState()).toMatchObject({ phase: 'thinking', mood: 'reflechit' });
+    expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+
+    last(harness.chains).resolve({
+      kind: 'reply',
+      text: 'La page est créée. J’ajoute aussi un rappel ? Je confirme ?',
+      pending: [{ id: 'b1', strict: false }],
+    });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(
+      'La page est créée. J’ajoute aussi un rappel ? Je confirme ?',
+    );
+    expect(harness.store.getState()).toMatchObject({
+      phase: 'speaking',
+      asking: [{ id: 'b1', strict: false }],
+      cards: ['b1'],
+    });
+    await spoken(harness);
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+
+  it('un toucher pendant le tour qui suit l’arrête, et il réécoute', async () => {
+    const harness = setup();
+    await confirmedWithTurn(harness);
+    await spoken(harness);
+
+    harness.store.getState().interrupt();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.deps.stopReply).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().phase).toBe('listening');
+    last(harness.chains).resolve({ kind: 'reply', text: 'La page est créée.', pending: [] });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(CARD_CONFIRMED);
+  });
+
+  it('la décision échoue mais Murphy enchaîne : il dit l’échec, puis lit le tour', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Crée la page dans Notion.');
+    await reply(harness, 'Je crée la page. Je confirme ?', [{ id: 'a1' }]);
+    await spoken(harness);
+    harness.chain();
+    await say(harness, 'Oui.');
+    last(harness.decisions).resolve({ kind: 'failed', notice: 'Notion ne répond pas.' });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.deps.speak).toHaveBeenLastCalledWith('Notion ne répond pas.');
+    await spoken(harness);
+    last(harness.chains).resolve({ kind: 'reply', text: 'Notion est injoignable.', pending: [] });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.deps.speak).toHaveBeenLastCalledWith('Notion est injoignable.');
+  });
+});
+
+describe('mains libres : pause automatique et Pause (#523)', () => {
+  it('personne ne parle pendant 3 minutes : il le dit, et se met en pause', async () => {
+    const harness = setup();
+    await open(harness);
+
+    await jest.advanceTimersByTimeAsync(IDLE_PAUSE_MS - 1_000);
+    expect(harness.deps.speak).not.toHaveBeenCalled();
+    expect(harness.store.getState().phase).toBe('listening');
+
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(IDLE_PAUSED).toBe('Je me mets en pause.');
+    expect(harness.deps.speak).toHaveBeenLastCalledWith(IDLE_PAUSED);
+    expect(harness.store.getState().phase).toBe('speaking');
+    const opened = harness.recorder.start.mock.calls.length;
+    expect(harness.recorder.stop).toHaveBeenCalledTimes(opened);
+
+    await spoken(harness);
+    expect(harness.store.getState()).toMatchObject({ phase: 'paused', mood: 'content' });
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(opened);
+
+    harness.store.getState().resume();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+
+  it('chaque échange remet le compte à zéro', async () => {
+    const harness = setup();
+    await open(harness);
+    await jest.advanceTimersByTimeAsync(IDLE_PAUSE_MS - 10_000);
+    await say(harness, 'Et demain ?');
+    await reply(harness, '');
+
+    await jest.advanceTimersByTimeAsync(IDLE_PAUSE_MS - 10_000);
+
+    expect(harness.deps.speak).not.toHaveBeenCalled();
+    expect(harness.store.getState().phase).toBe('listening');
+  });
+
+  it('Pause pendant qu’il réfléchit arrête aussi sa réponse', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Et demain ?');
+
+    harness.store.getState().pause();
+
+    expect(harness.deps.stopReply).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState().phase).toBe('paused');
+    await reply(harness, 'Demain, jambes.');
+    expect(harness.deps.speak).not.toHaveBeenCalled();
+  });
+
+  it('Pause pendant qu’il écoute : aucune réponse à arrêter', async () => {
+    const harness = setup();
+    await open(harness);
+
+    harness.store.getState().pause();
+
+    expect(harness.deps.stopReply).not.toHaveBeenCalled();
+  });
+});
+
+describe('mains libres : une réponse longue, écrite dans la discussion (#523)', () => {
+  const WRITTEN = [
+    'Je l’ai écrite dans la discussion.',
+    '**Far breton**',
+    `- 250 g de farine\n- 4 œufs\n- 1 litre de lait\n${'- une étape de plus\n'.repeat(20)}`,
+  ].join('\n\n');
+
+  it('n’en lit que le premier paragraphe, prévu pour l’oral', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Oui, écris-la.');
+
+    await reply(harness, WRITTEN);
+
+    expect(WRITTEN.length).toBeGreaterThan(LONG_REPLY_CHARS);
+    expect(harness.deps.speak).toHaveBeenLastCalledWith('Je l’ai écrite dans la discussion.');
+  });
+
+  it('une réponse courte en plusieurs paragraphes se lit en entier', () => {
+    expect(spokenPart('Demain, jambes.\n\nPense à boire.')).toBe(
+      'Demain, jambes.\n\nPense à boire.',
+    );
+  });
+
+  it('une réponse longue d’un seul paragraphe se lit en entier', () => {
+    const text = 'Une phrase assez longue. '.repeat(30).trim();
+    expect(spokenPart(text)).toBe(text);
   });
 });

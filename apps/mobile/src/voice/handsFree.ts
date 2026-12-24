@@ -1,7 +1,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { MurphyMood } from '../components/Murphy';
-import { answerOf, isPhantom } from './answers';
+import { answerOf, isPhantom, isShortAnswer } from './answers';
 import {
   MIC_DENIED,
   NOTHING_HEARD,
@@ -23,6 +23,30 @@ export const CARD_CANCELLED = 'C’est annulé.';
 export const NOT_UNDERSTOOD = 'Je n’ai pas compris : oui ou non ?';
 /** What Murphy says when the answer is still not understood: the card waits for a touch. */
 export const CARD_LEFT = 'Je laisse la carte à l’écran.';
+/** What Murphy says when nobody spoke for long (`IDLE_PAUSE_MS`), before he pauses (#523). */
+export const IDLE_PAUSED = 'Je me mets en pause.';
+
+/**
+ * How long the mode listens to nobody before it pauses (#523): a mode left open on the kitchen
+ * counter neither keeps the microphone and the screen on for hours, nor sends the television to
+ * Murphy.
+ */
+export const IDLE_PAUSE_MS = 3 * 60_000;
+
+/**
+ * Beyond this many characters, a reply is read aloud up to its first paragraph only (#523): the
+ * written version asked aloud starts with one sentence for the ear (« Je l'ai écrite dans la
+ * discussion. »), the rest is for the eyes.
+ */
+export const LONG_REPLY_CHARS = 400;
+
+/** What the voice reads of a reply: all of it, or the first paragraph of a long one. */
+export function spokenPart(text: string): string {
+  const reply = text.trim();
+  if (reply.length <= LONG_REPLY_CHARS) return reply;
+  const [first = reply] = reply.split(/\n\s*\n/u);
+  return first.trim();
+}
 
 /**
  * How long the microphone stays shut once Murphy's voice ends or is cut: the end of his voice,
@@ -86,6 +110,11 @@ export interface HandsFreeDeps {
   decide(ids: readonly string[], decision: 'confirm' | 'cancel'): Promise<DecideOutcome>;
   /** Whether a card still waits for a decision, none under way: one may be touched meanwhile. */
   stillPending(id: string): boolean;
+  /**
+   * Right after a decision: the reply of the turn Murphy goes on with (a card of a service, a week
+   * validated), once it ends; `null` when none starts.
+   */
+  followUp(): Promise<ReplyOutcome> | null;
   /** The level of the microphone, from 0 to 1, at each read: the rings follow it. */
   onLevel?(level: number): void;
   /** A short vibration, when the voice cannot say what went wrong (#515). */
@@ -146,6 +175,8 @@ export function createHandsFree(deps: HandsFreeDeps) {
      */
     let failures = 0;
     let closed = false;
+    /** When the mode last listened afresh: nobody spoke since (`IDLE_PAUSE_MS`). */
+    let quietSince = 0;
     /**
      * What the microphone does, one thing after the other: a start still under way when a pause
      * comes is closed before the next start begins, never over it.
@@ -192,11 +223,13 @@ export function createHandsFree(deps: HandsFreeDeps) {
     /**
      * Opens the microphone, and listens until the end of what is said. `afterVoice`: Murphy's voice
      * just ended, the microphone waits for its echo to die away (`ECHO_GUARD_MS`). « Listening »
-     * only once it records (#515): what is said before would be lost.
+     * only once it records (#515): what is said before would be lost. `stillQuiet`: the
+     * recording starts afresh after a long silence, which goes on counting (`IDLE_PAUSE_MS`).
      */
-    function listen(notice: string | null = null, afterVoice = false): void {
+    function listen(notice: string | null = null, afterVoice = false, stillQuiet = false): void {
       if (closed) return;
       halt();
+      if (!stillQuiet) quietSince = now();
       const own = turn;
       const mood = notice === null ? 'ecoute' : 'desole';
       set({ phase: 'opening', mood, notice });
@@ -225,8 +258,10 @@ export function createHandsFree(deps: HandsFreeDeps) {
             const state = detector.feed(level, now());
             if (state === 'speaking' && get().notice !== null)
               set({ notice: null, mood: 'ecoute' });
+            const silent = state === 'waiting' || state === 'nothing';
+            if (silent && now() - quietSince >= IDLE_PAUSE_MS) void rest();
             // Nobody spoke for long: the recording starts afresh, rather than growing.
-            if (state === 'nothing') listen(get().notice);
+            else if (state === 'nothing') listen(get().notice, false, true);
             else if (state === 'ended' || durationMs >= MAX_DICTATION_MS) void hear(own);
           }, LEVEL_POLL_MS);
         },
@@ -306,11 +341,35 @@ export function createHandsFree(deps: HandsFreeDeps) {
       });
     }
 
-    /** Sends what was said to Murphy, and reads his reply. */
-    async function converse(own: number, text: string): Promise<void> {
-      set({ phase: 'thinking', mood: 'reflechit', asking: [], cards: [] });
+    /** Nobody spoke for long (#523): Murphy says he pauses, and pauses. */
+    async function rest(): Promise<void> {
+      halt();
+      const own = turn;
+      set({ phase: 'speaking', mood: 'content', said: IDLE_PAUSED, notice: null });
+      const outcome = await deps.speak(IDLE_PAUSED);
+      if (own !== turn) return;
+      if (outcome === 'failed') deps.buzz?.();
+      set({ phase: 'paused', mood: 'content', notice: null });
+    }
+
+    /**
+     * Sends what was said to Murphy, and reads his reply. `keepCards`: the cards on screen stay
+     * until the reply brings its own — they wait for a decision still (#522).
+     */
+    async function converse(own: number, text: string, keepCards = false): Promise<void> {
+      set({ asking: [], ...(keepCards ? {} : { cards: [] }) });
+      await follow(own, deps.send(text));
+    }
+
+    /**
+     * Waits for the reply `pending`, then reads it and asks for its cards: a reply to what was
+     * said, or a turn Murphy goes on with after a decision (#522). A reply without a card leaves
+     * the cards on screen as they are.
+     */
+    async function follow(own: number, pending: Promise<ReplyOutcome>): Promise<void> {
+      set({ phase: 'thinking', mood: 'reflechit' });
       replying = true;
-      const reply = await deps.send(text);
+      const reply = await pending;
       if (own !== turn) return;
       replying = false;
       if (reply.kind === 'stopped') {
@@ -323,19 +382,27 @@ export function createHandsFree(deps: HandsFreeDeps) {
       }
       failures = 0;
       askedAgain = false;
-      set({ asking: reply.pending, cards: reply.pending.map((card) => card.id) });
+      set({
+        asking: reply.pending,
+        ...(reply.pending.length > 0 && { cards: reply.pending.map((card) => card.id) }),
+      });
       if (reply.text.trim() === '') {
         listen();
         return;
       }
-      await say(own, reply.text, 'parle');
+      await say(own, spokenPart(reply.text), 'parle');
     }
 
-    /** The answer to the cards waiting: confirmed, cancelled, or asked again once. */
+    /**
+     * The answer to the cards waiting: confirmed, cancelled, or asked again once. Anything longer
+     * than a hesitation is a request of its own (« Non, mets-le à onze heures »): it goes to
+     * Murphy, the cards left undecided (#522).
+     */
     async function answer(own: number, text: string, asking: readonly AskingCard[]) {
       const said = answerOf(text, { strict: asking.some((card) => card.strict) });
       if (said === null) {
-        if (askedAgain) {
+        if (!isShortAnswer(text)) await converse(own, text, true);
+        else if (askedAgain) {
           set({ asking: [] });
           await say(own, CARD_LEFT, 'content');
         } else {
@@ -358,20 +425,36 @@ export function createHandsFree(deps: HandsFreeDeps) {
       );
       if (own !== turn) return;
       set({ asking: [] });
-      if (outcome.kind === 'failed') await tell(own, outcome.notice);
+      // The turn Murphy goes on with, if any (#522): read once the decision is said. A touch
+      // stops it meanwhile, as any reply.
+      const chained = deps.followUp();
+      if (chained !== null) replying = true;
+      const next = chained === null ? undefined : () => follow(own, chained);
+      if (outcome.kind === 'failed') {
+        if (next === undefined) await tell(own, outcome.notice);
+        else await say(own, outcome.notice, 'desole', next);
+      }
       // Decided otherwise meanwhile: the cards say where they stand, Murphy says nothing wrong.
-      else if (outcome.kind === 'elsewhere') listen();
-      else if (said === 'yes') await say(own, CARD_CONFIRMED, 'ravi');
-      else await say(own, CARD_CANCELLED, 'content');
+      else if (outcome.kind === 'elsewhere') {
+        if (next === undefined) listen();
+        else await next();
+      } else if (said === 'yes') await say(own, CARD_CONFIRMED, 'ravi', next);
+      else await say(own, CARD_CANCELLED, 'content', next);
     }
 
-    /** Murphy says `text` with the face `mood`, then listens again. */
-    async function say(own: number, text: string, mood: MurphyMood): Promise<void> {
+    /** Murphy says `text` with the face `mood`, then listens again, or goes on with `next`. */
+    async function say(
+      own: number,
+      text: string,
+      mood: MurphyMood,
+      next?: () => Promise<void>,
+    ): Promise<void> {
       set({ phase: 'speaking', mood, said: text });
       const outcome = await deps.speak(text);
       if (own !== turn) return;
       if (outcome === 'failed') deps.buzz?.();
-      listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
+      if (next !== undefined) await next();
+      else listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
     }
 
     /**
@@ -410,6 +493,8 @@ export function createHandsFree(deps: HandsFreeDeps) {
       },
       pause() {
         if (closed) return;
+        // Paused while he thinks: his reply stops too, rather than end unread (#523).
+        if (replying) deps.stopReply();
         halt();
         set({ phase: 'paused', mood: 'content', notice: null });
       },

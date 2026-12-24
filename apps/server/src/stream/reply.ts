@@ -9,7 +9,7 @@ import {
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
-import { LlmError, type LlmClient } from '../llm/client.js';
+import { LlmError, NO_THINKING, type LlmClient } from '../llm/client.js';
 import { sentDocumentParts, type ScannedPage } from '../llm/documents.js';
 import { selectHistory, shownPhotos } from '../llm/history.js';
 import { documentTitle, generateTitle, photoTitle } from '../llm/title.js';
@@ -601,6 +601,9 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         }),
         messages,
         signal: controller.signal,
+        // Said aloud: the voice waits for the first words, a silent reasoning only delays them
+        // (#523).
+        extraBody: context.spoken === true ? NO_THINKING : undefined,
         tools: {
           definitions: tools,
           db,

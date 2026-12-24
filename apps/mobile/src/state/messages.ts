@@ -125,6 +125,13 @@ interface MessagesState {
   loaded: boolean;
   /** From a send until `done` or the end of its stream: the send button is a stop button. */
   replying: boolean;
+  /**
+   * The turns of Murphy the app asked for (`startTurn`, `startTurnAfterReply`) whose reply does
+   * not stream yet: their conversation read first, or the reply in progress to end. Counted until
+   * their own reply starts (`replying`), so that the two are never both idle in between: the
+   * hands-free mode follows the turn a decision starts (#522).
+   */
+  turnsStarting: number;
   /** The last error, one line of French text. Cleared by the next send or a successful read. */
   error: string | null;
   /**
@@ -677,8 +684,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * with the conversation left.
    */
   let turnsAfterReply: AppTurn[] = [];
+  /** The `startTurn` under way, before their reply streams or they give up. */
+  let launching = 0;
 
   return create<MessagesState>()((set, get) => {
+    /** Tells `turnsStarting` afresh. */
+    function countTurns(): void {
+      set({ turnsStarting: launching + turnsAfterReply.length });
+    }
+
     function stopPolling(): void {
       deps.timers.clearTimeout(pollTimer);
       pollTimer = null;
@@ -817,6 +831,47 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const { conversationId } = get();
       const next = turnsAfterReply.shift();
       if (next !== undefined && conversationId !== null) void get().startTurn(conversationId, next);
+      countTurns();
+    }
+
+    /** Launches a turn asked by the app (`startTurn`), once its conversation is read. */
+    async function launchTurn(conversationId: string, turn: AppTurn): Promise<boolean> {
+      await get().open(conversationId);
+      if (get().conversationId !== conversationId || !canSend()) return false;
+      localCount += 1;
+      const replyKey = `local-reply-${String(localCount)}`;
+      set({
+        keys: [...get().keys, replyKey],
+        messages: {
+          ...get().messages,
+          [replyKey]: {
+            key: replyKey,
+            id: null,
+            role: 'assistant',
+            content: '',
+            status: 'streaming',
+          },
+        },
+      });
+      follow(
+        {
+          conversationId,
+          userKey: null,
+          replyKey,
+          previousStatus: null,
+          onFailure(failure) {
+            remove(replyKey);
+            fail(failure, conversationId);
+            // 409 : un tour déjà fait ou en cours, une semaine qui n'est plus celle du
+            // programme (#336), ou une discussion qui n'est pas celle d'un briefing (#386). La
+            // discussion est relue pour montrer où en est le serveur ; son message reste à
+            // l'écran.
+            if (failure.kind === 'server' && failure.status === 409) void read(true);
+          },
+        },
+        (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
+      );
+      return true;
     }
 
     /** Whether a send, a resend or a retry may start now. */
@@ -1265,6 +1320,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         messages: {},
         loaded,
         replying: false,
+        turnsStarting: launching,
         error: null,
         errorCode: null,
         errorKind: null,
@@ -1481,6 +1537,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       messages: {},
       loaded: false,
       replying: false,
+      turnsStarting: 0,
       error: null,
       errorCode: null,
       errorKind: null,
@@ -1574,48 +1631,22 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       async startTurn(conversationId, turn) {
-        await get().open(conversationId);
-        if (get().conversationId !== conversationId || !canSend()) return false;
-        localCount += 1;
-        const replyKey = `local-reply-${String(localCount)}`;
-        set({
-          keys: [...get().keys, replyKey],
-          messages: {
-            ...get().messages,
-            [replyKey]: {
-              key: replyKey,
-              id: null,
-              role: 'assistant',
-              content: '',
-              status: 'streaming',
-            },
-          },
-        });
-        follow(
-          {
-            conversationId,
-            userKey: null,
-            replyKey,
-            previousStatus: null,
-            onFailure(failure) {
-              remove(replyKey);
-              fail(failure, conversationId);
-              // 409 : un tour déjà fait ou en cours, une semaine qui n'est plus celle du
-              // programme (#336), ou une discussion qui n'est pas celle d'un briefing (#386). La
-              // discussion est relue pour montrer où en est le serveur ; son message reste à
-              // l'écran.
-              if (failure.kind === 'server' && failure.status === 409) void read(true);
-            },
-          },
-          (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
-        );
-        return true;
+        launching += 1;
+        countTurns();
+        try {
+          return await launchTurn(conversationId, turn);
+        } finally {
+          // Its reply streams by now, or it gave up.
+          launching -= 1;
+          countTurns();
+        }
       },
 
       startTurnAfterReply(conversationId, turn) {
         const { conversationId: open, replying } = get();
         if (open === conversationId && replying) {
           turnsAfterReply.push(turn);
+          countTurns();
           return;
         }
         void get().startTurn(conversationId, turn);

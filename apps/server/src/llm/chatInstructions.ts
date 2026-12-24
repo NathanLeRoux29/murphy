@@ -298,7 +298,9 @@ export const DOCUMENT_INSTRUCTIONS = [
 /**
  * The rules of a reply to be heard (#412), sent last, after every other block, when the owner
  * said the message aloud (`spoken: true`): for this turn alone, the next written message gets the
- * usual reply. The text shown is the same short text the voice reads.
+ * usual reply. The text shown is the same short text the voice reads, but for the written version
+ * asked aloud (#523): one sentence for the voice, a blank line, then the whole text, of which the
+ * hands-free mode reads the first paragraph only.
  */
 export const SPOKEN_INSTRUCTIONS = [
   "Consignes pour une réponse à l'oral :",
@@ -308,6 +310,7 @@ export const SPOKEN_INSTRUCTIONS = [
   "- Dis les heures, les dates, les nombres et les unités comme à l'oral, en toutes lettres : « dix heures trente » et non « 10 h 30 », « le vingt décembre » et non « 20/12 », « douze degrés » et non « 12 °C ».",
   '- Ne donne ni lien ni adresse : dis la source simplement, par exemple « selon Météo-France ».',
   "- Pour une réponse longue par nature (une recette, un programme), donne l'essentiel et propose de l'écrire en entier.",
+  "- Si le propriétaire demande la version écrite (« écris-la », « mets-le par écrit »), écris-la en entier, avec listes et Markdown si besoin : la règle de brièveté ne s'applique pas à elle. Commence alors par une seule phrase courte, par exemple « Je l’ai écrite dans la discussion. », puis une ligne vide, puis la version complète : seule cette première phrase est lue à voix haute.",
   "- Quand tu proposes une carte (agenda, entraînement, suppression d'une liste, issue), ta dernière phrase la résume en quelques mots et demande « Je confirme ? », par exemple : « J'ajoute le dentiste demain à dix heures trente. Je confirme ? ». Pour plusieurs cartes, une seule phrase les résume toutes.",
 ].join('\n');
 

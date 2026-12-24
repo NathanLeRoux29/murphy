@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { manualTimers } from '../../test/timers.js';
 import { createDb } from '../db/client.js';
 import type { LlmClient } from '../llm/client.js';
-import { LlmError } from '../llm/client.js';
+import { LlmError, NO_THINKING } from '../llm/client.js';
 import { GREETING_REVIEW_INSTRUCTIONS } from './instructions.js';
 import {
   GREETING_REVIEW_TIMEOUT_MS,
@@ -34,6 +34,7 @@ interface CompleteInput {
   instructions: string;
   prompt: string;
   signal: AbortSignal;
+  extraBody?: Record<string, unknown> | undefined;
 }
 
 interface PendingCall extends CompleteInput {
@@ -185,6 +186,17 @@ describe('greetings service', () => {
     // One attempt is one generation and its review; then the batch is served without calling the
     // model again.
     expect(h.calls).toHaveLength(2);
+  });
+
+  it('turns the reasoning off for the generation and for its review (#523)', async () => {
+    const h = harness();
+    h.greetings.forDate(TODAY);
+    await prepareBatch(h, 'Titre');
+    await vi.waitFor(() => {
+      expect(h.calls).toHaveLength(2);
+    });
+
+    expect(h.calls.map((call) => call.extraBody)).toEqual([NO_THINKING, NO_THINKING]);
   });
 
   it('sends the facts of the memory card alone, never a message of a conversation', async () => {

@@ -5,7 +5,7 @@ import { GMAIL_KEY } from '../db/settings.js';
 import type { GmailClient } from '../google/gmail.js';
 import { GoogleError } from '../google/http.js';
 import { grantedRights } from '../google/oauth.js';
-import { LlmError, type LlmClient } from '../llm/client.js';
+import { LlmError, NO_THINKING, type LlmClient } from '../llm/client.js';
 import type { CardFact } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
 import { mailAddressText, type GmailAccount } from '../tools/gmailCommon.js';
@@ -281,6 +281,8 @@ export function createMailWatch(deps: {
         instructions: triageInstructions(card()),
         prompt: triagePrompt(toJudge.map(({ mail }) => mail)),
         signal: AbortSignal.any([signal, timeout.signal]),
+        // A sorting needs no reasoning (#523).
+        extraBody: NO_THINKING,
       });
     } catch (error) {
       if (signal.aborted) throw error;

@@ -13,7 +13,7 @@ import { GMAIL_KEY } from '../db/settings.js';
 import type { GoogleAccess } from '../google/access.js';
 import { createGmailClient, type GmailClient } from '../google/gmail.js';
 import { createGoogleHttp, GoogleError } from '../google/http.js';
-import { LlmError, type LlmClient } from '../llm/client.js';
+import { LlmError, NO_THINKING, type LlmClient } from '../llm/client.js';
 import { createGmailAccount } from '../tools/gmailCommon.js';
 import { MAIL_TRIAGE_END, MAIL_TRIAGE_START } from './triage.js';
 import {
@@ -60,7 +60,7 @@ describe('the reading of the inbox (mailWatch)', () => {
   let db: Db;
   let timers: ManualTimers;
   let logged: Logged[];
-  let calls: { instructions: string; prompt: string }[];
+  let calls: { instructions: string; prompt: string; extraBody?: unknown }[];
   let answer: (prompt: string) => Promise<string>;
   let replies: { inFlight: number };
   let watch: MailWatch;
@@ -70,8 +70,8 @@ describe('the reading of the inbox (mailWatch)', () => {
     async *streamChat() {
       return;
     },
-    complete: ({ instructions, prompt }) => {
-      calls.push({ instructions, prompt });
+    complete: ({ instructions, prompt, extraBody }) => {
+      calls.push({ instructions, prompt, extraBody });
       return answer(prompt);
     },
   };
@@ -175,6 +175,8 @@ describe('the reading of the inbox (mailWatch)', () => {
     expect(
       framedMails(calls[0]?.prompt ?? '').map(({ untrustedSubject }) => untrustedSubject),
     ).toEqual(['Urgent : relevé', 'Nouveautés']);
+    // A sorting needs no reasoning (#523).
+    expect(calls[0]?.extraBody).toEqual(NO_THINKING);
     expect(db.mailAlerts.triageState('m-a')).toBe('important');
     expect(db.mailAlerts.triageState('m-b')).toBe('ordinary');
     expect(db.mailAlerts.claim('claim-1', false).batch?.alerts).toEqual([
