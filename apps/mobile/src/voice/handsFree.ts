@@ -168,6 +168,11 @@ export interface HandsFreeDeps {
   onLevel?(level: number): void;
   /** A short vibration, when the voice cannot say what went wrong (#515). */
   buzz?(): void;
+  /**
+   * A short, soft sound as the microphone opens (#538), which resolves once it ended: the
+   * microphone opens after it, so it never records it.
+   */
+  chime?(): Promise<void>;
   /** The time, in ms; `Date.now` by default. */
   now?: () => number;
 }
@@ -286,9 +291,14 @@ export function createHandsFree(deps: HandsFreeDeps) {
       const mood = notice === null ? 'ecoute' : 'desole';
       set({ phase: 'opening', mood, notice });
       onMicrophone(async () => {
+        // The sound of the microphone opening (#538), not again for a recording that starts
+        // afresh in the same listening. It plays while the echo of Murphy's voice dies away, and
+        // ends before the microphone records: it is never heard as speech.
+        const chime = stillQuiet || own !== turn ? undefined : deps.chime?.();
         if (afterVoice && own === turn) {
           await new Promise((resolve) => setTimeout(resolve, ECHO_GUARD_MS));
         }
+        await chime?.catch(() => undefined);
         if (own !== turn) return 'stale';
         const result = await deps.recorder.start();
         // Paused, or left, while the microphone was asked for: closed at once.

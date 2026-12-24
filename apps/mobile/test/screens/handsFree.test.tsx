@@ -8,6 +8,7 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
+import { playMicChime } from '../../src/voice/chime';
 import { readRecording } from '../../src/voice/files';
 import { CARD_CONFIRMED, ECHO_GUARD_MS } from '../../src/voice/handsFree';
 import { MIC_DENIED, TOO_NOISY } from '../../src/voice/notices';
@@ -42,6 +43,11 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Le son d'ouverture du micro (#538) : fini aussitôt, sans lecteur, pour que les lecteurs comptés
+// ici soient ceux de la voix de Murphy.
+jest.mock('../../src/voice/chime', () => ({
+  playMicChime: jest.fn(() => Promise.resolve()),
+}));
 jest.mock('../../src/voice/files', () => ({
   readRecording: jest.fn(),
   deleteRecording: jest.fn(),
@@ -256,6 +262,8 @@ describe('écran mains libres (#415)', () => {
     expect(screen.getByText('Parle, j’envoie quand tu te tais.')).toBeOnTheScreen();
     expect(screen.getByTestId('murphy-ecoute', { includeHiddenElements: true })).toBeOnTheScreen();
     expect(lastRecorder().isRecording).toBe(true);
+    // Un petit son a dit que le micro s'ouvrait (#538).
+    expect(playMicChime).toHaveBeenCalled();
     expect(keptAwake).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Pause' })).toBeOnTheScreen();
     expect(screen.getByRole('button', { name: 'Terminer' })).toBeOnTheScreen();

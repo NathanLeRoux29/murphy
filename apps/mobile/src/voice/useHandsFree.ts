@@ -7,6 +7,7 @@ import { deletesSomething } from '../format/actionCard';
 import { actionCardHandlers, type ActionCardHandlers } from '../state/actionCard';
 import { useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
+import { playMicChime } from './chime';
 import { deleteRecording, readRecording } from './files';
 import {
   createHandsFree,
@@ -311,6 +312,7 @@ function createAppHandsFree(
     buzz: () => {
       Vibration.vibrate(BUZZ_MS);
     },
+    chime: playMicChime,
     onLevel: (level) => {
       Animated.timing(rings, {
         toValue: level,
