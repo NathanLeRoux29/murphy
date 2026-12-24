@@ -53,6 +53,11 @@ export class ReplyMemory {
     return this.#ids.get(normalizedRef(ref));
   }
 
+  /** The ref the reply knows a fact under, the latest given; `undefined` for none. */
+  refOf(factId: string): string | undefined {
+    return [...this.#ids].findLast(([, id]) => id === factId)?.[0];
+  }
+
   /** Gives a fact the next ref, never one given before in the reply, and returns it. */
   refer(factId: string): string {
     const ref = `f${String(this.#next)}`;

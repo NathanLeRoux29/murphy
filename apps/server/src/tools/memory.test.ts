@@ -236,6 +236,29 @@ describe('createMemoryTool: remember', () => {
     expect(events).toEqual([]);
   });
 
+  it('saves no second copy of a fact already on the card: it gives its ref back (#527)', async () => {
+    db.memory.add('Habite à Brest');
+    fillCard(1);
+    const { context, events } = replyContext();
+
+    for (const text of ['Habite à Brest', '  habite a  brest. ', 'HABITE À BREST !']) {
+      expect(await run({ action: 'remember', text, origin: 'said' }, context)).toEqual({
+        ok: true,
+        value: { saved: 'f1', alreadyKnown: true },
+      });
+    }
+    expect(cardTexts()).toEqual(['Habite à Brest', 'Fait numéro 1']);
+    expect(events).toEqual([]);
+  });
+
+  it('saves the same fact again on a full card as already known, never as full', async () => {
+    fillCard();
+    const { context } = replyContext();
+    expect(
+      await run({ action: 'remember', text: 'Fait numéro 3', origin: 'said' }, context),
+    ).toEqual({ ok: true, value: { saved: 'f3', alreadyKnown: true } });
+  });
+
   it('refuses a secret on a full card as a secret: no replacement would save it', async () => {
     fillCard();
     const { context } = replyContext();
@@ -310,6 +333,21 @@ describe('createMemoryTool: remember with replaces', () => {
     expect(
       await run({ action: 'remember', text: 'A un chat', origin: 'said', replaces: 'f1' }, context),
     ).toMatchObject({ ok: true });
+  });
+
+  it('forgets nothing to make room for a fact already on the card: it gives its ref back (#527)', async () => {
+    fillCard();
+    const { context, events } = replyContext();
+    const before = cardTexts();
+
+    expect(
+      await run(
+        { action: 'remember', text: 'fait numéro 2', origin: 'said', replaces: 'f1' },
+        context,
+      ),
+    ).toEqual({ ok: true, value: { saved: 'f2', alreadyKnown: true } });
+    expect(cardTexts()).toEqual(before);
+    expect(events).toEqual([]);
   });
 
   it('refuses a ref it does not know, and changes nothing', async () => {

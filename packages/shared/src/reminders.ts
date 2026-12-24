@@ -107,7 +107,9 @@ export const timerSchema = z.object({
 /*
  * The routes of the reminders and of the timers, behind the access code like every other route:
  * - `GET /reminders`: `reminderListResponseSchema`, the next to ring first;
- * - `GET /reminders/past`: `reminderListResponseSchema`, the most recently due first;
+ * - `GET /reminders/past`: `reminderListResponseSchema`, the most recently due first, at most
+ *   `PAST_REMINDERS_LIMIT`; with `?ids=` (`pastRemindersQuerySchema`), those of these ids alone,
+ *   whatever their age: the cards of the conversations read where theirs stand (#527);
  * - `POST /reminders`: `createReminderRequestSchema`, answered with the reminder (`201`);
  * - `PATCH /reminders/:id`: `updateReminderRequestSchema`, answered with the reminder;
  * - `POST /reminders/:id/done` (`reminderDoneRequestSchema`, the occurrence acknowledged —
@@ -119,6 +121,24 @@ export const timerSchema = z.object({
  * - `POST /timers`: `createTimerRequestSchema`, answered with the timer (`201`);
  * - `POST /timers/:id/cancel`: no body, answered with the timer.
  */
+
+/** How many past reminders `GET /reminders/past` gives at most, the most recently due (#527). */
+export const PAST_REMINDERS_LIMIT = 200;
+
+/** How many ids `GET /reminders/past?ids=` reads at most: those of the cards of the app. */
+export const MAX_PAST_REMINDER_IDS = 100;
+
+/**
+ * The query of `GET /reminders/past`: without `ids`, the most recent; with them (UUIDs separated by
+ * commas), the past reminders of these ids alone.
+ */
+export const pastRemindersQuerySchema = z.object({
+  ids: z
+    .string()
+    .transform((ids) => ids.split(','))
+    .pipe(z.array(z.uuid()).min(1).max(MAX_PAST_REMINDER_IDS))
+    .optional(),
+});
 
 /** The reminders a route answers with, read one by one: a damaged one is left out, the others kept. */
 export const reminderListResponseSchema = z.object({ reminders: readEach(reminderSchema) });

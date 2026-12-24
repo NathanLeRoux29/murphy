@@ -182,6 +182,8 @@ export const memoryEvents = sqliteTable(
   (table) => [
     unique('memory_events_message_id_seq_unique').on(table.messageId, table.seq),
     index('memory_events_fact_id_idx').on(table.factId),
+    // The event that forgot a fact to make room for another, found from the new fact (#527).
+    index('memory_events_replaced_by_idx').on(table.replacedBy),
     check('memory_events_kind_check', sql`${table.kind} IN ('saved', 'updated', 'forgotten')`),
     check(
       'memory_events_origin_check',
