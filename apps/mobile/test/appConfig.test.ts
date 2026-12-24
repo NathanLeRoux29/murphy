@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import appConfig from '../app.config';
 import appJson from '../app.json';
+import { applyReleaseSigning } from '../plugins/withReleaseSigning';
 import { SPLASH_IMAGE_WIDTH } from '../src/components/StartupSplash';
 import { colors } from '../src/theme';
 
@@ -199,11 +200,30 @@ describe('app.config.ts', () => {
 
   it('reprend app.json tel quel, avec la version et le versionCode d’Android en plus', () => {
     const config = appConfig(context(fakeProject('echo 0.1.57')));
-    expect(config).toEqual({
+    // `mods` : les modifications des fichiers natifs, posées par le greffon de signature (test
+    // suivant) ; toEqual tient une propriété `undefined` pour absente.
+    expect({ ...config, mods: undefined }).toEqual({
       ...expo,
       version: '0.1.57',
       android: { ...expo.android, versionCode: 57 },
     });
+  });
+
+  it('branche la clé de publication de Murphy sur le build.gradle de l’appli (#507)', async () => {
+    // Sans les propriétés MURPHY_RELEASE_*, le greffon laisse la clé de débogage (CI, essais).
+    const config = appConfig(context(fakeProject('echo 0.1.57')));
+    const { mods } = config as {
+      mods?: { android?: { appBuildGradle?: (c: unknown) => Promise<{ modResults: unknown }> } };
+    };
+    const mod = mods?.android?.appBuildGradle;
+    if (mod === undefined) throw new Error('mod appBuildGradle absent');
+    const gradle = readFileSync(path.join(__dirname, 'plugins', 'appBuild.gradle'), 'utf8');
+    const result = await mod({
+      ...config,
+      modResults: { contents: gradle, language: 'groovy', path: 'android/app/build.gradle' },
+      modRequest: { platform: 'android', modName: 'appBuildGradle' },
+    });
+    expect((result.modResults as { contents: string }).contents).toBe(applyReleaseSigning(gradle));
   });
 
   it('n’écrit pas de version dans app.json : elle est calculée au build', () => {

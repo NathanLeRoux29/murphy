@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 import packageJson from './package.json';
+import withReleaseSigning from './plugins/withReleaseSigning.ts';
 
 /** Android's `versionCode` of a version outside git (`0.1.0-dev`): any APK built after wins. */
 const DEV_VERSION_CODE = 1;
@@ -32,14 +33,17 @@ function versionCodeOf(version: string): number {
   return patch === undefined ? DEV_VERSION_CODE : Number(patch);
 }
 
-/** app.json, with the version computed at build time (#296). */
+/**
+ * app.json, with the version computed at build time (#296) and Murphy's release signing (#507).
+ * The plugin is imported with its extension: Expo loads it with Node, which strips its types.
+ */
 export default function appConfig({ projectRoot, config }: ConfigContext): ExpoConfig {
   const version = appVersion(projectRoot);
-  return {
+  return withReleaseSigning({
     ...config,
     name: config.name ?? 'Murphy',
     slug: config.slug ?? 'murphy',
     version,
     android: { ...config.android, versionCode: versionCodeOf(version) },
-  };
+  });
 }
