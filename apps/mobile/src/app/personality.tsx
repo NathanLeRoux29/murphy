@@ -1,6 +1,7 @@
 import { DEFAULT_PERSONALITY, PERSONALITY_MAX_LENGTH, personalitySchema } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
@@ -22,6 +23,7 @@ type Load =
  * the screen opens; edited here, it applies from the next reply on, without a server restart.
  */
 export default function PersonalityScreen() {
+  const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [text, setText] = useState('');
   const [result, setResult] = useState<Result | null>(null);
@@ -89,7 +91,7 @@ export default function PersonalityScreen() {
     <ScrollView
       testID="personality-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
       keyboardShouldPersistTaps="handled"
     >
       {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}

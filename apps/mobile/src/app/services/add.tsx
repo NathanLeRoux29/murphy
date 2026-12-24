@@ -8,6 +8,7 @@ import {
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mcpApi } from '../../api';
 import { failureMessage, failureOf, type ApiFailure } from '../../api/errors';
@@ -98,6 +99,7 @@ function filledVars(vars: readonly EnvDraft[]): EnvDraft[] {
  * their values empty: left empty, a value keeps the saved one.
  */
 export default function AddServiceScreen() {
+  const insets = useSafeAreaInsets();
   const { edit } = useLocalSearchParams<{ edit?: string }>();
   const editing = typeof edit === 'string' && edit !== '' ? edit : null;
   const readList = useCallback(() => mcpApi.list(), []);
@@ -264,7 +266,11 @@ export default function AddServiceScreen() {
     <ScrollView
       testID="services-add-screen"
       style={styles.screen}
-      contentContainerStyle={[styles.content, styles.grow]}
+      contentContainerStyle={[
+        styles.content,
+        styles.grow,
+        { paddingBottom: insets.bottom + spacing[4] },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       <Stack.Screen options={{ title }} />

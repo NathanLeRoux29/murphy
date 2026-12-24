@@ -8,9 +8,10 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { openMemory } from '../../src/navigation/openMemory';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, MIN_TOUCH, spacing } from '../../src/theme';
 import { FACT_CONVERSATION_ID, factId, memoryCard, memoryFact } from '../memoryFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { scrollBottomPadding } from '../scrollContent';
 import { resetSecureStore, seedSettings, TEST_SETTINGS } from '../secureStore';
 
 jest.mock(
@@ -18,6 +19,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un téléphone en navigation par boutons, dessiné bord à bord : le bas du défilement en dépend.
+const INSETS = { top: 24, bottom: 48, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
@@ -209,6 +216,14 @@ afterEach(() => {
 });
 
 describe('écran Mémoire', () => {
+  it('laisse la place à la barre de navigation sous le défilement (#500)', async () => {
+    memoryServer(CARD);
+    await openScreen();
+    await awaitCard();
+
+    expect(scrollBottomPadding('memory-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
   it('s’intitule « Mémoire »', async () => {
     memoryServer(CARD);
     await openScreen();

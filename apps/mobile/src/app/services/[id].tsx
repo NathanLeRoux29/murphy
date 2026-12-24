@@ -8,6 +8,7 @@ import {
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mcpApi } from '../../api';
 import { failureMessage, failureOf } from '../../api/errors';
@@ -95,6 +96,7 @@ function removalMessage(server: McpServer): string {
  * on each focus and back to the foreground.
  */
 export default function ServiceScreen() {
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   // The writes of the switches finished so far: a read that started before one may hold the
   // value from before it, and does not replace it.
@@ -339,7 +341,7 @@ export default function ServiceScreen() {
     <ScrollView
       testID="service-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       <Stack.Screen options={{ title: server.name }} />
       <View style={styles.card}>

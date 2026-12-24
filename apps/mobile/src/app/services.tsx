@@ -2,6 +2,7 @@ import type { McpServer } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mcpApi } from '../api';
 import { Icon } from '../components/Icon';
@@ -27,6 +28,7 @@ function openAdd() {
  * a server, the empty state of the maquette. Read again on each focus and back to the foreground.
  */
 export default function ServicesScreen() {
+  const insets = useSafeAreaInsets();
   const { load, retry, reread } = useFocusLoad(readServers);
 
   useFocusEffect(useCallback(() => listenForeground(AppState, reread), [reread]));
@@ -61,7 +63,11 @@ export default function ServicesScreen() {
     <ScrollView
       testID="services-screen"
       style={styles.screen}
-      contentContainerStyle={[styles.content, styles.grow]}
+      contentContainerStyle={[
+        styles.content,
+        styles.grow,
+        { paddingBottom: insets.bottom + spacing[4] },
+      ]}
     >
       <Text style={styles.explanation}>
         Branche des serveurs MCP : leurs outils deviennent des outils de Murphy.

@@ -2,6 +2,7 @@ import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { briefingApi, googleApi, mcpApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
@@ -33,6 +34,7 @@ function initialResult(error: string | string[] | undefined): Result {
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
 export default function SettingsScreen() {
+  const insets = useSafeAreaInsets();
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
   const save = useSettingsStore((state) => state.save);
@@ -132,7 +134,7 @@ export default function SettingsScreen() {
     <ScrollView
       testID="settings-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.label}>Adresse du serveur</Text>

@@ -14,7 +14,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { sinceLabel } from '../../src/format/mcp';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH, spacing } from '../../src/theme';
 import {
   CREATE,
   DELETE,
@@ -29,6 +29,7 @@ import {
   type McpCall,
 } from '../mcpFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { scrollBottomPadding } from '../scrollContent';
 import { resetSecureStore, seedSettings } from '../secureStore';
 
 jest.mock(
@@ -36,6 +37,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un téléphone en navigation par boutons, dessiné bord à bord : le bas du défilement en dépend.
+const INSETS = { top: 24, bottom: 48, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const fetchMock = jest.mocked(appFetch);
 const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
@@ -161,6 +168,14 @@ afterAll(() => {
 });
 
 describe('écran d’un serveur MCP (#479)', () => {
+  it('laisse la place à la barre de navigation sous le défilement (#500)', async () => {
+    serveServer({ server: NOTES, tools: [SEARCH] });
+    await openServer();
+    await screen.findByRole('button', { name: 'Retirer ce serveur' });
+
+    expect(scrollBottomPadding('service-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
   it('titre l’écran du nom du serveur', async () => {
     serveServer({ server: NOTES, tools: [SEARCH] });
     await openServer();

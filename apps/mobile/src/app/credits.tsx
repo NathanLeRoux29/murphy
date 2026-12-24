@@ -1,4 +1,5 @@
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { colors, fontFamily, fontSize, MIN_TOUCH, spacing } from '../theme';
 
@@ -33,11 +34,12 @@ function Link({ label, url }: { label: string; url: string }) {
  * stretches of free-exercise-db (public domain, #395), the font and the icons.
  */
 export default function CreditsScreen() {
+  const insets = useSafeAreaInsets();
   return (
     <ScrollView
       testID="credits-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       <View style={styles.section}>
         <Text accessibilityRole="header" style={styles.title}>
