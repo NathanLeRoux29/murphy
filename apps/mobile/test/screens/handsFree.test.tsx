@@ -10,7 +10,7 @@ import { useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
 import { readRecording } from '../../src/voice/files';
 import { CARD_CONFIRMED, ECHO_GUARD_MS } from '../../src/voice/handsFree';
-import { MIC_DENIED } from '../../src/voice/notices';
+import { MIC_DENIED, TOO_NOISY } from '../../src/voice/notices';
 import { SILENCE_END_MS } from '../../src/voice/silence';
 import { useSpeechStore } from '../../src/voice/speech';
 import {
@@ -304,11 +304,13 @@ describe('écran mains libres (#415)', () => {
       lastPlayer().finish();
     });
 
-    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
-    // Le micro attend que l'écho de sa voix s'éteigne.
+    // Le micro attend que l'écho de sa voix s'éteigne : « … », pas encore « Je t'écoute » (#515).
+    expect(await screen.findByText('…')).toBeOnTheScreen();
+    expect(screen.queryByText('Je t’écoute…')).toBeNull();
     expect(lastRecorder().isRecording).toBe(false);
     await advance(ECHO_GUARD_MS);
     expect(lastRecorder().isRecording).toBe(true);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
   });
 
   it('un toucher pendant qu’il parle le coupe, et il réécoute', async () => {
@@ -374,11 +376,22 @@ describe('écran mains libres (#415)', () => {
 
     await talk();
 
+    // Il le dit à voix haute (#515), puis le laisse à l'écran pendant qu'il réécoute.
     expect(await screen.findByText('Trop de messages : attends une minute.')).toBeOnTheScreen();
     expect(screen.getByTestId('murphy-desole', { includeHiddenElements: true })).toBeOnTheScreen();
     await waitFor(() => {
+      expect(audioFake.players.length).toBeGreaterThan(0);
+    });
+    expect(spokenBy(lastPlayer())).toBe('Trop de messages : attends une minute.');
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+    await advance(ECHO_GUARD_MS);
+    await waitFor(() => {
       expect(lastRecorder().isRecording).toBe(true);
     });
+    expect(screen.getByText('Trop de messages : attends une minute.')).toBeOnTheScreen();
   });
 
   it('depuis « Nouvelle discussion », la discussion ne se crée pas : le dit et réécoute', async () => {
@@ -469,13 +482,24 @@ describe('écran mains libres (#415)', () => {
     await openHandsFree();
     transcribe.mockResolvedValue('Sous-titres réalisés par la communauté d’Amara.org');
 
-    await talk();
-    await talk();
-    await talk();
+    // Chaque fois, il dit qu'il n'a rien entendu (#515), puis réécoute.
+    for (let turn = 0; turn < 3; turn += 1) {
+      const players = audioFake.players.length;
+      await talk();
+      await waitFor(() => {
+        expect(audioFake.players.length).toBe(players + 1);
+      });
+      await act(() => {
+        lastPlayer().start();
+        lastPlayer().finish();
+      });
+      await advance(ECHO_GUARD_MS);
+    }
 
     expect(transcribe).toHaveBeenCalledTimes(3);
     expect(server.streams).toEqual([]);
-    expect(await screen.findByText('En pause')).toBeOnTheScreen();
+    expect(spokenBy(lastPlayer())).toBe(TOO_NOISY);
+    expect(await screen.findByText(TOO_NOISY)).toBeOnTheScreen();
     expect(lastRecorder().isRecording).toBe(false);
     expect(screen.getByRole('button', { name: 'Reprendre' })).toBeOnTheScreen();
   });

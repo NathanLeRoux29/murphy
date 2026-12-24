@@ -27,14 +27,19 @@ const RING_GROWTH = 0.12;
 
 /** What the big line says, by phase, when nothing went wrong. */
 const STATES: Readonly<Record<HandsFreePhase, string>> = {
+  // The microphone is not recording yet (#515): nothing invites to speak before it does.
+  opening: '…',
   listening: 'Je t’écoute…',
   thinking: 'Je réfléchis…',
   speaking: 'Murphy parle',
   paused: 'En pause',
 };
 
-/** The small line under it, by phase; while thinking, the status line of the reply. */
-const SUBS: Readonly<Record<Exclude<HandsFreePhase, 'thinking'>, string>> = {
+/**
+ * The small line under it, by phase; while thinking, the status line of the reply; none while the
+ * microphone opens.
+ */
+const SUBS: Readonly<Record<Exclude<HandsFreePhase, 'thinking' | 'opening'>, string>> = {
   listening: 'Parle, j’envoie quand tu te tais.',
   speaking: 'Touche l’écran pour le couper.',
   paused: 'Touche Reprendre pour continuer.',
@@ -66,7 +71,7 @@ function Rings({ phase, level }: { phase: HandsFreePhase; level: Animated.Value 
     outputRange: [1, 1 + RING_GROWTH],
     extrapolate: 'clamp',
   });
-  if (phase === 'thinking' || phase === 'paused') {
+  if (phase === 'thinking' || phase === 'paused' || phase === 'opening') {
     return <View style={[styles.ring, styles.ringCalm]} />;
   }
   const listening = phase === 'listening';
@@ -148,7 +153,7 @@ export default function HandsFreeScreen() {
 
   const { phase } = view;
   const cuttable = phase === 'speaking' || phase === 'thinking';
-  const sub = phase === 'thinking' ? replyStatus : SUBS[phase];
+  const sub = phase === 'thinking' ? replyStatus : phase === 'opening' ? null : SUBS[phase];
   const interrupt = () => {
     store.getState().interrupt();
   };
