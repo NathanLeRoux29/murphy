@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Murphy · maquette · progrès de l'entraînement</title>
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--danger:#F87171;--ok:#86EFAC;--warn:#FCD34D}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:20px;font-weight:800;color:var(--strong)}
+.top .ic{width:44px;height:44px;display:grid;place-items:center}
+.tabs{display:flex;gap:6px}
+.tabs span{flex:1;text-align:center;padding:9px 0;border-radius:10px;font-size:14px;font-weight:600;color:var(--muted);background:var(--surface)}
+.tabs span.on{background:var(--accent-dim);color:var(--strong)}
+.sub{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin-top:8px}
+.sub span:last-child{text-transform:none;letter-spacing:0;font-weight:500}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.li{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:60px;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li .w{flex:1;min-width:0}
+.li .n{color:var(--strong);font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .m{color:var(--muted);font-size:13px}
+.li .val{text-align:right;min-width:64px}
+.li .val b{display:block;color:var(--strong);font-size:15px}
+.li .val small{font-size:12px}
+.spark{flex:none}
+.up{color:var(--ok)}.down{color:var(--danger)}.flat{color:var(--muted)}
+.sic{width:34px;height:34px;border-radius:10px;background:var(--bubble);display:grid;place-items:center;color:var(--accent);flex:none}
+.more{display:flex;align-items:center;justify-content:center;gap:6px;min-height:48px;color:var(--accent);font-weight:600;font-size:15px;border-top:1px solid var(--line)}
+.dim{opacity:.35}
+.big{padding:14px}
+.big .k{color:var(--muted);font-size:13px}
+.big .rec{display:flex;gap:16px;margin-top:10px}
+.big .rec div{flex:1;background:var(--bubble);border-radius:10px;padding:8px 10px}
+.big .rec b{display:block;color:var(--strong);font-size:17px}
+.big .rec span{color:var(--muted);font-size:12px}
+.seg{display:flex;background:var(--surface);border:1px solid var(--line2);border-radius:10px;padding:3px}
+.seg span{flex:1;text-align:center;padding:7px 0;border-radius:8px;font-size:14px;font-weight:600;color:var(--muted)}
+.seg span.on{background:var(--accent-dim);color:var(--strong)}
+.link{display:flex;align-items:center;gap:8px;color:var(--accent);font-weight:600;font-size:15px;min-height:44px}
+.empty{color:var(--muted);font-size:14px;padding:16px 14px}
+table{border-collapse:collapse;margin-top:16px;font-size:14px}
+td,th{border-bottom:1px solid var(--line2);padding:8px 12px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+ul.plain{margin:8px 0 0;padding-left:20px;color:var(--ink);max-width:80ch}
+ul.plain li{margin:4px 0}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="run" viewBox="0 0 24 24"><circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v5M6 12l3-3 4 1 3 4 3 1"/></symbol>
+  <symbol id="dumbbell" viewBox="0 0 24 24"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></symbol>
+  <symbol id="body" viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="M12 6v8m-5-5h10M9 21l3-7 3 7"/></symbol>
+  <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></symbol>
+</svg>
+<div class="band">
+  <h1>Progrès de l'entraînement</h1>
+  <p class="lead">Issue #529. <b>Ce que tu as choisi</b> : la liste de <b>tous les exercices faits</b>, chacun avec une mini-courbe, sa dernière valeur et une flèche de tendance ; toucher un exercice ouvre sa <b>grande courbe</b>. La mesure dépend du genre d'exercice ; la <b>course</b> a sa ligne (allure et distance). L'onglet Historique garde un <b>aperçu</b>, avec « Voir tous les progrès » vers un écran dédié.</p>
+  <ul class="toc">
+    <li><a href="#p1">1. L'aperçu dans l'Historique</a></li>
+    <li><a href="#p2">2. L'écran Progrès</a></li>
+    <li><a href="#p3">3. Un exercice</a></li>
+    <li><a href="#p4">4. La course</a></li>
+    <li><a href="#p5">5. Cas particuliers</a></li>
+    <li><a href="#p6">6. Les règles</a></li>
+  </ul>
+
+  <h2 id="p1">1. L'aperçu dans l'Historique</h2>
+  <p class="lead">Sous les semaines passées, la section <b>Progrès</b> remplace la courbe unique d'aujourd'hui : les <b>3 derniers exercices faits</b> (la course compte comme un exercice), puis « Voir tous les progrès ».</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Onglet Historique</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+        <div class="tabs"><span>Semaine</span><span class="on">Historique</span><span>Profil</span></div>
+        <div class="dim card"><div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Salle · mar. 23</div><div class="m">45 min · ressenti 6/10</div></div></div></div>
+        <div class="sub"><span>Progrès</span></div>
+        <div class="card">
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Presse à cuisses</div><div class="m">Charge max</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,24 22,18 42,12 62,6" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>40 kg</b><small class="up">↑ +5</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#body"/></svg></span><div class="w"><div class="n">Pompes</div><div class="m">Répétitions max</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,20 22,20 42,14 62,10" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>14 rép.</b><small class="up">↑ +2</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Course</div><div class="m">Allure moyenne</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,8 22,14 42,12 62,18" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>6:31 /km</b><small class="up">↑ −12 s</small></div></div>
+          <div class="more">Voir tous les progrès (14) <svg class="i"><use href="#chev"/></svg></div>
+        </div>
+      </div>
+      <p class="note"><b>La flèche</b> compare la dernière séance à la précédente du même exercice : verte si c'est mieux, rouge si c'est moins bien, grise si c'est pareil. Pour la course, une allure plus <b>basse</b> est un progrès (flèche verte, « −12 s »).</p>
+    </div>
+  </div>
+
+  <h2 id="p2">2. L'écran Progrès</h2>
+  <p class="lead">Tous les exercices faits au moins une fois, <b>le plus récent en haut</b>. Rien à régler : un exercice apparaît dès qu'une série est notée. L'icône dit le genre : avec charge, poids du corps, chronométré, course.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Tous les progrès</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Progrès</span></div>
+        <div class="card">
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Presse à cuisses</div><div class="m">Charge max · 4 séances</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,24 22,18 42,12 62,6" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>40 kg</b><small class="up">↑ +5</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#body"/></svg></span><div class="w"><div class="n">Pompes</div><div class="m">Répétitions max · 4 séances</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,20 22,20 42,14 62,10" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>14 rép.</b><small class="up">↑ +2</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Course</div><div class="m">Allure moyenne · 3 sorties</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,8 32,14 62,18" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>6:31 /km</b><small class="up">↑ −12 s</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Squat à la barre guidée</div><div class="m">Charge max · 3 séances</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,16 32,10 62,10" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>30 kg</b><small class="flat">= 0</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#timer"/></svg></span><div class="w"><div class="n">Gainage latéral (planche latérale)</div><div class="m">Durée max · 2 séances</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,18 62,10" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>45 s</b><small class="up">↑ +10 s</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Développé couché à la barre guidée</div><div class="m">Charge max · 2 séances</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><polyline points="2,8 62,14" fill="none" stroke="#A78BFA" stroke-width="2.5"/></svg>
+            <div class="val"><b>22,5 kg</b><small class="down">↓ −2,5</small></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Rowing barre buste penché</div><div class="m">Charge max · 1 séance</div></div>
+            <svg class="spark" width="64" height="28" viewBox="0 0 64 28"><circle cx="62" cy="14" r="3" fill="#A78BFA"/></svg>
+            <div class="val"><b>30 kg</b><small class="flat">1re fois</small></div></div>
+          <div class="li dim"><div class="w"><div class="n">… 7 autres</div></div></div>
+        </div>
+      </div>
+      <p class="note">Un exercice fait <b>une seule fois</b> n'a qu'un point et « 1re fois » à la place de la flèche. Toucher une ligne ouvre l'exercice (partie 3) ou la course (partie 4).</p>
+    </div>
+  </div>
+
+  <h2 id="p3">3. Un exercice</h2>
+  <p class="lead">La grande courbe de la mesure, une valeur par séance, puis le <b>record</b> et le détail des séances (les séries telles qu'elles ont été notées). En bas, la fiche de l'exercice du catalogue.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Avec charge</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Presse à cuisses</span></div>
+        <div class="card big">
+          <div class="k">Charge max, séance par séance</div>
+          <svg viewBox="0 0 300 120" width="100%" height="120" aria-label="De 25 kg à 40 kg en 4 séances">
+            <g stroke="#262626"><line x1="30" y1="20" x2="295" y2="20"/><line x1="30" y1="60" x2="295" y2="60"/><line x1="30" y1="100" x2="295" y2="100"/></g>
+            <g fill="#A1A1A1" font-size="11"><text x="0" y="24">40</text><text x="0" y="64">30</text><text x="0" y="104">20</text><text x="34" y="117">9 déc.</text><text x="250" y="117">23 déc.</text></g>
+            <polyline points="40,80 120,60 200,40 285,20" fill="none" stroke="#A78BFA" stroke-width="3"/>
+            <g fill="#A78BFA"><circle cx="40" cy="80" r="4"/><circle cx="120" cy="60" r="4"/><circle cx="200" cy="40" r="4"/><circle cx="285" cy="20" r="5"/></g>
+          </svg>
+          <div class="rec"><div><b>40 kg</b><span>Record · 23 déc.</span></div><div><b class="up">+15 kg</b><span>Depuis la 1re séance</span></div></div>
+        </div>
+        <div class="sub"><span>Séances</span></div>
+        <div class="card">
+          <div class="li"><div class="w"><div class="n">mar. 23 déc.</div><div class="m">3 × 10 à 40 kg</div></div></div>
+          <div class="li"><div class="w"><div class="n">jeu. 18 déc.</div><div class="m">3 × 10 à 35 kg</div></div></div>
+          <div class="li"><div class="w"><div class="n">lun. 15 déc.</div><div class="m">10 à 30 kg · 10 à 30 kg · 8 à 30 kg</div></div></div>
+        </div>
+        <div class="link"><svg class="i"><use href="#book"/></svg> Fiche de l'exercice</div>
+      </div>
+      <p class="note">Toucher une séance de la liste ouvre cette séance, comme dans l'Historique. <b>Le détail</b> se résume quand toutes les séries sont pareilles (« 3 × 10 à 40 kg »), sinon il liste les séries.</p>
+    </div>
+    <div class="opt">
+      <h3>Poids du corps ou chronométré</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Pompes</span></div>
+        <div class="card big">
+          <div class="k">Répétitions max en une série</div>
+          <svg viewBox="0 0 300 120" width="100%" height="120" aria-label="De 10 à 14 répétitions en 4 séances">
+            <g stroke="#262626"><line x1="30" y1="20" x2="295" y2="20"/><line x1="30" y1="60" x2="295" y2="60"/><line x1="30" y1="100" x2="295" y2="100"/></g>
+            <g fill="#A1A1A1" font-size="11"><text x="0" y="24">14</text><text x="0" y="64">12</text><text x="0" y="104">10</text><text x="34" y="117">9 déc.</text><text x="250" y="117">23 déc.</text></g>
+            <polyline points="40,100 120,100 200,60 285,20" fill="none" stroke="#A78BFA" stroke-width="3"/>
+            <g fill="#A78BFA"><circle cx="40" cy="100" r="4"/><circle cx="120" cy="100" r="4"/><circle cx="200" cy="60" r="4"/><circle cx="285" cy="20" r="5"/></g>
+          </svg>
+          <div class="rec"><div><b>14 rép.</b><span>Record · 23 déc.</span></div><div><b>38 rép.</b><span>Total de la dernière séance</span></div></div>
+        </div>
+        <div class="sub"><span>Séances</span></div>
+        <div class="card">
+          <div class="li"><div class="w"><div class="n">mar. 23 déc.</div><div class="m">14 · 12 · 12</div></div></div>
+          <div class="li"><div class="w"><div class="n">jeu. 18 déc.</div><div class="m">12 · 10 · 10</div></div></div>
+        </div>
+        <div class="link"><svg class="i"><use href="#book"/></svg> Fiche de l'exercice</div>
+      </div>
+      <p class="note">Même écran pour un exercice chronométré : « Durée max d'une série », record en secondes, séances « 45 s · 40 s · 40 s ». Un exercice libre (hors catalogue) n'a pas de lien vers une fiche.</p>
+    </div>
+  </div>
+
+  <h2 id="p4">4. La course</h2>
+  <p class="lead">Une seule ligne « Course » pour toutes les sorties (footing, fractionné, sortie longue, trail). Deux courbes au choix : <b>allure</b> (plus bas = plus rapide) et <b>distance</b>.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Allure</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Course</span></div>
+        <div class="seg"><span class="on">Allure</span><span>Distance</span></div>
+        <div class="card big">
+          <div class="k">Allure moyenne, sortie par sortie (plus bas = plus rapide)</div>
+          <svg viewBox="0 0 300 120" width="100%" height="120" aria-label="De 6:55 à 6:31 par kilomètre en 3 sorties">
+            <g stroke="#262626"><line x1="40" y1="20" x2="295" y2="20"/><line x1="40" y1="60" x2="295" y2="60"/><line x1="40" y1="100" x2="295" y2="100"/></g>
+            <g fill="#A1A1A1" font-size="11"><text x="0" y="24">7:00</text><text x="0" y="64">6:40</text><text x="0" y="104">6:20</text><text x="44" y="117">11 déc.</text><text x="250" y="117">22 déc.</text></g>
+            <polyline points="50,30 168,58 285,76" fill="none" stroke="#A78BFA" stroke-width="3"/>
+            <g fill="#A78BFA"><circle cx="50" cy="30" r="4"/><circle cx="168" cy="58" r="4"/><circle cx="285" cy="76" r="5"/></g>
+          </svg>
+          <div class="rec"><div><b>6:31 /km</b><span>Meilleure allure · 22 déc.</span></div><div><b>8,2 km</b><span>Plus longue sortie</span></div></div>
+        </div>
+        <div class="sub"><span>Sorties</span></div>
+        <div class="card">
+          <div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Footing · lun. 22 déc.</div><div class="m">6,1 km · 39 min · 6:31 /km</div></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Sortie longue · sam. 20 déc.</div><div class="m">8,2 km · 55 min · 6:43 /km · 120 m D+</div></div></div>
+        </div>
+      </div>
+      <p class="note">Une sortie notée sans distance (seulement la durée) n'a ni allure ni distance : elle apparaît dans « Sorties », mais pas sur les courbes. Toucher une sortie ouvre sa séance.</p>
+    </div>
+  </div>
+
+  <h2 id="p5">5. Cas particuliers</h2>
+  <div class="row">
+    <div class="opt">
+      <h3>Aucune séance encore</h3>
+      <div class="phone" style="min-height:300px">
+        <div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+        <div class="tabs"><span>Semaine</span><span class="on">Historique</span><span>Profil</span></div>
+        <div class="sub"><span>Progrès</span></div>
+        <div class="card"><div class="empty">Tes progrès apparaîtront ici dès ta première série notée.</div></div>
+      </div>
+    </div>
+    <div class="opt">
+      <h3>Lecture impossible</h3>
+      <div class="phone" style="min-height:300px">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Progrès</span></div>
+        <div class="card"><div class="empty">Impossible de lire tes progrès pour l'instant.</div><div class="more">Réessayer</div></div>
+      </div>
+      <p class="note">Comme ailleurs (#520) : si des progrès étaient déjà affichés, ils restent, avec le bandeau « Pas pu actualiser · Réessayer ».</p>
+    </div>
+  </div>
+
+  <h2 id="p6">6. Les règles</h2>
+  <table>
+    <tr><th>Genre</th><th>Reconnu à</th><th>Mesure de la courbe</th><th>Mieux si</th></tr>
+    <tr><td>Avec charge</td><td>au moins une série avec une charge de plus de 0 kg</td><td>charge max de la séance (kg)</td><td>plus haut</td></tr>
+    <tr><td>Poids du corps</td><td>séries avec répétitions, sans charge (ou 0 kg)</td><td>répétitions max en une série</td><td>plus haut</td></tr>
+    <tr><td>Chronométré</td><td>séries avec une durée</td><td>durée max d'une série (s)</td><td>plus haut</td></tr>
+    <tr><td>Course</td><td>sorties notées (distance et durée)</td><td>allure moyenne (min/km) ; distance (km)</td><td>allure plus basse ; distance plus haute</td></tr>
+  </table>
+  <ul class="plain">
+    <li><b>Un exercice = un exercice du catalogue</b> (ou, pour un exercice libre, son nom). Le même exercice dans des séances différentes forme une seule courbe.</li>
+    <li><b>Un point par séance</b>, à la date de la séance. Les séances non faites ou sans série notée ne comptent pas.</li>
+    <li><b>Ordre</b> : l'exercice fait le plus récemment en haut ; à égalité, celui qui a le plus de séances.</li>
+    <li><b>Derrière</b> : une seule lecture au serveur rend toutes les courbes (quelques centaines de points au plus) ; l'écran d'un exercice n'en refait pas.</li>
+    <li><b>Pas dans cette étape</b> : choisir la période (tout est montré), comparer deux exercices sur la même courbe, la force estimée (1RM), demander ses progrès à Murphy en discussion.</li>
+  </ul>
+</div>
+</body>
+</html>
