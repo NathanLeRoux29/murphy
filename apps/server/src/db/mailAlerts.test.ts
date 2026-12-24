@@ -200,6 +200,20 @@ describe('the claims of the phone', () => {
     expect(base.mailAlerts.claim('claim-2', false)).toEqual({ batch: null, accessExpired: false });
   });
 
+  it('takes 5 alerts at most in a batch, the oldest first, and leaves the rest to the next one (#519)', () => {
+    const base = db();
+    for (const id of ['m1', 'm2', 'm3', 'm4', 'm5', 'm6']) {
+      base.mailAlerts.markImportant(important(id));
+    }
+
+    const first = base.mailAlerts.claim('claim-1', false);
+    expect(first.batch?.alerts.map((a) => a.messageId)).toEqual(['m1', 'm2', 'm3', 'm4', 'm5']);
+    expect(base.mailAlerts.claim('claim-1', false)).toEqual(first);
+    expect(base.mailAlerts.claim('claim-2', false).batch?.alerts.map((a) => a.messageId)).toEqual([
+      'm6',
+    ]);
+  });
+
   it('gives the same batch back for the same claim, even once new alerts came', () => {
     const base = db();
     base.mailAlerts.markImportant(important('m1'));

@@ -49,6 +49,7 @@ import {
   GMAIL_UNAVAILABLE,
   REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
+  TODAY_HEADING,
 } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
 import { ActionWatchers } from '../actions/watchers.js';
@@ -196,6 +197,14 @@ async function putPersonality(server: TestServer, text: string): Promise<Respons
     headers: { ...server.authHeaders, 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
   });
+}
+
+/** A system message without the date of the day (#516), which moves with the clock. */
+function untimed<T>(message: T): T {
+  const content = (message as { content?: unknown } | undefined)?.content;
+  if (typeof content !== 'string') return message;
+  const blocks = content.split('\n\n').filter((block) => !block.startsWith(TODAY_HEADING));
+  return { ...message, content: blocks.join('\n\n') };
 }
 
 describe('POST /conversations/:id/messages', () => {
@@ -804,7 +813,7 @@ describe('POST /conversations/:id/messages', () => {
 
     const [request] = server.fake.requests;
     const body = request?.body as { messages: { role: string; content: string }[] };
-    expect(body.messages[0]).toEqual({
+    expect(untimed(body.messages[0])).toEqual({
       role: 'system',
       content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
@@ -861,7 +870,7 @@ describe('POST /conversations/:id/messages', () => {
     await readSse(await send(server, id, QUESTION));
 
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
-    expect(body.messages[0]).toEqual({
+    expect(untimed(body.messages[0])).toEqual({
       role: 'system',
       content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
@@ -879,7 +888,7 @@ describe('POST /conversations/:id/messages', () => {
       expect(server.fake.requests).toHaveLength(1);
     });
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
-    expect(body.messages[0]).toEqual({
+    expect(untimed(body.messages[0])).toEqual({
       role: 'system',
       content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
@@ -895,7 +904,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(events.map((event) => event.type)).toContain('done');
 
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
-    expect(next.messages[0]).toEqual({
+    expect(untimed(next.messages[0])).toEqual({
       role: 'system',
       content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
@@ -1397,7 +1406,7 @@ describe("Murphy's tools", () => {
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
-      expect(messages[0]).toEqual(expected);
+      expect(untimed(messages[0])).toEqual(expected);
       expect(messages.filter((message) => message.role === 'system')).toHaveLength(1);
     }
   });
@@ -1411,7 +1420,7 @@ describe("Murphy's tools", () => {
 
     const { messages, tools } = streamedBody(server, 0);
     expect(tools?.map((tool) => tool.function.name)).not.toContain('web_search');
-    expect(messages.filter((message) => message.role === 'system')).toEqual([
+    expect(messages.filter((message) => message.role === 'system').map(untimed)).toEqual([
       {
         role: 'system',
         content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,

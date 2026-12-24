@@ -200,7 +200,7 @@ export function createMemoryTool(): ToolDefinition {
       'owner said it, inferred only for a solid deduction of yours. Never a password, a code, a ' +
       `card number or a key: they are refused. The card holds ${String(MAX_MEMORY_FACTS)} facts: ` +
       'once full, remember needs replaces, the ref of the least useful fact, forgotten for the ' +
-      'new one at once. The owner sees every change under your reply, and can undo it.',
+      'new one at once.',
     parameters: memoryParameters,
     kind: 'read',
     bubble: false,

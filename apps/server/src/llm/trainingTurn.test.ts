@@ -121,6 +121,12 @@ describe('the week of the review', () => {
 });
 
 const OFFER =
+  'Après le bilan, propose aussi, en une phrase, de décrire les phases du programme ' +
+  '(une seule fois ; s’il refuse, n’insiste pas) : la carte de training_phases_describe ' +
+  'viendra dans une réponse suivante, s’il accepte, pour garder une seule carte par réponse.';
+
+/** The offer as reviews made it before #519, two cards in one reply: kept in their history. */
+const OFFER_BEFORE_519 =
   'Après le bilan, propose aussi de décrire les phases du programme avec ' +
   'training_phases_describe (une seule fois ; s’il refuse, n’insiste pas).';
 
@@ -168,6 +174,23 @@ describe('the offer to describe the phases at the review (#471)', () => {
     });
     expect(program.review('2026-12-21').prompt).toBe(plain);
     expect(program.review('2026-12-27').prompt).toContain(OFFER);
+  });
+
+  it('keeps the offer of a review that already made it in its former words: never a second turn (#519)', () => {
+    const program = base('2026-12-14', '2026-12-20');
+    const first = program.review('2026-12-20');
+    if (db === undefined) throw new Error('No base.');
+    const before = first.prompt.replace(OFFER, OFFER_BEFORE_519);
+    expect(before).not.toBe(first.prompt);
+    const { conversationId } = trainingTurnConversation(db, REVIEW, '2026-12-20');
+    db.messages.append({
+      conversationId,
+      role: 'assistant',
+      content: 'Bilan.',
+      status: 'complete',
+      prompt: before,
+    });
+    expect(program.review('2026-12-21').prompt).toBe(before);
   });
 
   it('is not made when every phase is described', () => {

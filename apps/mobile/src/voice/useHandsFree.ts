@@ -1,6 +1,6 @@
 import type { Action, ActionState } from '@murphy/shared';
 import { useEffect, useState } from 'react';
-import { Animated, AppState } from 'react-native';
+import { Animated, AppState, Vibration } from 'react-native';
 
 import { voiceApi } from '../api';
 import { deletesSomething } from '../format/actionCard';
@@ -50,6 +50,9 @@ function outcomeOf(key: string | undefined): ReplyOutcome {
   }
   return { kind: 'failed', notice: state.error ?? REPLY_FAILED };
 }
+
+/** How long the phone vibrates when the voice cannot say what went wrong (#515). */
+const BUZZ_MS = 300;
 
 /** How many readings the hands-free mode asked for: each one has its own key. */
 let readings = 0;
@@ -169,6 +172,9 @@ function createAppHandsFree(
     },
     decide,
     stillPending,
+    buzz: () => {
+      Vibration.vibrate(BUZZ_MS);
+    },
     onLevel: (level) => {
       Animated.timing(rings, {
         toValue: level,

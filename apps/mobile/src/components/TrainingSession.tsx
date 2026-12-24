@@ -1,7 +1,15 @@
 import type { TrainingSessionDetail, TrainingSessionRescheduleRequest } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../api';
@@ -40,6 +48,7 @@ import { SessionTimerBar } from './SessionTimerBar';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
 import { RunSection, useOpenFeeling } from './TrainingRun';
 import { TrainingSessionMenu } from './TrainingSessionMenu';
+import { useKeyboardShown } from './useKeyboardShown';
 
 type SessionExercise = TrainingSessionDetail['exercises'][number];
 
@@ -281,7 +290,8 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
   const session = data?.session ?? null;
 
   return (
-    <View testID="session-screen" style={styles.screen}>
+    // The keyboard opened, the screen ends at its top edge: the set typed stays in sight (#517).
+    <KeyboardAvoidingView testID="session-screen" behavior="padding" style={styles.screen}>
       <View style={[styles.header, { paddingTop: insets.top + spacing[2] }]}>
         <BackButton
           label="Retour"
@@ -352,7 +362,7 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
           }}
         />
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -393,6 +403,7 @@ function SessionBody({
     };
   }, []);
   const startRest = useSessionTimer((state) => state.startRest);
+  const keyboardShown = useKeyboardShown();
   const startWork = useSessionTimer((state) => state.startWork);
   const clearTimer = useSessionTimer((state) => state.clear);
   const dropStaleRing = useSessionTimer((state) => state.dropStaleRing);
@@ -493,6 +504,9 @@ function SessionBody({
     tickets.current.set(key, ticket);
     setEntries((known) => ({ ...known, [key]: next }));
     setFailure(null);
+    // The rest starts with the tick, not with the answer: a sync of the reminders in progress can
+    // hold the send for long (#517). A refusal stops it.
+    const rest = fresh ? beginRest(exercise.restSeconds) : null;
     const result = await sendTrainingSet({
       kind: 'training-set',
       sessionId: session.id,
@@ -508,12 +522,24 @@ function SessionBody({
     // A later send of the same set went out meanwhile: this answer no longer counts.
     if (tickets.current.get(key) !== ticket) return;
     if (result.outcome === 'refused') {
+      if (rest !== null) stopRest(rest);
       setEntries((known) => ({ ...known, [key]: previous }));
       setFailure(`${setName(setNumber, exercise.name)} non notée : ${result.message}`);
-      return;
     }
-    // Noted, or waiting in the queue: the rest can start.
-    if (fresh) startRest(session.id, exercise.restSeconds);
+  }
+
+  /** Starts the rest of a set ticked; gives its end, that names it, if it started. */
+  function beginRest(seconds: number): number | null {
+    if (seconds <= 0) return null;
+    startRest(session.id, seconds);
+    const timer = useSessionTimer.getState().timer;
+    return timer?.kind === 'rest' && timer.sessionId === session.id ? timer.until : null;
+  }
+
+  /** Stops this rest, if it still runs: the rest of a later set stays. */
+  function stopRest(until: number): void {
+    const { timer, stop } = useSessionTimer.getState();
+    if (timer?.kind === 'rest' && timer.sessionId === session.id && timer.until === until) stop();
   }
 
   /** The set with what is being typed in it; a value that cannot be read gives way, said. */
@@ -625,10 +651,10 @@ function SessionBody({
     <ScrollView
       testID="session-content"
       style={styles.body}
-      // The band of the timer covers the gesture bar: the list ends above it.
+      // The band of the timer, or the keyboard, covers the gesture bar: the list ends above it.
       contentContainerStyle={[
         styles.content,
-        { paddingBottom: (bandShown ? 0 : bottomInset) + spacing[4] },
+        { paddingBottom: (bandShown || keyboardShown ? 0 : bottomInset) + spacing[4] },
       ]}
       keyboardShouldPersistTaps="handled"
     >

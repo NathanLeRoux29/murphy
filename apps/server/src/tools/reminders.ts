@@ -340,15 +340,15 @@ export function createRemindersTool(
     description:
       "Create, list and cancel the owner's reminders. action create makes one, at once — nothing " +
       'to confirm: text (one short line, 120 characters at most), day (YYYY-MM-DD) and time ' +
-      '(HH:mm) in the time zone of the server — the day and time the datetime tool gives are in ' +
-      'that zone — and how it repeats: none (the default), daily; weekly with the days of the ' +
+      '(HH:mm) in the time zone of the server — the one of the date of the day in the ' +
+      'instructions — and how it repeats: none (the default), daily; weekly with the days of the ' +
       'week (weekdays, 0 is Sunday, 6 Saturday, each at most once); monthly with the day of the ' +
       'month (monthDay, 1 to 31, the last day of the month when it has none). A repeating ' +
       'reminder stands on its rule: one asked for a day or an hour that does not follow it rings ' +
       'at its next occurrence on the rule, at the hour asked, and a repeating one asked for a ' +
       'time gone by rings at its next occurrence, never the missed ones; a single one asked for a ' +
       'time gone by is refused. weekdays and monthDay go with their repetition only. The result ' +
-      'gives the day and hour of the next ring in the zone (localDay, localTime): tell those. ' +
+      'gives the day and hour of the next ring in the zone (localDay, localTime). ' +
       'action list lists the ' +
       'active reminders, the next to ring first, with their ids. action cancel takes one active ' +
       'reminder out: name it by the id the listing gave, or by its exact text (whatever the case, ' +

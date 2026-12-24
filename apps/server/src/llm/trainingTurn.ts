@@ -200,7 +200,13 @@ export function trainingTurnPrompt(
 }
 
 /** What the review asks besides, once, of a program whose phases lack their sentence (#471). */
-const PHASES_OFFER = `Après le bilan, propose aussi de décrire les phases du programme avec ${TRAINING_PHASES_TOOL_NAME} (une seule fois ; s’il refuse, n’insiste pas).`;
+const PHASES_OFFER = `Après le bilan, propose aussi, en une phrase, de décrire les phases du programme (une seule fois ; s’il refuse, n’insiste pas) : la carte de ${TRAINING_PHASES_TOOL_NAME} viendra dans une réponse suivante, s’il accepte, pour garder une seule carte par réponse.`;
+
+/**
+ * The offer as the reviews made it before #519, with the card of the phases in the same reply as
+ * that of the week: a review that made it keeps it, its turn never run a second time.
+ */
+const PHASES_OFFER_BEFORE_519 = `Après le bilan, propose aussi de décrire les phases du programme avec ${TRAINING_PHASES_TOOL_NAME} (une seule fois ; s’il refuse, n’insiste pas).`;
 
 /**
  * The instruction of a review, with the offer to describe the phases of the program (#471) the
@@ -217,8 +223,10 @@ function withPhasesOffer(
   review: string,
 ): string {
   const offered = `${review} ${PHASES_OFFER}`;
+  const offeredBefore = `${review} ${PHASES_OFFER_BEFORE_519}`;
   const prompts = [...db.messages.prompts(conversationId).values()];
   if (prompts.includes(offered)) return offered;
+  if (prompts.includes(offeredBefore)) return offeredBefore;
   if (prompts.includes(review)) return review;
   return db.training.offerPhasesOnce(programId) ? offered : review;
 }

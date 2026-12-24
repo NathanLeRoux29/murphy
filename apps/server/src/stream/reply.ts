@@ -16,6 +16,7 @@ import { documentTitle, generateTitle, photoTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
+import { serverTimeZone } from '../tools/date.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
@@ -594,6 +595,8 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             external.length > 0 || services.some(({ state }) => state !== 'connected')
               ? { services }
               : undefined,
+          // The date of the day, read as the reply starts: the model needs no tool for it.
+          today: { instant: new Date(db.now()), timeZone: serverTimeZone() },
           spoken: context.spoken,
         }),
         messages,
