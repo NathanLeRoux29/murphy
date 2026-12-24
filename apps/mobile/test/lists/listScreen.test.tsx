@@ -973,6 +973,112 @@ describe('écran d’une liste', () => {
     expect(calls(requests, 'PATCH', /\/checked$/)).toBe(1);
   });
 
+  it('garde le clavier ouvert après un ajout, pour enchaîner les éléments (#518)', async () => {
+    await openScreen();
+
+    expect(screen.getByTestId('list-add-field').props['submitBehavior']).toBe('submit');
+  });
+
+  it('un second appui pendant l’envoi n’est pas perdu : il part à la fin du premier (#518)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const requests = await openScreen(initialState(), (request) => {
+      if (request.method !== 'PATCH' || !request.path.endsWith('/checked') || !first) return;
+      first = false;
+      return gate.then(() => json(item(10, COURSES.id, 'Lait', true, '2026-12-24T10:00:00.000Z')));
+    });
+
+    // Coché par erreur, puis décoché aussitôt, la première requête encore en route.
+    await toggle('Lait');
+    await toggle('Lait');
+    expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: false });
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await waitFor(() => {
+      expect(calls(requests, 'PATCH', /\/checked$/)).toBe(2);
+    });
+    const sent = requests
+      .filter((r) => r.method === 'PATCH' && r.path.endsWith('/checked'))
+      .map((r) => (r.body as { checked: boolean }).checked);
+    expect(sent).toEqual([true, false]);
+    await waitFor(() => {
+      expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: false });
+    });
+  });
+
+  it('trois appuis rapides qui reviennent au premier état n’envoient qu’une requête (#518)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const requests = await openScreen(initialState(), (request) => {
+      if (request.method !== 'PATCH' || !request.path.endsWith('/checked') || !first) return;
+      first = false;
+      return gate.then(() => json(item(10, COURSES.id, 'Lait', true, '2026-12-24T10:00:00.000Z')));
+    });
+
+    await toggle('Lait');
+    await toggle('Lait');
+    await toggle('Lait');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await waitFor(() => {
+      expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+    });
+    expect(calls(requests, 'PATCH', /\/checked$/)).toBe(1);
+  });
+
+  it('« Vider les cochés » les retire aussitôt, sans attendre le serveur, et une fois (#518)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'DELETE' && request.path.endsWith('/checked')
+        ? gate.then(() => new Response(null, { status: 204 }))
+        : undefined,
+    );
+
+    await press('Vider les cochés');
+
+    expect(screen.queryByTestId(rowId(14))).toBeNull();
+    expect(screen.queryByTestId(rowId(15))).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Vider les cochés' })).toBeNull();
+    await act(async () => {
+      release();
+      await gate;
+    });
+    expect(calls(requests, 'DELETE', /\/checked$/)).toBe(1);
+  });
+
+  it('un vidage refusé remet les cochés à leur place, avec le message (#518)', async () => {
+    await openScreen(initialState(), (request) =>
+      request.method === 'DELETE' && request.path.endsWith('/checked')
+        ? new Response(null, { status: 500 })
+        : undefined,
+    );
+
+    await press('Vider les cochés');
+
+    await screen.findByTestId('list-error');
+    expect(screen.getByText('Cochés (2)')).toBeOnTheScreen();
+    const checkedRows = screen
+      .getAllByRole('checkbox')
+      .filter((box) => (box.props['accessibilityState'] as { checked?: boolean }).checked)
+      .map((box) => box.props['accessibilityLabel'] as string);
+    expect(checkedRows).toEqual(['Tomates', 'Café']);
+  });
+
   it('n’a pas d’en-tête natif qui porterait « Liste »', async () => {
     await openScreen();
 

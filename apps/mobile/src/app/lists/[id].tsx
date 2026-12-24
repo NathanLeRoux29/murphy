@@ -73,9 +73,14 @@ export default function ListScreen() {
   const [text, setText] = useState('');
   const [itemRequest, setItemRequest] = useState<ItemRequest | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Les éléments dont la requête est en cours : un nouvel appui sur l'un d'eux n'envoie rien,
-  // et un échec ne remet en cause que lui, jamais les changements réussis entre-temps.
+  // Les éléments dont la requête est en cours : un nouvel appui sur l'un d'eux attend sa fin
+  // (`wantedChecks`), et un échec ne remet en cause que lui, jamais les changements réussis
+  // entre-temps.
   const busyItems = useRef(new Set<string>());
+  /** The last state asked for by a press on an item whose change is on its way (#518). */
+  const wantedChecks = useRef(new Map<string, boolean>());
+  /** The checked items are being cleared: one press sends one request. */
+  const clearing = useRef(false);
   // Set at once: a second press in the same frame, before the field is emptied, does nothing.
   const adding = useRef(false);
   // La relecture lancée hors du focus (élément disparu) : annulée à la fermeture de l'écran,
@@ -230,14 +235,8 @@ export default function ListScreen() {
     } else setError(outcome.message);
   }
 
-  /** Checks or unchecks `item` at once; if the server refused, only `item` goes back. */
-  async function toggle(item: ListItem): Promise<void> {
-    if (id === undefined) return;
-    if (busyItems.current.has(item.id)) return;
-    busyItems.current.add(item.id);
-    setError(null);
-    // Sa place d'avant le cochage, pour la reprendre telle quelle si le serveur refuse.
-    const place = load.stage === 'ready' ? load.items.findIndex((i) => i.id === item.id) : -1;
+  /** Shows `item` checked or unchecked at once, where the toggle puts it. */
+  function showToggled(item: ListItem): void {
     setLoad((current) => {
       if (current.stage !== 'ready') return current;
       const items = current.items;
@@ -252,11 +251,37 @@ export default function ListScreen() {
         items: [...without.slice(0, at), next, ...without.slice(at)],
       };
     });
+  }
+
+  /** Checks or unchecks `item` at once; if the server refused, only `item` goes back. */
+  async function toggle(item: ListItem): Promise<void> {
+    if (id === undefined) return;
+    if (busyItems.current.has(item.id)) {
+      // Un appui pendant l'envoi n'est pas perdu (#518) : l'écran le suit, et le dernier état
+      // demandé part à la fin de la requête en cours, s'il diffère de celui enregistré.
+      wantedChecks.current.set(item.id, !item.checked);
+      showToggled(item);
+      return;
+    }
+    busyItems.current.add(item.id);
+    setError(null);
+    // Sa place d'avant le cochage, pour la reprendre telle quelle si le serveur refuse.
+    const place = load.stage === 'ready' ? load.items.findIndex((i) => i.id === item.id) : -1;
+    showToggled(item);
+    const result: { saved?: ListItem } = {};
     const outcome = await change(async () => {
       const saved = await listsApi.setItemChecked(id, item.id, !item.checked);
+      result.saved = saved;
+      // Un appui arrivé entre-temps garde son état à l'écran, jusqu'à son propre envoi.
+      const pressedAgain = wantedChecks.current.has(saved.id);
       setLoad((current) =>
         current.stage === 'ready'
-          ? { ...current, items: current.items.map((i) => (i.id === saved.id ? saved : i)) }
+          ? {
+              ...current,
+              items: current.items.map((i) =>
+                i.id === saved.id ? (pressedAgain ? { ...saved, checked: i.checked } : saved) : i,
+              ),
+            }
           : current,
       );
       AccessibilityInfo.announceForAccessibility(
@@ -264,6 +289,21 @@ export default function ListScreen() {
       );
     });
     busyItems.current.delete(item.id);
+    const wanted = wantedChecks.current.get(item.id);
+    wantedChecks.current.delete(item.id);
+    const { saved } = result;
+    if (outcome.ok && saved !== undefined && wanted !== undefined && wanted !== saved.checked) {
+      void toggle(saved);
+      return;
+    }
+    if (outcome.ok && saved !== undefined && wanted !== undefined) {
+      // Revenu à l'état enregistré : l'écran le reprend, à sa place.
+      setLoad((current) =>
+        current.stage === 'ready'
+          ? { ...current, items: current.items.map((i) => (i.id === saved.id ? saved : i)) }
+          : current,
+      );
+    }
     if (isGone(outcome)) {
       // L'élément (ou la liste) a disparu : la lecture repart sans message d'échec. Si la
       // liste est encore là, la disparition de l'élément est dite au lecteur d'écran, qui le
@@ -288,19 +328,33 @@ export default function ListScreen() {
     }
   }
 
-  /** Removes the checked items; a failure keeps them, with the message. */
+  /**
+   * Removes the checked items at once, without waiting for the server (#518); a failure brings
+   * them back after the items to do, with the message.
+   */
   async function clearChecked(): Promise<void> {
-    if (id === undefined) return;
+    if (id === undefined || load.stage !== 'ready' || clearing.current) return;
+    clearing.current = true;
     setError(null);
+    const removed = load.items.filter((i) => i.checked);
+    setLoad((current) =>
+      current.stage === 'ready'
+        ? { ...current, items: current.items.filter((i) => !i.checked) }
+        : current,
+    );
     const outcome = await change(async () => {
       await listsApi.clearChecked(id);
-      setLoad((current) =>
-        current.stage === 'ready'
-          ? { ...current, items: current.items.filter((i) => !i.checked) }
-          : current,
-      );
       AccessibilityInfo.announceForAccessibility('Cochés vidés');
     });
+    clearing.current = false;
+    if (!outcome.ok && !isGone(outcome)) {
+      // Ils reviennent à la suite des à faire, sauf ceux revenus entre-temps.
+      setLoad((current) => {
+        if (current.stage !== 'ready') return current;
+        const back = removed.filter((i) => !current.items.some((shown) => shown.id === i.id));
+        return { ...current, items: [...current.items, ...back] };
+      });
+    }
     if (isGone(outcome)) {
       setError(null);
       void reread();
@@ -470,6 +524,8 @@ export default function ListScreen() {
               onSubmitEditing={() => {
                 void add();
               }}
+              // Le clavier reste ouvert pour enchaîner « lait », « pain », « œufs » (#518).
+              submitBehavior="submit"
               returnKeyType="done"
               maxLength={MAX_LIST_ITEM_LENGTH}
               placeholder="Ajouter un élément"
