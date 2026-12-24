@@ -4,7 +4,14 @@ import {
   type TrainingProfile,
 } from '@murphy/shared';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type LayoutRectangle,
+} from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import {
@@ -73,12 +80,22 @@ export function TrainingProgramCard({
   const { program } = position;
   const [open, setOpen] = useProgramOpen();
   const [sheetWeek, setSheetWeek] = useState<number | null>(null);
+  const [cardSize, setCardSize] = useState<CardSize | null>(null);
   const finished = programStage(program, position.today) === 'finished';
   const toggle = open ? 'Masquer le programme' : 'Voir le programme';
   return (
     <>
-      <View testID="training-goal" style={styles.goal}>
-        <GoalGradient />
+      <View
+        testID="training-goal"
+        style={styles.goal}
+        onLayout={(event: LayoutChangeEvent) => {
+          const { width, height } = event.nativeEvent.layout;
+          setCardSize((size) =>
+            size?.width === width && size.height === height ? size : { width, height },
+          );
+        }}
+      >
+        <GoalGradient size={cardSize} />
         <View style={styles.goalKey}>
           <Icon icon={Target} size={iconSize.step} color={colors.accent} />
           <Text style={styles.goalKeyText}>Programme</Text>
@@ -206,20 +223,33 @@ function TrainingPhaseRow({
   );
 }
 
+/** The measured size of the card, that its gradient covers. */
+type CardSize = Pick<LayoutRectangle, 'width' | 'height'>;
+
 /**
  * The background of the card, as the mockup paints it: a diagonal gradient from the dark violet
- * to the background of the cards. Drawn by react-native-svg, behind the texts.
+ * to the background of the cards. Drawn by react-native-svg, behind the texts, at the measured
+ * size of the card: a size in percent is not always redrawn when the card grows (#530). Until
+ * the card is measured, the whole of it in percent.
  */
-function GoalGradient() {
+function GoalGradient({ size }: { size: CardSize | null }) {
+  const width = size?.width ?? '100%';
+  const height = size?.height ?? '100%';
   return (
-    <Svg style={StyleSheet.absoluteFill} width="100%" height="100%" {...HIDDEN}>
+    <Svg
+      testID="training-goal-gradient"
+      style={[StyleSheet.absoluteFill, { width, height }]}
+      width={width}
+      height={height}
+      {...HIDDEN}
+    >
       <Defs>
         <LinearGradient id="training-goal-gradient" x1="0" y1="0" x2="1" y2="1">
           <Stop offset={0} stopColor={trainingColors.goalBackground} />
           <Stop offset={1} stopColor={trainingColors.goalGradientEnd} />
         </LinearGradient>
       </Defs>
-      <Rect width="100%" height="100%" fill="url(#training-goal-gradient)" />
+      <Rect width={width} height={height} fill="url(#training-goal-gradient)" />
     </Svg>
   );
 }
