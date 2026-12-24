@@ -21,7 +21,6 @@ import {
   BACK_ID,
   BENCH_ID,
   KNEE_ID,
-  SQUAT_ID,
   activeProgram,
   back,
   backHistory,
@@ -32,8 +31,8 @@ import {
   noProgram,
   profile,
   program,
+  progress,
   resolvedPain,
-  squatProgress,
   wednesdayGym,
 } from '../trainingFixtures';
 
@@ -66,7 +65,7 @@ interface TrainingServer {
   /** The histories of the pains, by id. */
   painHistories: Record<string, TrainingPainHistoryResponse | Response>;
   history: typeof history | Response;
-  progress: typeof squatProgress | Response;
+  progress: typeof progress | Response;
   createPain?: Response;
 }
 
@@ -77,7 +76,7 @@ function defaultServer(): TrainingServer {
     pains: [knee, back, resolvedPain],
     painHistories: { [KNEE_ID]: kneeHistory, [BACK_ID]: backHistory },
     history,
-    progress: squatProgress,
+    progress,
   };
 }
 
@@ -109,7 +108,7 @@ function answer(state: TrainingServer, method: string, path: string): Response |
       ? undefined
       : activeProgram.sessions.find((one) => one.id === sessionPath);
   if (opened !== undefined) return json(opened);
-  if (path === `/training/progress/${SQUAT_ID}`) return asResponse(state.progress);
+  if (path === '/training/progress') return asResponse(state.progress);
   // The sheet of an exercise opened from the history: its entry and its drawings.
   const exercise = /^\/exercises\/([^/]+)$/.exec(path)?.[1];
   if (exercise !== undefined) return json(squat({ id: exercise }));
@@ -659,7 +658,7 @@ describe('onglet Semaine', () => {
 });
 
 describe('onglet Historique', () => {
-  it('lit l’historique, les douleurs et les progrès de l’exercice du moment', async () => {
+  it('lit l’historique, les douleurs et les progrès', async () => {
     const requests = await openScreen();
     await openTab('Historique');
 
@@ -668,7 +667,7 @@ describe('onglet Historique', () => {
     const paths = requests.map((request) => request.path);
     expect(paths).toContain('/training/history');
     expect(paths).toContain('/training/pains');
-    expect(paths).toContain(`/training/progress/${SQUAT_ID}`);
+    expect(paths).toContain('/training/progress');
   });
 
   it('range les séances faites par semaine, avec le compte des prévues', async () => {
@@ -705,15 +704,47 @@ describe('onglet Historique', () => {
     ]);
   });
 
-  it('montre la courbe des progrès de l’exercice', async () => {
+  it('montre les 3 lignes de progrès les plus récentes, puis « Voir tous les progrès »', async () => {
     await openScreen();
     await openTab('Historique');
 
     expect(await screen.findByText('Progrès')).toBeOnTheScreen();
-    expect(screen.getByText('Squat avec haltères, charge max')).toBeOnTheScreen();
-    expect(screen.getByLabelText('De 10 kg à 16 kg en 4 séances')).toBeOnTheScreen();
-    expect(screen.getByText('10 kg')).toBeOnTheScreen();
-    expect(screen.getByText('16 kg')).toBeOnTheScreen();
+    const rows = screen.getAllByTestId('progress-row');
+    expect(rows).toHaveLength(3);
+    expect(nth(rows, 0)).toHaveProp(
+      'accessibilityLabel',
+      'Presse à cuisses, charge max, 4 séances : 40 kg, en progrès de +5',
+    );
+    expect(within(nth(rows, 0)).getByText('Charge max')).toBeOnTheScreen();
+    expect(within(nth(rows, 0)).getByText('40 kg')).toBeOnTheScreen();
+    expect(within(nth(rows, 0)).getByText('+5')).toBeOnTheScreen();
+    expect(within(nth(rows, 1)).getByText('14 rép.')).toBeOnTheScreen();
+    expect(within(nth(rows, 2)).getByText('Course')).toBeOnTheScreen();
+    expect(within(nth(rows, 2)).getByText('Allure moyenne')).toBeOnTheScreen();
+    expect(within(nth(rows, 2)).getByText('6:31 /km')).toBeOnTheScreen();
+    expect(within(nth(rows, 2)).getByText('−12 s')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Voir tous les progrès (7)' })).toBeOnTheScreen();
+  });
+
+  it('« Voir tous les progrès » ouvre l’écran Progrès', async () => {
+    await openScreen();
+    await openTab('Historique');
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Voir tous les progrès (7)' }));
+
+    expect(await screen.findByTestId('progress-screen')).toBeOnTheScreen();
+    expect(screen).toHavePathname('/progress');
+  });
+
+  it('sans progrès encore, dit qu’ils viendront', async () => {
+    await openScreen({ ...defaultServer(), progress: { exercises: [], runs: [] } });
+    await openTab('Historique');
+
+    expect(await screen.findByText('Progrès')).toBeOnTheScreen();
+    expect(
+      screen.getByText('Tes progrès apparaîtront ici dès ta première série notée.'),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: /^Voir tous les progrès/ })).toBeNull();
   });
 
   it('montre les exercices d’une séance faite ; un exercice du catalogue ouvre sa fiche', async () => {
@@ -761,44 +792,6 @@ describe('onglet Historique', () => {
     expect(screen.queryByRole('button', { name: 'Gainage sur les coudes' })).toBeNull();
   });
 
-  it('ouvre la fiche de l’exercice des progrès', async () => {
-    await openScreen();
-    await openTab('Historique');
-
-    await fireEvent.press(
-      await screen.findByRole('button', { name: 'Squat avec haltères, charge max' }),
-    );
-
-    expect(await screen.findByTestId('exercise-content')).toBeOnTheScreen();
-    expect(screen).toHavePathname(`/exercises/${SQUAT_ID}`);
-  });
-
-  it('montre un seul point de progrès, et tait les séances sans charge', async () => {
-    const [, , third] = squatProgress.points;
-    if (third === undefined) throw new Error('Progrès incomplets');
-    await openScreen({
-      ...defaultServer(),
-      progress: { ...squatProgress, points: [third, { ...third, maxLoadKg: null }] },
-    });
-    await openTab('Historique');
-
-    expect(await screen.findByLabelText('De 14 kg à 14 kg en 1 séance')).toBeOnTheScreen();
-  });
-
-  it('tait les progrès d’un exercice fait sans aucune charge', async () => {
-    await openScreen({
-      ...defaultServer(),
-      progress: {
-        ...squatProgress,
-        points: squatProgress.points.map((point) => ({ ...point, maxLoadKg: null })),
-      },
-    });
-    await openTab('Historique');
-    await screen.findByTestId('training-history');
-
-    expect(screen.queryByText('Progrès')).toBeNull();
-  });
-
   it('tait les progrès quand leur lecture échoue, l’historique reste', async () => {
     await openScreen({
       ...defaultServer(),
@@ -824,7 +817,6 @@ describe('onglet Historique', () => {
     await openTab('Historique');
 
     expect(await screen.findByText('Aucune séance faite pour l’instant.')).toBeOnTheScreen();
-    expect(screen.queryByText('Progrès')).toBeNull();
   });
 
   it('dit l’échec de la lecture, et « Réessayer » la refait', async () => {

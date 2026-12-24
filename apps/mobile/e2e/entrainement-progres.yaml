@@ -1,0 +1,92 @@
+# Les progrès de l'entraînement (#546, spec 2026-12-24-progres-design.md, maquette parties 1 et 2).
+# La route de test du serveur de bout en bout note un mois d'entraînement fait
+# (E2E_TRAINING_PROGRESS_ROUTE, dans apps/server/test/e2eTraining.ts) : la presse de 25 à 40 kg,
+# les pompes au poids du corps (notées à 0 kg), quatre sorties dont une sans distance, un squat
+# stable, un gainage chronométré, un développé couché en baisse, un rowing fait une fois. Ses
+# derniers jours viennent après ceux des autres parcours : la presse, les pompes et la course
+# restent en haut, quoi qu'aient laissé les parcours d'avant.
+# L'onglet Historique montre les 3 premières lignes, puis « Voir tous les progrès (N) » ouvre
+# l'écran Progrès et toutes les lignes, le plus récent en haut. Une ligne se lit d'un trait
+# (accessibilityLabel) : nom, mesure, nombre de séances, dernière valeur et tendance.
+# Les requêtes de test partent de la machine qui lance Maestro (evalScript) : le serveur y est en
+# 127.0.0.1, et non en 10.0.2.2 comme pour l'émulateur.
+appId: dev.murphy.app
+name: Progrès de l’entraînement
+tags:
+  - entrainement
+env:
+  SERVER_URL: http://10.0.2.2:3000
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    visible:
+      id: home-screen|chat-screen
+    timeout: 15000
+- evalScript: "${output.progress = http.post(HOST_SERVER_URL + '/e2e/training/progress', { headers: { Authorization: 'Bearer ' + ACCESS_CODE, 'Content-Type': 'application/json' }, body: '{}' }).status}"
+- assertTrue: '${output.progress == 200}'
+
+# La page Entraînement, par le menu des outils, puis son onglet Historique.
+- tapOn: Ouvrir les outils
+- tapOn:
+    id: tools-training-icon
+- extendedWaitUntil:
+    visible:
+      id: training-content
+    timeout: 15000
+- tapOn: Historique
+- extendedWaitUntil:
+    visible:
+      id: training-history
+    timeout: 15000
+
+# La section Progrès, sous les semaines : les 3 lignes les plus récentes.
+- scrollUntilVisible:
+    element: 'Voir tous les progrès \(\d+\)'
+    direction: DOWN
+    timeout: 20000
+- scrollUntilVisible:
+    element: 'Presse à cuisses, charge max, 4 séances : 40 kg, en progrès de \+5'
+    direction: UP
+    timeout: 10000
+- assertVisible: 'Pompes, répétitions max, 4 séances : 14 rép\., en progrès de \+2'
+- assertVisible: 'Course, allure moyenne, 4 sorties : 6:31 /km, en progrès de −12 s'
+- assertNotVisible: 'Squat à la barre guidée, .*'
+- takeScreenshot: entrainement-progres-apercu
+
+# L'écran Progrès : toutes les lignes, le plus récent en haut.
+- scrollUntilVisible:
+    element: 'Voir tous les progrès \(\d+\)'
+    direction: DOWN
+    timeout: 10000
+- tapOn: 'Voir tous les progrès \(\d+\)'
+- extendedWaitUntil:
+    visible:
+      id: progress-screen
+    timeout: 15000
+- extendedWaitUntil:
+    visible: 'Presse à cuisses, charge max, 4 séances : 40 kg, en progrès de \+5'
+    timeout: 15000
+- assertVisible: 'Pompes, répétitions max, 4 séances : 14 rép\., en progrès de \+2'
+- assertVisible: 'Course, allure moyenne, 4 sorties : 6:31 /km, en progrès de −12 s'
+- assertVisible: 'Squat à la barre guidée, charge max, 3 séances : 30 kg, comme la fois d’avant'
+- assertVisible: 'Gainage latéral, durée max, 2 séances : 45 s, en progrès de \+10 s'
+- takeScreenshot: entrainement-progres-ecran
+- scrollUntilVisible:
+    element: 'Rowing barre buste penché, charge max, 1 séance : 30 kg, 1re fois'
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Développé couché, charge max, 2 séances : 22,5 kg, en recul de −2,5'
+    direction: DOWN
+    timeout: 10000
+- takeScreenshot: entrainement-progres-ecran-bas
+
+# « Retour » ramène à l'onglet Historique.
+- tapOn: Retour
+- extendedWaitUntil:
+    visible:
+      id: training-history
+    timeout: 10000

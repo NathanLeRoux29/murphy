@@ -3,7 +3,6 @@ import { createTrainingClient, type TrainingClient } from '../../src/api/trainin
 import { manualTimers } from '../timers';
 import {
   KNEE_ID,
-  SQUAT_ID,
   SQUAT_ROW_ID,
   activeProgram,
   fridayIntervals,
@@ -12,7 +11,7 @@ import {
   kneeHistory,
   noProgram,
   profile,
-  squatProgress,
+  progress,
   squatSetDone,
   wednesdayGym,
 } from '../trainingFixtures';
@@ -171,12 +170,12 @@ const routes: RouteCase[] = [
   },
   {
     name: 'getProgress',
-    args: [SQUAT_ID],
+    args: [],
     method: 'GET',
-    path: `/training/progress/${SQUAT_ID}`,
-    success: () => json(squatProgress),
-    expected: squatProgress,
-    nonConforming: () => json({ points: [] }),
+    path: '/training/progress',
+    success: () => json(progress),
+    expected: progress,
+    nonConforming: () => json({ exercises: [] }),
   },
   {
     name: 'getWeek',
