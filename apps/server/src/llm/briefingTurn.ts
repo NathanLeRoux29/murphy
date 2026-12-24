@@ -22,7 +22,8 @@ const NOT_A_BRIEFING_CONVERSATION = "Cette discussion n'est pas celle d'un brief
 export function briefingPrompt(day: string): string {
   return [
     `Le propriétaire ouvre son briefing du matin : rédige le briefing du ${formatFrenchDate(day)} (${day}), pour préparer sa journée.`,
-    `Lis d'abord ses données de ce jour-là : son agenda avec ${CALENDAR_EVENTS_TOOL_NAME} (from et to ${day}), sa séance avec ${TRAINING_READ_TOOL_NAME} (part week), ses rappels avec ${REMINDERS_TOOL_NAME} (action list ; garde seulement ceux qui sonnent ce jour-là) et sa liste « ${TODO_LIST_NAME} » avec ${LISTS_TOOL_NAME} (action read, list « ${TODO_LIST_NAME} » ; garde seulement ses éléments à faire, et ne lis aucune autre liste : elles ne vont pas dans le briefing).`,
+    "Pour ce briefing, ces consignes priment sur les consignes générales (la forme de la réponse, ce qu'il faut lire d'abord) ; si un outil nommé ici ne t'est pas proposé, omets sa rubrique.",
+    `Lis d'abord ses données de ce jour-là : son agenda avec ${CALENDAR_EVENTS_TOOL_NAME} (from et to ${day}), sa séance avec ${TRAINING_READ_TOOL_NAME} (part week, sans overview), ses rappels avec ${REMINDERS_TOOL_NAME} (action list ; garde seulement ceux qui sonnent ce jour-là) et sa liste « ${TODO_LIST_NAME} » avec ${LISTS_TOOL_NAME} (action read, list « ${TODO_LIST_NAME} » ; garde seulement ses éléments à faire, et ne lis aucune autre liste : elles ne vont pas dans le briefing).`,
     `Cherche la météo de ce jour-là avec ${WEB_SEARCH_TOOL_NAME} pour la ville de sa fiche mémoire.`,
     'Écris une ligne par rubrique, son nom en gras (**Météo**, **Agenda**, **Séance**, **Rappels**, **Listes**), et omets les rubriques vides.',
     "Ajoute ensuite 1 ou 2 conseils en texte simple, seulement s'ils sont utiles (« Pluie à midi : ta course passe mieux ce soir. »).",

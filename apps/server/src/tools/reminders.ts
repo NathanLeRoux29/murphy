@@ -348,7 +348,7 @@ export function createRemindersTool(
       'at its next occurrence on the rule, at the hour asked, and a repeating one asked for a ' +
       'time gone by rings at its next occurrence, never the missed ones; a single one asked for a ' +
       'time gone by is refused. weekdays and monthDay go with their repetition only. The result ' +
-      'gives the day and hour of the next ring in the zone (localDay, localTime): tell those. ' +
+      'gives the day and hour of the next ring in the zone (localDay, localTime). ' +
       'action list lists the ' +
       'active reminders, the next to ring first, with their ids. action cancel takes one active ' +
       'reminder out: name it by the id the listing gave, or by its exact text (whatever the case, ' +
