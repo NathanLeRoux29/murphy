@@ -1,6 +1,7 @@
 import {
   MAX_ACTIVE_REMINDERS,
   MAX_RUNNING_TIMERS,
+  PAST_REMINDERS_LIMIT,
   reminderSchema,
   timerSchema,
   type Timer,
@@ -285,6 +286,34 @@ describe('ReminderStore', () => {
       db.reminders.markDone(done.id, dueAt('2026-12-13', 7));
       expect(db.reminders.list().map((reminder) => reminder.id)).toEqual([second.id, first.id]);
       expect(db.reminders.listPast().map((reminder) => reminder.id)).toEqual([done.id]);
+    });
+
+    it(`lists the ${String(PAST_REMINDERS_LIMIT)} past reminders most recently due, or those of the ids asked, whatever their age (#527)`, () => {
+      const past = Array.from({ length: PAST_REMINDERS_LIMIT + 2 }, (_, index) => {
+        const reminder = db.reminders.create({
+          text: `Rappel ${String(index)}`,
+          dueAt: Date.UTC(2026, 0, 1) + index * 60_000,
+          timeZone: 'Europe/Paris',
+          repeat: { kind: 'none' },
+        });
+        db.reminders.cancel(reminder.id);
+        return reminder;
+      });
+      const recent = db.reminders.listPast();
+      expect(recent).toHaveLength(PAST_REMINDERS_LIMIT);
+      expect(recent[0]?.id).toBe(past.at(-1)?.id);
+      expect(recent.map(({ id }) => id)).not.toContain(past[0]?.id);
+
+      const active = db.reminders.create({
+        text: 'Encore actif',
+        dueAt: dueAt('2026-12-20', 7),
+        timeZone: 'Europe/Paris',
+        repeat: { kind: 'none' },
+      });
+      const asked = db.reminders.listPast({
+        ids: [past[0]?.id ?? '', past[1]?.id ?? '', active.id, UNKNOWN_ID],
+      });
+      expect(asked.map(({ id }) => id)).toEqual([past[1]?.id, past[0]?.id]);
     });
 
     it('advances a repeating reminder whose time has gone by, once, when it is read', () => {

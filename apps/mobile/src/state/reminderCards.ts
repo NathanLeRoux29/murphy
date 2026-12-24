@@ -1,4 +1,10 @@
-import type { Reminder, ReminderStatus, Timer, TimerStatus } from '@murphy/shared';
+import {
+  MAX_PAST_REMINDER_IDS,
+  type Reminder,
+  type ReminderStatus,
+  type Timer,
+  type TimerStatus,
+} from '@murphy/shared';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 
 import { remindersApi } from '../api';
@@ -55,7 +61,8 @@ export type ReminderCardsStore = UseBoundStore<StoreApi<ReminderCardsState>>;
 const FRESH_MS = 30_000;
 
 export function createReminderCardsStore(deps: {
-  read: () => Promise<ReminderCardsRead>;
+  /** `ids`: the cards shown, the most recently first, whose past reminders to read (#527). */
+  read: (ids: readonly string[]) => Promise<ReminderCardsRead>;
   now: () => number;
 }): ReminderCardsStore {
   let watchers = 0;
@@ -74,7 +81,7 @@ export function createReminderCardsStore(deps: {
       reading = true;
       stale = false;
       const startedAt = deps.now();
-      deps.read().then(
+      deps.read(shownIds(get().seen)).then(
         (value) => {
           set({
             known: {
@@ -153,6 +160,17 @@ export function createReminderCardsStore(deps: {
   });
 }
 
+/**
+ * The ids of the cards shown, the most recently first, at most `MAX_PAST_REMINDER_IDS`: the server
+ * gives only its last past reminders, and those of the ids asked (#527).
+ */
+function shownIds(seen: Readonly<Record<string, number>>): string[] {
+  return Object.entries(seen)
+    .sort(([, left], [, right]) => right - left)
+    .slice(0, MAX_PAST_REMINDER_IDS)
+    .map(([id]) => id);
+}
+
 /** Whether what a read does not hold says the item is gone: only a read started after it showed. */
 function absentForSure(state: ReminderCardsState, id: string): boolean {
   const { known } = state;
@@ -192,10 +210,10 @@ export function timerCardStatus(
 
 /** The app's store, over the real server. */
 export const reminderCardsStore = createReminderCardsStore({
-  read: async () => {
+  read: async (ids) => {
     const [reminders, past, timers] = await Promise.all([
       remindersApi.listReminders(),
-      remindersApi.listPastReminders(),
+      remindersApi.listPastReminders(ids),
       remindersApi.listTimers(),
     ]);
     return { reminders, past, timers };

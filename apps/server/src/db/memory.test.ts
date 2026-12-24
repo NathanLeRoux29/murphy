@@ -1,11 +1,14 @@
 import { fileURLToPath } from 'node:url';
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import {
   MAX_MEMORY_FACTS,
   memoryEventSchema,
   memoryFactSchema,
   type MemoryFact,
 } from '@murphy/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { createDb, type Db } from './client';
 import { MemoryError, type MemoryRefusal } from './memory';
 
@@ -279,6 +282,16 @@ describe('MemoryStore', () => {
         undone: false,
       });
       expect(db.memory.list()).toEqual([fact]);
+    });
+
+    it('finds the fact of the card that says the same, whatever its case, accents, spaces or final dot (#527)', () => {
+      const brest = db.memory.add('Habite à Brest');
+      db.memory.add('Aime le far');
+      for (const text of ['Habite à Brest', ' habite  a BREST. ', 'Habite à Brest !']) {
+        expect(db.memory.same(text)).toEqual(brest);
+      }
+      expect(db.memory.same('Habite à Brest-Centre')).toBeUndefined();
+      expect(db.memory.same('Habitait à Brest')).toBeUndefined();
     });
 
     it('keeps an inferred origin, and a null title for a conversation without one', () => {
@@ -791,5 +804,19 @@ describe('MemoryStore', () => {
       });
       expect(refusal(() => db.memory.undo(event.id))).toBe('event_not_found');
     });
+  });
+});
+
+describe('the table of the memory events', () => {
+  it('finds the event that forgot a fact to make room for another by an index (#527)', () => {
+    const sqlite = new Database(':memory:');
+    onTestFinished(() => {
+      sqlite.close();
+    });
+    migrate(drizzle(sqlite), { migrationsFolder });
+    const plan = sqlite
+      .prepare('EXPLAIN QUERY PLAN SELECT id FROM memory_events WHERE replaced_by = ?')
+      .all('x') as { detail: string }[];
+    expect(plan.map((step) => step.detail).join(' ')).toContain('memory_events_replaced_by_idx');
   });
 });

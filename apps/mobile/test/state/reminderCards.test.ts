@@ -1,4 +1,4 @@
-import type { Reminder, Timer } from '@murphy/shared';
+import { MAX_PAST_REMINDER_IDS, type Reminder, type Timer } from '@murphy/shared';
 
 import {
   createReminderCardsStore,
@@ -40,7 +40,7 @@ function setup() {
   const clock = { now: NOW };
   const answers: ((read: ReminderCardsRead) => void)[] = [];
   const fails: ((error: Error) => void)[] = [];
-  const read = jest.fn(
+  const read = jest.fn<Promise<ReminderCardsRead>, [readonly string[]]>(
     () =>
       new Promise<ReminderCardsRead>((resolve, reject) => {
         answers.push(resolve);
@@ -70,6 +70,34 @@ describe('l’état des cartes des rappels et des minuteurs (#283)', () => {
     const state = store.getState();
     expect(reminderCardStatus(state, REMINDER_CARD_ID)).toBe('active');
     expect(timerCardStatus(state, { id: TIMER_CARD_ID, endsAt: ENDS_AT }, NOW)).toBe('running');
+  });
+
+  it('lit les rappels passés des cartes par leurs ids, les plus récemment montrées d’abord (#527)', async () => {
+    const { store, read, answer, clock } = setup();
+
+    store.getState().watch([REMINDER_CARD_ID]);
+    expect(read).toHaveBeenLastCalledWith([REMINDER_CARD_ID]);
+    await answer(EMPTY);
+    clock.now += 60_000;
+    store.getState().watch([TIMER_CARD_ID]);
+    expect(read).toHaveBeenLastCalledWith([TIMER_CARD_ID, REMINDER_CARD_ID]);
+  });
+
+  it(`ne demande que les ${String(MAX_PAST_REMINDER_IDS)} ids les plus récemment montrés`, async () => {
+    const { store, read, clock, answer } = setup();
+    const ids = Array.from(
+      { length: MAX_PAST_REMINDER_IDS + 5 },
+      (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    );
+    for (const id of ids) {
+      clock.now += 1;
+      store.getState().watch([id]);
+    }
+    // The cards come during the first read: the next one asks for them all.
+    await answer(EMPTY);
+    const asked = read.mock.calls.at(-1)?.[0] ?? [];
+    expect(asked).toHaveLength(MAX_PAST_REMINDER_IDS);
+    expect(asked[0]).toBe(ids.at(-1));
   });
 
   it('un rappel annulé ou fait ailleurs : la carte le dit', async () => {

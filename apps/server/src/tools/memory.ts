@@ -135,6 +135,14 @@ function act(action: MemoryAction, { db, memory }: ToolContext): ToolResult {
     switch (action.action) {
       case 'remember': {
         const { text, origin: from, replaces } = action;
+        // Already on the card: its ref, and nothing written, nothing forgotten (#527).
+        const same = db.memory.same(text);
+        if (same !== undefined) {
+          return success({
+            saved: memory.refOf(same.id) ?? memory.refer(same.id),
+            alreadyKnown: true,
+          });
+        }
         if (replaces === undefined) {
           const { fact, event } = db.memory.remember({ messageId, text, origin: from });
           emitAll(memory, [event]);
