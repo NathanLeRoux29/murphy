@@ -1061,6 +1061,70 @@ describe('écran d’une liste', () => {
     expect(calls(requests, 'DELETE', /\/checked$/)).toBe(1);
   });
 
+  it('un vidage réussi retire les cochés qu’une relecture a remis pendant l’envoi (#518)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requests = await openScreen(initialState(), (request) => {
+      if (request.method === 'DELETE' && request.path.endsWith('/checked')) {
+        return gate.then(() => new Response(null, { status: 204 }));
+      }
+      if (request.method === 'PATCH' && request.path.includes(itemId(10))) {
+        return json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404);
+      }
+      return undefined;
+    });
+    const reads = calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`));
+
+    await press('Vider les cochés');
+    // Un élément disparu fait relire la liste, qui remet les cochés pas encore vidés.
+    await toggle('Lait');
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`/lists/${COURSES.id}$`))).toBe(reads + 1);
+    });
+    await screen.findByTestId(rowId(14));
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId(rowId(14))).toBeNull();
+    });
+    expect(screen.queryByTestId(rowId(15))).toBeNull();
+  });
+
+  it('un premier envoi refusé n’efface pas le dernier appui retenu : il part une fois (#518)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const requests = await openScreen(initialState(), (request) => {
+      if (request.method !== 'PATCH' || !request.path.endsWith('/checked') || !first) return;
+      first = false;
+      return gate.then(() => new Response(null, { status: 500 }));
+    });
+
+    // Cocher, décocher, recocher : la dernière intention est « coché ».
+    await toggle('Lait');
+    await toggle('Lait');
+    await toggle('Lait');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await waitFor(() => {
+      expect(calls(requests, 'PATCH', /\/checked$/)).toBe(2);
+    });
+    await waitFor(() => {
+      expect(checkbox('Lait').props['accessibilityState']).toMatchObject({ checked: true });
+    });
+    expect(calls(requests, 'PATCH', /\/checked$/)).toBe(2);
+  });
+
   it('un vidage refusé remet les cochés à leur place, avec le message (#518)', async () => {
     await openScreen(initialState(), (request) =>
       request.method === 'DELETE' && request.path.endsWith('/checked')

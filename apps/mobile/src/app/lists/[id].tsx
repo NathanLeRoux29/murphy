@@ -325,12 +325,14 @@ export default function ListScreen() {
         return { ...current, items: [...items.slice(0, at), item, ...items.slice(at)] };
       });
       setError(outcome.message);
+      // Un appui retenu pendant l'envoi refusé part une fois, s'il diffère de l'état remis.
+      if (wanted !== undefined && wanted !== item.checked) void toggle(item);
     }
   }
 
   /**
    * Removes the checked items at once, without waiting for the server (#518); a failure brings
-   * them back after the items to do, with the message.
+   * them back at the end of the « Cochés » section, with the message.
    */
   async function clearChecked(): Promise<void> {
     if (id === undefined || load.stage !== 'ready' || clearing.current) return;
@@ -347,8 +349,17 @@ export default function ListScreen() {
       AccessibilityInfo.announceForAccessibility('Cochés vidés');
     });
     clearing.current = false;
+    if (outcome.ok) {
+      // Vidés sur le serveur : une relecture faite pendant l'envoi a pu les remettre à l'écran.
+      const cleared = new Set(removed.map((i) => i.id));
+      setLoad((current) =>
+        current.stage === 'ready'
+          ? { ...current, items: current.items.filter((i) => !cleared.has(i.id)) }
+          : current,
+      );
+    }
     if (!outcome.ok && !isGone(outcome)) {
-      // Ils reviennent à la suite des à faire, sauf ceux revenus entre-temps.
+      // Ils reviennent en fin de section « Cochés », sauf ceux revenus entre-temps.
       setLoad((current) => {
         if (current.stage !== 'ready') return current;
         const back = removed.filter((i) => !current.items.some((shown) => shown.id === i.id));
