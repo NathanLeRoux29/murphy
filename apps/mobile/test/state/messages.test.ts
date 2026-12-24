@@ -4736,6 +4736,57 @@ describe('tour lancé par l’appli (#333)', () => {
     expect(shown(harness.store).at(-1)).toEqual(['assistant', '**Agenda** : rien.', 'complete']);
   });
 
+  it('l’écran qui s’ouvre pendant la lecture la partage : le tour part quand même (#538)', async () => {
+    // Une seconde lecture, si elle partait, répondrait après la première : c'est elle qui
+    // laissait le tour sans discussion chargée.
+    let reads = 0;
+    let releaseSecond!: () => void;
+    const second = new Promise<void>((resolve) => {
+      releaseSecond = resolve;
+    });
+    const harness = setup((request) => {
+      if (request.method === 'POST' && request.path === TURN_PATH) {
+        return fakeStream(request.signal).response;
+      }
+      if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+      reads += 1;
+      return reads === 1
+        ? json({ messages: history })
+        : second.then(() => json({ messages: history }));
+    });
+    const store = harness.store.getState();
+
+    // Le briefing ouvre l'écran dès que la discussion du jour est connue : son `open` arrive
+    // pendant la lecture que `startTurn` a lancée.
+    const launched = store.startTurn(CONVERSATION_ID, { reason: 'week-review' });
+    const screenOpen = store.open(CONVERSATION_ID);
+
+    const result = await launched;
+    releaseSecond();
+    await screenOpen;
+    expect(result).toBe(true);
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(1);
+    expect(countRequests(harness, 'POST', TURN_PATH)).toBe(1);
+    expect(harness.store.getState().replying).toBe(true);
+  });
+
+  it('une ouverture après une lecture échouée relit la discussion (#538)', async () => {
+    let fail = true;
+    const harness = setup((request) =>
+      fail && request.method === 'GET' && request.path === MESSAGES_PATH
+        ? envelope(500, 'internal', 'Erreur.')
+        : undefined,
+    );
+
+    await harness.store.getState().open(CONVERSATION_ID);
+    expect(harness.store.getState().loaded).toBe(false);
+    fail = false;
+    await harness.store.getState().open(CONVERSATION_ID);
+
+    expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(2);
+    expect(harness.store.getState().loaded).toBe(true);
+  });
+
   it('un double appui ne lance qu’un tour', async () => {
     const harness = setupTurn();
     const store = harness.store.getState();

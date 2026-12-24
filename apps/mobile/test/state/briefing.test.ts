@@ -35,10 +35,29 @@ describe('ouverture du briefing du jour (#386)', () => {
     expect(deps.refreshConversations).toHaveBeenCalled();
     expect(deps.navigate).toHaveBeenCalledWith(CONVERSATION_ID);
     expect(deps.alert).not.toHaveBeenCalled();
-    // Le tour part avant l'ouverture de l'écran : l'écran trouve la réponse en cours.
-    expect(deps.startTurn.mock.invocationCallOrder[0]).toBeLessThan(
-      deps.navigate.mock.invocationCallOrder[0] ?? 0,
+    // L'écran s'ouvre dès que la discussion est connue, puis le tour part : il partage la
+    // lecture de l'écran (#520, point 24 ; #538).
+    expect(deps.navigate.mock.invocationCallOrder[0]).toBeLessThan(
+      deps.startTurn.mock.invocationCallOrder[0] ?? 0,
     );
+  });
+
+  it('ouvre l’écran sans attendre que le tour parte (#538)', async () => {
+    const { deps, open } = setup();
+    let launch!: (started: boolean) => void;
+    deps.startTurn.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        launch = resolve;
+      }),
+    );
+
+    const opened = open();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(deps.navigate).toHaveBeenCalledWith(CONVERSATION_ID);
+    launch(true);
+    await expect(opened).resolves.toEqual({ ok: true, conversationId: CONVERSATION_ID });
   });
 
   it('rouvre la discussion d’un briefing déjà rédigé, sans relancer Murphy', async () => {
