@@ -1438,6 +1438,7 @@ describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', 
   afterEach(() => {
     setBriefingOpener(undefined);
     setWeekReviewOpener(undefined);
+    setPainsMorningOpener(undefined);
     jest.restoreAllMocks();
   });
 
@@ -1477,7 +1478,6 @@ describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', 
       }),
     );
     await flush();
-    setPainsMorningOpener(undefined);
     expect(opener).toHaveBeenCalledWith({
       reason: 'pains-morning',
       sessionId: SESSION_ID,

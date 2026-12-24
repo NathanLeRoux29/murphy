@@ -700,7 +700,9 @@ describe('toucher la notification du lendemain matin (#335)', () => {
 
   it('le corps ouvre la discussion des douleurs avec Murphy, sans rien envoyer (#528)', async () => {
     const built = deps();
-    await expect(respondToData(morningData, null, built)).resolves.toBe('opened');
+    await expect(respondToData(morningData, null, built, NOTIFICATION_ID)).resolves.toBe('opened');
+    // Refermée : un « Moins bien » pressé ensuite ne lancerait pas un second tour.
+    expect(built.dismissed).toEqual([NOTIFICATION_ID]);
     expect(built.painsOpened).toEqual([
       { reason: 'pains-morning', sessionId: SESSION_ID, painIds: [PAIN_ID] },
     ]);

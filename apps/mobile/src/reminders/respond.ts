@@ -226,7 +226,10 @@ export async function respondToData(
     };
     const value = MORNING_ANSWERS.get(actionIdentifier ?? '');
     if (value === undefined) {
-      // Le corps ouvre la discussion où Murphy demande comment vont les douleurs (#528).
+      // Le corps ouvre la discussion où Murphy demande comment vont les douleurs (#528), et
+      // referme la notification, comme « Installer » : un « Moins bien » pressé ensuite
+      // relancerait un second tour.
+      if (notificationId !== '') await deps.dismiss(notificationId);
       await deps.openPainsMorning?.(turn);
       return 'opened';
     }

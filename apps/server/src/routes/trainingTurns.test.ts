@@ -618,6 +618,10 @@ describe('the pains of the morning after a session (#528)', () => {
 
     const text = String(modelMessages(server, 0)[0]?.content);
     expect(text).toContain('cette douleur va moins bien');
+    // La réponse peut attendre dans la file du téléphone : rien n'affirme qu'elle est notée.
+    expect(text).not.toContain('déjà notée');
+    expect(text).toContain('arrive avec la prochaine synchronisation');
+    expect(text).toContain('ne la contredis pas');
     expect(text).toContain('demande-lui ce qui se passe');
     expect(text).not.toContain('demande-lui comment va');
   });

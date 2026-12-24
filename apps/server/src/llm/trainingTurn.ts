@@ -162,8 +162,8 @@ function sessionOfConversation(
 /**
  * The instruction of the turn of the notification of the morning after a session (#528), in the
  * conversation of that session: Murphy asks how the pains noted during it are, naming them and
- * the session. Answered « Moins bien » (the answer already sent by the app), Murphy knows it and
- * asks what is going on. The pains are named by their ids: their zones, written by the owner,
+ * the session. Answered « Moins bien » (the answer handed to the phone's queue, maybe not synced
+ * yet), Murphy knows it, never contradicts it from what it reads, and asks what is going on. The pains are named by their ids: their zones, written by the owner,
  * are read with the tools. A pain not noted during the session is a French 409.
  */
 function painsMorningPrompt(
@@ -181,7 +181,7 @@ function painsMorningPrompt(
   const them = several ? 'les' : 'la';
   const ask =
     request.answer === 'worse'
-      ? `Il vient de répondre à la notification du matin que ${several ? 'ces douleurs vont' : 'cette douleur va'} moins bien (sa réponse est déjà notée) : en une ou deux phrases, nomme-${them}, rappelle que c'est après la séance du ${day}, et demande-lui ce qui se passe.`
+      ? `Il vient de répondre à la notification du matin que ${several ? 'ces douleurs vont' : 'cette douleur va'} moins bien (sa réponse arrive avec la prochaine synchronisation si elle n'est pas encore là : si le ressenti relu dit autre chose, ne la contredis pas) : en une ou deux phrases, nomme-${them}, rappelle que c'est après la séance du ${day}, et demande-lui ce qui se passe.`
       : `Il a touché la notification du matin qui lui demande comment ${several ? 'elles vont' : 'elle va'} : en une ou deux phrases, demande-lui comment ${several ? 'vont ces douleurs' : 'va cette douleur'} ce matin, en ${them} nommant, et rappelle que c'est après la séance du ${day}.`;
   return [
     `C'est le lendemain matin de la séance du ${day} (${session.day}, id ${session.id}), dans la semaine ${n}, pendant laquelle le propriétaire a noté ${several ? 'les douleurs suivies' : 'la douleur suivie'} ${painIds.join(', ')}.`,

@@ -30,10 +30,21 @@ export interface TrainingTurnOpenOptions {
 }
 
 /**
+ * What tells two turns apart: the reason and what it names, its keys in order. The body touched
+ * then « Moins bien » pressed while the conversation opens are two turns (#528).
+ */
+function turnKey(request: TrainingTurnRequest): string {
+  return JSON.stringify(
+    Object.entries(request).sort(([left], [right]) => left.localeCompare(right)),
+  );
+}
+
+/**
  * The entry point of the turns the app launches (#333), for the review of the week (#336) and the
  * turn after a session (#334): finds the conversation « Entraînement · semaine N », or the
  * session's own after it (#449), launches the turn there, then opens it, the reply under way. One
- * at a time: a press while one is opening gets the same answer, and launches nothing more.
+ * at a time per turn: a press while the same one is opening gets the same answer, and launches
+ * nothing more.
  */
 export function createTrainingTurnOpener(
   deps: TrainingTurnOpenerDeps,
@@ -41,7 +52,8 @@ export function createTrainingTurnOpener(
   request: TrainingTurnRequest,
   options?: TrainingTurnOpenOptions,
 ) => Promise<TrainingTurnResult> {
-  let opening: Promise<TrainingTurnResult> | null = null;
+  /** The openings under way, by turn: the same turn asked again gets the same answer. */
+  const opening = new Map<string, Promise<TrainingTurnResult>>();
 
   async function open(
     request: TrainingTurnRequest,
@@ -61,10 +73,14 @@ export function createTrainingTurnOpener(
   }
 
   return (request, options = {}) => {
-    opening ??= open(request, options).finally(() => {
-      opening = null;
+    const key = turnKey(request);
+    const pending = opening.get(key);
+    if (pending !== undefined) return pending;
+    const started = open(request, options).finally(() => {
+      opening.delete(key);
     });
-    return opening;
+    opening.set(key, started);
+    return started;
   };
 }
 
