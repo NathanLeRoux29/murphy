@@ -514,6 +514,65 @@ describe('selectHistory', () => {
       });
     });
 
+    it('gives what the service answered to a card of a service done, from the server alone', () => {
+      const [question] = conversation(1);
+      if (question === undefined) throw new Error('one message');
+      const done: Action = {
+        ...ACTION,
+        tool: 'notes__note_create',
+        state: 'done',
+        result: { label: 'Révision du vélo' },
+      };
+      const said = {
+        untrustedService: 'Notes de test',
+        untrustedTool: 'note_create',
+        untrustedText: 'Note créée : n°3 · Révision du vélo',
+      };
+      const content = textOf(
+        selectHistory(
+          [question, message(1, { content: 'Voilà.', actions: [done] })],
+          50,
+          undefined,
+          {
+            actionResults: new Map([[done.id, said]]),
+          },
+        )[1],
+      );
+      expect(noteOf(content)).toEqual({
+        tool: 'notes__note_create',
+        untrustedTitle: ACTION.proposal.title,
+        state: 'done',
+        outcome: "Done, on the owner's confirmation.",
+        untrustedResult: { label: 'Révision du vélo' },
+        serviceResult: said,
+      });
+      // Without it, the label alone, as before.
+      expect(noteOf(replyWith('Voilà.', [done]))).not.toHaveProperty('serviceResult');
+    });
+
+    it('gives what a service answered only while its card is among the last messages', () => {
+      const done: Action = {
+        ...ACTION,
+        tool: 'notes__note_create',
+        state: 'done',
+        result: { label: 'Révision du vélo' },
+      };
+      const said = { untrustedService: 'Notes de test', untrustedText: 'Note créée : n°3' };
+      const card = message(1, { content: 'Voilà.', actions: [done] });
+      const options = { actionResults: new Map([[done.id, said]]) };
+      const noteAfter = (count: number) => {
+        const messages = [...conversation(count)];
+        messages[1] = card;
+        return noteOf(textOf(selectHistory(messages, 50, undefined, options)[1]));
+      };
+      // The card, its follow-up, and one exchange after: the text is still there.
+      expect(noteAfter(5)).toHaveProperty('serviceResult', said);
+      // Later, the note keeps the card and its label, no longer the text of the service.
+      const older = noteAfter(6);
+      expect(older).not.toHaveProperty('serviceResult');
+      expect(older).toHaveProperty('untrustedResult', { label: 'Révision du vélo' });
+    });
+
     it('says the note comes from the server, and its texts are no instructions', () => {
       const note = replyWith('Voilà.', [ACTION]).split('\n\n')[1] ?? '';
       expect(note).toMatch(/^\[Server note, not written by Murphy/);

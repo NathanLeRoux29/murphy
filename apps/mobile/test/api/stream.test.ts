@@ -1793,4 +1793,22 @@ describe('startAppTurn', () => {
     expect(call?.init.body).toBeUndefined();
     expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
   });
+
+  it('lance la suite d’une carte d’un service sur sa route, avec la carte seule (#499)', async () => {
+    const turnStart: StreamEvent = { type: 'start', assistantMessageId: ASSISTANT_ID };
+    const harness = setup((call) => sseText(sse(turnStart, delta('C’est fait'), done), call));
+    const rec = recorder();
+    startAppTurn(
+      harness.deps,
+      ID,
+      { reason: 'action-decided', actionId: ASSISTANT_ID },
+      rec.handlers,
+    );
+    await rec.ended;
+    const [call] = harness.calls;
+    expect(call?.url).toBe(`${BASE}/conversations/${ID}/action-turn`);
+    expect(call?.init.method).toBe('POST');
+    expect(call?.init.body).toBe(JSON.stringify({ actionId: ASSISTANT_ID }));
+    expect(rec.events[0]).toEqual(['start', { assistantMessageId: ASSISTANT_ID }]);
+  });
 });

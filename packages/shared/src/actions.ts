@@ -158,6 +158,13 @@ export const actionDecisionRequestSchema = z.object({
   decision: z.enum(['confirm', 'cancel', 'review']),
 });
 
+/**
+ * `POST /conversations/:id/action-turn` (#499): the turn of Murphy after the card `actionId` of a
+ * tool of a service, done or failed, in the conversation of the card. The server writes the
+ * instruction itself; the app never sends any text.
+ */
+export const actionTurnRequestSchema = z.strictObject({ actionId: z.uuid() });
+
 export type ActionState = z.infer<typeof actionStateSchema>;
 export type ActionFailure = z.infer<typeof actionFailureSchema>;
 export type ActionRefusalReason = z.infer<typeof actionRefusalSchema>;
@@ -167,3 +174,4 @@ export type ActionArgs = z.infer<typeof actionArgsSchema>;
 export type Action = z.infer<typeof actionSchema>;
 export type EditActionRequest = z.infer<typeof editActionRequestSchema>;
 export type ActionDecisionRequest = z.infer<typeof actionDecisionRequestSchema>;
+export type ActionTurnRequest = z.infer<typeof actionTurnRequestSchema>;

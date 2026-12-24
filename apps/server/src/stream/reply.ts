@@ -534,6 +534,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
                 scannedPages: context.readScannedPages ?? noScannedPages,
               }),
         prompts,
+        actionResults: db.actions.modelResults(conversationId),
       });
       const holdsPhotos = history.some(({ photos }) => photos !== undefined && photos.length > 0);
       const holdsDocuments = history.some(

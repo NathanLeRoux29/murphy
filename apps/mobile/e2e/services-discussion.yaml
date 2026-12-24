@@ -6,16 +6,19 @@
 # « A utilisé notes_search · Notes de test » montre ses arguments, « query : vélo ».
 # « cree une note » (E2E_MCP_CREATE_TRIGGER) propose une carte de note_create, avec validation :
 # « Voir tel quel » montre le JSON exact ; « Valider » la replie en « Fait · note_create ·
-# Révision du vélo ». Une seconde carte est annulée : « Annulé · … ». Avec « entretien »
+# Révision du vélo », puis Murphy poursuit tout seul avec le numéro de la note que le service a
+# donné (#499). Une seconde carte est annulée : « Annulé · … ». Avec « entretien »
 # (E2E_MCP_UNKNOWN_TAG_TRIGGER), le serveur refuse l'étiquette : « Échec · … », jamais de
-# « Réessayer », et le détail montre l'erreur du serveur entre guillemets.
-# Le parcours part sans serveur MCP et n'en laisse aucun (common/services-vider.yaml).
+# « Réessayer », le détail montre l'erreur du serveur entre guillemets, et Murphy la raconte.
+# Le parcours part sans serveur MCP et n'en laisse aucun (common/services-vider.yaml), ni sa discussion.
 appId: dev.murphy.app
 name: Outils d’un service dans la discussion
 tags:
   - services
 env:
   SERVER_URL: http://10.0.2.2:3000
+  HOST_SERVER_URL: http://127.0.0.1:3000
+  ACCESS_CODE: code-de-test-bout-en-bout
 ---
 - runFlow: common/reglages.yaml
 - tapOn: Enregistrer
@@ -131,6 +134,10 @@ env:
     timeout: 30000
 - assertNotVisible:
     id: action-card
+# Murphy poursuit tout seul avec ce que le service a répondu (#499) : le numéro de la note.
+- extendedWaitUntil:
+    visible: '.*C’est fait : ta note n°\d+ « Révision du vélo » est dans Notes de test\..*'
+    timeout: 30000
 - takeScreenshot: services-fait
 
 # Une seconde carte, annulée : rien ne part.
@@ -189,5 +196,12 @@ env:
     notVisible:
       id: action-detail-sheet
     timeout: 15000
+# Murphy raconte l'échec tout seul (#499).
+- extendedWaitUntil:
+    visible: '.*Notes de test a refusé la note : il ne connaît pas l’étiquette « entretien »\..*'
+    timeout: 30000
 
+# La discussion, longue avec les suites de Murphy, est retirée par l'API : le parcours suivant
+# sur le même serveur n'y retombe pas, la vue loin du bas sous le clavier (#499).
+- evalScript: "${json(http.get(HOST_SERVER_URL + '/conversations', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).conversations.forEach(function (conversation) { if (conversation.title !== null && conversation.title.indexOf('Montre mes notes') !== -1) http.delete(HOST_SERVER_URL + '/conversations/' + conversation.id, { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }) })}"
 - runFlow: common/services-vider.yaml

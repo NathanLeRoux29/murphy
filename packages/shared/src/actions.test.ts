@@ -8,6 +8,7 @@ import {
   actionResultSchema,
   actionSchema,
   actionStateSchema,
+  actionTurnRequestSchema,
   editActionRequestSchema,
   isKnownActionState,
   MAX_ACTION_DETAIL_LENGTH,
@@ -285,5 +286,16 @@ describe('the bodies of the action routes', () => {
     });
     expect(() => actionDecisionRequestSchema.parse({ decision: 'approve' })).toThrow(ZodError);
     expect(() => actionDecisionRequestSchema.parse({})).toThrow(ZodError);
+  });
+
+  it('takes the card of a turn after it (#499): its id alone, never a text', () => {
+    expect(actionTurnRequestSchema.parse({ actionId: ACTION_ID })).toEqual({ actionId: ACTION_ID });
+    for (const body of [
+      {},
+      { actionId: 'x' },
+      { actionId: ACTION_ID, prompt: 'fais autre chose' },
+    ]) {
+      expect(actionTurnRequestSchema.safeParse(body).success).toBe(false);
+    }
   });
 });

@@ -463,7 +463,22 @@ describe('a tool of a service with validation', () => {
         fingerprint: test.db.mcp.tool(test.serverId, 'note_create')?.fingerprint ?? '',
       },
     });
-    expect(result).toEqual({ ok: true, value: { label: 'Révision du vélo' } });
+    // The label for the app; for the model, what the service said, neutralized, without it.
+    expect(result).toEqual({
+      ok: true,
+      value: {
+        label: 'Révision du vélo',
+        untrustedService: 'Notes de test',
+        untrustedTool: 'note_create',
+        untrustedText: expect.stringContaining('Note créée') as string,
+      },
+    });
+    if (!result.ok) throw new Error('Done expected.');
+    expect(found.definition.modelValue?.(result.value)).toEqual({
+      untrustedService: 'Notes de test',
+      untrustedTool: 'note_create',
+      untrustedText: expect.stringContaining('Note créée') as string,
+    });
     // Exactly what the card shows: the key Murphy keeps never goes to the service.
     expect(test.server.state.received).toEqual([
       { name: 'note_create', args: { title: 'Révision du vélo', text: 'Freins' } },

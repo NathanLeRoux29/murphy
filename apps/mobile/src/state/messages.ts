@@ -197,6 +197,12 @@ interface MessagesState {
    * stands.
    */
   startTurn(conversationId: string, turn: AppTurn): Promise<boolean>;
+  /**
+   * Launches a turn as `startTurn`, but once the reply in progress in `conversationId` ends, if
+   * one streams: the turn after a card decided during a reply (#499). The turns waiting are
+   * launched one after the other, never two at once, and forgotten with the conversation left.
+   */
+  startTurnAfterReply(conversationId: string, turn: AppTurn): void;
   /** Stops the reply in progress: the partial text stays. */
   stop(): void;
   /**
@@ -666,6 +672,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * never come, its follow-ups were thrown with it (#371).
    */
   const confirmedDuringReply = new Set<string>();
+  /**
+   * The turns asked during a reply (`startTurnAfterReply`), launched one by one at its end; gone
+   * with the conversation left.
+   */
+  let turnsAfterReply: AppTurn[] = [];
 
   return create<MessagesState>()((set, get) => {
     function stopPolling(): void {
@@ -802,6 +813,10 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       polls = 0;
       if (readAfterReply) void get().refreshActions();
       watchRunning();
+      // A turn asked meanwhile starts now (#499): its own end launches the next one.
+      const { conversationId } = get();
+      const next = turnsAfterReply.shift();
+      if (next !== undefined && conversationId !== null) void get().startTurn(conversationId, next);
     }
 
     /** Whether a send, a resend or a retry may start now. */
@@ -1238,6 +1253,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       readAfterReply = false;
       afterReplyRead = [];
       confirmedDuringReply.clear();
+      turnsAfterReply = [];
       actionSeen.clear();
       const previous = active;
       active = null;
@@ -1594,6 +1610,15 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           (handlers) => startAppTurn(deps.stream, conversationId, turn, handlers),
         );
         return true;
+      },
+
+      startTurnAfterReply(conversationId, turn) {
+        const { conversationId: open, replying } = get();
+        if (open === conversationId && replying) {
+          turnsAfterReply.push(turn);
+          return;
+        }
+        void get().startTurn(conversationId, turn);
       },
 
       stop() {

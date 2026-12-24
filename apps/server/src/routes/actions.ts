@@ -159,8 +159,18 @@ async function outcomeOf(
             ...(result.serviceError !== undefined && { serviceError: result.serviceError }),
           };
     }
+    // The app keeps the label and the address alone; a tool of a service also keeps, for the model
+    // alone, what the service answered (#499), bounded and neutralized by the tool.
     const shownResult = actionResultSchema.safeParse(result.value);
-    return shownResult.success ? { state: 'done', result: shownResult.data } : { state: 'done' };
+    const modelResult =
+      isServiceTool(definition.name) && definition.modelValue !== undefined
+        ? definition.modelValue(result.value)
+        : undefined;
+    return {
+      state: 'done',
+      ...(shownResult.success ? { result: shownResult.data } : {}),
+      ...(modelResult === undefined ? {} : { modelResult }),
+    };
   } catch {
     // Its message may hold the owner's data: never logged, never answered. A failure without
     // a reason: the tool said nothing of it.

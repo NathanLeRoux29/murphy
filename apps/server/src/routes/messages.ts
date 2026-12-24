@@ -1,4 +1,5 @@
 import {
+  actionTurnRequestSchema,
   APP_VERSION_HEADER,
   clientInfoSchema,
   createMessageRequestSchema,
@@ -17,6 +18,7 @@ import type { Db } from '../db/client.js';
 import { conflict, invalidRequest } from '../errors.js';
 import type { LlmClient } from '../llm/client.js';
 import type { ScannedPage } from '../llm/documents.js';
+import { actionTurnPrompt } from '../llm/actionTurn.js';
 import { briefingTurnPrompt } from '../llm/briefingTurn.js';
 import { mailTurnPromptOf } from '../llm/mailTurn.js';
 import { INVALID_TURN, trainingTurnPrompt } from '../llm/trainingTurn.js';
@@ -61,6 +63,7 @@ interface ReplyRows {
 }
 
 const ALREADY_ANSWERED = 'Murphy a déjà répondu.';
+const INVALID_ACTION_TURN = 'La demande doit porter un actionId (uuid).';
 const INVALID_MESSAGE = 'Le message doit contenir entre 1 et 20000 caractères.';
 const INVALID_PHOTO_MESSAGE =
   `Le message doit contenir un texte de ${String(MAX_MESSAGE_LENGTH)} caractères au plus, ` +
@@ -328,6 +331,17 @@ export const messageRoutes: FastifyPluginCallback<MessageRoutesOptions> = (
     const conversationId = parseId(request.params);
     await replyInConversation(request, reply, conversationId, () =>
       turnRows(db, conversationId, mailTurnPromptOf(db, conversationId)),
+    );
+  });
+
+  // The turn after a card of a tool of a service the app launches once it is decided (#499), in
+  // the conversation of the card: Murphy tells what the service answered.
+  app.post('/conversations/:id/action-turn', async (request, reply) => {
+    const conversationId = parseId(request.params);
+    const turn = actionTurnRequestSchema.safeParse(request.body);
+    if (!turn.success) throw invalidRequest(INVALID_ACTION_TURN);
+    await replyInConversation(request, reply, conversationId, () =>
+      turnRows(db, conversationId, actionTurnPrompt(db, conversationId, turn.data.actionId)),
     );
   });
 

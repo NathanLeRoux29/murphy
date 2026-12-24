@@ -3,6 +3,7 @@ import type { Action, ActionArgs, ActionState } from '@murphy/shared';
 import { actionApi } from '../api';
 import type { ActionClient } from '../api/actions';
 import { failureMessage, failureOf } from '../api/errors';
+import { isServiceTool } from '../format/mcp';
 import { syncTrainingReview } from '../reminders/app';
 import { notifyListsChanged } from './listsRefresh';
 import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
@@ -48,6 +49,7 @@ export type ActionCardStore = Pick<
   | 'endSending'
   | 'conversationId'
   | 'startTurn'
+  | 'startTurnAfterReply'
   | 'confirmedDuringReply'
 >;
 
@@ -55,9 +57,27 @@ export function createActionCardHandlers(
   client: ActionClient,
   store: () => ActionCardStore,
 ): ActionCardHandlers {
+  /**
+   * A card of a tool of a service decided, done or failed (#499): Murphy goes on in the
+   * conversation of the card, the one open, with what the service answered — once the reply in
+   * progress, if any, ends.
+   */
+  function toldByMurphy(action: Action): void {
+    if (!isServiceTool(action.tool)) return;
+    if (action.state !== 'done' && action.state !== 'failed') return;
+    const { conversationId } = store();
+    if (conversationId) {
+      store().startTurnAfterReply(conversationId, {
+        reason: 'action-decided',
+        actionId: action.id,
+      });
+    }
+  }
+
   /** What follows an action carried out by the owner's decision, `done`. */
   function carriedOut(action: Action): void {
     if (action.state !== 'done') return;
+    toldByMurphy(action);
     // Carried out: a read at the reply's end has nothing left to do for it.
     store().confirmedDuringReply.take(action.id);
     // A list deleted (#277): the pages that show the lists read them again.
@@ -102,6 +122,8 @@ export function createActionCardHandlers(
       const action = await change();
       store().applyAction(action);
       carriedOut(action);
+      // A card of a service that failed is told too: never retried, Murphy says why (#499).
+      if (confirming && action.state === 'failed') toldByMurphy(action);
       return { ok: true };
     } catch (error) {
       const failure = failureOf(error);
