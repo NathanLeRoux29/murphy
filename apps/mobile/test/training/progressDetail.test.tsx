@@ -1,11 +1,12 @@
-import { fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
+import { router } from 'expo-router';
+import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import type { TrainingProgressResponse } from '@murphy/shared';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { colors } from '../../src/theme';
-import { json, serve } from '../fakeServer';
+import { hang, json, serve } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 import { drawing, squat, svgResponse } from '../exerciseFixtures';
@@ -21,8 +22,8 @@ const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
 const PRESS_KEY = `exercise:${PRESS_ID}`;
 
-/** What the fake server answers to `/training/progress`. */
-let answer: TrainingProgressResponse;
+/** What the fake server answers to `/training/progress`: the progress, nothing yet, or a cut. */
+let answer: TrainingProgressResponse | 'hang' | 'offline';
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
@@ -32,7 +33,11 @@ beforeEach(() => {
   fetchMock.mockReset();
   answer = progress;
   serve(fetchMock, BASE, (request) => {
-    if (request.path === '/training/progress') return json(answer);
+    if (request.path === '/training/progress') {
+      if (answer === 'hang') return hang(request);
+      if (answer === 'offline') throw new Error('coupé');
+      return json(answer);
+    }
     // A session opened from a screen of progress: as the fixture holds it, under its id.
     const sessionId = /^\/training\/sessions\/([^/]+)$/.exec(request.path)?.[1];
     if (sessionId !== undefined) return json({ ...wednesdayGym, id: sessionId });
@@ -115,6 +120,41 @@ describe('écran d’un exercice', () => {
     await openExercise('name:inconnu');
 
     expect(await screen.findByText('Cet exercice n’a pas encore de progrès.')).toBeOnTheScreen();
+    // Pas de nom à montrer : l'en-tête dit « Progrès », pas « Exercice ».
+    expect(screen.getByRole('header', { name: 'Progrès' })).toBeOnTheScreen();
+  });
+
+  it('dit « Progrès » en en-tête pendant le chargement', async () => {
+    answer = 'hang';
+    await openExercise(PRESS_KEY);
+
+    expect(screen.getByRole('header', { name: 'Progrès' })).toBeOnTheScreen();
+    expect(screen.queryByRole('header', { name: 'Exercice' })).toBeNull();
+  });
+
+  it('une relecture qui échoue garde l’exercice, avec « Pas pu actualiser · Réessayer »', async () => {
+    await openExercise(PRESS_KEY);
+    await screen.findByRole('header', { name: 'Presse à cuisses' });
+
+    answer = 'offline';
+    await act(() => {
+      router.push('/settings');
+    });
+    await act(() => {
+      router.back();
+    });
+
+    const banner = await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
+    expect(screen.getByRole('header', { name: 'Presse à cuisses' })).toBeOnTheScreen();
+    expect(screen.getByText('Record · 23 déc.')).toBeOnTheScreen();
+
+    answer = progress;
+    await fireEvent.press(banner);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toBeNull();
+    });
+    expect(screen.getByText('Record · 23 déc.')).toBeOnTheScreen();
   });
 });
 
