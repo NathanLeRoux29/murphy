@@ -512,6 +512,79 @@ describe('écran d’une liste', () => {
     expect(calls(requests, 'POST', /\/items$/)).toBe(2);
   });
 
+  it('un ajout qu’une relecture a déjà ramené pendant l’envoi n’apparaît qu’une fois (#538)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const state = initialState();
+    const sucre = item(99, COURSES.id, 'Sucre');
+    await openScreen(state, (request) => {
+      if (request.method === 'POST' && request.path.endsWith('/items')) {
+        // Enregistré sur le serveur aussitôt, la réponse traîne.
+        state.items.push(sucre);
+        return gate.then(() => json({ items: [sucre] }, 201));
+      }
+      // « Lait » a disparu ailleurs : son cochage relit la liste au premier plan.
+      return request.method === 'PATCH' && request.path.includes(itemId(10))
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined;
+    });
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await toggle('Lait');
+    await screen.findByTestId(rowId(99));
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Sucre, en cours d’envoi')).toBeNull();
+    });
+    expect(screen.getAllByTestId(rowId(99))).toHaveLength(1);
+  });
+
+  it('un ajout réussi pendant une relecture échouée revient une fois à la relecture suivante (#538)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let readFails = false;
+    const state = initialState();
+    const sucre = item(99, COURSES.id, 'Sucre');
+    await openScreen(state, (request) => {
+      if (request.method === 'POST' && request.path.endsWith('/items')) {
+        state.items.push(sucre);
+        return gate.then(() => json({ items: [sucre] }, 201));
+      }
+      if (readFails && request.method === 'GET' && request.path === `/lists/${COURSES.id}`) {
+        return new Response(null, { status: 500 });
+      }
+      return request.method === 'PATCH' && request.path.includes(itemId(10))
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined;
+    });
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    readFails = true;
+    await toggle('Lait');
+    await screen.findByTestId('list-failed');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    readFails = false;
+    await press('Réessayer');
+
+    await screen.findByTestId(rowId(99));
+    expect(screen.getAllByTestId(rowId(99))).toHaveLength(1);
+    expect(screen.queryByLabelText(/^Sucre, /)).toBeNull();
+  });
+
   it('« Retirer » efface un ajout refusé, sans requête (#538)', async () => {
     const requests = await openScreen(initialState(), (request) =>
       request.method === 'POST' && request.path.endsWith('/items')

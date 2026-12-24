@@ -258,9 +258,13 @@ export default function ListScreen() {
     const outcome = await change(async () => {
       const added = await listsApi.addItems(listId, [entry.text]);
       drop();
-      setLoad((current) =>
-        current.stage === 'ready' ? { ...current, items: [...current.items, ...added] } : current,
-      );
+      // Une relecture de premier plan (focus, élément disparu) a pu le ramener du serveur
+      // pendant l'envoi : il n'est pas ajouté une seconde fois.
+      setLoad((current) => {
+        if (current.stage !== 'ready') return current;
+        const fresh = added.filter((i) => !current.items.some((shown) => shown.id === i.id));
+        return { ...current, items: [...current.items, ...fresh] };
+      });
       AccessibilityInfo.announceForAccessibility(`Ajouté : ${added[0]?.text ?? entry.text}`);
     });
     sendingKeys.current.delete(entry.key);
