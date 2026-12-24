@@ -31,6 +31,7 @@ import {
   type LlmClient,
   type LlmErrorKind,
   MAX_TOOL_ROUNDS,
+  NO_THINKING,
   ToolLabelError,
 } from './client.js';
 
@@ -691,6 +692,64 @@ describe('streamChat with tools', () => {
         content: JSON.stringify({ ok: true, value: { found: 'vert' } }),
       },
     ]);
+  });
+});
+
+describe('streamChat without reasoning (#523)', () => {
+  it('turns the reasoning off by the field of the chat template', () => {
+    expect(NO_THINKING).toEqual({ chat_template_kwargs: { enable_thinking: false } });
+  });
+
+  it('adds the extra body fields to the streaming request, as they are', async () => {
+    await consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: signal(),
+        extraBody: NO_THINKING,
+      }),
+    );
+
+    expect(fake.requests[0]?.body).toEqual({
+      model: MODEL,
+      stream: true,
+      messages: [{ role: 'system', content: INSTRUCTIONS }, ...HISTORY],
+      chat_template_kwargs: { enable_thinking: false },
+    });
+  });
+
+  it('adds them to every round of the tools', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'lookup', arguments: '{"key":"couleur"}' }] },
+      { kind: 'stream', chunks: ['Vert.'] },
+    );
+
+    await consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: signal(),
+        extraBody: NO_THINKING,
+        tools: {
+          definitions: [lookupTool(found('vert'))],
+          db: DB,
+          conversationId: CONVERSATION_ID,
+          sources: new ReplySources(),
+          memory: replyMemory(),
+          actions: REPLY_ACTIONS,
+        },
+      }),
+    );
+
+    expect(fake.requests).toHaveLength(2);
+    expect(bodyOf(0)['chat_template_kwargs']).toEqual({ enable_thinking: false });
+    expect(bodyOf(1)['chat_template_kwargs']).toEqual({ enable_thinking: false });
+  });
+
+  it('sends none of them without extra body fields', async () => {
+    await streamHistory();
+
+    expect(bodyOf(0)).not.toHaveProperty('chat_template_kwargs');
   });
 });
 

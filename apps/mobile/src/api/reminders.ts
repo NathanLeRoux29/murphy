@@ -20,7 +20,11 @@ export interface RemindersClient {
   /** The active reminders, the next to ring first; one the app cannot read is left out. */
   listReminders(): Promise<Reminder[]>;
   /** The done and cancelled reminders, the most recently due first. */
-  listPastReminders(): Promise<Reminder[]>;
+  /**
+   * The reminders done or cancelled, the most recently due first (the last 200 of the server);
+   * given `ids`, those of these ids alone, whatever their age: the cards' (#527). None for no id.
+   */
+  listPastReminders(ids?: readonly string[]): Promise<Reminder[]>;
   /**
    * Acknowledges one occurrence (« Fait »): `dueAt` is the occurrence the notification carried,
    * not the reminder's current one. The server answers the same twice (idempotent), so a queued
@@ -58,10 +62,14 @@ export function createRemindersClient(deps: ApiClientDeps): RemindersClient {
       });
       return validate(reminderListResponseSchema, data).reminders;
     },
-    async listPastReminders() {
+    async listPastReminders(ids) {
+      if (ids?.length === 0) return [];
       const data = await request({
         method: 'GET',
-        path: '/reminders/past',
+        path:
+          ids === undefined
+            ? '/reminders/past'
+            : `/reminders/past?ids=${encodeURIComponent(ids.join(','))}`,
         status: 200,
         conversationRoute: false,
       });

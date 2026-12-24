@@ -123,6 +123,41 @@ describe('reminders routes', () => {
     });
   });
 
+  describe('GET /reminders/past?ids= (#527)', () => {
+    it('gives the past reminders of the ids asked alone, and refuses ids that are no UUIDs', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const make = (text: string) => {
+        const reminder = db.reminders.create({
+          text,
+          dueAt: Date.UTC(2026, 11, 13, 8),
+          timeZone: 'Europe/Paris',
+          repeat: { kind: 'none' },
+        });
+        db.reminders.cancel(reminder.id);
+        return reminder.id;
+      };
+      const asked = make('Demandé');
+      make('Autre');
+
+      const past = await app.inject({
+        method: 'GET',
+        url: `/reminders/past?ids=${asked}`,
+        headers: authHeaders,
+      });
+      expect(past.statusCode).toBe(200);
+      expect(
+        reminderListResponseSchema.parse(past.json()).reminders.map(({ text }) => text),
+      ).toEqual(['Demandé']);
+
+      const refused = await app.inject({
+        method: 'GET',
+        url: '/reminders/past?ids=nope',
+        headers: authHeaders,
+      });
+      expect(refused.statusCode).toBe(400);
+    });
+  });
+
   describe('PATCH /reminders/:id', () => {
     it('changes a reminder', async () => {
       const { app, authHeaders } = await buildTestApp();

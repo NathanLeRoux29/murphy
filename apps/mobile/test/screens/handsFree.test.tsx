@@ -16,6 +16,7 @@ import { useSpeechStore } from '../../src/voice/speech';
 import {
   ACTION_ID,
   CONVERSATION_ID,
+  OTHER_CONVERSATION_ID,
   conversation,
   createdIssue,
   delta,
@@ -32,6 +33,7 @@ import {
   type Request,
 } from '../fakeServer';
 import { audioFake, lastRecorder, resetExpoAudio, type FakePlayer } from '../expoAudioStandIn';
+import { MCP_ACTION_ID, mcpAction, mcpCard } from '../mcpFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
@@ -93,13 +95,18 @@ function startServer({
       return json({
         messages: request.path === MESSAGES_PATH ? [message('user', 'Bonjour')] : [],
       });
-    if (request.method === 'POST' && request.path.endsWith('/messages')) {
+    if (
+      request.method === 'POST' &&
+      (request.path.endsWith('/messages') || request.path.endsWith('/action-turn'))
+    ) {
       const stream = fakeStream(request.signal);
       streams.push(stream);
       return stream.response;
     }
     if (request.method === 'POST' && request.path === `/actions/${ACTION_ID}/decision`)
       return holdDecision ? hang(request) : json(createdIssue());
+    if (request.method === 'POST' && request.path === `/actions/${MCP_ACTION_ID}/decision`)
+      return json(mcpAction(mcpCard(), { state: 'done' }));
     throw new Error(`Requête inattendue : ${request.method} ${request.path}`);
   });
   return { requests, streams };
@@ -346,6 +353,8 @@ describe('écran mains libres (#415)', () => {
     });
     expect(screen.getByText('En pause')).toBeOnTheScreen();
     expect(screen.getByTestId('hands-free-screen')).toBeOnTheScreen();
+    // En pause, l'écran peut s'éteindre comme d'habitude (#523).
+    expect(keptAwake).toBe(0);
 
     await press('Reprendre');
 
@@ -353,6 +362,7 @@ describe('écran mains libres (#415)', () => {
     await waitFor(() => {
       expect(lastRecorder().isRecording).toBe(true);
     });
+    expect(keptAwake).toBeGreaterThan(0);
   });
 
   it('l’appli en arrière-plan : se met en pause', async () => {
@@ -475,6 +485,71 @@ describe('écran mains libres (#415)', () => {
     expect(
       await screen.findByTestId('murphy-ravi', { includeHiddenElements: true }),
     ).toBeOnTheScreen();
+  });
+
+  it('« oui » à une carte d’un service : il lit ensuite la suite de Murphy (#522)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(
+      start,
+      { type: 'action-proposed', action: mcpAction() },
+      delta('Je crée la note. Je confirme ?'),
+      done,
+    );
+    await waitFor(() => {
+      expect(audioFake.players.length).toBeGreaterThan(0);
+    });
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+    await advance(ECHO_GUARD_MS);
+    transcribe.mockResolvedValue('Oui.');
+    await talk();
+    await waitFor(() => {
+      expect(spokenBy(lastPlayer())).toBe(CARD_CONFIRMED);
+    });
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(2);
+    });
+    expect(server.requests.filter((r) => r.path.endsWith('/action-turn'))).toHaveLength(1);
+    expect(await screen.findByText('Je réfléchis…')).toBeOnTheScreen();
+    server.streams[1]?.push(
+      { type: 'start', assistantMessageId: MCP_ACTION_ID },
+      delta('Ta note est créée.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(spokenBy(lastPlayer())).toBe('Ta note est créée.');
+    });
+  });
+
+  it('une autre discussion ouverte entre-temps (une notification) : la phrase part dans celle du mode (#522)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await act(async () => {
+      await useMessageStore.getState().open(OTHER_CONVERSATION_ID);
+    });
+
+    await talk();
+
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    const posts = server.requests.filter(
+      (r) => r.method === 'POST' && r.path.endsWith('/messages'),
+    );
+    expect(posts.map((r) => r.path)).toEqual([MESSAGES_PATH]);
+    expect(useMessageStore.getState().conversationId).toBe(CONVERSATION_ID);
   });
 
   it('une pièce bruyante : les phrases fantômes ne partent pas, puis il se met en pause', async () => {

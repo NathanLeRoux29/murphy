@@ -5,6 +5,7 @@ import {
   MAX_TIMER_DURATION_MS,
   MAX_TIMER_LABEL_LENGTH,
   MIN_TIMER_DURATION_MS,
+  PAST_REMINDERS_LIMIT,
   reminderRepeatSchema,
   reminderSchema,
   reminderTextSchema,
@@ -14,7 +15,7 @@ import {
   type ReminderRepeat,
   type Timer,
 } from '@murphy/shared';
-import { and, asc, desc, eq, gt, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import { minutesOfDay, nextOccurrence, onOccurrence } from '@murphy/shared';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
@@ -138,8 +139,11 @@ function requireTimer(row: TimerRow): Timer {
 export interface ReminderStore {
   /** The active reminders, the next to ring first; a repeating one late moves to its next ring. */
   list(): Reminder[];
-  /** The reminders done or cancelled, the most recently due first. */
-  listPast(): Reminder[];
+  /**
+   * The reminders done or cancelled, the most recently due first: the last `PAST_REMINDERS_LIMIT`,
+   * or, given `ids`, those of these ids alone, whatever their age (#527).
+   */
+  listPast(options?: { ids?: readonly string[] }): Reminder[];
   get(id: string): Reminder | undefined;
   count(): number;
   /**
@@ -254,12 +258,14 @@ export function createReminderStore(
           .sort((left, right) => Date.parse(left.dueAt) - Date.parse(right.dueAt));
       });
     },
-    listPast() {
+    listPast({ ids } = {}) {
+      const past = ne(reminders.status, 'active');
       return db
         .select()
         .from(reminders)
-        .where(ne(reminders.status, 'active'))
+        .where(ids === undefined ? past : and(past, inArray(reminders.id, [...ids])))
         .orderBy(desc(reminders.dueAt))
+        .limit(ids === undefined ? PAST_REMINDERS_LIMIT : ids.length)
         .all()
         .flatMap((row) => {
           const reminder = toReminder(row);

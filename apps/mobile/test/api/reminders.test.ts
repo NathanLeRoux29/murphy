@@ -84,6 +84,24 @@ describe('la lecture des rappels et des minuteurs', () => {
   });
 });
 
+describe('les rappels passés (#527)', () => {
+  it('lit les plus récents sans ids, et ceux des cartes avec leurs ids', async () => {
+    const { client, calls } = setup(() => json({ reminders: [] }));
+    await client.listPastReminders();
+    await client.listPastReminders([REMINDER_ID, TIMER_ID]);
+    expect(calls.map(({ url }) => url.slice(BASE.length))).toEqual([
+      '/reminders/past',
+      `/reminders/past?ids=${REMINDER_ID}%2C${TIMER_ID}`,
+    ]);
+  });
+
+  it('ne demande rien pour une liste d’ids vide', async () => {
+    const { client, calls } = setup(() => json({ reminders: [reminder] }));
+    expect(await client.listPastReminders([])).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('« Fait » et « Reporter », avec l’occurrence visée', () => {
   it('« Fait » envoie l’occurrence acquittée, pas le dueAt courant du rappel', async () => {
     const { client, calls } = setup(() => json(reminder));

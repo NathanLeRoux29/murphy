@@ -4532,6 +4532,68 @@ describe('la suite d’une carte d’un service (#499)', () => {
     expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(1);
   });
 
+  it('compte les tours demandés qui ne répondent pas encore, sans trou entre deux (#522)', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().open(CONVERSATION_ID);
+    /** Each change: whether nothing goes on any more, and the text of the last message then. */
+    const seen: [boolean, string | undefined][] = [];
+    harness.store.subscribe((state) => {
+      const key = state.keys.at(-1);
+      const idle = !state.replying && state.turnsStarting === 0;
+      seen.push([idle, key === undefined ? undefined : state.messages[key]?.content]);
+    });
+
+    // Lancé : la discussion est relue d'abord, le tour compte déjà.
+    const launched = harness.store.getState().startTurn(CONVERSATION_ID, {
+      reason: 'week-review',
+    });
+    expect(harness.store.getState().turnsStarting).toBe(1);
+    await launched;
+    expect(harness.store.getState()).toMatchObject({ replying: true, turnsStarting: 0 });
+
+    // Demandé pendant la réponse : compté jusqu'à ce que sa propre réponse commence.
+    harness.store.getState().startTurnAfterReply(CONVERSATION_ID, TURN);
+    expect(harness.store.getState().turnsStarting).toBe(1);
+    const first = await streamOf(TRAINING_PATH);
+    first.push(turnStart, delta('Belle semaine.'), done);
+    first.close();
+    const next = await streamOf(ACTION_PATH);
+    next.push({ ...turnStart, assistantMessageId: CARD_ID }, delta('Ta note est créée.'), done);
+    next.close();
+    await waitFor(() => {
+      expect(harness.store.getState()).toMatchObject({ replying: false, turnsStarting: 0 });
+    });
+    // Jamais « rien en cours » avant la fin du second tour.
+    expect(seen.find(([idle]) => idle)?.[1]).toBe('Ta note est créée.');
+  });
+
+  it('un arrêt pendant que la discussion est relue annule le tour avant son flux (#522)', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().open(CONVERSATION_ID);
+
+    const launched = harness.store.getState().startTurn(CONVERSATION_ID, TURN);
+    harness.store.getState().stop();
+
+    await expect(launched).resolves.toBe(false);
+    expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(0);
+    expect(harness.store.getState()).toMatchObject({ replying: false, turnsStarting: 0 });
+
+    // Le tour suivant n'en est pas gêné.
+    await expect(harness.store.getState().startTurn(CONVERSATION_ID, TURN)).resolves.toBe(true);
+    await streamOf(ACTION_PATH);
+  });
+
+  it('un tour en attente oublié avec la discussion ne compte plus (#522)', async () => {
+    const { harness, streamOf } = setupTurns();
+    await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
+    await streamOf(TRAINING_PATH);
+    harness.store.getState().startTurnAfterReply(CONVERSATION_ID, TURN);
+
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    expect(harness.store.getState().turnsStarting).toBe(0);
+  });
+
   it('est oubliée quand la discussion est quittée avant la fin de la réponse', async () => {
     const { harness, streamOf } = setupTurns();
     await harness.store.getState().startTurn(CONVERSATION_ID, { reason: 'week-review' });
