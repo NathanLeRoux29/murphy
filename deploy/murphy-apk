@@ -1,0 +1,355 @@
+#!/usr/bin/env bash
+# Construit l'APK de l'appli Murphy depuis origin/dev, signé par la clé de Murphy.
+#
+# Lancé par le minuteur murphy-apk.timer (voir « Mises à jour de l'appli » dans le
+# README du serveur), il travaille dans un clone du dépôt à part
+# (${MURPHY_HOME}/apk-src, jamais dans un dossier de développement) :
+#   1. sans clé de signature (${MURPHY_HOME}/keys/murphy-release.env), rien :
+#      ni fetch ni construction, une ligne au journal (une seule fois) ; un
+#      fichier de clé aux droits plus larges que 600, incomplet ou dont le
+#      magasin manque est refusé de même ; le fichier n'est jamais exécuté,
+#      affiché ni journalisé : il est lu ligne à ligne ;
+#   2. fetch ; si origin/dev est le commit du dernier APK (.apk-state), un
+#      commit déjà raté (.apk-failed), ou si aucun commit depuis le dernier APK
+#      ne touche apps/mobile, packages/shared ou les fichiers de dépendances,
+#      rien à faire, sans écrire au journal ;
+#   3. construction comme apk-dev : pnpm install, expo prebuild, Gradle
+#      assembleRelease pour arm64-v8a ; les mots de passe passent à Gradle par
+#      l'environnement (ORG_GRADLE_PROJECT_…), jamais sur la ligne de commande
+#      (visible dans ps) ni à un autre outil ; la sortie complète va dans
+#      ${MURPHY_HOME}/apk-build.log ;
+#   4. dans ${MURPHY_HOME}/apk : murphy-<version>.apk, puis latest.json
+#      ({ version, versionCode, size, sha256, commit, builtAt }), écrits à côté
+#      puis renommés, latest.json en dernier ; les 3 derniers APK de la forme
+#      murphy-X.Y.N.apk sont gardés, aucun autre fichier n'est touché ;
+#   5. une construction ratée ou interrompue laisse latest.json tel quel : le
+#      commit va dans .apk-failed, retenté seulement après un nouveau commit ;
+#   6. le résultat va dans ${MURPHY_HOME}/apk.log, sans aucun secret (1000
+#      dernières lignes gardées).
+#
+# Tout passe par MURPHY_HOME (défaut ~/murphy) : aucun chemin absolu ici. Node
+# vient de nvm (NVM_DIR, défaut ~/.nvm) quand il est là, sinon du PATH. Le SDK
+# Android : ANDROID_HOME (défaut ~/Android/Sdk). Le JDK : JAVA_HOME, sinon celui
+# d'Android Studio s'il est à l'un de ses emplacements habituels, sinon java du PATH.
+
+set -Eeuo pipefail
+
+MURPHY_HOME="${MURPHY_HOME:-$HOME/murphy}"
+export MURPHY_HOME
+
+src="$MURPHY_HOME/apk-src"
+apk_dir="$MURPHY_HOME/apk"
+keys_dir="$MURPHY_HOME/keys"
+key_env="$keys_dir/murphy-release.env"
+log_file="$MURPHY_HOME/apk.log"
+build_log="$MURPHY_HOME/apk-build.log"
+state_file="$MURPHY_HOME/.apk-state"
+failed_file="$MURPHY_HOME/.apk-failed"
+notice_file="$MURPHY_HOME/.apk-notice"
+lock_file="$MURPHY_HOME/.apk.lock"
+keep_apks=3
+log_lines=1000
+
+# Ce qui, dans le clone, change l'APK : un commit qui ne touche rien de tout ça
+# ne demande pas de nouvelle construction.
+watched_paths=(apps/mobile packages/shared pnpm-lock.yaml pnpm-workspace.yaml package.json)
+
+# La clé, lue dans $key_env : jamais exportée, sauf pour Gradle seul.
+store_file=""
+store_password=""
+key_alias=""
+key_password=""
+
+# Ce que la construction en cours laisse derrière elle si elle s'arrête.
+new_commit=""
+partial_files=()
+
+# Infaillible : journaliser ne doit jamais arrêter le script, même disque plein.
+log() {
+  printf '%s %s\n' "$(date '+%F %T%z')" "$*" >>"$log_file" || true
+  # Le journal raconte les constructions et les erreurs ; on borne sa taille.
+  if [ "$(wc -l <"$log_file" 2>/dev/null || echo 0)" -gt 1200 ]; then
+    tail -n "$log_lines" "$log_file" 2>/dev/null >"${log_file:?}.tmp" &&
+      mv "${log_file:?}.tmp" "$log_file" 2>/dev/null || true
+  fi
+}
+
+# Un état qui dure (pas de clé, clé refusée, clone absent) : dit une fois au
+# journal, pas à chaque passage de 10 minutes ; toujours sur la sortie
+# d'erreur (journal de systemd).
+notice() {
+  echo "murphy-apk : $*" >&2
+  if [ "$(cat "$notice_file" 2>/dev/null || true)" != "$*" ]; then
+    log "$*"
+    printf '%s' "$*" >"$notice_file" 2>/dev/null || true
+  fi
+}
+
+clear_notice() {
+  rm -f "$notice_file" || true
+}
+
+# Lit la clé de signature, sans jamais exécuter le fichier ni en montrer le
+# contenu. Renvoie 2 sans clé (rien à faire), 1 pour une clé refusée.
+read_key() {
+  if [ ! -e "$key_env" ] && [ ! -L "$key_env" ]; then
+    notice "pas de clé de signature ($key_env) : aucun APK construit (voir « Mises à jour de l'appli » dans le README du serveur)"
+    return 2
+  fi
+  if [ -L "$key_env" ] || [ ! -f "$key_env" ]; then
+    notice "$key_env doit être un fichier ordinaire (pas un lien) : aucun APK construit"
+    return 1
+  fi
+  local mode owner
+  mode="$(stat -c '%a' "$key_env")"
+  owner="$(stat -c '%u' "$key_env")"
+  # Lecture et écriture pour son propriétaire, au plus : rien pour les autres,
+  # pas d'exécution.
+  if [ $((8#$mode & 8#177)) -ne 0 ]; then
+    notice "droits trop larges ($mode) sur $key_env : chmod 600 attendu ; aucun APK construit"
+    return 1
+  fi
+  if [ "$owner" != "$(id -u)" ]; then
+    notice "$key_env n'appartient pas à l'utilisateur qui construit : aucun APK construit"
+    return 1
+  fi
+
+  local line name value
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+    [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?(MURPHY_RELEASE_[A-Z_]+)=(.*)$ ]] || continue
+    name="${BASH_REMATCH[2]}"
+    value="${BASH_REMATCH[3]}"
+    # Des guillemets autour de la valeur, simples ou doubles, sont retirés.
+    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then
+      value="${BASH_REMATCH[1]}"
+    fi
+    case "$name" in
+      MURPHY_RELEASE_STORE_FILE) store_file="$value" ;;
+      MURPHY_RELEASE_STORE_PASSWORD) store_password="$value" ;;
+      MURPHY_RELEASE_KEY_ALIAS) key_alias="$value" ;;
+      MURPHY_RELEASE_KEY_PASSWORD) key_password="$value" ;;
+    esac
+  done <"$key_env"
+
+  local missing=()
+  [ -n "$store_file" ] || missing+=(MURPHY_RELEASE_STORE_FILE)
+  [ -n "$store_password" ] || missing+=(MURPHY_RELEASE_STORE_PASSWORD)
+  [ -n "$key_alias" ] || missing+=(MURPHY_RELEASE_KEY_ALIAS)
+  [ -n "$key_password" ] || missing+=(MURPHY_RELEASE_KEY_PASSWORD)
+  if [ "${#missing[@]}" -gt 0 ]; then
+    notice "clé incomplète dans $key_env : il manque ${missing[*]} ; aucun APK construit"
+    return 1
+  fi
+
+  # Un chemin relatif part du dossier de la clé.
+  case "$store_file" in
+    /*) ;;
+    *) store_file="$keys_dir/$store_file" ;;
+  esac
+  if [ ! -f "$store_file" ] || [ ! -r "$store_file" ]; then
+    notice "magasin de clés introuvable ($store_file) : aucun APK construit"
+    return 1
+  fi
+  return 0
+}
+
+# Node et pnpm : nvm (la version de .nvmrc du clone) s'il est là, sinon le PATH.
+# nvm ne supporte ni set -u ni set -e : coupés le temps de le charger.
+load_node() {
+  local nvm_dir="${NVM_DIR:-$HOME/.nvm}"
+  [ -s "$nvm_dir/nvm.sh" ] || return 0
+  set +eu
+  export NVM_DIR="$nvm_dir"
+  # shellcheck source=/dev/null
+  . "$nvm_dir/nvm.sh" >/dev/null 2>&1
+  # Sa réponse (ou son erreur : version de .nvmrc absente) va dans le journal de construction.
+  cd "$src" && nvm use
+  local status=$?
+  set -eu
+  return "$status"
+}
+
+# Le SDK Android et le JDK, sans aucun chemin propre à une machine.
+load_android() {
+  export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+  if [ -z "${JAVA_HOME:-}" ]; then
+    local jbr
+    for jbr in /opt/android-studio/jbr "$HOME/android-studio/jbr" /snap/android-studio/current/jbr; do
+      if [ -x "$jbr/bin/java" ]; then
+        export JAVA_HOME="$jbr"
+        break
+      fi
+    done
+  fi
+}
+
+# La construction elle-même, comme apk-dev ; sa sortie va dans $build_log.
+# Chaque étape est enchaînée à la main : appelée dans un `if`, la fonction ne
+# profite plus de set -e.
+build_apk() {
+  load_node || return 1
+  load_android
+  cd "$src" || return 1
+  pnpm install --frozen-lockfile || return 1
+  cd "$src/apps/mobile" || return 1
+  CI=1 pnpm exec expo prebuild --platform android --no-install || return 1
+  cd "$src/apps/mobile/android" || return 1
+  # Les mots de passe ne sont exportés que dans ce sous-shell, pour Gradle seul :
+  # `export` est une commande interne, rien n'apparaît dans la liste des processus.
+  (
+    export ORG_GRADLE_PROJECT_MURPHY_RELEASE_STORE_FILE="$store_file"
+    export ORG_GRADLE_PROJECT_MURPHY_RELEASE_STORE_PASSWORD="$store_password"
+    export ORG_GRADLE_PROJECT_MURPHY_RELEASE_KEY_ALIAS="$key_alias"
+    export ORG_GRADLE_PROJECT_MURPHY_RELEASE_KEY_PASSWORD="$key_password"
+    export CI=1
+    # Aucune adresse de serveur par défaut dans l'APK distribué (comme apk-dev).
+    export EXPO_PUBLIC_DEFAULT_SERVER_URL=
+    ./gradlew --no-daemon createBundleReleaseJsAndAssets --rerun assembleRelease \
+      -PreactNativeArchitectures=arm64-v8a
+  ) || return 1
+}
+
+record_failure() {
+  printf '%s\n' "$new_commit" >"$failed_file" || true
+}
+
+remove_partials() {
+  local file
+  for file in "${partial_files[@]+"${partial_files[@]}"}"; do
+    rm -f "$file" || true
+  done
+}
+
+# systemd coupe le service au bout de 30 minutes : rien de rangé à moitié,
+# latest.json reste tel quel, le commit est noté pour ne pas boucler.
+interrupted() {
+  trap '' TERM INT
+  remove_partials
+  log "construction interrompue (délai dépassé ou arrêt) : commit $new_commit, latest.json inchangé"
+  record_failure
+  exit 1
+}
+
+# Ne garde que les $keep_apks APK murphy-X.Y.N.apk les plus récents (par
+# version) ; jamais celui de latest.json, jamais un autre fichier.
+prune_apks() {
+  local keep="$1" old
+  while IFS= read -r old; do
+    [ -n "$old" ] && [ "$old" != "$keep" ] || continue
+    rm -f "${apk_dir:?}/$old" || true
+  done < <(ls -1 "$apk_dir" 2>/dev/null |
+    grep -E '^murphy-[0-9]+\.[0-9]+\.[0-9]+\.apk$' |
+    sort -V |
+    head -n -"$keep_apks" || true)
+}
+
+main() {
+  mkdir -p "$MURPHY_HOME" "$apk_dir"
+  # Un seul murphy-apk à la fois.
+  exec 9>"$lock_file"
+  if ! flock -n 9; then
+    log "verrou déjà tenu : une construction est déjà en cours, rien à faire"
+    return 0
+  fi
+
+  local key_status=0
+  read_key || key_status=$?
+  case "$key_status" in
+    0) ;;
+    2) return 0 ;;
+    *) return 1 ;;
+  esac
+
+  if [ ! -d "$src" ] || ! git -C "$src" rev-parse --git-dir >/dev/null 2>&1; then
+    notice "clone introuvable dans $src : à créer selon « Mises à jour de l'appli » dans le README du serveur"
+    return 1
+  fi
+  if ! git -C "$src" fetch --quiet origin dev; then
+    notice "fetch a échoué : origin/dev injoignable, nouvel essai au prochain passage"
+    return 1
+  fi
+  clear_notice
+
+  new_commit="$(git -C "$src" rev-parse FETCH_HEAD)"
+  if [ -f "$failed_file" ] && [ "$(head -n 1 "$failed_file")" = "$new_commit" ]; then
+    # Déjà raté : le journal le dit déjà, on retentera au prochain commit.
+    return 0
+  fi
+  local built=""
+  if [ -f "$state_file" ]; then
+    built="$(head -n 1 "$state_file")"
+  fi
+  if [ "$new_commit" = "$built" ]; then
+    return 0
+  fi
+  # Rien de ce qui fait l'APK n'a changé depuis le dernier : pas de construction.
+  # Un dernier APK inconnu du clone (historique réécrit) en demande une.
+  if [ -n "$built" ] && git -C "$src" cat-file -e "$built^{commit}" 2>/dev/null; then
+    local changed
+    changed="$(git -C "$src" diff --name-only "$built" "$new_commit" -- "${watched_paths[@]}")"
+    if [ -z "$changed" ]; then
+      return 0
+    fi
+  fi
+  log "début : APK pour $new_commit (dernier APK : ${built:-aucun})"
+
+  if ! git -C "$src" switch --detach --force "$new_commit" >/dev/null 2>&1; then
+    log "échec du passage sur $new_commit dans le clone"
+    return 1
+  fi
+
+  # La version 0.1.N du commit : N, le versionCode d'Android. Un clone
+  # superficiel donnerait 0.1.0-dev, qu'aucun téléphone ne prendrait.
+  local version version_code
+  version="$(bash "$src/scripts/version.sh" 2>/dev/null || true)"
+  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.([1-9][0-9]*)$ ]]; then
+    log "version illisible (« $version ») : il faut un clone complet (sans --depth) dans $src ; aucun APK construit"
+    record_failure
+    return 1
+  fi
+  version_code="${BASH_REMATCH[1]}"
+
+  # Rien de rangé à moitié, quoi qu'il arrive (disque plein compris).
+  trap remove_partials EXIT
+  trap interrupted TERM INT
+  if ! (build_apk) >"$build_log" 2>&1; then
+    log "échec de la construction de l'APK $version (commit $new_commit) : voir $build_log ; latest.json inchangé"
+    record_failure
+    return 1
+  fi
+  local output="$src/apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+  if [ ! -f "$output" ]; then
+    log "Gradle n'a pas produit $output : latest.json inchangé"
+    record_failure
+    return 1
+  fi
+
+  # L'APK d'abord, à côté puis renommé : le serveur ne sert jamais que le nom
+  # donné par latest.json, et latest.json n'arrive qu'une fois l'APK en place.
+  local name="murphy-$version.apk" size sha256 built_at
+  local apk_partial="$apk_dir/.$name.partial" latest_partial="$apk_dir/.latest.json.partial"
+  partial_files=("$apk_partial" "$latest_partial")
+  cp "$output" "$apk_partial"
+  chmod 644 "$apk_partial"
+  size="$(stat -c '%s' "$apk_partial")"
+  sha256="$(sha256sum "$apk_partial" | cut -d ' ' -f 1)"
+  built_at="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+  mv -f "$apk_partial" "$apk_dir/$name"
+  printf '{"version":"%s","versionCode":%s,"size":%s,"sha256":"%s","commit":"%s","builtAt":"%s"}\n' \
+    "$version" "$version_code" "$size" "$sha256" "$new_commit" "$built_at" >"$latest_partial"
+  chmod 644 "$latest_partial"
+  # Une fois latest.json en place, la construction est faite : un signal
+  # n'y change plus rien.
+  trap '' TERM INT
+  mv -f "$latest_partial" "$apk_dir/latest.json"
+  partial_files=()
+  printf '%s\n' "$new_commit" >"$state_file"
+  rm -f "$failed_file"
+  trap - TERM INT
+  log "APK $version prêt : $name ($size octets), commit $new_commit"
+  prune_apks "$name"
+}
+
+main "$@"
