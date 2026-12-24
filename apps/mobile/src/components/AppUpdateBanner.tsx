@@ -5,6 +5,9 @@ import { hideAppUpdateBanner, installAppUpdate, useAppUpdateStore } from '../upd
 import { Icon } from './Icon';
 import { Download, X } from './icons';
 
+/** The height of the button « Installer », drawn smaller than its touch area (mockup, part 1). */
+const INSTALL_PILL_HEIGHT = 36;
+
 /**
  * The banner of a version ready, at the top of the opening screen (#509, mockup part 1): until it
  * is installed, unless its cross hid it — until the next version.
@@ -26,7 +29,9 @@ export function AppUpdateBanner() {
         style={styles.install}
         onPress={() => void installAppUpdate()}
       >
-        <Text style={styles.installText}>Installer</Text>
+        <View testID="update-banner-install" style={styles.installPill}>
+          <Text style={styles.installText}>Installer</Text>
+        </View>
       </Pressable>
       <Pressable
         accessibilityRole="button"
@@ -48,18 +53,25 @@ const styles = StyleSheet.create({
     marginHorizontal: spacing[3],
     paddingLeft: spacing[3],
     borderWidth: 1,
-    borderColor: colors.borderStrong,
+    borderColor: colors.accentBorder,
     borderRadius: radii.control,
-    backgroundColor: colors.surface,
+    backgroundColor: colors.accentDim,
   },
   text: { flex: 1, color: colors.text, fontFamily: fontFamily.regular, fontSize: fontSize.body },
   version: { color: colors.textStrong, fontFamily: fontFamily.semiBold },
-  install: {
-    minHeight: MIN_TOUCH,
+  install: { minHeight: MIN_TOUCH, justifyContent: 'center' },
+  installPill: {
+    minHeight: INSTALL_PILL_HEIGHT,
     justifyContent: 'center',
-    paddingHorizontal: spacing[2],
+    paddingHorizontal: spacing[3],
+    borderRadius: radii.control,
+    backgroundColor: colors.primaryButton,
   },
-  installText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  installText: {
+    color: colors.onPrimaryButton,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.body,
+  },
   hide: {
     minWidth: MIN_TOUCH,
     minHeight: MIN_TOUCH,

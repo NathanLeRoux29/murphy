@@ -6,7 +6,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppUpdateBanner } from '../../src/components/AppUpdateBanner';
 import { AppUpdateSection } from '../../src/components/AppUpdateSection';
 import { AppUpdateSheet } from '../../src/components/AppUpdateSheet';
-import { MIN_TOUCH } from '../../src/theme';
+import { colors, MIN_TOUCH } from '../../src/theme';
 import {
   answerUpdateExplanation,
   checkAppUpdateNow,
@@ -146,6 +146,22 @@ describe('le bandeau de l’accueil (#509)', () => {
     expect(hideAppUpdateBanner).toHaveBeenCalledWith(262);
     expect(minHeightOf('Cacher la mise à jour')).toBeGreaterThanOrEqual(MIN_TOUCH);
     expect(minHeightOf('Installer la version 0.1.262')).toBeGreaterThanOrEqual(MIN_TOUCH);
+  });
+
+  it('a l’allure de la maquette : fond violet sombre, « Installer » en bouton plein', async () => {
+    await render(<AppUpdateBanner />);
+    await show({ kind: 'ready', release: NEXT });
+    const banner = StyleSheet.flatten(
+      screen.getByTestId('update-banner').props['style'] as ViewStyle,
+    );
+    expect(banner).toMatchObject({
+      backgroundColor: colors.accentDim,
+      borderColor: colors.accentBorder,
+    });
+    const pill = StyleSheet.flatten(
+      screen.getByTestId('update-banner-install').props['style'] as ViewStyle,
+    );
+    expect(pill.backgroundColor).toBe(colors.primaryButton);
   });
 
   it('reste caché pour la version cachée, et revient pour la suivante', async () => {

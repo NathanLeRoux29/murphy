@@ -20,6 +20,8 @@ export const colors = Object.freeze({
   accent: '#A78BFA',
   /** Fond violet sombre : source mise en évidence, numéro d'une source dans le texte. */
   accentDim: '#2A2140',
+  /** Liseré violet d'un bandeau sur `accentDim` (la mise à jour prête, maquette des mises à jour). */
+  accentBorder: '#3B2F5C',
   danger: '#F87171',
   /** Texte de succès, posé sur `successBackground`. */
   success: '#86EFAC',
