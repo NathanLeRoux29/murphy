@@ -18,6 +18,7 @@ import { RetryButton, trainingStyles } from '../../components/TrainingParts';
 import { TrainingProfile, type ProfileRead } from '../../components/TrainingProfile';
 import { TrainingWeek } from '../../components/TrainingWeek';
 import { useFocusLoad } from '../../components/useFocusLoad';
+import { RefreshFailed } from '../../components/RefreshFailed';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** The first message of the discussion that builds the program (mockup section 8). */
@@ -117,6 +118,7 @@ export default function TrainingScreen() {
             <RetryButton onPress={retry} />
           </>
         )}
+        {load.stage === 'ready' && load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
         {load.stage === 'ready' &&
           (load.value.active.program === null || load.value.active.currentWeek === null ? (
             <EmptyState />
@@ -147,6 +149,7 @@ export default function TrainingScreen() {
                 <TrainingHistory
                   currentWeek={load.value.active.currentWeek}
                   shownWeek={historyWeek}
+                  pageRefreshFailed={load.refreshFailed === true}
                   onShowWeek={(y) => {
                     scroll.current?.scrollTo({ y: contentY.current + y, animated: true });
                   }}
@@ -157,6 +160,7 @@ export default function TrainingScreen() {
                   profile={load.value.profile}
                   today={load.value.active.today}
                   onRetryProfile={reread}
+                  pageRefreshFailed={load.refreshFailed === true}
                 />
               )}
             </View>

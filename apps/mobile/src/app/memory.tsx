@@ -1,6 +1,6 @@
 import { MAX_MEMORY_FACTS, type MemoryFact } from '@murphy/shared';
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -59,7 +59,7 @@ function attempt(change: () => Promise<void>, onNotFound?: () => void): Promise<
  * The memory card, opened from Réglages (« Mémoire  N / 100 »), and from the panel of the line
  * « Murphy a retenu » under a reply (through `openMemory`): how full it is, the facts from the most recently learned on, and what
  * the owner can do with them (correct, delete, add by hand, erase everything). Read once when the
- * screen opens; each change waits for the server.
+ * screen opens, and again with « Réessayer » after a failure; each change waits for the server.
  */
 export default function MemoryScreen() {
   const insets = useSafeAreaInsets();
@@ -68,7 +68,11 @@ export default function MemoryScreen() {
   // Counted once per render: the dates of the facts are read against it.
   const now = new Date();
 
-  useEffect(() => {
+  const cancelRead = useRef<(() => void) | null>(null);
+
+  /** Reads the card; a new read, or the screen closing, drops the one still on its way. */
+  const read = useCallback(() => {
+    cancelRead.current?.();
     let current = true;
     memoryApi.listFacts().then(
       (facts) => {
@@ -78,10 +82,14 @@ export default function MemoryScreen() {
         if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(error)) });
       },
     );
-    return () => {
+    const cancel = () => {
       current = false;
     };
+    cancelRead.current = cancel;
+    return cancel;
   }, []);
+
+  useEffect(() => read(), [read]);
 
   const facts = load.stage === 'ready' ? load.facts : [];
 
@@ -162,9 +170,24 @@ export default function MemoryScreen() {
     >
       {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
       {load.stage === 'failed' && (
-        <Text accessibilityLiveRegion="polite" style={styles.errorText}>
-          {load.message}
-        </Text>
+        <View style={styles.failed}>
+          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+            {load.message}
+          </Text>
+          {/* Lue une fois à l'ouverture : après une coupure, sans « Réessayer », il fallait
+              quitter l'écran et y revenir (#520). */}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Réessayer"
+            style={styles.retry}
+            onPress={() => {
+              setLoad({ stage: 'loading' });
+              read();
+            }}
+          >
+            <Text style={styles.retryText}>Réessayer</Text>
+          </Pressable>
+        </View>
       )}
       {load.stage === 'ready' && (
         <View testID="memory-content" style={styles.body}>
@@ -357,6 +380,17 @@ const styles = StyleSheet.create({
   body: { gap: spacing[3] },
   hint: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: fontSize.caption },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
+  failed: { gap: spacing[2] },
+  retry: {
+    minHeight: MIN_TOUCH,
+    alignSelf: 'flex-start',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radii.control,
+    paddingHorizontal: spacing[4],
+  },
+  retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   gauge: { gap: spacing[2] },
   gaugeLabels: { flexDirection: 'row', justifyContent: 'space-between' },
   gaugeLabel: {

@@ -10,6 +10,7 @@ import { CalendarPanel } from '../components/CalendarPanel';
 import { Icon } from '../components/Icon';
 import { Ban, Check, ChevronRight, TriangleAlert } from '../components/icons';
 import { useFocusLoad } from '../components/useFocusLoad';
+import { RefreshFailed } from '../components/RefreshFailed';
 import { syncMailAlerts } from '../mail/app';
 import { listenForeground } from '../state/conversations';
 import {
@@ -176,6 +177,7 @@ export default function GoogleSettingsScreen() {
       style={styles.screen}
       contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
+      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
       <View style={styles.card}>
         <StateLine status={status} />
         <Text style={styles.section}>Ce que Murphy peut faire</Text>

@@ -6,7 +6,7 @@ import { ConversationActions, type ConversationAction } from '../../components/C
 import { DrawerContent } from '../../components/DrawerContent';
 import { useConversationStore } from '../../state/conversations';
 import { useMessageStore } from '../../state/messages';
-import { refresh } from '../../state/refresh';
+import { refreshConversationList } from '../../state/refresh';
 import { colors, headerScreenOptions, radii } from '../../theme';
 
 /** The conversation on screen, from the menu's navigation state; `null` on another screen. */
@@ -49,8 +49,10 @@ function Menu({ state, navigation }: DrawerContentComponentProps) {
 
   useEffect(() => {
     if (!open) return;
-    // Counted again once the list is read.
-    void refresh().finally(() => {
+    // Only the list is read (#520): the open conversation is read again back to the foreground,
+    // and reading it here would redraw it behind the opening of the menu. Counted again once the
+    // list is read.
+    void refreshConversationList().finally(() => {
       setNow(new Date());
     });
   }, [open]);

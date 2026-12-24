@@ -32,6 +32,7 @@ import { listenForeground, useConversationStore } from '../state/conversations';
 import { openMailAlerts } from '../state/mailAlerts';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
+import { syncWithServer } from '../state/serverSync';
 import { openTrainingTurn } from '../state/trainingTurn';
 import { useVoiceStore } from '../state/voice';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
@@ -91,12 +92,8 @@ function useRefresh(settings: Settings | null | undefined): void {
         () => {
           useMessageStore.getState().resumeActionWatch('background');
           void refresh();
-          void syncAppReminders();
-          void syncTrainingReview();
-          void syncBriefing();
-          void syncMailAlerts();
-          void syncAppUpdates();
-          void useVoiceStore.getState().refresh();
+          // Les mêmes synchronisations qu'après une reconnexion (#520).
+          syncWithServer();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {

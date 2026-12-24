@@ -5,6 +5,7 @@ import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-rout
 import { AccessibilityInfo, Alert, Linking } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
+import * as reminderFormat from '../../src/format/reminders';
 import { setRemindersExactAlarm, useRemindersPermission } from '../../src/reminders/state';
 import * as remindersApp from '../../src/reminders/app';
 import { useConversationStore } from '../../src/state/conversations';
@@ -430,6 +431,31 @@ describe('l’écran Rappels', () => {
     expect(textsIn('reminders-upcoming')).toHaveLength(4);
   });
 
+  it('une relecture qui échoue garde les rappels affichés, avec « Pas pu actualiser · Réessayer » (#520)', async () => {
+    const state = defaultState();
+    await openPage(state);
+
+    state.offline = true;
+    await act(async () => {
+      notifyRemindersChanged();
+      await Promise.resolve();
+    });
+
+    const banner = await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
+    expect(within(banner).getByText('Pas pu actualiser · Réessayer')).toBeOnTheScreen();
+    expect(textsIn('reminders-upcoming')).toHaveLength(4);
+    expect(screen.queryByTestId('reminders-failed')).not.toBeOnTheScreen();
+
+    state.offline = false;
+    state.active.push(reminder('Sortir les poubelles', '2026-12-14T07:00:00.000Z'));
+    await fireEvent.press(banner);
+
+    await waitFor(() => {
+      expect(textsIn('reminders-upcoming')).toHaveLength(5);
+    });
+    expect(screen.queryByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toBeNull();
+  });
+
   it('crée un rappel par « + », puis relit la page et resynchronise les notifications', async () => {
     const sync = jest.spyOn(remindersApp, 'syncAppReminders');
     const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
@@ -525,6 +551,61 @@ describe('l’écran Rappels', () => {
       'Minuteur arrêté sur le téléphone. Le serveur le saura dès qu’il sera joignable.',
     );
     expect(screen.queryByTestId('timer-row')).not.toBeOnTheScreen();
+  });
+
+  it('le message de l’arrêt en attente s’efface quand une relecture réussie ne montre plus le minuteur (#520)', async () => {
+    jest.spyOn(remindersApp, 'stopTimer').mockResolvedValue('queued');
+    const state = defaultState();
+    await openPage(state);
+    await fireEvent.press(screen.getByRole('button', { name: 'Arrêter le minuteur Pâtes' }));
+    const notice =
+      'Minuteur arrêté sur le téléphone. Le serveur le saura dès qu’il sera joignable.';
+    await screen.findByText(notice);
+
+    // Une relecture qui échoue ne dit rien de l'arrêt : le message reste.
+    state.offline = true;
+    await act(async () => {
+      notifyRemindersChanged();
+      await Promise.resolve();
+    });
+    await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
+    expect(screen.getByText(notice)).toBeOnTheScreen();
+
+    // Relu avec succès, le serveur montre encore le minuteur en marche : l'arrêt n'est pas
+    // arrivé, le message reste.
+    state.offline = false;
+    await act(async () => {
+      notifyRemindersChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toBeNull();
+    });
+    expect(screen.getByText(notice)).toBeOnTheScreen();
+
+    state.timers = [];
+    await act(async () => {
+      notifyRemindersChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText(notice)).toBeNull();
+    });
+  });
+
+  it('un minuteur fait avancer sa seule ligne chaque seconde, pas toute la page (#520)', async () => {
+    const sections = jest.spyOn(reminderFormat, 'reminderSections');
+    await openPage();
+    expect(screen.getByTestId('timer-countdown')).toHaveTextContent('08:42');
+    const before = sections.mock.calls.length;
+
+    await act(() => {
+      jest.advanceTimersByTime(5_000);
+    });
+
+    expect(screen.getByTestId('timer-countdown')).toHaveTextContent('08:37');
+    expect(sections.mock.calls.length).toBe(before);
   });
 
   it('le retour ramène à l’écran d’avant, ou à l’accueil quand la page a ouvert l’appli', async () => {
