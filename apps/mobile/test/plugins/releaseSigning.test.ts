@@ -126,6 +126,13 @@ describe('applyReleaseSigning', () => {
         ),
       ),
     ).toThrow(/buildTypes\.release/);
+    // buildTypes avant signingConfigs : la config release serait lue avant d'être déclarée.
+    const signingConfigs = block(TEMPLATE, /^ {4}signingConfigs \{/m);
+    const buildTypes = block(TEMPLATE, /^ {4}buildTypes \{/m);
+    const swapped = TEMPLATE.replace(signingConfigs, '@@SC@@')
+      .replace(buildTypes, signingConfigs)
+      .replace('@@SC@@', buildTypes);
+    expect(() => applyReleaseSigning(swapped)).toThrow(/ordre/);
     expect(() => applyReleaseSigning(TEMPLATE.replace(/^android \{/m, 'androidx {'))).toThrow(
       /android/,
     );

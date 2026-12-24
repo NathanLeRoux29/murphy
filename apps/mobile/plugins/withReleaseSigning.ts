@@ -93,6 +93,10 @@ export function applyReleaseSigning(gradle: string): string {
 
   const afterDebug = debugConfig.index + debugConfig[0].length;
   const releaseLine = releaseType.index + releaseType[0].length - DEBUG_SIGNING.length;
+  // `murphyReleaseSigning`, then `signingConfigs.release`, are declared before they are read.
+  if (!(android.index < debugConfig.index && afterDebug <= releaseType.index)) {
+    throw shapeChanged('l’ordre android, signingConfigs, buildTypes');
+  }
   const indent = debugConfig[2] ?? '';
   return (
     clean.slice(0, android.index) +
