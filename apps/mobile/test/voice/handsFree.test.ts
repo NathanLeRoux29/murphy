@@ -1,3 +1,5 @@
+import { speechSentences } from '@murphy/shared';
+
 import { ApiError } from '../../src/api/errors';
 import {
   CARD_CANCELLED,
@@ -12,6 +14,7 @@ import {
   LONG_REPLY_CHARS,
   NOT_UNDERSTOOD,
   spokenPart,
+  spokenSentences,
   type DecideOutcome,
   type HandsFreeDeps,
   type ReplyOutcome,
@@ -82,7 +85,7 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
       return answer.promise;
     }),
     discard: jest.fn<undefined, [string]>(),
-    send: jest.fn<Promise<ReplyOutcome>, [string]>(() => {
+    send: jest.fn<Promise<ReplyOutcome>, [string, (said: string) => void]>(() => {
       const answer = deferred<ReplyOutcome>();
       replies.push(answer);
       return answer.promise;
@@ -233,7 +236,10 @@ describe('mains libres : la boucle (#415)', () => {
 
     // Le son n'est jamais gardé.
     expect(harness.deps.discard).toHaveBeenCalledWith('file:///cache/rec-1.m4a');
-    expect(harness.deps.send).toHaveBeenCalledWith('Et demain, j’ai quoi comme séance ?');
+    expect(harness.deps.send).toHaveBeenCalledWith(
+      'Et demain, j’ai quoi comme séance ?',
+      expect.any(Function),
+    );
     expect(harness.store.getState()).toMatchObject({
       phase: 'thinking',
       mood: 'reflechit',
@@ -755,7 +761,7 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
 
     // La phrase suivante repart comme un message : la carte quitte l'écran.
     await say(harness, 'Et vendredi ?');
-    expect(harness.deps.send).toHaveBeenLastCalledWith('Et vendredi ?');
+    expect(harness.deps.send).toHaveBeenLastCalledWith('Et vendredi ?', expect.any(Function));
     expect(harness.store.getState().cards).toEqual([]);
   });
 
@@ -783,7 +789,7 @@ describe('mains libres : confirmer une carte à la voix (#415)', () => {
     await say(harness, 'Et vendredi ?');
 
     expect(harness.deps.decide).not.toHaveBeenCalled();
-    expect(harness.deps.send).toHaveBeenLastCalledWith('Et vendredi ?');
+    expect(harness.deps.send).toHaveBeenLastCalledWith('Et vendredi ?', expect.any(Function));
   });
 
   it.each(['Oui.', 'Non.'])(
@@ -1026,7 +1032,10 @@ describe('mains libres : une autre demande pendant qu’une carte attend (#522)'
 
     expect(harness.deps.decide).not.toHaveBeenCalled();
     expect(harness.deps.speak).not.toHaveBeenCalledWith(NOT_UNDERSTOOD);
-    expect(harness.deps.send).toHaveBeenLastCalledWith('Non, mets-le plutôt à onze heures.');
+    expect(harness.deps.send).toHaveBeenLastCalledWith(
+      'Non, mets-le plutôt à onze heures.',
+      expect.any(Function),
+    );
     // La carte, toujours à décider, reste à l'écran pendant qu'il réfléchit.
     expect(harness.store.getState()).toMatchObject({
       phase: 'thinking',
@@ -1088,7 +1097,10 @@ describe('mains libres : une autre demande pendant qu’une carte attend (#522)'
     await say(harness, 'Oui, supprime-la, et la suivante aussi.');
 
     expect(harness.deps.decide).not.toHaveBeenCalled();
-    expect(harness.deps.send).toHaveBeenLastCalledWith('Oui, supprime-la, et la suivante aussi.');
+    expect(harness.deps.send).toHaveBeenLastCalledWith(
+      'Oui, supprime-la, et la suivante aussi.',
+      expect.any(Function),
+    );
   });
 
   it('une réponse courte incomprise : il redemande « oui ou non ? »', async () => {
@@ -1294,5 +1306,193 @@ describe('mains libres : une réponse longue, écrite dans la discussion (#523)'
   it('une réponse longue d’un seul paragraphe se lit en entier', () => {
     const text = 'Une phrase assez longue. '.repeat(30).trim();
     expect(spokenPart(text)).toBe(text);
+  });
+});
+
+describe('mains libres : ce qui se lit d’une réponse qui arrive (#521)', () => {
+  it('pendant le flux : les phrases finies, jamais la dernière, qui peut encore continuer', () => {
+    expect(spokenSentences('Demain, pluie. Prends', false)).toEqual({
+      sentences: ['Demain, pluie.'],
+      complete: false,
+    });
+    expect(spokenSentences('Demain, pluie.', false).sentences).toEqual([]);
+  });
+
+  it('ne coupe ni après « M. », ni dans un nombre décimal, ni dans « 10 h 30 »', () => {
+    expect(spokenSentences('M. Martin arrive à 10 h 30. Il', false).sentences).toEqual([
+      'M. Martin arrive à 10 h 30.',
+    ]);
+    expect(spokenSentences('Il fait 10.', false).sentences).toEqual([]);
+    expect(spokenSentences('Il fait 10.5 degrés. Demain', false).sentences).toEqual([
+      'Il fait 10.5 degrés.',
+    ]);
+  });
+
+  it('à la fin : tout, la dernière phrase comprise', () => {
+    expect(spokenSentences('Demain, pluie. Prends un parapluie', true)).toEqual({
+      sentences: ['Demain, pluie.', 'Prends un parapluie.'],
+      complete: true,
+    });
+  });
+
+  it('le premier paragraphe fini se lit ; la suite attend de savoir si la réponse est longue', () => {
+    expect(spokenSentences('Demain, pluie.\n\nPense au', false)).toEqual({
+      sentences: ['Demain, pluie.'],
+      complete: false,
+    });
+    expect(spokenSentences('Demain, pluie.\n\nPense au parapluie.', true).sentences).toEqual([
+      'Demain, pluie.',
+      'Pense au parapluie.',
+    ]);
+  });
+
+  it('une réponse longue : son premier paragraphe, puis « La suite est écrite dans la discussion. »', () => {
+    const long = `Voici la recette du far breton.\n\n${'- une étape\n'.repeat(60)}`;
+
+    expect(spokenSentences(long.slice(0, 300), false).complete).toBe(false);
+    expect(spokenSentences(long, false)).toEqual({
+      sentences: ['Voici la recette du far breton.', LATER_IN_WRITING],
+      complete: true,
+    });
+    const written = `Je l’ai écrite dans la discussion.\n\n${'- une étape\n'.repeat(60)}`;
+    expect(spokenSentences(written, false).sentences).toEqual([
+      'Je l’ai écrite dans la discussion.',
+    ]);
+  });
+
+  it.each([
+    'Demain, pluie. Prends un parapluie.',
+    'Un.\n\nDeux. Trois.',
+    `Voici la recette.\n\n${'- une étape\n'.repeat(60)}`,
+    'Une phrase assez longue. '.repeat(30),
+  ])('à la fin, se lit comme spokenPart (%#)', (text) => {
+    expect(spokenSentences(text, true).sentences).toEqual(speechSentences(spokenPart(text)));
+  });
+});
+
+describe('mains libres : lire la réponse au fil du flux (#521)', () => {
+  /** The voice of the reply under way: the sentences read so far, given to the loop. */
+  function along(harness: Harness, said: string): void {
+    const call = harness.deps.send.mock.calls.at(-1);
+    if (call === undefined) throw new Error('Rien n’est envoyé.');
+    call[1](said);
+  }
+
+  /** The reply ends, its reading under way: `reading` says when it is over. */
+  async function ended(
+    harness: Harness,
+    text: string,
+    pending: { id: string; strict?: boolean }[] = [],
+  ): Promise<Deferred<SpeakOutcome>> {
+    for (const card of pending) harness.pending.add(card.id);
+    const reading = deferred<SpeakOutcome>();
+    last(harness.replies).resolve({
+      kind: 'reply',
+      text,
+      pending: pending.map((card) => ({ id: card.id, strict: card.strict ?? false })),
+      reading: reading.promise,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    return reading;
+  }
+
+  it('parle dès la première phrase, puis réécoute seulement après la dernière', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Quel temps demain à Brest ?');
+
+    along(harness, 'Demain à Brest, pluie.');
+
+    expect(harness.store.getState()).toMatchObject({
+      phase: 'speaking',
+      mood: 'parle',
+      said: 'Demain à Brest, pluie.',
+    });
+    along(harness, 'Demain à Brest, pluie. Prends un parapluie.');
+    expect(harness.store.getState().said).toBe('Demain à Brest, pluie. Prends un parapluie.');
+
+    const reading = await ended(harness, 'Demain à Brest, pluie. Prends un parapluie.');
+    // Déjà lue au fil du flux : rien n'est relu.
+    expect(harness.deps.speak).not.toHaveBeenCalled();
+    expect(harness.store.getState().phase).toBe('speaking');
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+
+    reading.resolve('done');
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+    expect(harness.store.getState()).toMatchObject({ phase: 'listening', mood: 'ecoute' });
+    expect(harness.recorder.start).toHaveBeenCalledTimes(2);
+  });
+
+  it('les cartes ne sont demandées qu’une fois la réponse finie', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Ajoute le dentiste jeudi.');
+    along(harness, 'J’ajoute le dentiste jeudi.');
+
+    expect(harness.store.getState().asking).toEqual([]);
+
+    const reading = await ended(harness, 'J’ajoute le dentiste jeudi. Je confirme ?', [
+      { id: 'a1' },
+    ]);
+    expect(harness.store.getState()).toMatchObject({ asking: [{ id: 'a1' }], cards: ['a1'] });
+    reading.resolve('done');
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+
+    await say(harness, 'Oui.');
+    expect(harness.deps.decide).toHaveBeenCalledWith(['a1'], 'confirm');
+  });
+
+  it.each(['interrupt', 'pause'] as const)(
+    '%s pendant la lecture au fil du flux arrête la réponse et la lecture',
+    async (action) => {
+      const harness = setup();
+      await open(harness);
+      await say(harness, 'Quel temps demain ?');
+      along(harness, 'Demain, pluie.');
+
+      harness.store.getState()[action]();
+
+      expect(harness.deps.stopReply).toHaveBeenCalledTimes(1);
+      expect(harness.deps.stopSpeaking).toHaveBeenCalled();
+      // Ce qui arrive ensuite de ce tour ne change plus rien.
+      along(harness, 'Demain, pluie. Et du vent.');
+      expect(harness.store.getState().said).toBe('Demain, pluie.');
+      await ended(harness, 'Demain, pluie. Et du vent.');
+      expect(harness.store.getState().phase).not.toBe('speaking');
+    },
+  );
+
+  it('la réponse échoue en cours de route : finit de lire ce qui est parti, puis dit l’échec', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Quel temps demain ?');
+    along(harness, 'Demain, pluie.');
+    const reading = deferred<SpeakOutcome>();
+
+    last(harness.replies).resolve({
+      kind: 'failed',
+      notice: 'La réponse a été coupée.',
+      reading: reading.promise,
+    });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.deps.speak).not.toHaveBeenCalled();
+
+    reading.resolve('done');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(harness.deps.speak).toHaveBeenLastCalledWith('La réponse a été coupée.');
+  });
+
+  it('la voix échoue en cours de lecture : une vibration, le message, et il réécoute', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Quel temps demain ?');
+    along(harness, 'Demain, pluie.');
+    const reading = await ended(harness, 'Demain, pluie.');
+
+    reading.resolve('failed');
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+
+    expect(harness.deps.buzz).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState()).toMatchObject({ phase: 'listening', notice: SPEECH_FAILED });
   });
 });

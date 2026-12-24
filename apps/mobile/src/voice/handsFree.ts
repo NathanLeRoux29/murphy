@@ -1,3 +1,4 @@
+import { speechSentences } from '@murphy/shared';
 import { createStore } from 'zustand/vanilla';
 
 import type { MurphyMood } from '../components/Murphy';
@@ -58,6 +59,32 @@ export function spokenPart(text: string): string {
 }
 
 /**
+ * What the voice reads of a reply that streams (#521), as `content` stands: the sentences it can
+ * read already, all of them once `done`, and whether nothing more will be read (`complete`). The
+ * last sentence waits for what follows it, which may still change it (« M. », « 10.5 »); a
+ * second paragraph waits to know whether the reply is long, of which only the first is read,
+ * then `LATER_IN_WRITING` (`spokenPart`). Once the reply is done, the same as `spokenPart`.
+ */
+export function spokenSentences(
+  content: string,
+  done: boolean,
+): { sentences: string[]; complete: boolean } {
+  const reply = content.trim();
+  const cut = reply.search(/\n\s*\n/u);
+  const first = cut === -1 ? reply : reply.slice(0, cut).trim();
+  if (cut !== -1 && reply.length > LONG_REPLY_CHARS) {
+    const said = speechSentences(first);
+    return {
+      sentences: first.includes('dans la discussion') ? said : [...said, LATER_IN_WRITING],
+      complete: true,
+    };
+  }
+  if (done) return { sentences: speechSentences(reply), complete: true };
+  if (cut !== -1) return { sentences: speechSentences(first), complete: false };
+  return { sentences: speechSentences(reply).slice(0, -1), complete: false };
+}
+
+/**
  * How long the microphone stays shut once Murphy's voice ends or is cut: the end of his voice,
  * and its echo in the room, is not recorded, where it could be heard as a « oui ». A first
  * guess: à ajuster sur vrai téléphone.
@@ -85,10 +112,19 @@ export interface AskingCard {
 }
 
 /** How a reply to what was said ended. */
+/**
+ * How a reply to what was said ended. `reading`: the reply was read aloud as it came (#521), its
+ * reading ends then; without it, the reply is still to read.
+ */
 export type ReplyOutcome =
-  | { kind: 'reply'; text: string; pending: readonly AskingCard[] }
+  | {
+      kind: 'reply';
+      text: string;
+      pending: readonly AskingCard[];
+      reading?: Promise<SpeakOutcome> | undefined;
+    }
   | { kind: 'stopped' }
-  | { kind: 'failed'; notice: string };
+  | { kind: 'failed'; notice: string; reading?: Promise<SpeakOutcome> | undefined };
 
 /** How a reading aloud ended. */
 export type SpeakOutcome = 'done' | 'stopped' | 'failed';
@@ -108,8 +144,11 @@ export interface HandsFreeDeps {
   transcribe(uri: string, signal: AbortSignal): Promise<string>;
   /** Deletes a recording: the sound is never kept. */
   discard(uri: string): void;
-  /** Sends what was said, as said aloud, and waits for the end of Murphy's reply. */
-  send(text: string): Promise<ReplyOutcome>;
+  /**
+   * Sends what was said, as said aloud, and waits for the end of Murphy's reply. Its sentences
+   * may be read as they come (#521): `speaking` hears of what is read so far, each time it grows.
+   */
+  send(text: string, speaking: (said: string) => void): Promise<ReplyOutcome>;
   /** Stops the reply under way, as the square of the input bar does. */
   stopReply(): void;
   /** Reads `text` aloud, and waits for its end. */
@@ -372,7 +411,11 @@ export function createHandsFree(deps: HandsFreeDeps) {
       waiting: readonly AskingCard[] = [],
     ): Promise<void> {
       set({ asking: [], ...(waiting.length > 0 ? {} : { cards: [] }) });
-      await follow(own, deps.send(text), waiting);
+      // Read as it comes: Murphy speaks from the first sentence on (#521).
+      const speaking = (said: string): void => {
+        if (own === turn) set({ phase: 'speaking', mood: 'parle', said });
+      };
+      await follow(own, deps.send(text, speaking), waiting);
     }
 
     /**
@@ -395,6 +438,11 @@ export function createHandsFree(deps: HandsFreeDeps) {
         return;
       }
       if (reply.kind === 'failed') {
+        // What was read of it first, to its end.
+        if (reply.reading !== undefined) {
+          await reply.reading;
+          if (own !== turn) return;
+        }
         await failed(own, reply.notice);
         return;
       }
@@ -405,6 +453,12 @@ export function createHandsFree(deps: HandsFreeDeps) {
           ? { asking: reply.pending, cards: reply.pending.map((card) => card.id) }
           : { asking: waiting.filter((card) => deps.stillPending(card.id)) },
       );
+      // Read as it came: listens again once its last sentence is said.
+      if (reply.reading !== undefined) {
+        if (get().phase !== 'speaking') set({ phase: 'speaking', mood: 'parle' });
+        heardOut(own, await reply.reading);
+        return;
+      }
       if (reply.text.trim() === '') {
         listen();
         return;
@@ -470,10 +524,18 @@ export function createHandsFree(deps: HandsFreeDeps) {
     ): Promise<void> {
       set({ phase: 'speaking', mood, said: text });
       const outcome = await deps.speak(text);
+      if (next !== undefined) {
+        if (own !== turn) return;
+        if (outcome === 'failed') deps.buzz?.();
+        await next();
+      } else heardOut(own, outcome);
+    }
+
+    /** Murphy's voice is over, as `outcome`: he listens again, once its echo dies away. */
+    function heardOut(own: number, outcome: SpeakOutcome): void {
       if (own !== turn) return;
       if (outcome === 'failed') deps.buzz?.();
-      if (next !== undefined) await next();
-      else listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
+      listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
     }
 
     /**

@@ -163,6 +163,18 @@ function spokenBy(found: FakePlayer): string | null {
   return new URL(uri).searchParams.get('text');
 }
 
+/** Murphy reads all he has to say, piece after piece, as the players come. */
+async function readAll(): Promise<void> {
+  for (let piece = 0; piece < 20; piece += 1) {
+    const playing = audioFake.players.find((found) => found.plays > 0 && !found.removed);
+    if (playing === undefined) return;
+    await act(() => {
+      playing.start();
+      playing.finish();
+    });
+  }
+}
+
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
 let transcribe: jest.SpyInstance;
 
@@ -320,6 +332,78 @@ describe('écran mains libres (#415)', () => {
     expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
   });
 
+  it('lit la réponse au fil du flux : la première phrase avant la fin, la suite ensuite (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+    expect(spokenBy(lastPlayer())).toBe('Demain, pluie à Brest.');
+    expect(await screen.findByText('Murphy parle')).toBeOnTheScreen();
+    const first = lastPlayer();
+    await act(() => {
+      first.start();
+    });
+
+    server.streams[0]?.push(delta('parapluie.'), done);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(2);
+    });
+    // La suite est demandée d'avance pendant que la première phrase joue, une seule fois.
+    expect(spokenBy(lastPlayer())).toBe('Prends un parapluie.');
+    expect(lastPlayer().plays).toBe(0);
+    expect(lastRecorder().isRecording).toBe(false);
+
+    await act(() => {
+      first.finish();
+    });
+    expect(lastPlayer().plays).toBe(1);
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+    await advance(ECHO_GUARD_MS);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+    expect(audioFake.players.map(spokenBy)).toEqual([
+      'Demain, pluie à Brest.',
+      'Prends un parapluie.',
+    ]);
+  });
+
+  it('un toucher pendant la lecture au fil du flux coupe la voix et la réponse (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+    const speaking = lastPlayer();
+    await act(() => {
+      speaking.start();
+    });
+
+    await press('Couper Murphy');
+
+    expect(speaking.removed).toBe(true);
+    expect(server.streams[0]?.aborted()).toBe(true);
+    await advance(ECHO_GUARD_MS);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+    expect(audioFake.players).toHaveLength(1);
+  });
+
   it('un toucher pendant qu’il parle le coupe, et il réécoute', async () => {
     const server = startServer();
     await openHandsFree();
@@ -462,10 +546,7 @@ describe('écran mains libres (#415)', () => {
 
     expect(await screen.findByTestId('action-card')).toBeOnTheScreen();
     expect(screen.getByText('Réponds « oui » ou « non »')).toBeOnTheScreen();
-    await act(() => {
-      lastPlayer().start();
-      lastPlayer().finish();
-    });
+    await readAll();
     await advance(ECHO_GUARD_MS);
     transcribe.mockResolvedValue('Oui.');
     await talk();
@@ -503,10 +584,7 @@ describe('écran mains libres (#415)', () => {
     await waitFor(() => {
       expect(audioFake.players.length).toBeGreaterThan(0);
     });
-    await act(() => {
-      lastPlayer().start();
-      lastPlayer().finish();
-    });
+    await readAll();
     await advance(ECHO_GUARD_MS);
     transcribe.mockResolvedValue('Oui.');
     await talk();
@@ -593,10 +671,7 @@ describe('écran mains libres (#415)', () => {
       done,
     );
     expect(await screen.findByTestId('action-card')).toBeOnTheScreen();
-    await act(() => {
-      lastPlayer().start();
-      lastPlayer().finish();
-    });
+    await readAll();
     await advance(ECHO_GUARD_MS);
     const players = audioFake.players.length;
 

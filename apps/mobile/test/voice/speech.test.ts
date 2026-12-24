@@ -348,3 +348,131 @@ describe('lecture et arrière-plan', () => {
     expect(store.getState().reading).toBe('m1');
   });
 });
+
+describe('lecture au fil d’une réponse qui arrive (#521)', () => {
+  it('ouvre une lecture sans morceau, puis joue le premier dès qu’il arrive', async () => {
+    const store = setup();
+
+    store.getState().open('h1');
+    await settle();
+    expect(store.getState().reading).toBe('h1');
+    expect(audioFake.players).toHaveLength(0);
+    expect(audioFake.modes).toContainEqual({ allowsRecording: false, playsInSilentMode: true });
+
+    store.getState().append('h1', [SENTENCE_A]);
+
+    expect(audioFake.players).toHaveLength(1);
+    expect(textOf(player(0))).toBe(SENTENCE_A);
+    expect(player(0).plays).toBe(1);
+  });
+
+  it('un morceau ajouté pendant que le précédent joue est demandé d’avance, puis joué à sa suite', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+    player(0).start();
+
+    store.getState().append('h1', [SENTENCE_B]);
+
+    expect(audioFake.players).toHaveLength(2);
+    expect(textOf(player(1))).toBe(SENTENCE_B);
+    expect(player(1).plays).toBe(0);
+    player(0).finish();
+    expect(player(1).plays).toBe(1);
+  });
+
+  it('ajouté avant que le précédent ne joue : demandé quand il joue', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A, SENTENCE_B]);
+    expect(audioFake.players).toHaveLength(1);
+
+    player(0).start();
+
+    expect(audioFake.players.map(textOf)).toEqual([SENTENCE_A, SENTENCE_B]);
+  });
+
+  it('le précédent fini avant que le suivant n’arrive : la lecture attend, puis le joue', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+    player(0).start();
+    player(0).finish();
+
+    expect(store.getState()).toMatchObject({ reading: 'h1', sounding: false });
+
+    store.getState().append('h1', [SENTENCE_B]);
+    expect(textOf(player(1))).toBe(SENTENCE_B);
+    expect(player(1).plays).toBe(1);
+  });
+
+  it('close : la lecture finit après le dernier morceau, ou tout de suite s’il est déjà lu', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+    store.getState().close('h1');
+    expect(store.getState().reading).toBe('h1');
+    player(0).start();
+    player(0).finish();
+    expect(store.getState()).toMatchObject({ reading: null, notice: null });
+
+    store.getState().open('h2');
+    store.getState().append('h2', [SENTENCE_B]);
+    player(1).start();
+    player(1).finish();
+    expect(store.getState().reading).toBe('h2');
+    store.getState().close('h2');
+    expect(store.getState()).toMatchObject({ reading: null, notice: null });
+  });
+
+  it('close sans aucun morceau : la lecture finit, sans rien dire', () => {
+    const store = setup();
+    store.getState().open('h1');
+
+    store.getState().close('h1');
+
+    expect(store.getState()).toMatchObject({ reading: null, notice: null });
+    expect(audioFake.players).toHaveLength(0);
+  });
+
+  it('arrêter coupe le morceau en cours et toute la file : ce qui arrive ensuite n’est pas lu', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+    player(0).start();
+    store.getState().append('h1', [SENTENCE_B]);
+
+    store.getState().stop();
+
+    expect(player(0).removed).toBe(true);
+    expect(player(1).removed).toBe(true);
+    expect(store.getState().reading).toBeNull();
+    store.getState().append('h1', [SENTENCE_C]);
+    store.getState().close('h1');
+    expect(audioFake.players).toHaveLength(2);
+  });
+
+  it('une autre lecture remplace la file : ses morceaux en retard ne sont pas lus', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+
+    store.getState().read('m1', 'C’est noté.');
+    store.getState().append('h1', [SENTENCE_B]);
+
+    expect(audioFake.players.map(textOf)).toEqual([SENTENCE_A, 'C’est noté.']);
+    expect(store.getState().reading).toBe('m1');
+  });
+
+  it('un morceau illisible arrête la file et le dit', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+
+    player(0).fail();
+
+    expect(store.getState()).toMatchObject({ reading: null, notice: SPEECH_FAILED });
+    store.getState().append('h1', [SENTENCE_B]);
+    expect(audioFake.players).toHaveLength(1);
+  });
+});
