@@ -26,7 +26,7 @@
     "@murphy/shared": "workspace:*",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
-    "tsdown": "^0.23.8",
+    "tsdown": "^0.23.10",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }
