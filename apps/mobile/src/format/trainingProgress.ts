@@ -124,7 +124,7 @@ function exerciseLine(exercise: TrainingProgressExercise): ProgressLine {
 }
 
 /** The pace of a run, in seconds per km, rounded as it is shown; `null` without a distance. */
-export function runPace(run: TrainingProgressRun): number | null {
+function runPace(run: TrainingProgressRun): number | null {
   return run.distanceMeters === null
     ? null
     : Math.round(run.durationSeconds / (run.distanceMeters / 1000));

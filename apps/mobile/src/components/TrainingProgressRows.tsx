@@ -33,7 +33,7 @@ const SPARK_PAD_Y = 4;
  * a dot at the right end, as in the mockup. Nothing without a value. Hidden from screen readers:
  * the line says its last value and its trend.
  */
-export function Sparkline({ values }: { values: readonly number[] }) {
+function Sparkline({ values }: { values: readonly number[] }) {
   if (values.length === 0) return null;
   const min = Math.min(...values);
   const span = Math.max(...values) - min;
