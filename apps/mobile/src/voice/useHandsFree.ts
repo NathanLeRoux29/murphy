@@ -122,18 +122,37 @@ function speak(text: string): Promise<SpeakOutcome> {
 /**
  * Reads the reply under `replyKey` aloud as it streams (#521): each sentence it can read
  * (`spokenSentences`) joins the reading as soon as it comes, never twice; `speaking` hears of
- * what is read so far. `finish`, once the reply is over, adds what is left and gives the end of
- * the reading — `undefined` when nothing was read, the reply then to read as before.
+ * what is read so far. A reply that starts afresh under the same bubble (a retry) is read afresh
+ * from its first sentence. A voice that fails meanwhile: `speaking(null)`, and nothing more is
+ * read. `finish`, once the reply is over, adds what is left and gives the end of the reading —
+ * `undefined` when nothing was read, the reply then to read as before.
  */
-function readAlong(replyKey: string, speaking: (said: string) => void) {
-  const key = readingKey();
+function readAlong(replyKey: string, speaking: (said: string | null) => void) {
+  let key = readingKey();
   let read: string[] = [];
   let complete = false;
   let opened = false;
+  let lost = false;
   let seen: string | null = null;
 
+  /** Forgets what was read: the reading under way stops, the next one opens anew. */
+  function restart(): void {
+    if (opened && useSpeechStore.getState().reading === key) useSpeechStore.getState().stop();
+    key = readingKey();
+    read = [];
+    complete = false;
+    opened = false;
+    seen = null;
+  }
+
   function take(content: string, done: boolean): void {
-    const next = spokenSentences(content, done);
+    if (lost) return;
+    let next = spokenSentences(content, done);
+    // No longer what was read, followed by more: another text took its place.
+    if (read.some((sentence, index) => next.sentences[index] !== sentence)) {
+      restart();
+      next = spokenSentences(content, done);
+    }
     complete = next.complete;
     const fresh = next.sentences.slice(read.length);
     if (fresh.length === 0) return;
@@ -148,16 +167,30 @@ function readAlong(replyKey: string, speaking: (said: string) => void) {
 
   const unsubscribe = useMessageStore.subscribe((state) => {
     const reply = state.messages[replyKey];
+    if (reply?.role !== 'assistant') return;
+    // A retry: its text will take the place of the one read.
+    if (reply.status === 'retrying') {
+      if (read.length > 0 || opened) restart();
+      return;
+    }
     // While it streams only: a reply stopped (a touch, Pause) has nothing more to read.
-    if (complete || reply?.role !== 'assistant' || reply.status !== 'streaming') return;
-    if (reply.content === seen) return;
+    if (complete || reply.status !== 'streaming' || reply.content === seen) return;
     seen = reply.content;
     take(reply.content, false);
+  });
+
+  // The voice failed while the reply still comes: said at once, the rest is not read.
+  const unsubscribeVoice = useSpeechStore.subscribe((state) => {
+    if (!opened || lost || state.reading === key || state.notice === null) return;
+    lost = true;
+    speaking(null);
   });
 
   return {
     finish(outcome: ReplyOutcome): Promise<SpeakOutcome> | undefined {
       unsubscribe();
+      unsubscribeVoice();
+      if (lost) return Promise.resolve('failed');
       if (outcome.kind === 'reply' && !complete) take(outcome.text, true);
       if (!opened) return undefined;
       useSpeechStore.getState().close(key);

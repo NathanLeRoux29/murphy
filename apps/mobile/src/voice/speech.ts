@@ -231,9 +231,10 @@ export function createSpeechStore(deps: SpeechDeps) {
         if (get().reading !== key || closed || more.length === 0) return;
         const own = session;
         pieces = [...pieces, ...more];
-        // Waiting for it: plays now; otherwise asked for ahead while the one before plays.
+        // Waiting for it: plays now; otherwise asked for ahead at once, one piece ahead at most,
+        // whether the one before already sounds or not.
         if (current === null) play(own);
-        else if (get().sounding) prefetch(own);
+        else prefetch(own);
       },
       close(key) {
         if (get().reading !== key || closed) return;

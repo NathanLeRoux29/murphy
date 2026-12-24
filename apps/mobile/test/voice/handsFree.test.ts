@@ -85,7 +85,7 @@ function setup({ permission = 'recording' }: { permission?: 'recording' | 'denie
       return answer.promise;
     }),
     discard: jest.fn<undefined, [string]>(),
-    send: jest.fn<Promise<ReplyOutcome>, [string, (said: string) => void]>(() => {
+    send: jest.fn<Promise<ReplyOutcome>, [string, (said: string | null) => void]>(() => {
       const answer = deferred<ReplyOutcome>();
       replies.push(answer);
       return answer.promise;
@@ -1372,7 +1372,7 @@ describe('mains libres : ce qui se lit d’une réponse qui arrive (#521)', () =
 
 describe('mains libres : lire la réponse au fil du flux (#521)', () => {
   /** The voice of the reply under way: the sentences read so far, given to the loop. */
-  function along(harness: Harness, said: string): void {
+  function along(harness: Harness, said: string | null): void {
     const call = harness.deps.send.mock.calls.at(-1);
     if (call === undefined) throw new Error('Rien n’est envoyé.');
     call[1](said);
@@ -1480,6 +1480,36 @@ describe('mains libres : lire la réponse au fil du flux (#521)', () => {
     reading.resolve('done');
     await jest.advanceTimersByTimeAsync(0);
     expect(harness.deps.speak).toHaveBeenLastCalledWith('La réponse a été coupée.');
+  });
+
+  it('la voix lâche pendant que la réponse arrive encore : le dit tout de suite, une seule vibration', async () => {
+    const harness = setup();
+    await open(harness);
+    await say(harness, 'Quel temps demain ?');
+    along(harness, 'Demain, pluie.');
+
+    along(harness, null);
+
+    expect(harness.deps.buzz).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState()).toMatchObject({
+      phase: 'thinking',
+      mood: 'desole',
+      notice: SPEECH_FAILED,
+    });
+    // La suite de la réponse ne fait plus « parler » un Murphy muet.
+    along(harness, 'Demain, pluie. Et du vent.');
+    expect(harness.store.getState().phase).toBe('thinking');
+
+    const reading = await ended(harness, 'Demain, pluie. Et du vent.');
+    reading.resolve('failed');
+    await jest.advanceTimersByTimeAsync(ECHO_GUARD_MS);
+    expect(harness.deps.buzz).toHaveBeenCalledTimes(1);
+    expect(harness.store.getState()).toMatchObject({ phase: 'listening', notice: SPEECH_FAILED });
+
+    // Le tour suivant parle de nouveau.
+    await say(harness, 'Et après-demain ?');
+    along(harness, 'Soleil.');
+    expect(harness.store.getState()).toMatchObject({ phase: 'speaking', said: 'Soleil.' });
   });
 
   it('la voix échoue en cours de lecture : une vibration, le message, et il réécoute', async () => {

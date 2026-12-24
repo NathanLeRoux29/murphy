@@ -381,6 +381,23 @@ describe('lecture au fil d’une réponse qui arrive (#521)', () => {
     expect(player(1).plays).toBe(1);
   });
 
+  it('ajouté après le premier, qui ne joue pas encore : demandé d’avance tout de suite, un seul', () => {
+    const store = setup();
+    store.getState().open('h1');
+    store.getState().append('h1', [SENTENCE_A]);
+
+    store.getState().append('h1', [SENTENCE_B]);
+    store.getState().append('h1', [SENTENCE_C]);
+
+    expect(audioFake.players.map(textOf)).toEqual([SENTENCE_A, SENTENCE_B]);
+    expect(player(1).plays).toBe(0);
+    player(0).start();
+    player(0).finish();
+    expect(player(1).plays).toBe(1);
+    player(1).start();
+    expect(audioFake.players.map(textOf)).toEqual([SENTENCE_A, SENTENCE_B, SENTENCE_C]);
+  });
+
   it('ajouté avant que le précédent ne joue : demandé quand il joue', () => {
     const store = setup();
     store.getState().open('h1');

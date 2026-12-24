@@ -146,9 +146,10 @@ export interface HandsFreeDeps {
   discard(uri: string): void;
   /**
    * Sends what was said, as said aloud, and waits for the end of Murphy's reply. Its sentences
-   * may be read as they come (#521): `speaking` hears of what is read so far, each time it grows.
+   * may be read as they come (#521): `speaking` hears of what is read so far, each time it grows,
+   * or `null` once the voice failed while the reply still comes: nothing more of it is read.
    */
-  send(text: string, speaking: (said: string) => void): Promise<ReplyOutcome>;
+  send(text: string, speaking: (said: string | null) => void): Promise<ReplyOutcome>;
   /** Stops the reply under way, as the square of the input bar does. */
   stopReply(): void;
   /** Reads `text` aloud, and waits for its end. */
@@ -223,6 +224,8 @@ export function createHandsFree(deps: HandsFreeDeps) {
      */
     let failures = 0;
     let closed = false;
+    /** The voice failed while the reply came, and said so already: its end says it no more. */
+    let voiceLost = false;
     /** When the mode last listened afresh: nobody spoke since (`IDLE_PAUSE_MS`). */
     let quietSince = 0;
     /**
@@ -240,6 +243,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
     /** Stops what goes on: its answers will be ignored, the microphone and its file are gone. */
     function halt(): void {
       turn += 1;
+      voiceLost = false;
       if (poll !== null) clearInterval(poll);
       poll = null;
       recognition?.abort();
@@ -411,9 +415,18 @@ export function createHandsFree(deps: HandsFreeDeps) {
       waiting: readonly AskingCard[] = [],
     ): Promise<void> {
       set({ asking: [], ...(waiting.length > 0 ? {} : { cards: [] }) });
-      // Read as it comes: Murphy speaks from the first sentence on (#521).
-      const speaking = (said: string): void => {
-        if (own === turn) set({ phase: 'speaking', mood: 'parle', said });
+      // Read as it comes: Murphy speaks from the first sentence on (#521). A voice that fails
+      // meanwhile is told at once, not at the end of the reply, which goes on in writing.
+      voiceLost = false;
+      const speaking = (said: string | null): void => {
+        if (own !== turn || voiceLost) return;
+        if (said !== null) {
+          set({ phase: 'speaking', mood: 'parle', said });
+          return;
+        }
+        voiceLost = true;
+        deps.buzz?.();
+        set({ phase: 'thinking', mood: 'desole', notice: SPEECH_FAILED });
       };
       await follow(own, deps.send(text, speaking), waiting);
     }
@@ -455,7 +468,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
       );
       // Read as it came: listens again once its last sentence is said.
       if (reply.reading !== undefined) {
-        if (get().phase !== 'speaking') set({ phase: 'speaking', mood: 'parle' });
+        if (get().phase !== 'speaking' && !voiceLost) set({ phase: 'speaking', mood: 'parle' });
         heardOut(own, await reply.reading);
         return;
       }
@@ -534,7 +547,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
     /** Murphy's voice is over, as `outcome`: he listens again, once its echo dies away. */
     function heardOut(own: number, outcome: SpeakOutcome): void {
       if (own !== turn) return;
-      if (outcome === 'failed') deps.buzz?.();
+      if (outcome === 'failed' && !voiceLost) deps.buzz?.();
       listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
     }
 

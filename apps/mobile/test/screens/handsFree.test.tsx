@@ -12,7 +12,7 @@ import { readRecording } from '../../src/voice/files';
 import { CARD_CONFIRMED, ECHO_GUARD_MS } from '../../src/voice/handsFree';
 import { MIC_DENIED, TOO_NOISY } from '../../src/voice/notices';
 import { SILENCE_END_MS } from '../../src/voice/silence';
-import { useSpeechStore } from '../../src/voice/speech';
+import { SPEECH_FAILED, useSpeechStore } from '../../src/voice/speech';
 import {
   ACTION_ID,
   CONVERSATION_ID,
@@ -376,6 +376,76 @@ describe('écran mains libres (#415)', () => {
       'Demain, pluie à Brest.',
       'Prends un parapluie.',
     ]);
+  });
+
+  it('la réponse reprise depuis le début en cours de flux : la lecture repart de sa première phrase (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+    const first = lastPlayer();
+    await act(() => {
+      first.start();
+    });
+
+    // Un réessai remplace le texte sous la même bulle.
+    const key = useMessageStore.getState().keys.at(-1) ?? '';
+    const replace = (content: string, status: 'retrying' | 'streaming') => {
+      const { messages } = useMessageStore.getState();
+      const reply = messages[key];
+      if (reply === undefined) throw new Error('Bulle absente.');
+      useMessageStore.setState({ messages: { ...messages, [key]: { ...reply, content, status } } });
+    };
+    await act(() => {
+      replace('Demain, pluie à Brest. Prends un ', 'retrying');
+    });
+    expect(first.removed).toBe(true);
+    await act(() => {
+      replace('Aujourd’hui, soleil sur Brest. Et', 'streaming');
+    });
+
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(2);
+    });
+    expect(spokenBy(lastPlayer())).toBe('Aujourd’hui, soleil sur Brest.');
+    expect(lastPlayer().plays).toBe(1);
+    expect(screen.getByText('Aujourd’hui, soleil sur Brest.')).toBeOnTheScreen();
+    expect(screen.queryByText(/Demain, pluie à Brest\. Aujourd/u)).toBeNull();
+  });
+
+  it('la voix lâche pendant que la réponse arrive : le dit aussitôt, la suite n’est pas lue (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+
+    await act(() => {
+      lastPlayer().fail();
+    });
+
+    expect(await screen.findByText(SPEECH_FAILED)).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy parle')).toBeNull();
+    server.streams[0]?.push(delta('parapluie. Et du vent.'), done);
+    await advance(100);
+    await advance(ECHO_GUARD_MS);
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(true);
+    });
+    expect(audioFake.players).toHaveLength(1);
   });
 
   it('un toucher pendant la lecture au fil du flux coupe la voix et la réponse (#521)', async () => {
