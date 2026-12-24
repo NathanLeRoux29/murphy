@@ -242,6 +242,16 @@ export default function RootLayout() {
             options={{ headerShown: false }}
           />
           <Stack.Screen
+            name="progress/[key]"
+            // Les progrès d'un exercice dessinent leur en-tête : son nom.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="progress/run"
+            // Les progrès de la course dessinent leur en-tête, comme les autres.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="briefing-settings"
             options={{
               title: 'Briefing du matin',

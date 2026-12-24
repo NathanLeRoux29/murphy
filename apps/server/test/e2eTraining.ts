@@ -1,4 +1,9 @@
-import { addDays, programWeekOf, type TrainingPlannedSession } from '@murphy/shared';
+import {
+  addDays,
+  programWeekOf,
+  type TrainingExercise,
+  type TrainingPlannedSession,
+} from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import { createDb, type Db } from '../src/db/client.js';
 import { MIGRATIONS_FOLDER } from '../src/migrations.js';
@@ -33,6 +38,27 @@ const held = (seconds: readonly number[]): SetNoted[] =>
   seconds.map((durationSeconds) => ({ durationSeconds }));
 
 const PRESS = 'Presse à cuisses';
+
+/**
+ * The press is an entry of the catalog, added by Murphy (no drawing), saved with the month: the
+ * screen of its progress leads to its sheet (#547). The other exercises are free.
+ */
+export const E2E_PRESS_EXERCISE_ID = '3f6c1d2e-8b4a-4c5d-9e7f-1a2b3c4d5e6f';
+const E2E_PRESS_EXERCISE: TrainingExercise = {
+  id: E2E_PRESS_EXERCISE_ID,
+  slug: 'presse-a-cuisses',
+  name: PRESS,
+  translated: true,
+  primaryMuscles: ['quadriceps'],
+  secondaryMuscles: ['fessiers'],
+  equipment: ['machine'],
+  level: 'beginner',
+  source: 'murphy',
+  steps: ['Pousse la plateforme avec les talons, sans verrouiller les genoux.'],
+  mistakes: ['Décoller le bas du dos du dossier.'],
+  images: null,
+  license: null,
+};
 const PUSH_UPS = 'Pompes';
 const SQUAT = 'Squat à la barre guidée';
 const PLANK = 'Gainage latéral';
@@ -126,7 +152,7 @@ const RUNS: readonly {
 function exercise({ name, sets }: Done): PlannedExercise {
   const [first] = sets;
   return {
-    exerciseId: null,
+    exerciseId: name === PRESS ? E2E_PRESS_EXERCISE_ID : null,
     name,
     sets: sets.length,
     reps: first?.reps ?? null,
@@ -178,6 +204,7 @@ const WEEKS = 5;
 
 /** Notes the month of training in `db`, from `today`. */
 function seed(db: Db, today: string): void {
+  db.exercises.save([{ exercise: E2E_PRESS_EXERCISE, english: null }]);
   const startDay = addDays(today, -21);
   const weekOf = (offset: number) => programWeekOf(startDay, WEEKS, addDays(today, offset));
   const sessionsOf = (week: number): TrainingPlannedSession[] => [

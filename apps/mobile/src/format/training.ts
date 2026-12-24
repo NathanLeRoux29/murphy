@@ -434,9 +434,14 @@ function dateOrdinal(date: number): string {
 }
 
 /** A day in short: « 27 déc. », « 1er févr. ». */
-function shortMonthDate(day: string): string {
+export function shortMonthDate(day: string): string {
   const { month, date } = partsOf(day);
   return `${dateOrdinal(date)} ${MONTHS_SHORT[month - 1] ?? ''}`;
+}
+
+/** A day in short, with its day of the week in short: « mer. 23 déc. ». */
+export function shortWeekdayMonthDate(day: string): string {
+  return `${WEEKDAYS_SHORT[partsOf(day).weekday] ?? ''} ${shortMonthDate(day)}`;
 }
 
 /** A day with its day of the week, its month in short: « dimanche 27 déc. ». */

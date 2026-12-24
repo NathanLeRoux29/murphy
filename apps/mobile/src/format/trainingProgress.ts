@@ -1,11 +1,20 @@
 import type {
   TrainingProgressExercise,
   TrainingProgressKind,
+  TrainingProgressPoint,
   TrainingProgressResponse,
   TrainingProgressRun,
+  TrainingSessionType,
 } from '@murphy/shared';
 
-import { formatKg, formatPace } from './training';
+import {
+  formatDistance,
+  formatKg,
+  formatPace,
+  formatRunDuration,
+  shortMonthDate,
+  shortWeekdayMonthDate,
+} from './training';
 
 /** What the Historique tab and the Progrès screen say before any set noted (mockup, part 5). */
 export const NO_PROGRESS = 'Tes progrès apparaîtront ici dès ta première série notée.';
@@ -188,4 +197,237 @@ export function progressRowLabel(line: ProgressLine): string {
   const head = `${line.name}, ${line.measure.toLocaleLowerCase('fr')}, ${line.count}`;
   if (line.value === null || line.trend === null) return head;
   return `${head} : ${line.value}, ${SPOKEN_TRENDS[line.trend.tone](line.trend.text)}`;
+}
+
+/** A figure of a screen of progress, under its curve: « 40 kg », « Record · 23 déc. ». */
+export interface ProgressFigure {
+  value: string;
+  label: string;
+}
+
+/** The curve of a screen of progress, the oldest first, and what it says. */
+interface ProgressChart {
+  /** « Charge max, séance par séance ». */
+  chartTitle: string;
+  values: number[];
+  /** Said to screen readers: « De 25 kg à 40 kg en 4 séances ». */
+  chartLabel: string;
+  /** The days under the ends of the curve: « 9 déc. », « 23 déc. ». */
+  startLabel: string;
+  endLabel: string;
+}
+
+/** A session or a run of a screen of progress, which opens it. */
+export interface ProgressSessionRow {
+  sessionId: string;
+  /** « mer. 23 déc. », « Footing · mar. 22 déc. ». */
+  title: string;
+  /** « 3 × 10 à 40 kg », « 6,1 km · 40 min · 6:31 /km ». */
+  detail: string;
+}
+
+/** The screen of an exercise (mockup, part 3). */
+export interface ExerciseProgressDetail extends ProgressChart {
+  record: ProgressFigure;
+  /** The gain since the first session (with a load), or the total of the last session. */
+  second: ProgressFigure & { tone: ProgressTrend['tone'] };
+  /** The most recent first. */
+  sessions: ProgressSessionRow[];
+}
+
+const CHART_TITLES: Record<TrainingProgressKind, string> = {
+  load: 'Charge max, séance par séance',
+  reps: 'Répétitions max en une série',
+  duration: 'Durée max d’une série',
+};
+
+/** From the first value to the last, as the curve's label says it: « 25 kg à 40 kg », « 10 à 14 répétitions ». */
+function spokenSpan(kind: TrainingProgressKind, first: number, last: number): string {
+  if (kind === 'reps') return `${String(first)} à ${String(last)} répétitions`;
+  return `${formatValue(kind, first)} à ${formatValue(kind, last)}`;
+}
+
+/** One set as noted: « 10 à 40 kg », « 14 » at body weight, « 45 s » held. */
+function setText(set: TrainingProgressPoint['sets'][number]): string {
+  if (set.reps === null) return formatHeld(set.durationSeconds ?? 0);
+  return set.loadKg === null || set.loadKg === 0
+    ? String(set.reps)
+    : `${String(set.reps)} à ${formatKg(set.loadKg)}`;
+}
+
+/**
+ * The sets of a session (mockup, part 3): « 3 × 10 à 40 kg » when they are all alike, else one
+ * by one, « 10 à 30 kg · 8 à 30 kg ».
+ */
+export function setsSummary(sets: TrainingProgressPoint['sets']): string {
+  const texts = sets.map(setText);
+  const [first] = texts;
+  if (first !== undefined && texts.length > 1 && texts.every((text) => text === first)) {
+    return `${String(texts.length)} × ${first}`;
+  }
+  return texts.join(' · ');
+}
+
+/** The first point that reached the highest value: the record and its day. */
+function recordOf(points: readonly TrainingProgressPoint[]): TrainingProgressPoint | undefined {
+  return points.reduce<TrainingProgressPoint | undefined>(
+    (best, point) => (best === undefined || point.value > best.value ? point : best),
+    undefined,
+  );
+}
+
+/** The second figure of an exercise (design, « Appli »), by its kind. */
+function secondFigure(exercise: TrainingProgressExercise): ExerciseProgressDetail['second'] {
+  const first = exercise.points[0];
+  const last = exercise.points.at(-1);
+  if (exercise.kind === 'load') {
+    const change = Math.round(((last?.value ?? 0) - (first?.value ?? 0)) * 100) / 100;
+    const sign = change > 0 ? '+' : change < 0 ? MINUS : '';
+    return {
+      value: `${sign}${formatKg(Math.abs(change))}`,
+      label: 'Depuis la 1re séance',
+      tone: change > 0 ? 'better' : change < 0 ? 'worse' : 'same',
+    };
+  }
+  const sets = last?.sets ?? [];
+  if (exercise.kind === 'reps') {
+    const total = sets.reduce((sum, set) => sum + (set.reps ?? 0), 0);
+    return { value: `${String(total)} rép.`, label: 'Total de la dernière séance', tone: 'same' };
+  }
+  const total = sets.reduce((sum, set) => sum + (set.durationSeconds ?? 0), 0);
+  return { value: formatHeld(total), label: 'Durée totale de la dernière séance', tone: 'same' };
+}
+
+/**
+ * A curve and what it says, « De 25 kg à 40 kg en 4 séances »: `span` says its first and last
+ * values, `unit` its count of points.
+ */
+function chartOf(
+  chartTitle: string,
+  values: number[],
+  days: readonly string[],
+  span: (first: number, last: number) => string,
+  unit: (count: number) => string,
+): ProgressChart {
+  return {
+    chartTitle,
+    values,
+    chartLabel: `De ${span(values[0] ?? 0, values.at(-1) ?? 0)} en ${unit(values.length)}`,
+    startLabel: days[0] === undefined ? '' : shortMonthDate(days[0]),
+    endLabel: days.at(-1) === undefined ? '' : shortMonthDate(days.at(-1) ?? ''),
+  };
+}
+
+/**
+ * The screen of an exercise (mockup, part 3): its curve, its record (the first session that
+ * reached it), a second figure by its kind, and its sessions, the most recent first.
+ */
+export function exerciseProgressDetail(exercise: TrainingProgressExercise): ExerciseProgressDetail {
+  const { kind, points } = exercise;
+  const record = recordOf(points);
+  return {
+    ...chartOf(
+      CHART_TITLES[kind],
+      points.map((point) => point.value),
+      points.map((point) => point.day),
+      (first, last) => spokenSpan(kind, first, last),
+      (count) => plural(count, 'séance', 'séances'),
+    ),
+    record: {
+      value: record === undefined ? '' : formatValue(kind, record.value),
+      label: record === undefined ? 'Record' : `Record · ${shortMonthDate(record.day)}`,
+    },
+    second: secondFigure(exercise),
+    sessions: [...points].reverse().map((point) => ({
+      sessionId: point.sessionId,
+      title: shortWeekdayMonthDate(point.day),
+      detail: setsSummary(point.sets),
+    })),
+  };
+}
+
+/** The curve the screen of the runs shows: the pace, or the distance (mockup, part 4). */
+export type RunCurve = 'pace' | 'distance';
+
+/** The screen of the runs (mockup, part 4). */
+export interface RunProgressDetail extends ProgressChart {
+  /** `null` without any run with a distance, as `longest`. */
+  best: ProgressFigure | null;
+  longest: ProgressFigure | null;
+  /** The most recent first, each with the kind of its session (its icon). */
+  runs: (ProgressSessionRow & { type: TrainingSessionType })[];
+}
+
+/** A pace in seconds per km: « 6:31 ». */
+function paceClock(seconds: number): string {
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+/** A run noted, as its line says it: distance, duration, pace, elevation when known. */
+function runText(run: TrainingProgressRun): string {
+  const { distanceMeters, durationSeconds, elevationGainMeters } = run;
+  return [
+    ...(distanceMeters === null ? [] : [formatDistance(distanceMeters)]),
+    formatRunDuration(durationSeconds),
+    ...(distanceMeters === null ? [] : [formatPace(durationSeconds, distanceMeters)]),
+    ...(elevationGainMeters === null || elevationGainMeters === 0
+      ? []
+      : [`${String(elevationGainMeters)} m D+`]),
+  ].join(' · ');
+}
+
+/**
+ * The screen of the runs (mockup, part 4): the curve chosen, from the runs with a distance; the
+ * best pace and the longest run; every run, the most recent first — one without a distance too.
+ */
+export function runProgressDetail(
+  runs: readonly TrainingProgressRun[],
+  curve: RunCurve,
+): RunProgressDetail {
+  const paced = runs.flatMap((run) => {
+    const pace = runPace(run);
+    return pace === null || run.distanceMeters === null
+      ? []
+      : [{ run, pace, distance: run.distanceMeters }];
+  });
+  const days = paced.map(({ run }) => run.day);
+  const runsUnit = (count: number) => plural(count, 'sortie', 'sorties');
+  const chart =
+    curve === 'pace'
+      ? chartOf(
+          'Allure moyenne, sortie par sortie (plus bas = plus rapide)',
+          paced.map(({ pace }) => pace),
+          days,
+          (first, last) => `${paceClock(first)} à ${paceClock(last)} par kilomètre`,
+          runsUnit,
+        )
+      : chartOf(
+          'Distance, sortie par sortie',
+          paced.map(({ distance }) => distance),
+          days,
+          (first, last) => `${formatDistance(first)} à ${formatDistance(last)}`,
+          runsUnit,
+        );
+  const best = paced.reduce<(typeof paced)[number] | undefined>(
+    (fastest, one) => (fastest === undefined || one.pace < fastest.pace ? one : fastest),
+    undefined,
+  );
+  const longest = Math.max(0, ...paced.map(({ distance }) => distance));
+  return {
+    ...chart,
+    best:
+      best === undefined
+        ? null
+        : {
+            value: formatPace(best.run.durationSeconds, best.distance),
+            label: `Meilleure allure · ${shortMonthDate(best.run.day)}`,
+          },
+    longest: longest === 0 ? null : { value: formatDistance(longest), label: 'Plus longue sortie' },
+    runs: [...runs].reverse().map((run) => ({
+      sessionId: run.sessionId,
+      type: run.type,
+      title: `${run.title} · ${shortWeekdayMonthDate(run.day)}`,
+      detail: runText(run),
+    })),
+  };
 }

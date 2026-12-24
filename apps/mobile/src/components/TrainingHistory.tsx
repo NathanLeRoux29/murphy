@@ -9,7 +9,7 @@ import { NO_PROGRESS, progressLines, type ProgressLine } from '../format/trainin
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Icon } from './Icon';
 import { ChevronRight } from './icons';
-import { ProgressRow } from './TrainingProgressRows';
+import { openProgressLine, ProgressRow } from './TrainingProgressRows';
 import { SectionHeader, SessionTypeIcon, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
 import { RefreshFailed } from './RefreshFailed';
@@ -184,7 +184,14 @@ function ProgressPreview({ lines }: { lines: readonly ProgressLine[] }) {
         ) : (
           <>
             {lines.slice(0, PREVIEW_LINES).map((line) => (
-              <ProgressRow key={line.key} line={line} withCount={false} />
+              <ProgressRow
+                key={line.key}
+                line={line}
+                withCount={false}
+                onPress={() => {
+                  openProgressLine(line);
+                }}
+              />
             ))}
             <Pressable
               accessibilityRole="button"
