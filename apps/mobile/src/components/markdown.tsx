@@ -1,5 +1,5 @@
 import { findCitations, isWebSource, looksLikeCitation, type ReplySource } from '@murphy/shared';
-import { cloneElement, isValidElement, type ReactNode } from 'react';
+import { cloneElement, createContext, isValidElement, type ReactNode, use } from 'react';
 import {
   Dimensions,
   Pressable,
@@ -171,15 +171,22 @@ interface CitationNumberProps {
   number: number;
   source: ReplySource;
   onPress: (number: number) => void;
-  /** A long press does what it does on the rest of the reply: release then opens nothing. */
-  onLongPress: () => void;
 }
+
+/**
+ * What a long press on a source number does: what it does on the rest of the reply. Given by the
+ * cell rather than by the renderer, so that the elements of the blocks already finished stay the
+ * same while the text grows (#525).
+ */
+export const ReplyLongPress = createContext<() => void>(() => undefined);
 
 /**
  * A citation `[n]` of the text, drawn as a purple badge with its number only: touching it shows
  * source n in the list of the reply.
  */
-function CitationNumber({ number, source, onPress, onLongPress }: CitationNumberProps) {
+function CitationNumber({ number, source, onPress }: CitationNumberProps) {
+  // Release then opens nothing.
+  const onLongPress = use(ReplyLongPress);
   return (
     <Pressable
       testID={`citation-${String(number)}`}
@@ -220,8 +227,6 @@ interface ReplyCitations {
   sources: readonly ReplySource[];
   /** Called with the number of the source whose number is touched. */
   onCite: (number: number) => void;
-  /** Called on a long press on a number, as on the rest of the reply. */
-  onLongPress: () => void;
 }
 
 /**
@@ -292,6 +297,9 @@ function DotList({
   );
 }
 
+/** The prefix of the keys of react-native-marked's elements (`Renderer.getKey`). */
+const KEY_PREFIX = 'react-native-marked-ele';
+
 /**
  * The renderer of Murphy's replies. A reply is written by a model, so:
  * - only web and e-mail links open (`openableUrl`); any other link stays plain text; a link to
@@ -317,9 +325,31 @@ class ReplyRenderer extends Renderer {
   /** The links drawn as plain text, which take the look of the bold, italic… around them. */
   private readonly plainLinks = new WeakSet<object>();
 
-  constructor(citations: ReplyCitations) {
+  /** How many keys this renderer gave; the first one is `firstKey()`'s, read at the first. */
+  private keys: number | undefined;
+
+  private readonly firstKey: () => number;
+
+  constructor(citations: ReplyCitations, firstKey: () => number = () => 0) {
     super({ selectable: false });
     this.citations = citations;
+    this.firstKey = firstKey;
+  }
+
+  /**
+   * The keys of the library (`react-native-marked-ele`, then `-1`, `-2`…), counted here: the
+   * renderer of the last block of a reply coming in goes on from those of the blocks before it
+   * (#525), so that each element keeps its key once the whole reply is read again in one go.
+   */
+  override getKey(): string {
+    const index = this.keys ?? this.firstKey();
+    this.keys = index + 1;
+    return index === 0 ? KEY_PREFIX : `${KEY_PREFIX}-${String(index)}`;
+  }
+
+  /** The key the next element would take: where a renderer that goes on from this one starts. */
+  nextKey(): number {
+    return this.keys ?? this.firstKey();
   }
 
   /**
@@ -471,7 +501,7 @@ class ReplyRenderer extends Renderer {
    */
   private cited(content: string | ReactNode[]): string | ReactNode[] {
     if (typeof content !== 'string') return content;
-    const { sources, onCite, onLongPress } = this.citations;
+    const { sources, onCite } = this.citations;
     const nodes: ReactNode[] = [];
     let shownUpTo = 0;
     for (const mark of findCitations(content)) {
@@ -485,7 +515,6 @@ class ReplyRenderer extends Renderer {
             number={item.number}
             source={item}
             onPress={onCite}
-            onLongPress={onLongPress}
           />,
         );
       }
@@ -516,14 +545,25 @@ export { styles as markdownStyles };
  *
  * Both are made in this one call, which takes the text: memoised on the text, the React
  * Compiler cannot keep the renderer across texts (it would, for a renderer made apart). The
- * sources, `onCite` and `onLongPress` are memoised with it: the renderer draws the numbers with
- * them.
+ * sources and `onCite` are memoised with it: the renderer draws the numbers with them.
  */
 export function replyMarkdown(
   text: string,
   sources: readonly ReplySource[],
   onCite: (number: number) => void,
-  onLongPress: () => void,
-): { text: string; renderer: Renderer } {
-  return { text, renderer: new ReplyRenderer({ sources, onCite, onLongPress }) };
+  /**
+   * The renderer of the text just before, rendered first, when this text follows it in the same
+   * cell: the keys go on from its own (#525).
+   */
+  after?: ReplyRenderer,
+): { text: string; renderer: ReplyRenderer } {
+  return {
+    text,
+    renderer: new ReplyRenderer(
+      { sources, onCite },
+      after === undefined ? undefined : () => after.nextKey(),
+    ),
+  };
 }
+
+export type { ReplyRenderer };

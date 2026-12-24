@@ -24,6 +24,7 @@ import CircleDot from 'lucide-react-native/icons/circle-dot';
 import CircleX from 'lucide-react-native/icons/circle-x';
 import Clock from 'lucide-react-native/icons/clock';
 import Dot from 'lucide-react-native/icons/dot';
+import Download from 'lucide-react-native/icons/download';
 import Dumbbell from 'lucide-react-native/icons/dumbbell';
 import EllipsisVertical from 'lucide-react-native/icons/ellipsis-vertical';
 import ExternalLink from 'lucide-react-native/icons/external-link';
@@ -89,6 +90,7 @@ export {
   CircleX,
   Clock,
   Dot,
+  Download,
   Dumbbell,
   EllipsisVertical,
   ExternalLink,

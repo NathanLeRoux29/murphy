@@ -6,6 +6,7 @@ import type { Config } from '../config.js';
 import {
   createChatModel,
   createLlmClient,
+  NO_THINKING,
   QUIET,
   toLlmError,
   type LlmErrorKind,
@@ -43,7 +44,7 @@ export interface ConsecutiveUsersProbe {
  */
 const NO_THINKING_FIELDS = {
   // vLLM and SGLang: read by the chat template of the model (GLM, Qwen3).
-  chat_template_kwargs: { chat_template_kwargs: { enable_thinking: false } },
+  chat_template_kwargs: NO_THINKING,
   // Zhipu's API for the GLM models.
   thinking: { thinking: { type: 'disabled' } },
   // The OpenAI form, which some servers and gateways translate.
@@ -195,8 +196,9 @@ export async function probeConsecutiveUserMessages(
 }
 
 /**
- * Asks for the title of a fixed message, with the very request of the app, and times it. With
- * `noThinking`, the request carries that field, which turns the reasoning off.
+ * Asks for the title of a fixed message, with the request of the app, and times it. Without
+ * `noThinking`, the reasoning stays on, for reference; with it, the request carries that field,
+ * which turns the reasoning off: with `chat_template_kwargs`, the very request of the app (#523).
  */
 export async function probeTitle(
   config: LlmConfig,

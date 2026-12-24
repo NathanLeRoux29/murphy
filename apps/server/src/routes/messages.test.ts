@@ -42,13 +42,14 @@ import {
   CONVERSATION_SEARCH_INSTRUCTIONS,
   LISTS_INSTRUCTIONS,
   REMINDERS_INSTRUCTIONS,
-  trainingInstructions,
+  TRAINING_READ_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
   CALENDAR_UNAVAILABLE,
   GMAIL_UNAVAILABLE,
   REPORT_ISSUE_UNAVAILABLE,
   WEB_SEARCH_INSTRUCTIONS,
+  TODAY_HEADING,
 } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
 import { ActionWatchers } from '../actions/watchers.js';
@@ -118,6 +119,15 @@ async function getMessages(server: TestServer, conversationId: string): Promise<
   });
   expect(response.status).toBe(200);
   return messageListResponseSchema.parse(await response.json()).messages;
+}
+
+/** The owner stops the reply of the conversation (#526). */
+async function stop(server: TestServer, conversationId: string): Promise<void> {
+  const response = await fetch(`${server.url}/conversations/${conversationId}/stop`, {
+    method: 'POST',
+    headers: server.authHeaders,
+  });
+  expect(response.status).toBe(204);
 }
 
 function deltaText(events: StreamEvent[]): string {
@@ -196,6 +206,14 @@ async function putPersonality(server: TestServer, text: string): Promise<Respons
     headers: { ...server.authHeaders, 'content-type': 'application/json' },
     body: JSON.stringify({ text }),
   });
+}
+
+/** A system message without the date of the day (#516), which moves with the clock. */
+function untimed<T>(message: T): T {
+  const content = (message as { content?: unknown } | undefined)?.content;
+  if (typeof content !== 'string') return message;
+  const blocks = content.split('\n\n').filter((block) => !block.startsWith(TODAY_HEADING));
+  return { ...message, content: blocks.join('\n\n') };
 }
 
 describe('POST /conversations/:id/messages', () => {
@@ -417,7 +435,7 @@ describe('POST /conversations/:id/messages', () => {
     );
     expect(deltaText(await readSse(await send(server, other.id, QUESTION)))).toBe('Midi.');
 
-    client.abort();
+    await stop(server, id);
     await vi.waitFor(() => {
       expect(logs.streamEnds().filter((entry) => entry['conversationId'] === id)).toHaveLength(1);
     });
@@ -426,7 +444,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(deltaText(third)).toBe('Oui.');
   });
 
-  it('aborts the model call and keeps the text received when the client leaves', async () => {
+  it('aborts the model call and keeps the text received when the owner stops it', async () => {
     const { server, logs, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream(
       { kind: 'stall', chunks: ['Il est '] },
@@ -438,7 +456,7 @@ describe('POST /conversations/:id/messages', () => {
     await events.next();
     expect((await events.next()).value).toEqual({ type: 'delta', text: 'Il est ' });
 
-    client.abort();
+    await stop(server, id);
     await vi.waitFor(() => {
       expect(server.fake.requests[0]?.aborted).toBe(true);
     });
@@ -452,6 +470,44 @@ describe('POST /conversations/:id/messages', () => {
 
     const again = await readSse(await send(server, id, 'Et maintenant ?'));
     expect(deltaText(again)).toBe('Midi.');
+  });
+
+  describe('when the client leaves (#526)', () => {
+    it('lets the reply go on to its end, shown as under way while it runs', async () => {
+      const { server, ended } = await startRecordedServer();
+      server.fake.enqueueStream({
+        kind: 'stream',
+        chunks: ['Il est ', 'midi.'],
+        chunkDelayMs: 500,
+      });
+      const { id } = server.db.conversations.create();
+      const client = new AbortController();
+      const events = sseEvents(await send(server, id, QUESTION, client.signal));
+      await events.next();
+      expect((await events.next()).value).toEqual({ type: 'delta', text: 'Il est ' });
+
+      client.abort();
+      expect((await getMessages(server, id)).at(-1)).toMatchObject({
+        role: 'assistant',
+        replying: true,
+      });
+      expect(await ended()).toMatchObject({ conversationId: id, outcome: 'complete' });
+      const after = await getMessages(server, id);
+      expect(after.map(({ role }) => role)).toEqual(['user', 'assistant']);
+      expect(after.at(-1)).toMatchObject({ content: 'Il est midi.', status: 'complete' });
+      expect(after.at(-1)).not.toHaveProperty('replying');
+    });
+
+    it('answers a stop without any reply under way with a 204, and an unknown conversation with a 404', async () => {
+      const server = await startTestServer();
+      const { id } = server.db.conversations.create();
+      await stop(server, id);
+      const unknown = await fetch(`${server.url}/conversations/${UNKNOWN_ID}/stop`, {
+        method: 'POST',
+        headers: server.authHeaders,
+      });
+      expect(unknown.status).toBe(404);
+    });
   });
 
   it('completes a stream without leaving any timer behind', async () => {
@@ -605,8 +661,8 @@ describe('POST /conversations/:id/messages', () => {
     expect(raw).not.toContain('event: delta');
     expect(raw).not.toContain('event: error');
 
-    client.abort();
-    await expect(reading).rejects.toThrow();
+    await stop(server, id);
+    await reading;
     expect(await ended()).toMatchObject({ outcome: 'stopped' });
     expectNoTimerLeft(timers);
   });
@@ -804,9 +860,9 @@ describe('POST /conversations/:id/messages', () => {
 
     const [request] = server.fake.requests;
     const body = request?.body as { messages: { role: string; content: string }[] };
-    expect(body.messages[0]).toEqual({
+    expect(untimed(body.messages[0])).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -861,9 +917,9 @@ describe('POST /conversations/:id/messages', () => {
     await readSse(await send(server, id, QUESTION));
 
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
-    expect(body.messages[0]).toEqual({
+    expect(untimed(body.messages[0])).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 
@@ -879,9 +935,9 @@ describe('POST /conversations/:id/messages', () => {
       expect(server.fake.requests).toHaveLength(1);
     });
     const body = server.fake.requests[0]?.body as { messages: { role: string }[] };
-    expect(body.messages[0]).toEqual({
+    expect(untimed(body.messages[0])).toEqual({
       role: 'system',
-      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
 
     // The change during the reply is accepted and does not abort it: the reply
@@ -895,9 +951,9 @@ describe('POST /conversations/:id/messages', () => {
     expect(events.map((event) => event.type)).toContain('done');
 
     const next = server.fake.requests[1]?.body as { messages: { role: string }[] };
-    expect(next.messages[0]).toEqual({
+    expect(untimed(next.messages[0])).toEqual({
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     });
   });
 });
@@ -957,14 +1013,8 @@ describe("Murphy's tools", () => {
       'lists_delete',
       'reminders',
       'timers',
+      // The others of the training wait for its reading (#524).
       'training_read',
-      'exercise_search',
-      'training_program_propose',
-      'training_week_propose',
-      'training_phases_describe',
-      'training_session_change',
-      'training_log',
-      'training_pain_update',
     ]);
     const result = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(JSON.parse(result?.content as string)).toMatchObject({ ok: true });
@@ -1221,14 +1271,8 @@ describe("Murphy's tools", () => {
       'lists_delete',
       'reminders',
       'timers',
+      // The others of the training wait for its reading (#524).
       'training_read',
-      'exercise_search',
-      'training_program_propose',
-      'training_week_propose',
-      'training_phases_describe',
-      'training_session_change',
-      'training_log',
-      'training_pain_update',
       'web_search',
       'read_page',
     ]);
@@ -1393,11 +1437,11 @@ describe("Murphy's tools", () => {
 
     const expected = {
       role: 'system',
-      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(true)}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      content: `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_AFTER_WEB_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     };
     for (const n of [0, 1]) {
       const { messages } = streamedBody(server, n);
-      expect(messages[0]).toEqual(expected);
+      expect(untimed(messages[0])).toEqual(expected);
       expect(messages.filter((message) => message.role === 'system')).toHaveLength(1);
     }
   });
@@ -1411,10 +1455,10 @@ describe("Murphy's tools", () => {
 
     const { messages, tools } = streamedBody(server, 0);
     expect(tools?.map((tool) => tool.function.name)).not.toContain('web_search');
-    expect(messages.filter((message) => message.role === 'system')).toEqual([
+    expect(messages.filter((message) => message.role === 'system').map(untimed)).toEqual([
       {
         role: 'system',
-        content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+        content: `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${EMPTY_MEMORY}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       },
     ]);
   });
@@ -1793,7 +1837,7 @@ describe('POST /conversations/:id/messages/retry', () => {
     expectNoTimerLeft(timers);
   });
 
-  it('keeps the previous text and status when the client stops the retry before any text', async () => {
+  it('keeps the previous text and status when the owner stops the retry before any text', async () => {
     const { server, logs, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream({ kind: 'hang' });
     const id = conversationWith(server, [user(), PARTIAL]);
@@ -1804,7 +1848,7 @@ describe('POST /conversations/:id/messages/retry', () => {
       expect(server.fake.requests).toHaveLength(1);
     });
 
-    client.abort();
+    await stop(server, id);
     await vi.waitFor(() => {
       expect(server.fake.requests[0]?.aborted).toBe(true);
     });
@@ -1854,7 +1898,7 @@ describe('POST /conversations/:id/messages/retry', () => {
         expect(server.fake.requests).toHaveLength(1);
       });
 
-      client.abort();
+      await stop(server, id);
       expect(await ended()).toMatchObject({ outcome: 'stopped' });
       expectUnmoved();
     });
@@ -1987,7 +2031,7 @@ describe('POST /conversations/:id/messages/retry', () => {
       { role: 'user' },
       { role: 'assistant', content: '', status: 'interrupted' },
     ]);
-    client.abort();
+    await stop(server, id);
     await ended();
   });
 
@@ -2008,7 +2052,7 @@ describe('POST /conversations/:id/messages/retry', () => {
     await expectError(await again(server, id), 409, 'conflict', BUSY);
     expect(server.db.messages.list(id)).toEqual(before);
 
-    client.abort();
+    await stop(server, id);
     await ended();
     expectCompleted(await readSse(await again(server, id)));
   });

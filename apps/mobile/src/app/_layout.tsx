@@ -8,6 +8,7 @@ import { AppState } from 'react-native';
 
 import type { Settings } from '../api/client';
 import { offlineBannerLayout } from '../components/OfflineBanner';
+import { AppUpdateSheet } from '../components/AppUpdateSheet';
 import { StartupSplash } from '../components/StartupSplash';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
@@ -15,7 +16,9 @@ import { useShareReceiver } from '../share/useShareReceiver';
 import {
   handleInitialResponse,
   setBriefingOpener,
+  setAppUpdateOpener,
   setMailAlertsOpener,
+  setPainsMorningOpener,
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
@@ -23,11 +26,13 @@ import {
   syncTrainingReview,
 } from '../reminders/app';
 import { syncMailAlerts } from '../mail/app';
+import { installAppUpdate, syncAppUpdates } from '../updates/app';
 import { openBriefing } from '../state/briefing';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { openMailAlerts } from '../state/mailAlerts';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
+import { syncWithServer } from '../state/serverSync';
 import { openTrainingTurn } from '../state/trainingTurn';
 import { useVoiceStore } from '../state/voice';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
@@ -42,11 +47,16 @@ SystemUI.setBackgroundColorAsync(colors.background).catch(() => {
 // Le toucher du bilan de la semaine (#336) ouvre la discussion de la semaine et y lance le bilan :
 // branché ici, avant la réponse initiale d'une appli ouverte par la notification.
 setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
+// Le toucher du lendemain matin d'une séance (#528), ou son « Moins bien », ouvre la discussion de
+// la séance, où Murphy demande comment vont les douleurs.
+setPainsMorningOpener((turn) => openTrainingTurn(turn));
 // Le toucher du briefing du matin (#386) ouvre la discussion du jour, et y lance le briefing s'il
 // n'est pas encore rédigé.
 setBriefingOpener(openBriefing);
 // Le toucher des mails importants (#443) ouvre la discussion du lot, et y lance le tour de Murphy.
 setMailAlertsOpener(openMailAlerts);
+// Le toucher d'une mise à jour prête (#509), ou son bouton « Installer », ouvre l'installation.
+setAppUpdateOpener(installAppUpdate);
 
 /**
  * Reads the conversation list once the settings are known and after each change of the settings;
@@ -64,6 +74,8 @@ function useRefresh(settings: Settings | null | undefined): void {
       // La tâche de fond des mails importants suit l'interrupteur, et une relève part tout de
       // suite (#443).
       void syncMailAlerts();
+      // Une nouvelle version de l'appli (#509) : à l'ouverture, puis une fois par heure au plus.
+      void syncAppUpdates();
       // Le micro et le haut-parleur suivent les services vocaux du serveur (#413) : relus sans le
       // cache, le serveur a pu changer avec les réglages.
       void useVoiceStore.getState().refresh({ force: true });
@@ -80,11 +92,8 @@ function useRefresh(settings: Settings | null | undefined): void {
         () => {
           useMessageStore.getState().resumeActionWatch('background');
           void refresh();
-          void syncAppReminders();
-          void syncTrainingReview();
-          void syncBriefing();
-          void syncMailAlerts();
-          void useVoiceStore.getState().refresh();
+          // Les mêmes synchronisations qu'après une reconnexion (#520).
+          syncWithServer();
         },
         // In the background, a running action is no longer read again: it is at the return.
         () => {
@@ -303,6 +312,8 @@ export default function RootLayout() {
   return (
     <>
       {screens}
+      {/* L'explication avant le réglage d'Android des installations (#509), par-dessus tout écran. */}
+      <AppUpdateSheet />
       {!startupDone && <StartupSplash onDone={finishStartup} />}
     </>
   );

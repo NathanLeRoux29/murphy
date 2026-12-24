@@ -84,6 +84,38 @@ function flatStyle(element: { props: { style?: unknown } }): ViewStyle & TextSty
   return StyleSheet.flatten(element.props.style as StyleProp<ViewStyle & TextStyle>) ?? {};
 }
 
+interface HostNode {
+  type: string;
+  props: Record<string, unknown>;
+  children: (HostNode | string)[] | null;
+}
+
+/** The host nodes of this native type, in the rendered tree. */
+function hostNodes(type: string): HostNode[] {
+  const found: HostNode[] = [];
+  const visit = (node: HostNode | string): void => {
+    if (typeof node === 'string') return;
+    if (node.type === type) found.push(node);
+    node.children?.forEach(visit);
+  };
+  [(screen.toJSON() as HostNode | HostNode[] | null) ?? []].flat().forEach(visit);
+  return found;
+}
+
+/** The size the native views of the card's gradient receive: its Svg and its Rect. */
+function gradientSize(): { svg: unknown[]; rect: unknown[] } {
+  const [rect] = hostNodes('RNSVGRect');
+  // The gradient is hidden from accessibility: looked for among the hidden elements too.
+  const svg = within(screen.getByTestId('training-goal')).getByTestId('training-goal-gradient', {
+    includeHiddenElements: true,
+  });
+  const svgStyle = flatStyle(svg);
+  return {
+    svg: [svgStyle.width, svgStyle.height],
+    rect: [rect?.props['width'], rect?.props['height']],
+  };
+}
+
 async function press(name: string | RegExp): Promise<void> {
   await fireEvent.press(screen.getByRole('button', { name }));
 }
@@ -145,6 +177,22 @@ describe('la carte du programme, repliée', () => {
     // Repliée : ni les phases, ni leurs phrases, ni les cases des semaines.
     expect(screen.queryByText(REPRISE)).toBeNull();
     expect(screen.queryByRole('button', { name: /^Semaine 4,/ })).toBeNull();
+  });
+
+  it('donne au dégradé la taille mesurée de la carte, et la suit quand elle change (#530)', async () => {
+    await openScreen();
+
+    const card = screen.getByTestId('training-goal');
+    await fireEvent(card, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 180 } },
+    });
+    expect(gradientSize()).toEqual({ svg: [340, 180], rect: [340, 180] });
+
+    // Dépliée, ou un texte sur plusieurs lignes : la carte grandit, le fond la suit.
+    await fireEvent(card, 'layout', {
+      nativeEvent: { layout: { x: 0, y: 0, width: 340, height: 260 } },
+    });
+    expect(gradientSize()).toEqual({ svg: [340, 260], rect: [340, 260] });
   });
 
   it('montre la frise par phase, dite d’un bloc, et le nom des phases dessous', async () => {

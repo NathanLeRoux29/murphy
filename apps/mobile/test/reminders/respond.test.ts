@@ -5,6 +5,8 @@ import {
   responseOfTask,
   type RespondDeps,
 } from '../../src/reminders/respond';
+import type { TrainingTurnRequest } from '@murphy/shared';
+
 import { parseQueue, type QueuedAction, type QueueStorage } from '../../src/reminders/queue';
 
 const REMINDER_ID = '11111111-1111-4111-8111-111111111111';
@@ -20,14 +22,15 @@ const reminderData = {
 
 function deps(): RespondDeps & {
   readonly opened: number;
-  readonly trainingOpened: number;
+  /** The discussions of the pains of the morning opened (#528). */
+  readonly painsOpened: TrainingTurnRequest[];
   readonly actions: QueuedAction[];
   readonly dismissed: string[];
   readonly titles: (string | undefined)[];
 } {
   const state = {
     opened: 0,
-    trainingOpened: 0,
+    painsOpened: [] as TrainingTurnRequest[],
     actions: [] as QueuedAction[],
     dismissed: [] as string[],
     titles: [] as (string | undefined)[],
@@ -39,8 +42,8 @@ function deps(): RespondDeps & {
     get actions() {
       return state.actions;
     },
-    get trainingOpened() {
-      return state.trainingOpened;
+    get painsOpened() {
+      return state.painsOpened;
     },
     get dismissed() {
       return state.dismissed;
@@ -51,8 +54,9 @@ function deps(): RespondDeps & {
     openPage: () => {
       state.opened += 1;
     },
-    openTraining: () => {
-      state.trainingOpened += 1;
+    openPainsMorning: (turn) => {
+      state.painsOpened.push(turn);
+      return Promise.resolve();
     },
     act: (action, meta) => {
       state.actions.push(...(Array.isArray(action) ? action : [action]));
@@ -641,9 +645,8 @@ describe('toucher la notification du lendemain matin (#335)', () => {
   it.each([
     ['better', 'better'],
     ['same', 'same'],
-    ['worse', 'worse'],
   ] as const)(
-    '« %s » envoie la réponse de la douleur et de la séance, puis la referme',
+    '« %s » envoie la réponse de la douleur et de la séance, puis la referme, sans rien ouvrir',
     async (button, value) => {
       const built = deps();
       await expect(respondToData(morningData, button, built, NOTIFICATION_ID)).resolves.toBe(
@@ -659,15 +662,64 @@ describe('toucher la notification du lendemain matin (#335)', () => {
         },
       ]);
       expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+      expect(built.painsOpened).toEqual([]);
     },
   );
 
-  it('le corps ouvre la page Entraînement, sans rien envoyer', async () => {
+  it('« Moins bien » envoie la réponse, la referme, puis ouvre la discussion qui le sait (#528)', async () => {
     const built = deps();
-    await expect(respondToData(morningData, null, built)).resolves.toBe('opened');
-    expect(built.trainingOpened).toBe(1);
+    await expect(respondToData(morningData, 'worse', built, NOTIFICATION_ID)).resolves.toBe(
+      'opened',
+    );
+    expect(built.actions).toEqual([
+      {
+        kind: 'training-morning',
+        painId: PAIN_ID,
+        sessionId: SESSION_ID,
+        value: 'worse',
+        at: '2026-12-31T07:20:00.000Z',
+      },
+    ]);
+    expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    expect(built.painsOpened).toEqual([
+      { reason: 'pains-morning', sessionId: SESSION_ID, painIds: [PAIN_ID], answer: 'worse' },
+    ]);
+  });
+
+  it('« Moins bien » : la réponse est confiée avant que la discussion ne s’ouvre', async () => {
+    const order: string[] = [];
+    const built = deps();
+    const recording: RespondDeps = {
+      ...built,
+      act: () => (order.push('act'), Promise.resolve()),
+      openPainsMorning: () => (order.push('open'), Promise.resolve()),
+    };
+    await respondToData(morningData, 'worse', recording, NOTIFICATION_ID);
+    expect(order).toEqual(['act', 'open']);
+  });
+
+  it('le corps ouvre la discussion des douleurs avec Murphy, sans rien envoyer (#528)', async () => {
+    const built = deps();
+    await expect(respondToData(morningData, null, built, NOTIFICATION_ID)).resolves.toBe('opened');
+    // Refermée : un « Moins bien » pressé ensuite ne lancerait pas un second tour.
+    expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    expect(built.painsOpened).toEqual([
+      { reason: 'pains-morning', sessionId: SESSION_ID, painIds: [PAIN_ID] },
+    ]);
     expect(built.opened).toBe(0);
     expect(built.actions).toEqual([]);
+  });
+
+  it('la tâche d’arrière-plan laisse « Moins bien » à l’appli, qu’il ouvre, et prend les autres', () => {
+    const payload = (actionIdentifier: string) => ({
+      actionIdentifier,
+      notification: {
+        request: { identifier: NOTIFICATION_ID, content: { data: morningData } },
+      },
+    });
+    expect(responseOfTask(payload('worse'))).toBeUndefined();
+    expect(responseOfTask(payload('better'))?.actionIdentifier).toBe('better');
+    expect(responseOfTask(payload('same'))?.actionIdentifier).toBe('same');
   });
 
   it('des données incomplètes ne font rien', async () => {
@@ -708,7 +760,7 @@ describe('toucher la notification du lendemain matin (#335)', () => {
         act: (actions) => (batches.push(actions), Promise.resolve()),
       };
       await expect(respondToData(grouped, 'worse', recording, NOTIFICATION_ID)).resolves.toBe(
-        'acted',
+        'opened',
       );
       const answer = (painId: string) => ({
         kind: 'training-morning',
@@ -720,12 +772,22 @@ describe('toucher la notification du lendemain matin (#335)', () => {
       // Un seul appel : toutes les réponses sont mises en file ensemble, avant le moindre envoi.
       expect(batches).toEqual([[answer(PAIN_ID), answer(BACK_ID)]]);
       expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+      expect(built.painsOpened).toEqual([
+        {
+          reason: 'pains-morning',
+          sessionId: SESSION_ID,
+          painIds: [PAIN_ID, BACK_ID],
+          answer: 'worse',
+        },
+      ]);
     });
 
-    it('le corps ouvre la page Entraînement, sans rien envoyer', async () => {
+    it('le corps ouvre la discussion de toutes les douleurs, sans rien envoyer', async () => {
       const built = deps();
       await expect(respondToData(grouped, null, built)).resolves.toBe('opened');
-      expect(built.trainingOpened).toBe(1);
+      expect(built.painsOpened).toEqual([
+        { reason: 'pains-morning', sessionId: SESSION_ID, painIds: [PAIN_ID, BACK_ID] },
+      ]);
       expect(built.actions).toEqual([]);
     });
   });
@@ -746,7 +808,7 @@ describe('toucher la notification du bilan de la semaine (#336)', () => {
     ).resolves.toBe('opened');
     expect(reviews).toBe(1);
     expect(built.opened).toBe(0);
-    expect(built.trainingOpened).toBe(0);
+    expect(built.painsOpened).toEqual([]);
     expect(built.actions).toEqual([]);
   });
 
@@ -770,7 +832,7 @@ describe('toucher la notification du briefing du matin (#386)', () => {
     ).resolves.toBe('opened');
     expect(briefings).toBe(1);
     expect(built.opened).toBe(0);
-    expect(built.trainingOpened).toBe(0);
+    expect(built.painsOpened).toEqual([]);
     expect(built.actions).toEqual([]);
   });
 
@@ -837,5 +899,71 @@ describe('toucher la notification des mails importants (#443)', () => {
     };
     await expect(respondToData({ murphy: 'google-expired' }, null, built)).resolves.toBe('opened');
     expect(opened).toBe(1);
+  });
+});
+
+describe('toucher la notification d’une mise à jour prête (#509)', () => {
+  const updateData = { murphy: 'app-update', versionCode: 262 };
+
+  function withOpener() {
+    const built = deps();
+    let opened = 0;
+    built.openAppUpdate = () => {
+      opened += 1;
+      return Promise.resolve();
+    };
+    return {
+      built,
+      get opened() {
+        return opened;
+      },
+    };
+  }
+
+  it('le corps ouvre l’installation', async () => {
+    const touched = withOpener();
+    await expect(
+      respondToData(
+        updateData,
+        'expo.modules.notifications.actions.DEFAULT',
+        touched.built,
+        NOTIFICATION_ID,
+      ),
+    ).resolves.toBe('opened');
+    expect(touched.opened).toBe(1);
+  });
+
+  it('« Installer » ouvre l’installation et ferme la notification', async () => {
+    const touched = withOpener();
+    await expect(
+      respondToData(updateData, 'install', touched.built, NOTIFICATION_ID),
+    ).resolves.toBe('opened');
+    expect(touched.opened).toBe(1);
+    expect(touched.built.dismissed).toEqual([NOTIFICATION_ID]);
+  });
+
+  it('« Plus tard » ferme la notification, sans rien ouvrir ni envoyer', async () => {
+    const touched = withOpener();
+    await expect(respondToData(updateData, 'later', touched.built, NOTIFICATION_ID)).resolves.toBe(
+      'acted',
+    );
+    expect(touched.opened).toBe(0);
+    expect(touched.built.dismissed).toEqual([NOTIFICATION_ID]);
+    expect(touched.built.actions).toEqual([]);
+  });
+
+  it('sans ouverture branchée, ne fait rien', async () => {
+    await expect(respondToData(updateData, null, deps())).resolves.toBe('ignored');
+  });
+
+  it('la tâche d’arrière-plan laisse « Installer » à l’appli, qu’il ouvre, et prend « Plus tard »', () => {
+    const payload = (actionIdentifier: string) => ({
+      actionIdentifier,
+      notification: {
+        request: { identifier: NOTIFICATION_ID, content: { data: updateData } },
+      },
+    });
+    expect(responseOfTask(payload('install'))).toBeUndefined();
+    expect(responseOfTask(payload('later'))?.actionIdentifier).toBe('later');
   });
 });

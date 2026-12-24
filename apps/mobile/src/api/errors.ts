@@ -11,7 +11,17 @@ export type ApiFailure =
    * Any other error envelope sent by the server, with its French message, and its `reason` when it
    * gives one (`mcpFailureReasonSchema`, say): a fixed word, for the screen to choose where to say it.
    */
-  | { kind: 'server'; status: number; code: ApiErrorCode; message: string; reason?: string }
+  | {
+      kind: 'server';
+      status: number;
+      code: ApiErrorCode;
+      message: string;
+      reason?: string;
+      /** The last line of a local MCP server that stopped as it started, as it wrote it. */
+      lastLine?: string;
+      /** That server's exit code, when it exited by itself. */
+      exitCode?: number;
+    }
   /** A response that does not match the contract (status, content type or schema). */
   | { kind: 'invalid-response' };
 
@@ -96,12 +106,15 @@ export function failureFromErrorResponse(
   const envelope = apiErrorSchema.safeParse(body);
   if (!envelope.success) return status >= 500 ? { kind: 'offline' } : { kind: 'invalid-response' };
   if (status === 404 && conversationRoute) return { kind: 'not_found' };
-  const { code, message, reason } = envelope.data.error;
+  const { code, message, reason, lastLine, exitCode } = envelope.data.error;
+  const masked = (text: string) => (secret === '' ? text : text.replaceAll(secret, MASK));
   return {
     kind: 'server',
     status,
     code,
-    message: secret === '' ? message : message.replaceAll(secret, MASK),
+    message: masked(message),
     ...(reason === undefined ? {} : { reason }),
+    ...(lastLine === undefined ? {} : { lastLine: masked(lastLine) }),
+    ...(exitCode === undefined ? {} : { exitCode }),
   };
 }

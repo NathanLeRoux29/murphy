@@ -135,6 +135,14 @@ function act(action: MemoryAction, { db, memory }: ToolContext): ToolResult {
     switch (action.action) {
       case 'remember': {
         const { text, origin: from, replaces } = action;
+        // Already on the card: its ref, and nothing written, nothing forgotten (#527).
+        const same = db.memory.same(text);
+        if (same !== undefined) {
+          return success({
+            saved: memory.refOf(same.id) ?? memory.refer(same.id),
+            alreadyKnown: true,
+          });
+        }
         if (replaces === undefined) {
           const { fact, event } = db.memory.remember({ messageId, text, origin: from });
           emitAll(memory, [event]);
@@ -200,7 +208,7 @@ export function createMemoryTool(): ToolDefinition {
       'owner said it, inferred only for a solid deduction of yours. Never a password, a code, a ' +
       `card number or a key: they are refused. The card holds ${String(MAX_MEMORY_FACTS)} facts: ` +
       'once full, remember needs replaces, the ref of the least useful fact, forgotten for the ' +
-      'new one at once. The owner sees every change under your reply, and can undo it.',
+      'new one at once.',
     parameters: memoryParameters,
     kind: 'read',
     bubble: false,

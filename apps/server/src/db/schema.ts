@@ -182,6 +182,8 @@ export const memoryEvents = sqliteTable(
   (table) => [
     unique('memory_events_message_id_seq_unique').on(table.messageId, table.seq),
     index('memory_events_fact_id_idx').on(table.factId),
+    // The event that forgot a fact to make room for another, found from the new fact (#527).
+    index('memory_events_replaced_by_idx').on(table.replacedBy),
     check('memory_events_kind_check', sql`${table.kind} IN ('saved', 'updated', 'forgotten')`),
     check(
       'memory_events_origin_check',
@@ -241,6 +243,12 @@ export const actions = sqliteTable(
      * characters at most, control characters taken out; null otherwise. Cleared with the reason.
      */
     serviceError: text('service_error'),
+    /**
+     * JSON of what the model reads of the result of a `done` action of a tool of a service (MCP),
+     * `{ untrustedService, untrustedTool, untrustedText, cut? }`, bounded and neutralized; null
+     * otherwise. Never sent to the app: the model reads it in the history (#499).
+     */
+    modelResult: text('model_result'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

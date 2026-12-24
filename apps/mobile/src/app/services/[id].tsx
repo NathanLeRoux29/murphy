@@ -6,8 +6,9 @@ import {
   mcpKeySchema,
 } from '@murphy/shared';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { Alert, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mcpApi } from '../../api';
 import { failureMessage, failureOf } from '../../api/errors';
@@ -17,11 +18,13 @@ import {
   MCP_STATE_COLORS,
   McpBox,
   McpButton,
+  McpCrash,
   McpSwitch,
   McpTrying,
 } from '../../components/McpParts';
 import { McpToolRow } from '../../components/McpToolRow';
 import { useFocusLoad } from '../../components/useFocusLoad';
+import { RefreshFailed } from '../../components/RefreshFailed';
 import { serverStateLabel, sinceLabel } from '../../format/mcp';
 import { listenForeground } from '../../state/conversations';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
@@ -55,15 +58,18 @@ function readNoteOf(tool: McpTool): string {
     : `Changement lu. ${KEEP_CONFIRM}`;
 }
 
-/** Why a server is in error, said by the screen: never the text of the server. */
-function errorTextOf(server: McpServer): string {
+/**
+ * Why a server is in error, said by the screen: never the text of the server, but the last line
+ * of a local one that stopped, as it wrote it.
+ */
+function errorTextOf(server: McpServer): ReactNode {
   switch (server.error) {
     case 'refused_key':
       return `${server.name} a refusé la clé : remplace-la pour le reconnecter.`;
     case 'oauth_required':
       return 'Ce serveur demande une connexion par compte (OAuth), que Murphy ne sait pas encore faire.';
     case 'crashed':
-      return 'Le serveur s’est arrêté au démarrage.';
+      return <McpCrash exitCode={server.exitCode} lastLine={server.lastLine} />;
     case 'local_unavailable':
       return 'Les serveurs locaux ne sont pas installés sur le serveur de Murphy : voir le guide d’installation, sur le PC.';
     case undefined:
@@ -91,6 +97,7 @@ function removalMessage(server: McpServer): string {
  * on each focus and back to the foreground.
  */
 export default function ServiceScreen() {
+  const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   // The writes of the switches finished so far: a read that started before one may hold the
   // value from before it, and does not replace it.
@@ -335,9 +342,10 @@ export default function ServiceScreen() {
     <ScrollView
       testID="service-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       <Stack.Screen options={{ title: server.name }} />
+      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
       <View style={styles.card}>
         <View testID="service-state" accessible style={styles.state}>
           <View style={[styles.dot, { backgroundColor: MCP_STATE_COLORS[server.state] }]} />

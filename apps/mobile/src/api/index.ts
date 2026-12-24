@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 
 import { useSettingsStore } from '../settings/store';
 import { createActionClient } from './actions';
+import { createAppUpdatesClient } from './appUpdates';
 import { createBriefingClient } from './briefing';
 import { createCalendarClient } from './calendar';
 import { createApiClient, type Settings } from './client';
@@ -39,6 +40,12 @@ export const api = createApiClient({ getSettings: currentSettings, fetch });
  * the line « Murphy a retenu » under a reply (`memoryLineActions`).
  */
 export const memoryApi = createMemoryClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the versions of the app (`/app/latest`, `/app/apk/:versionCode`, #509): the
+ * check of the background task, of the foreground and of Réglages › Application.
+ */
+export const appUpdatesApi = createAppUpdatesClient({ getSettings: currentSettings, fetch });
 
 /** The app's client of the actions Murphy proposes: the card under a reply (`actionCardHandlers`). */
 export const actionApi = createActionClient({ getSettings: currentSettings, fetch });

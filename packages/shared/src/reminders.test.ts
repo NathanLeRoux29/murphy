@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ACTIVE_REMINDERS,
+  MAX_PAST_REMINDER_IDS,
+  pastRemindersQuerySchema,
   MAX_REMINDER_TEXT_LENGTH,
   MAX_RUNNING_TIMERS,
   MAX_TIMER_DURATION_MS,
@@ -369,5 +371,25 @@ describe('bounds', () => {
     expect(MAX_RUNNING_TIMERS).toBe(20);
     expect(MIN_TIMER_DURATION_MS).toBe(1_000);
     expect(MAX_TIMER_DURATION_MS).toBe(24 * 60 * 60 * 1_000);
+  });
+});
+
+describe('pastRemindersQuerySchema (#527)', () => {
+  const A = '00000000-0000-4000-8000-00000000000a';
+  const B = '00000000-0000-4000-8000-00000000000b';
+
+  it('reads no ids as the most recent past reminders', () => {
+    expect(pastRemindersQuerySchema.parse({})).toEqual({});
+  });
+
+  it('reads the ids of the cards, separated by commas', () => {
+    expect(pastRemindersQuerySchema.parse({ ids: `${A},${B}` })).toEqual({ ids: [A, B] });
+  });
+
+  it(`refuses an id that is no UUID, or more than ${String(MAX_PAST_REMINDER_IDS)} ids`, () => {
+    expect(pastRemindersQuerySchema.safeParse({ ids: `${A},nope` }).success).toBe(false);
+    expect(pastRemindersQuerySchema.safeParse({ ids: '' }).success).toBe(false);
+    const many = Array.from({ length: MAX_PAST_REMINDER_IDS + 1 }, () => A).join(',');
+    expect(pastRemindersQuerySchema.safeParse({ ids: many }).success).toBe(false);
   });
 });

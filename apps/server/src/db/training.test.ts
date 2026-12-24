@@ -1187,6 +1187,259 @@ describe('TrainingStore', () => {
     });
   });
 
+  describe('the progress of every exercise and of the runs (#529)', () => {
+    interface SetNoted {
+      reps?: number | null;
+      loadKg?: number | null;
+      durationSeconds?: number;
+    }
+
+    /** Notes the sets of the exercise at `position` of a session, in order. */
+    function logSets(sessionId: string, position: number, sets: readonly SetNoted[]) {
+      const exercise = nth(session(sessionId).exercises, position);
+      sets.forEach((set, index) => {
+        db.training.logSet(sessionId, {
+          sessionExerciseId: exercise.id,
+          setNumber: index + 1,
+          ...set,
+        });
+      });
+    }
+
+    function finish(sessionId: string) {
+      db.training.giveFeedback(sessionId, { difficulty: 6, form: 'normal' });
+    }
+
+    /** A gym session of the week `week` of `programId` on `day`, with these exercises. */
+    function plan(
+      programId: string,
+      week: number,
+      day: string,
+      exercises: TrainingPlannedSession['exercises'],
+    ): string {
+      const [planned] = db.training.planSessions(programId, week, [gym({ day, exercises })]);
+      if (planned === undefined) throw new Error('Not planned.');
+      return planned.id;
+    }
+
+    const pushUps = {
+      exerciseId: UNKNOWN_ID,
+      name: 'Pompes',
+      sets: 3,
+      reps: 12,
+      durationSeconds: null,
+      loadKg: null,
+      restSeconds: 60,
+      painTip: null,
+    };
+
+    it('has nothing to show before a session done', () => {
+      const { gym: first } = seedProgram();
+      logSets(first.id, 0, [{ reps: 10, loadKg: 16 }]);
+      expect(db.training.progress()).toEqual({ exercises: [], runs: [] });
+    });
+
+    it('measures a load by the heaviest set, with the sets as noted', () => {
+      const { program, gym: first } = seedProgram();
+      logSets(first.id, 0, [
+        { reps: 10, loadKg: 30 },
+        { reps: 8, loadKg: 32.5 },
+      ]);
+      finish(first.id);
+      const later = plan(program.id, 2, '2026-12-21', [nth(gym().exercises, 0)]);
+      logSets(later, 0, [{ reps: 10, loadKg: 35 }]);
+      finish(later);
+      const [squat] = db.training.progress().exercises;
+      expect(squat).toEqual({
+        key: `exercise:${CATALOG_ID}`,
+        exerciseId: CATALOG_ID,
+        name: 'Squat avec haltères',
+        kind: 'load',
+        points: [
+          {
+            sessionId: first.id,
+            day: '2026-12-14',
+            value: 32.5,
+            sets: [
+              { reps: 10, loadKg: 30, durationSeconds: null },
+              { reps: 8, loadKg: 32.5, durationSeconds: null },
+            ],
+          },
+          {
+            sessionId: later,
+            day: '2026-12-21',
+            value: 35,
+            sets: [{ reps: 10, loadKg: 35, durationSeconds: null }],
+          },
+        ],
+      });
+    });
+
+    it('counts sets at 0 kg, or without a load, at body weight: the most repetitions in a set', () => {
+      const { program } = seedProgram();
+      const first = plan(program.id, 1, '2026-12-15', [pushUps]);
+      logSets(first, 0, [
+        { reps: 12, loadKg: 0 },
+        { reps: 14, loadKg: 0 },
+        { reps: 10, loadKg: 0 },
+      ]);
+      finish(first);
+      const later = plan(program.id, 2, '2026-12-22', [pushUps]);
+      logSets(later, 0, [{ reps: 15 }, { reps: 13 }]);
+      finish(later);
+      const [push] = db.training.progress().exercises;
+      expect(push?.kind).toBe('reps');
+      expect(push?.points.map((point) => point.value)).toEqual([14, 15]);
+      expect(push?.points[0]?.sets[0]).toEqual({ reps: 12, loadKg: 0, durationSeconds: null });
+    });
+
+    it('takes an exercise with one set heavier than 0 kg for one with a load, all its sessions', () => {
+      const { program } = seedProgram();
+      const bodyWeight = plan(program.id, 1, '2026-12-15', [pushUps]);
+      logSets(bodyWeight, 0, [{ reps: 15, loadKg: 0 }]);
+      finish(bodyWeight);
+      const weighted = plan(program.id, 2, '2026-12-22', [pushUps]);
+      logSets(weighted, 0, [{ reps: 8, loadKg: 10 }]);
+      finish(weighted);
+      const [push] = db.training.progress().exercises;
+      expect(push?.kind).toBe('load');
+      expect(push?.points.map((point) => point.value)).toEqual([0, 10]);
+    });
+
+    it('measures a timed exercise by its longest set', () => {
+      const { gym: first } = seedProgram();
+      logSets(first.id, 1, [{ durationSeconds: 40 }, { durationSeconds: 45 }]);
+      finish(first.id);
+      expect(db.training.progress().exercises).toEqual([
+        {
+          key: 'name:gainage',
+          exerciseId: null,
+          name: 'Gainage',
+          kind: 'duration',
+          points: [
+            {
+              sessionId: first.id,
+              day: '2026-12-14',
+              value: 45,
+              sets: [
+                { reps: null, loadKg: null, durationSeconds: 40 },
+                { reps: null, loadKg: null, durationSeconds: 45 },
+              ],
+            },
+          ],
+        },
+      ]);
+    });
+
+    it('makes one curve of an exercise outside the catalog by its name, named as lately', () => {
+      const { program, gym: first } = seedProgram();
+      logSets(first.id, 1, [{ durationSeconds: 40 }]);
+      finish(first.id);
+      const plank = { ...nth(gym().exercises, 1), name: 'GAINAGE' };
+      const later = plan(program.id, 2, '2026-12-21', [plank]);
+      logSets(later, 0, [{ durationSeconds: 50 }]);
+      finish(later);
+      const exercises = db.training.progress().exercises;
+      expect(exercises.map((exercise) => [exercise.key, exercise.name])).toEqual([
+        ['name:gainage', 'GAINAGE'],
+      ]);
+      expect(exercises[0]?.points.map((point) => point.sessionId)).toEqual([first.id, later]);
+    });
+
+    it('leaves out the sessions not done, and the exercises without a set noted', () => {
+      const { program, gym: first } = seedProgram();
+      logSets(first.id, 0, [{ reps: 10, loadKg: 16 }]);
+      finish(first.id);
+      const planned = plan(program.id, 2, '2026-12-21', [nth(gym().exercises, 0)]);
+      logSets(planned, 0, [{ reps: 10, loadKg: 18 }]);
+      const skipped = plan(program.id, 2, '2026-12-22', [nth(gym().exercises, 0)]);
+      logSets(skipped, 0, [{ reps: 10, loadKg: 20 }]);
+      db.training.reschedule(skipped, { action: 'skip' });
+      const exercises = db.training.progress().exercises;
+      // The plank of the first session has no set noted.
+      expect(exercises.map((exercise) => exercise.key)).toEqual([`exercise:${CATALOG_ID}`]);
+      expect(exercises[0]?.points.map((point) => point.sessionId)).toEqual([first.id]);
+    });
+
+    it('orders the points by session, the oldest first, every program together', () => {
+      const { program } = seedProgram();
+      const evening = plan(program.id, 2, '2026-12-21', [nth(gym().exercises, 0)]);
+      const morning = db.training.planSessions(program.id, 2, [
+        gym({ day: '2026-12-21', time: '07:00', exercises: [nth(gym().exercises, 0)] }),
+      ])[0]?.id;
+      const earlier = plan(program.id, 1, '2026-12-16', [nth(gym().exercises, 0)]);
+      for (const id of [evening, morning ?? '', earlier]) {
+        logSets(id, 0, [{ reps: 10, loadKg: 20 }]);
+        finish(id);
+      }
+      const next = db.training.createProgram(
+        programInput({ startDay: '2027-01-04', sessions: [gym({ day: '2027-01-04' })] }),
+      );
+      const [newer] = db.training.week(next.id, 1);
+      logSets(newer?.id ?? '', 0, [{ reps: 10, loadKg: 22 }]);
+      finish(newer?.id ?? '');
+      expect(db.training.progress().exercises[0]?.points.map((point) => point.sessionId)).toEqual([
+        earlier,
+        morning,
+        evening,
+        newer?.id,
+      ]);
+    });
+
+    it('lists the exercise done the latest first, then the one with the most sessions', () => {
+      const { program, gym: first } = seedProgram();
+      logSets(first.id, 0, [{ reps: 10, loadKg: 16 }]);
+      logSets(first.id, 1, [{ durationSeconds: 40 }]);
+      finish(first.id);
+      const second = plan(program.id, 2, '2026-12-21', gym().exercises);
+      logSets(second, 1, [{ durationSeconds: 45 }]);
+      finish(second);
+      const third = plan(program.id, 2, '2026-12-23', [pushUps, nth(gym().exercises, 0)]);
+      logSets(third, 0, [{ reps: 12 }]);
+      logSets(third, 1, [{ reps: 10, loadKg: 18 }]);
+      finish(third);
+      // The squat and the push-ups were done last; the squat in two sessions, the push-ups in one.
+      expect(db.training.progress().exercises.map((exercise) => exercise.name)).toEqual([
+        'Squat avec haltères',
+        'Pompes',
+        'Gainage',
+      ]);
+    });
+
+    it('lists the runs noted of the sessions done, the oldest first, one without a distance too', () => {
+      const { program, run: first } = seedProgram();
+      const [trail] = db.training.planSessions(program.id, 1, [
+        run({ type: 'trail', title: 'Trail court', day: '2026-12-20' }),
+      ]);
+      db.training.logRun(trail?.id ?? '', {
+        distanceMeters: 8_200,
+        durationSeconds: 3_300,
+        elevationGainMeters: 120,
+      });
+      db.training.logRun(first.id, { durationSeconds: 1_800 });
+      expect(db.training.progress().runs).toEqual([
+        {
+          sessionId: first.id,
+          day: '2026-12-17',
+          type: 'run',
+          title: 'Footing',
+          distanceMeters: null,
+          durationSeconds: 1_800,
+          elevationGainMeters: null,
+        },
+        {
+          sessionId: trail?.id,
+          day: '2026-12-20',
+          type: 'trail',
+          title: 'Trail court',
+          distanceMeters: 8_200,
+          durationSeconds: 3_300,
+          elevationGainMeters: 120,
+        },
+      ]);
+    });
+  });
+
   describe('the answer of the next morning', () => {
     it('reads the trend of a pain after a session; answered again, replaced', () => {
       const { gym: planned } = seedProgram();

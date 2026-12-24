@@ -19,6 +19,7 @@ import { Chevron } from '../components/Chevron';
 import { Icon } from '../components/Icon';
 import { Plus, Repeat } from '../components/icons';
 import { ReminderPanel } from '../components/ReminderPanel';
+import { RefreshFailed } from '../components/RefreshFailed';
 import { useFocusLoad } from '../components/useFocusLoad';
 import type { SendOutcome } from '../components/useSender';
 import {
@@ -83,28 +84,54 @@ export default function RemindersScreen() {
   const [pastOpen, setPastOpen] = useState(false);
   // Les minuteurs arrêtés ici quittent la page tout de suite, même hors ligne.
   const [stopped, setStopped] = useState<ReadonlySet<string>>(() => new Set());
-  const [notice, setNotice] = useState<string | null>(null);
+  // The timer the notice speaks of: a successful read that no longer shows it running takes it away.
+  const [notice, setNotice] = useState<{ text: string; timerId: string } | null>(null);
 
   const ready = load.stage === 'ready' ? load.value : null;
-  // L'horloge de la page : celle de la dernière lecture, avancée chaque seconde par les minuteurs.
+  // L'horloge de la page : celle de la dernière lecture, avancée chaque minute.
   const now = Math.max(tick, ready?.at ?? 0);
   const timers =
     ready === null ? [] : runningTimers(ready.timers, now).filter((one) => !stopped.has(one.id));
-  const ticking = timers.length > 0;
+  const nextTimerEnd = timers.reduce<number | null>((soonest, one) => {
+    const end = Date.parse(one.endsAt);
+    return soonest === null || end < soonest ? end : soonest;
+  }, null);
 
-  // L'horloge avance chaque seconde tant qu'un minuteur tourne (son compte à rebours), et chaque
-  // minute sinon : un rappel dont l'heure passe pendant la consultation quitte « À venir ».
+  // L'horloge de la page avance chaque minute : un rappel dont l'heure passe pendant la
+  // consultation quitte « À venir ». Le compte à rebours d'un minuteur avance dans sa seule ligne
+  // (`TimerRow`), chaque seconde, sans redessiner la page (#520).
   useEffect(() => {
-    const interval = setInterval(
-      () => {
-        setTick(Date.now());
-      },
-      ticking ? 1_000 : 60_000,
-    );
+    const interval = setInterval(() => {
+      setTick(Date.now());
+    }, 60_000);
     return () => {
       clearInterval(interval);
     };
-  }, [ticking]);
+  }, []);
+
+  // Le premier minuteur qui sonne quitte la page à son heure : l'horloge de la page y avance.
+  useEffect(() => {
+    if (nextTimerEnd === null) return undefined;
+    const timeout = setTimeout(
+      () => {
+        setTick(Date.now());
+      },
+      Math.max(0, nextTimerEnd - Date.now()),
+    );
+    return () => {
+      clearTimeout(timeout);
+    };
+  }, [nextTimerEnd]);
+
+  // Le message d'un arrêt en attente reste tant que la page lue montre ce minuteur en marche
+  // (#520) : une relecture réussie sans lui dit que l'arrêt est arrivé. Une relecture échouée
+  // garde la page lue, et le message.
+  const shownNotice =
+    notice !== null &&
+    ready !== null &&
+    runningTimers(ready.timers, now).some((one) => one.id === notice.timerId)
+      ? notice.text
+      : null;
 
   // Une réponse de Murphy a touché aux rappels pendant que la page reste ouverte (#283).
   useEffect(() => onRemindersChanged(reread), [reread]);
@@ -133,7 +160,7 @@ export default function RemindersScreen() {
     setStopped((current) => new Set(current).add(timer.id));
     const outcome = await stopTimer(timer.id);
     if (outcome === 'queued') {
-      setNotice(QUEUED_TIMER_STOP);
+      setNotice({ text: QUEUED_TIMER_STOP, timerId: timer.id });
     } else {
       reread();
     }
@@ -211,11 +238,12 @@ export default function RemindersScreen() {
           </View>
         )}
         {exactAlarm === 'refused' && <Text style={styles.note}>{exactAlarmRefusedNote}</Text>}
-        {notice !== null && (
+        {shownNotice !== null && (
           <Text accessibilityLiveRegion="polite" style={styles.note}>
-            {notice}
+            {shownNotice}
           </Text>
         )}
+        {load.stage === 'ready' && load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
         {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
         {load.stage === 'failed' && (
           <>
@@ -346,6 +374,17 @@ export default function RemindersScreen() {
  */
 function TimerRow({ timer, now, onStop }: { timer: Timer; now: number; onStop: () => void }) {
   const endsAt = Date.parse(timer.endsAt);
+  // Son horloge à elle, à la seconde : seule la ligne se redessine (#520).
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setTick(Date.now());
+    }, 1_000);
+    return () => {
+      clearInterval(interval);
+    };
+  }, []);
+  const shownAt = Math.max(tick, now);
   const name = timer.label === null ? 'Minuteur' : `Minuteur ${timer.label}`;
   return (
     <View style={styles.timer}>
@@ -356,7 +395,7 @@ function TimerRow({ timer, now, onStop }: { timer: Timer; now: number; onStop: (
         style={styles.timerInfo}
       >
         <Text testID="timer-countdown" style={styles.countdown}>
-          {countdown(endsAt - now)}
+          {countdown(endsAt - shownAt)}
         </Text>
         <Text numberOfLines={1} style={styles.timerLabel}>
           {timer.label ?? 'Minuteur'}

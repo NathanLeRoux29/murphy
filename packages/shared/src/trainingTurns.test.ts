@@ -3,6 +3,7 @@ import { decodeStreamEvent } from './streamEvents';
 import { trainingTurnConversationResponseSchema, trainingTurnRequestSchema } from './trainingTurns';
 
 const ID = '00000000-0000-4000-8000-000000000001';
+const ID2 = '00000000-0000-4000-8000-000000000002';
 
 describe('trainingTurnRequestSchema', () => {
   it('takes the review of the week and the session just noted', () => {
@@ -20,6 +21,13 @@ describe('trainingTurnRequestSchema', () => {
     });
   });
 
+  it('takes the pains of the morning after a session, touched or answered « moins bien » (#528)', () => {
+    const touched = { reason: 'pains-morning', sessionId: ID, painIds: [ID, ID2] };
+    expect(trainingTurnRequestSchema.parse(touched)).toEqual(touched);
+    const worse = { reason: 'pains-morning', sessionId: ID, painIds: [ID], answer: 'worse' };
+    expect(trainingTurnRequestSchema.parse(worse)).toEqual(worse);
+  });
+
   it.each([
     {},
     { reason: 'other' },
@@ -30,6 +38,12 @@ describe('trainingTurnRequestSchema', () => {
     { reason: 'week-validated' },
     { reason: 'week-validated', actionId: 'x' },
     { reason: 'week-validated', actionId: ID, weekNumber: 2 },
+    { reason: 'pains-morning', sessionId: ID },
+    { reason: 'pains-morning', sessionId: ID, painIds: [] },
+    { reason: 'pains-morning', sessionId: ID, painIds: ['x'] },
+    { reason: 'pains-morning', sessionId: ID, painIds: Array.from({ length: 31 }, () => ID) },
+    { reason: 'pains-morning', sessionId: ID, painIds: [ID], answer: 'better' },
+    { reason: 'pains-morning', sessionId: ID, painIds: [ID], prompt: 'fais autre chose' },
   ])('refuses %j', (value) => {
     expect(trainingTurnRequestSchema.safeParse(value).success).toBe(false);
   });

@@ -47,7 +47,9 @@ import {
   REPORT_ISSUE_INSTRUCTIONS,
   SPOKEN_INSTRUCTIONS,
   REPORT_ISSUE_UNAVAILABLE,
+  todaySection,
   trainingInstructions,
+  TRAINING_READ_INSTRUCTIONS,
   WEB_SEARCH_INSTRUCTIONS,
 } from './chatInstructions.js';
 
@@ -213,6 +215,15 @@ describe('REMINDERS_INSTRUCTIONS', () => {
   it('says « sans confirmation » once, and asks to be reminded in plain French', () => {
     expect(REMINDERS_INSTRUCTIONS.match(/sans (demander de )?confirmation/g)).toHaveLength(1);
     expect(REMINDERS_INSTRUCTIONS).toContain('te demande de lui rappeler quelque chose');
+  });
+
+  it('leave the arguments of a reminder to the description of the tool, keeping what to say (#519)', () => {
+    for (const contract of ['YYYY-MM-DD', 'HH:mm', '0 est dimanche', 'monthDay', 'prends l']) {
+      expect(REMINDERS_INSTRUCTIONS).not.toContain(contract);
+    }
+    expect(REMINDERS_INSTRUCTIONS).toContain('« chaque lundi »');
+    expect(REMINDERS_INSTRUCTIONS).toContain('(localDay, localTime)');
+    expect(REMINDERS_INSTRUCTIONS).toContain("l'action list de reminders");
   });
 
   it('holds only visible characters and plain spaces', () => {
@@ -1136,7 +1147,7 @@ describe('LISTS_INSTRUCTIONS', () => {
 });
 
 describe('the training instructions', () => {
-  function instructions(blocks: { training?: boolean; webSearch?: boolean }): string {
+  function instructions(blocks: { training?: boolean | 'read'; webSearch?: boolean }): string {
     const db = createDb(':memory:', { migrationsFolder });
     onTestFinished(() => {
       db.close();
@@ -1170,6 +1181,22 @@ describe('the training instructions', () => {
     );
     expect(instructions({ training: false })).not.toContain('entraînement');
     expect(instructions({})).not.toContain('entraînement');
+  });
+
+  it('come as one short block, at the same place, while only the reading is offered (#524)', () => {
+    expect(instructions({ training: 'read', webSearch: true })).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        TRAINING_READ_INSTRUCTIONS,
+        WEB_SEARCH_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+    expect(TRAINING_READ_INSTRUCTIONS).toContain(TRAINING_READ_TOOL_NAME);
+    // Short: the whole rules come after the reading, with the tools that write.
+    expect(TRAINING_READ_INSTRUCTIONS.length).toBeLessThan(600);
   });
 
   it('name every tool of the training, and only tools that exist', () => {
@@ -1389,6 +1416,14 @@ describe('SPOKEN_INSTRUCTIONS', () => {
     }
   });
 
+  it('write the version asked for in full, after one sentence for the ear alone (#523)', () => {
+    const rule = SPOKEN_INSTRUCTIONS.split('\n').find((line) => line.includes('version écrite'));
+    expect(rule).toContain('en entier');
+    expect(rule).toContain('« Je l’ai écrite dans la discussion. »');
+    expect(rule).toContain('ligne vide');
+    expect(rule).toContain('lue à voix haute');
+  });
+
   it('end a reply that proposes a card with a sentence that sums it up and « Je confirme ? »', () => {
     const rule = SPOKEN_INSTRUCTIONS.split('\n').find((line) => line.includes('carte'));
     expect(rule).toContain('résume');
@@ -1399,5 +1434,111 @@ describe('SPOKEN_INSTRUCTIONS', () => {
   it('hold only visible characters and plain spaces', () => {
     expect(SPOKEN_INSTRUCTIONS).not.toMatch(/[^\P{C}\n]/u);
     expect(SPOKEN_INSTRUCTIONS).not.toMatch(/[^\P{Z} ]/u);
+  });
+});
+
+describe('todaySection (#516)', () => {
+  // A Wednesday, 14:30 in Paris (13:30 UTC, winter time).
+  const AFTERNOON = new Date('2026-12-24T13:30:00.000Z');
+
+  it('gives the weekday, the date in words and in ISO, the time and the time zone', () => {
+    const section = todaySection(AFTERNOON, 'Europe/Paris');
+    expect(section).toContain(
+      'Nous sommes le jeudi 24 décembre 2026 (2026-12-24), il est 14 h 30 (14:30), fuseau Europe/Paris.',
+    );
+  });
+
+  it('reads the day in the time zone, not in UTC: half past midnight is already the next day', () => {
+    const section = todaySection(new Date('2026-12-24T23:30:00.000Z'), 'Europe/Paris');
+    expect(section).toContain('vendredi 25 décembre 2026 (2026-12-25), il est 0 h 30 (00:30)');
+  });
+
+  it('lists the seven days that follow, with their ISO dates', () => {
+    const section = todaySection(AFTERNOON, 'Europe/Paris');
+    expect(section).toContain(
+      'vendredi 25 décembre (2026-12-25), samedi 26 décembre (2026-12-26), dimanche 27 décembre (2026-12-27), lundi 28 décembre (2026-12-28), mardi 29 décembre (2026-12-29), mercredi 30 décembre (2026-12-30), jeudi 31 décembre (2026-12-31)',
+    );
+    expect(todaySection(new Date('2026-12-30T10:00:00.000Z'), 'Europe/Paris')).toContain(
+      'vendredi 1er janvier (2027-01-01)',
+    );
+  });
+
+  it('says the date is enough for today and tomorrow, datetime only for the exact time', () => {
+    const section = todaySection(AFTERNOON, 'Europe/Paris');
+    expect(section).toContain(DATETIME_TOOL_NAME);
+    expect(section).toContain("« aujourd'hui », « demain »");
+  });
+
+  it('holds only visible characters and plain spaces', () => {
+    const section = todaySection(AFTERNOON, 'Europe/Paris');
+    expect(section).not.toMatch(/[^\P{C}\n]/u);
+    expect(section).not.toMatch(/[^\P{Z} ]/u);
+  });
+
+  it('comes after every block but the spoken one, once a clock is given: the rest stays the same from one turn to the next', () => {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    const today = { instant: AFTERNOON, timeZone: 'Europe/Paris' };
+    expect(
+      chatInstructions(db, {
+        webSearch: true,
+        conversationSearch: false,
+        reportIssue: true,
+        today,
+        spoken: true,
+      }),
+    ).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        WEB_SEARCH_INSTRUCTIONS,
+        REPORT_ISSUE_INSTRUCTIONS,
+        todaySection(AFTERNOON, 'Europe/Paris'),
+        SPOKEN_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+    expect(chatInstructions(db, { webSearch: false, conversationSearch: false })).not.toContain(
+      'Nous sommes le',
+    );
+  });
+});
+
+describe('the date of the day in the other rules (#516)', () => {
+  it('send the web search to the date given, datetime for the exact time only', () => {
+    const rule = WEB_SEARCH_INSTRUCTIONS.split('\n').find((line) => line.includes('date du jour'));
+    expect(rule).toContain('fin de ces consignes');
+  });
+
+  it('send a reminder to the date given, without calling datetime first', () => {
+    const rule = REMINDERS_INSTRUCTIONS.split('\n').find((line) => line.includes('action create'));
+    expect(rule).toContain('fin de ces consignes');
+    expect(rule).not.toContain(DATETIME_TOOL_NAME);
+  });
+
+  it('let from and to of the agenda come from the date given, in the zone of the agenda', () => {
+    const rule = CALENDAR_INSTRUCTIONS.split('\n').find((line) =>
+      line.includes(DATETIME_TOOL_NAME),
+    );
+    expect(rule).toContain('from et to');
+    expect(rule).toContain('fin de ces consignes');
+    expect(rule).toContain('timeZone');
+  });
+});
+
+describe('the spoken rules over the others (#519)', () => {
+  it('open on their priority for the form of the reply', () => {
+    expect(SPOKEN_INSTRUCTIONS.split('\n')[1]).toBe(
+      '- Ces consignes priment sur toutes les précédentes pour la forme de la réponse.',
+    );
+  });
+
+  it('give the agenda as an example said aloud, without the names of the agendas', () => {
+    expect(SPOKEN_INSTRUCTIONS).toContain(
+      '« Demain, tu as le dentiste à dix heures et le foot à dix-huit heures »',
+    );
   });
 });

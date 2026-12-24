@@ -1,12 +1,13 @@
-import Constants from 'expo-constants';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { briefingApi, googleApi, mcpApi, memoryApi } from '../api';
 import { createApiClient } from '../api/client';
 import { failureMessage, failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
+import { AppUpdateSection } from '../components/AppUpdateSection';
 import { GoogleRow } from '../components/GoogleRow';
 import { ServicesRow } from '../components/ServicesRow';
 import { useFocusRead } from '../components/useFocusRead';
@@ -33,6 +34,7 @@ function initialResult(error: string | string[] | undefined): Result {
 const SAVE_FAILED_MESSAGE = "Impossible d'enregistrer les réglages sur ce téléphone.";
 
 export default function SettingsScreen() {
+  const insets = useSafeAreaInsets();
   const { error } = useLocalSearchParams<{ error?: string }>();
   const saved = useSettingsStore((state) => state.settings);
   const save = useSettingsStore((state) => state.save);
@@ -126,13 +128,11 @@ export default function SettingsScreen() {
     else router.dismissTo('/');
   }
 
-  const version = Constants.expoConfig?.version ?? 'inconnue';
-
   return (
     <ScrollView
       testID="settings-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
       keyboardShouldPersistTaps="handled"
     >
       <Text style={styles.label}>Adresse du serveur</Text>
@@ -314,6 +314,9 @@ export default function SettingsScreen() {
         <Text style={styles.linkButtonText}>Voix</Text>
       </Pressable>
 
+      {/* La version installée et les mises à jour (#509) : avant les crédits. */}
+      <AppUpdateSection />
+
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Crédits"
@@ -324,8 +327,6 @@ export default function SettingsScreen() {
       >
         <Text style={styles.linkButtonText}>Crédits</Text>
       </Pressable>
-
-      <Text style={styles.version}>Version {version}</Text>
     </ScrollView>
   );
 }
@@ -407,11 +408,4 @@ const styles = StyleSheet.create({
   },
   successText: { color: colors.success, fontFamily: fontFamily.medium, fontSize: fontSize.body },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
-  version: {
-    marginTop: spacing[6],
-    textAlign: 'center',
-    color: colors.textSecondary,
-    fontFamily: fontFamily.regular,
-    fontSize: fontSize.caption,
-  },
 });

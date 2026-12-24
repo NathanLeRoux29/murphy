@@ -25,6 +25,7 @@ import {
   LISTS_INSTRUCTIONS,
   REMINDERS_INSTRUCTIONS,
   trainingInstructions,
+  TRAINING_READ_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
   REPORT_ISSUE_INSTRUCTIONS,
@@ -32,6 +33,8 @@ import {
   WEB_SEARCH_INSTRUCTIONS,
   GMAIL_INSTRUCTIONS,
   GMAIL_UNAVAILABLE,
+  TODAY_HEADING,
+  todaySection,
 } from '../llm/chatInstructions.js';
 import { CALENDAR_SCOPE, GMAIL_SCOPE } from '../google/oauth.js';
 import { createCalendarEventsTool } from '../tools/calendarEvents.js';
@@ -40,10 +43,11 @@ import type { GmailClient } from '../google/gmail.js';
 import { createGmailAccount } from '../tools/gmailCommon.js';
 import { createGmailWriteTools } from '../tools/gmailWrite.js';
 import { GMAIL_WRITE_INSTRUCTIONS } from '../llm/gmailWriteInstructions.js';
-import { createTrainingReadTool } from '../tools/trainingRead.js';
+import { createTrainingReadTool, TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
+import { TRAINING_HELD_TOOL_NAMES } from '../tools/trainingOffer.js';
 import { createReportIssueTool } from '../tools/reportIssue.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
-import { createDateTimeTool } from '../tools/date.js';
+import { createDateTimeTool, serverTimeZone } from '../tools/date.js';
 import { createMemoryTool } from '../tools/memory.js';
 import { ACTION_PROPOSED } from '../tools/proposeAction.js';
 import { toSdkTools, type ToolDefinition } from '../tools/registry.js';
@@ -119,6 +123,22 @@ describe('ActiveReplies', () => {
     expect(a?.signal.aborted).toBe(true);
     expect(b?.signal.aborted).toBe(false);
     expect(replies.start('a')).toBeUndefined();
+  });
+
+  it('stops the reply of a conversation for its owner, and tells whether one runs (#526)', () => {
+    const replies = new ActiveReplies();
+    const a = lock(replies, 'a');
+    const b = lock(replies, 'b');
+    expect(replies.running('a')).toBe(true);
+    expect(replies.running('c')).toBe(false);
+    replies.stop('a');
+    replies.stop('c');
+    expect(a.signal.reason).toEqual({ kind: 'user' });
+    expect(b.signal.aborted).toBe(false);
+    // Stopped, it still runs until it finishes: its row is not written yet.
+    expect(replies.running('a')).toBe(true);
+    replies.finish('a', a);
+    expect(replies.running('a')).toBe(false);
   });
 
   it('ignores an unknown conversation on abort and finish', () => {
@@ -499,6 +519,14 @@ interface SetupOptions {
   earlier?: readonly (readonly ActivityEntry[])[];
 }
 
+/** The instructions of a call without the date of the day (#516), which moves with the clock. */
+function untimed(instructions: string | undefined): string | undefined {
+  return instructions
+    ?.split('\n\n')
+    .filter((block) => !block.startsWith(TODAY_HEADING))
+    .join('\n\n');
+}
+
 async function setup(
   llm: LlmClient,
   { timers = manualTimers(), untitled = false, tools = [], earlier = [] }: SetupOptions = {},
@@ -610,6 +638,10 @@ async function setup(
     reply,
     expectAllReleased,
     ended,
+    /** The owner stops the reply (`POST /conversations/:id/stop`). */
+    userStops: () => {
+      activeReplies.stop(conversation.id);
+    },
   };
 }
 
@@ -633,13 +665,26 @@ describe('streamAssistantReply', () => {
     t.expectAllReleased();
   });
 
+  it('ends the instructions with the date and time of the reply, in the server time zone (#516)', async () => {
+    const llm = scriptedLlm([text('Il est midi.')]);
+    const t = await setup(llm);
+    const before = t.db.now();
+    await streamAssistantReply(t.context);
+    const after = t.db.now();
+
+    const last = llm.calls[0]?.instructions.split('\n\n').at(-1);
+    expect([before, after].map((at) => todaySection(new Date(at), serverTimeZone()))).toContain(
+      last,
+    );
+  });
+
   it('sends the stored personality as the instructions of the chat call', async () => {
     const llm = scriptedLlm([text('Il est midi.')]);
     const t = await setup(llm);
     t.db.settings.put('personality', 'Tu es direct et efficace.');
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -651,7 +696,7 @@ describe('streamAssistantReply', () => {
     t.db.settings.put('personality', 'Tu es direct et efficace.');
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${WEB_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -661,7 +706,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createDateTimeTool(), createSearchConversationsTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CONVERSATION_SEARCH_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -674,7 +719,7 @@ describe('streamAssistantReply', () => {
     await streamAssistantReply(t.context);
 
     const card = memoryCardSection([{ ref: 'f1', origin: 'manual', text: 'Habite à Grenoble' }]);
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `Tu es direct et efficace.\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${MEMORY_INSTRUCTIONS}\n\n${card}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -793,7 +838,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createDateTimeTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -804,7 +849,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createReportIssueTool({ tracker })] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_INSTRUCTIONS}`,
     );
   });
@@ -818,7 +863,7 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createCalendarEventsTool({ calendar })] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_INSTRUCTIONS}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
   });
@@ -870,7 +915,7 @@ describe('streamAssistantReply', () => {
       await streamAssistantReply(t.context);
 
       expect(offered(llm)).toEqual(['datetime', 'gmail_search', 'gmail_show']);
-      expect(llm.calls[0]?.instructions).toBe(
+      expect(untimed(llm.calls[0]?.instructions)).toBe(
         `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       );
     });
@@ -893,7 +938,7 @@ describe('streamAssistantReply', () => {
         'gmail_send',
         'gmail_organize',
       ]);
-      expect(llm.calls[0]?.instructions).toBe(
+      expect(untimed(llm.calls[0]?.instructions)).toBe(
         `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_INSTRUCTIONS}\n\n${GMAIL_WRITE_INSTRUCTIONS}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
       );
     });
@@ -917,9 +962,61 @@ describe('streamAssistantReply', () => {
     const t = await setup(llm, { tools: [createTrainingReadTool()] });
     await streamAssistantReply(t.context);
 
-    expect(llm.calls[0]?.instructions).toBe(
+    expect(untimed(llm.calls[0]?.instructions)).toBe(
       `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
     );
+  });
+
+  describe('the tools that write the training, held back outside its conversations (#524)', () => {
+    /** Tools named as the training's, never run: only their offer is looked at. */
+    function heldTools(): ToolDefinition[] {
+      return TRAINING_HELD_TOOL_NAMES.map((name) => ({
+        name,
+        description: 'Unused.',
+        parameters: object({}),
+        kind: 'read',
+        labels: [() => ({ running: 'lit', done: 'a lu', failed: "n'a pas pu lire" })],
+        execute: () => Promise.reject(new Error('unused')),
+      }));
+    }
+
+    const tools = () => [createDateTimeTool(), createTrainingReadTool(), ...heldTools()];
+    const ALL = ['datetime', TRAINING_READ_TOOL_NAME, ...TRAINING_HELD_TOOL_NAMES];
+
+    it('offers the reading alone, with its short rules, until the reply reads the training', async () => {
+      const llm = scriptedLlm([text('Ajouté.')]);
+      const t = await setup(llm, { tools: tools() });
+      await streamAssistantReply(t.context);
+
+      const call = llm.calls[0];
+      expect(call?.tools?.held?.groups).toEqual([
+        { tools: TRAINING_HELD_TOOL_NAMES, after: [TRAINING_READ_TOOL_NAME] },
+      ]);
+      expect(untimed(call?.instructions)).toBe(
+        `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${TRAINING_READ_INSTRUCTIONS}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      );
+      // Once read, the whole rules, at the same place, and the rest unchanged.
+      expect(untimed(call?.tools?.held?.instructions(new Set(ALL)))).toBe(
+        `${DEFAULT_PERSONALITY}\n\n${CALCULATE_INSTRUCTIONS}\n\n${LISTS_INSTRUCTIONS}\n\n${REMINDERS_INSTRUCTIONS}\n\n${trainingInstructions(false)}\n\n${CALENDAR_UNAVAILABLE}\n\n${GMAIL_UNAVAILABLE}\n\n${REPORT_ISSUE_UNAVAILABLE}`,
+      );
+    });
+
+    it('offers them all, with the whole rules, in a conversation where a reply read the training', async () => {
+      const llm = scriptedLlm([text('Décalée.')]);
+      const read: ActivityEntry = {
+        label: 'a lu',
+        state: 'done',
+        tool: TRAINING_READ_TOOL_NAME,
+      };
+      const t = await setup(llm, { tools: tools(), earlier: [[read]] });
+      await streamAssistantReply(t.context);
+
+      const call = llm.calls[0];
+      expect(call?.tools?.held).toBeUndefined();
+      expect(call?.tools?.definitions.map(({ name }) => name)).toEqual(ALL);
+      expect(call?.instructions).toContain(trainingInstructions(false));
+      expect(call?.instructions).not.toContain(TRAINING_READ_INSTRUCTIONS);
+    });
   });
 
   it('logs one line at the end, without any text', async () => {
@@ -990,9 +1087,9 @@ describe('streamAssistantReply', () => {
 
   it.each([
     {
-      name: 'stopped when the client leaves',
+      name: 'stopped when the owner stops it',
       stop: (t: Setup) => {
-        t.clientLeaves();
+        t.userStops();
       },
       outcome: 'stopped',
     },
@@ -1248,31 +1345,86 @@ describe('streamAssistantReply', () => {
     t.expectAllReleased();
   });
 
+  describe('when the client leaves (#526)', () => {
+    it('goes on to its end and saves the whole reply', async () => {
+      const rest = deferred<undefined>();
+      const llm: LlmClient = {
+        async *streamChat() {
+          yield text('Il est ');
+          await rest.promise;
+          yield text('midi.');
+        },
+        complete: () => Promise.resolve(''),
+      };
+      const t = await setup(llm);
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      t.clientLeaves();
+      rest.resolve(undefined);
+      await finished;
+
+      expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
+      expect(t.reply()).toMatchObject({ content: 'Il est midi.', status: 'complete' });
+      expect(t.ended()).toMatchObject({ outcome: 'complete' });
+      t.expectAllReleased();
+    });
+
+    it('is still stopped by the owner afterwards', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      const finished = streamAssistantReply(t.context);
+      await vi.waitFor(() => {
+        expect(t.events).toHaveLength(2);
+      });
+      t.clientLeaves();
+      expect(t.controller.signal.aborted).toBe(false);
+      t.userStops();
+      await finished;
+
+      expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'stopped' });
+      t.expectAllReleased();
+    });
+
+    it('stops at once a reply whose client left before the stream opened', async () => {
+      const t = await setup(silentLlm([text('Il est ')]));
+      t.clientLeaves();
+      await streamAssistantReply(t.context);
+
+      // Its own reason in the logs: nobody pressed stop.
+      expect(t.controller.signal.reason).toEqual({ kind: 'given-up' });
+      expect(t.reply()).toMatchObject({ status: 'interrupted' });
+      expect(t.ended()).toMatchObject({ outcome: 'given-up' });
+      t.expectAllReleased();
+    });
+  });
+
   describe('when the reply is stopped', () => {
-    it('aborts the model call when the client leaves, and keeps the text received', async () => {
+    it('aborts the model call when the owner stops it, and keeps the text received', async () => {
       const t = await setup(silentLlm([text('Il est ')]));
       const finished = streamAssistantReply(t.context);
       await vi.waitFor(() => {
         expect(t.events).toHaveLength(2);
       });
       expect(t.controller.signal.aborted).toBe(false);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
-      expect(t.controller.signal.reason).toEqual({ kind: 'client' });
+      expect(t.controller.signal.reason).toEqual({ kind: 'user' });
       expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
       expect(t.reply()).toMatchObject({ content: 'Il est ', status: 'interrupted' });
       expect(t.ended()).toMatchObject({ outcome: 'stopped' });
       t.expectAllReleased();
     });
 
-    it('marks the reply interrupted when the client leaves before any text', async () => {
+    it('marks the reply interrupted when the owner stops it before any text', async () => {
       const t = await setup(silentLlm());
       const finished = streamAssistantReply(t.context);
       await vi.waitFor(() => {
         expect(t.events).toEqual([t.start]);
       });
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.reply()).toMatchObject({ content: '', status: 'interrupted' });
@@ -1280,17 +1432,17 @@ describe('streamAssistantReply', () => {
       t.expectAllReleased();
     });
 
-    it('stays a client stop when the idle timeout falls due afterwards', async () => {
+    it('stays a stop of the owner when the idle timeout falls due afterwards', async () => {
       const t = await setup(silentLlm());
       const finished = streamAssistantReply(t.context);
       await vi.waitFor(() => {
         expect(t.events).toEqual([t.start]);
       });
-      t.clientLeaves();
+      t.userStops();
       t.timers.advance(IDLE_TIMEOUT_MS);
       await finished;
 
-      expect(t.controller.signal.reason).toEqual({ kind: 'client' });
+      expect(t.controller.signal.reason).toEqual({ kind: 'user' });
       expect(t.reply()).toMatchObject({ content: '', status: 'interrupted' });
       expect(t.ended()).toMatchObject({ outcome: 'stopped' });
     });
@@ -1427,7 +1579,7 @@ describe('streamAssistantReply', () => {
       expect(t.log.error.mock.calls[0]?.[0]).toMatchObject({ err: failure });
     });
 
-    it('saves the reply as an error, without any event, when it fails after the client left', async () => {
+    it('saves the reply as an error, without any event, when it fails after the owner stopped it', async () => {
       const failure = new Error('bug');
       const llm: LlmClient = {
         async *streamChat({ signal }) {
@@ -1450,7 +1602,7 @@ describe('streamAssistantReply', () => {
       await vi.waitFor(() => {
         expect(t.events).toHaveLength(2);
       });
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.events).toEqual([t.start, { type: 'delta', text: 'Il est ' }]);
@@ -1555,10 +1707,10 @@ describe('streamAssistantReply', () => {
         outcome: 'error:llm_timeout',
       },
       {
-        name: 'the client leaving',
+        name: 'the owner stopping it',
         llm: () => silentLlm(),
         act: (t) => {
-          t.clientLeaves();
+          t.userStops();
         },
         outcome: 'stopped',
       },
@@ -1602,12 +1754,12 @@ describe('streamAssistantReply', () => {
       },
     );
 
-    it('keeps a previous error as an error when the client leaves before any text', async () => {
+    it('keeps a previous error as an error when the owner stops before any text', async () => {
       const previous = { content: '', status: 'error' } as const;
       const t = await setupRetry(silentLlm(), previous);
       const finished = streamAssistantReply(t.context);
       await started(t);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.reply()).toMatchObject(previous);
@@ -1631,7 +1783,7 @@ describe('streamAssistantReply', () => {
       t.expectAllReleased();
     });
 
-    it('keeps the previous text and status when the client left before an unexpected error', async () => {
+    it('keeps the previous text and status when the owner stopped before an unexpected error', async () => {
       const llm: LlmClient = {
         async *streamChat({ signal }) {
           await new Promise<void>((resolve) => {
@@ -1651,7 +1803,7 @@ describe('streamAssistantReply', () => {
       const t = await setupRetry(llm);
       const finished = streamAssistantReply(t.context);
       await started(t);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.events).toEqual([t.start]);
@@ -1669,11 +1821,11 @@ describe('streamAssistantReply', () => {
       expect(t.ended()).toMatchObject({ outcome: 'error:interrupted' });
     });
 
-    it('replaces the previous text with the new partial text when the client leaves', async () => {
+    it('replaces the previous text with the new partial text when the owner stops', async () => {
       const t = await setupRetry(silentLlm([text('Midi')]));
       const finished = streamAssistantReply(t.context);
       await started(t, 2);
-      t.clientLeaves();
+      t.userStops();
       await finished;
 
       expect(t.reply()).toMatchObject({ content: 'Midi', status: 'interrupted' });
@@ -1928,9 +2080,9 @@ describe('streamAssistantReply, relaying the tools', () => {
 
   it.each([
     {
-      name: 'the client leaves',
+      name: 'the owner stops it',
       stop: (t: Setup) => {
-        t.clientLeaves();
+        t.userStops();
       },
       row: { status: 'interrupted' },
       outcome: 'stopped',
@@ -2250,7 +2402,7 @@ describe('streamAssistantReply, naming the conversation', () => {
     expect(t.db.conversations.get(t.conversation.id)?.title).toBe(MODEL_TITLE);
     expect(llm.titleCalls).toHaveLength(1);
     expect(llm.titleCalls[0]?.prompt).toBe(QUESTION);
-    // Its own signal: never the reply's, which the client leaving aborts.
+    // Its own signal: never the reply's, which a stop of the owner aborts.
     expect(llm.titleCalls[0]?.signal).not.toBe(t.controller.signal);
     expect(llm.titleCalls[0]?.signal.aborted).toBe(false);
     expect(t.reply()).toMatchObject({ content: 'Midi.', status: 'complete' });
@@ -2678,14 +2830,14 @@ describe('streamAssistantReply, citing sources', () => {
     expect(t.reply()).not.toHaveProperty('sources');
   });
 
-  it('keeps the cited sources of a reply the client stops', async () => {
+  it('keeps the cited sources of a reply the owner stops', async () => {
     const { llm } = searchingLlm([...search(CALL_A, 1, 2), text('Doux [2]'), 'hang']);
     const t = await setup(llm);
     const finished = streamAssistantReply(t.context);
     await vi.waitFor(() => {
       expect(t.events.at(-1)).toEqual({ type: 'delta', text: 'Doux [2]' });
     });
-    t.clientLeaves();
+    t.userStops();
     await finished;
 
     expect(t.reply()).toMatchObject({

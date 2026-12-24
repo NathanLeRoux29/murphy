@@ -4,7 +4,7 @@ import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-librar
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors } from '../../src/theme';
+import { colors, fontFamily, spacing } from '../../src/theme';
 import {
   DICO,
   NOTES,
@@ -16,6 +16,7 @@ import {
   type McpCall,
 } from '../mcpFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { scrollBottomPadding } from '../scrollContent';
 import { resetSecureStore, seedSettings } from '../secureStore';
 
 jest.mock(
@@ -23,6 +24,12 @@ jest.mock(
   () => jest.requireActual<typeof import('../secureStore')>('../secureStore').nativeSecureStoreMock,
 );
 jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
+// Un téléphone en navigation par boutons, dessiné bord à bord : le bas du défilement en dépend.
+const INSETS = { top: 24, bottom: 48, left: 0, right: 0 };
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual<object>('react-native-safe-area-context'),
+  useSafeAreaInsets: () => INSETS,
+}));
 
 const fetchMock = jest.mocked(appFetch);
 const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
@@ -116,6 +123,13 @@ afterEach(() => {
 });
 
 describe('formulaire « Ajouter un serveur » (#479)', () => {
+  it('laisse la place à la barre de navigation sous le défilement (#500)', async () => {
+    serveForm();
+    await openForm();
+
+    expect(scrollBottomPadding('services-add-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
   it('titre l’écran, « En ligne » choisi : nom, adresse, clé masquée, « Autre en-tête »', async () => {
     serveForm();
     await openForm();
@@ -419,6 +433,53 @@ describe('formulaire « Ajouter un serveur » (#479)', () => {
     );
     expect(screen.getByLabelText('Commande').props['value']).toBe('uvx exemple-mcp-dico');
     expect(screen.getByLabelText('Valeur de DICO_CLE').props['value']).toBe(VALUE);
+  });
+
+  it('local arrêté au démarrage : le code de sortie et la dernière ligne, comme la maquette', async () => {
+    serveForm({
+      onAdd: () =>
+        json(
+          {
+            error: {
+              code: 'unavailable',
+              message: 'Le serveur s’est arrêté au démarrage.',
+              reason: 'crashed',
+              lastLine: 'DICO_CLE manquante',
+              exitCode: 1,
+            },
+          },
+          502,
+        ),
+    });
+    await openForm();
+
+    await press('Local');
+    await type('Nom', 'Dictionnaire de test');
+    await type('Commande', 'npx -y murphy-mcp-test --fail-without DICO_CLE');
+    await press('Ajouter');
+    await settle();
+    expect(screen.getByTestId('add-error')).toHaveTextContent(
+      'Le serveur s’est arrêté au démarrage (code 1). Dernière ligne : DICO_CLE manquante',
+    );
+    expect(screen.getByText('DICO_CLE manquante')).toHaveStyle({ fontFamily: fontFamily.mono });
+  });
+
+  it('chaque champ et le bouton ont leur identifiant, pour les parcours Maestro', async () => {
+    serveForm();
+    await openForm();
+
+    expect(screen.getByTestId('service-name')).toBe(screen.getByLabelText('Nom'));
+    expect(screen.getByTestId('service-url')).toBe(screen.getByLabelText('Adresse'));
+    expect(screen.getByTestId('service-submit')).toBe(
+      screen.getByRole('button', { name: 'Ajouter' }),
+    );
+    await press('Local');
+    await press('Ajouter une variable');
+    expect(screen.getByTestId('service-command')).toBe(screen.getByLabelText('Commande'));
+    expect(screen.getByTestId('env-name-1')).toBe(screen.getByLabelText('Nom de la variable 1'));
+    expect(screen.getByTestId('env-value-1')).toBe(
+      screen.getByLabelText('Valeur de la variable 1'),
+    );
   });
 
   it('« Modifier » : une nouvelle variable demande sa valeur ; « non installé » dans l’encadré', async () => {

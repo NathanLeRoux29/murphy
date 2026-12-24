@@ -7,6 +7,7 @@ import { onListsChanged } from '../../src/state/listsRefresh';
 import { createMessageStore } from '../../src/state/messages';
 import { syncTrainingReview } from '../../src/reminders/app';
 import { ACTION_ID, createdIssue, issueAction, listDeleteAction } from '../fakeServer';
+import { MCP_ACTION_ID, mcpAction, mcpCard } from '../mcpFixtures';
 import { manualTimers } from '../timers';
 import { programCard, trainingAction, weekCard } from '../trainingCardFixtures';
 
@@ -86,6 +87,10 @@ function setup() {
       ReturnType<ActionCardStore['startTurn']>,
       Parameters<ActionCardStore['startTurn']>
     >(() => Promise.resolve(true)),
+    startTurnAfterReply: jest.fn<
+      ReturnType<ActionCardStore['startTurnAfterReply']>,
+      Parameters<ActionCardStore['startTurnAfterReply']>
+    >(),
     confirmedDuringReply: {
       mark: (id) => {
         confirmedDuringReply.add(id);
@@ -132,7 +137,11 @@ describe('actions de la carte', () => {
     const client = fakeClient();
     client.decideAction.mockResolvedValue(createdIssue());
     const store = createMessageStore({
-      api: { listMessages: jest.fn(() => Promise.resolve([])), uploadPhoto: jest.fn() },
+      api: {
+        listMessages: jest.fn(() => Promise.resolve([])),
+        uploadPhoto: jest.fn(),
+        stopReply: jest.fn(),
+      },
       stream: {
         getSettings: () => ({ serverUrl: 'http://h:3000', accessToken: 'code-de-test' }),
         fetch: jest.fn(),
@@ -378,6 +387,43 @@ describe('« Créer le programme » validé (#357)', () => {
     await handlers.confirm(ACTION_ID);
 
     expect(sync).not.toHaveBeenCalled();
+  });
+});
+
+describe('une carte d’un service décidée (#499)', () => {
+  const TURN = { reason: 'action-decided', actionId: MCP_ACTION_ID } as const;
+
+  it('fait poursuivre Murphy avec le résultat quand elle est faite, après la réponse en cours', async () => {
+    const { client, handlers, store } = setup();
+    client.decideAction.mockResolvedValue(mcpAction(mcpCard(), { state: 'done' }));
+
+    await handlers.confirm(MCP_ACTION_ID);
+
+    expect(store.startTurnAfterReply).toHaveBeenCalledTimes(1);
+    expect(store.startTurnAfterReply).toHaveBeenCalledWith(CONVERSATION_ID, TURN);
+    expect(store.startTurn).not.toHaveBeenCalled();
+  });
+
+  it('fait aussi raconter l’échec par Murphy', async () => {
+    const { client, handlers, store } = setup();
+    client.decideAction.mockResolvedValue(
+      mcpAction(mcpCard(), { state: 'failed', failure: 'refused' }),
+    );
+
+    await handlers.confirm(MCP_ACTION_ID);
+
+    expect(store.startTurnAfterReply).toHaveBeenCalledWith(CONVERSATION_ID, TURN);
+  });
+
+  it('rien pour une carte annulée, ni pour une carte faite d’un autre outil', async () => {
+    const { client, handlers, store } = setup();
+    client.decideAction.mockResolvedValueOnce(mcpAction(mcpCard(), { state: 'cancelled' }));
+    client.decideAction.mockResolvedValueOnce(createdIssue());
+
+    await handlers.cancel(MCP_ACTION_ID);
+    await handlers.confirm(ACTION_ID);
+
+    expect(store.startTurnAfterReply).not.toHaveBeenCalled();
   });
 });
 

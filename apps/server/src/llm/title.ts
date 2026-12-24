@@ -1,7 +1,7 @@
 import { MAX_TITLE_LENGTH, type DocumentFile } from '@murphy/shared';
 import { shortened } from '../text.js';
 import { systemTimers, type Timers } from '../timers.js';
-import type { LlmClient } from './client.js';
+import { NO_THINKING, type LlmClient } from './client.js';
 
 const FALLBACK_LENGTH = 40;
 const MAX_WORDS = 6;
@@ -138,6 +138,8 @@ export async function generateTitle(
     const raw = await llm.complete({
       ...titleRequest(firstUserMessage),
       signal: AbortSignal.any([signal, timeout.signal]),
+      // A title needs no reasoning, which only delays it (#523).
+      extraBody: NO_THINKING,
     });
     return cleanTitle(raw) ?? fallbackTitle(firstUserMessage);
   } catch {

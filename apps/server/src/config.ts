@@ -5,6 +5,7 @@ import {
   MAX_VOICES,
   MCP_RUNNER_TOKEN_MIN_LENGTH,
 } from '@murphy/shared';
+import path from 'node:path';
 import { z } from 'zod';
 
 const LOG_LEVELS = ['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'] as const;
@@ -48,6 +49,11 @@ export interface Config {
    * and « Local » is not available. The token goes to the runner only, never to a log nor a reply.
    */
   readonly mcpRunner: { readonly url: string; readonly token: string } | null;
+  /**
+   * The folder of the APKs built on the PC and of their `latest.json` (`/apk` in Docker, mounted
+   * read-only); `null` without it, and no version of the app is offered.
+   */
+  readonly appUpdatesDir: string | null;
 }
 
 /**
@@ -282,6 +288,10 @@ const schema = z
         `doit faire au moins ${String(MCP_RUNNER_TOKEN_MIN_LENGTH)} caractères`,
       )
       .optional(),
+    // The APKs of the app: no version is offered without it.
+    APP_UPDATES_DIR: text
+      .refine((value) => path.isAbsolute(value), 'doit être un chemin absolu')
+      .optional(),
   })
   .superRefine((values, ctx) => {
     requireWith(values, ctx, [
@@ -311,6 +321,7 @@ const OPTIONAL_VARIABLES = [
   ...Object.keys(voiceShape),
   'MCP_RUNNER_URL',
   'MCP_RUNNER_TOKEN',
+  'APP_UPDATES_DIR',
 ];
 
 /** Names of every environment variable `loadConfig` reads. */
@@ -378,5 +389,6 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
       values.MCP_RUNNER_URL === undefined || values.MCP_RUNNER_TOKEN === undefined
         ? null
         : Object.freeze({ url: values.MCP_RUNNER_URL, token: values.MCP_RUNNER_TOKEN }),
+    appUpdatesDir: values.APP_UPDATES_DIR ?? null,
   });
 }

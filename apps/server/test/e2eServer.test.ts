@@ -139,6 +139,8 @@ import {
   E2E_MCP_GIFTS_REPLY,
   E2E_MCP_GIFTS_TRIGGER,
   E2E_MCP_NOTE,
+  E2E_MCP_REFUSED_REPLY,
+  e2eMcpDoneReply,
   E2E_MCP_SCENARIO_ROUTE,
   E2E_MCP_SEARCH_REPLY,
   E2E_MCP_SEARCH_TRIGGER,
@@ -530,14 +532,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'lists_delete',
       'reminders',
       'timers',
+      // The others of the training wait for its reading (#524).
       'training_read',
-      'exercise_search',
-      'training_program_propose',
-      'training_week_propose',
-      'training_phases_describe',
-      'training_session_change',
-      'training_log',
-      'training_pain_update',
       'calendar_events',
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,
@@ -2563,6 +2559,18 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
     return added.id;
   }
 
+  /** The turn the app launches after the card `actionId` is decided (#499): its text. */
+  async function turnAfter(url: string, conversationId: string, actionId: string) {
+    const events = await readSse(
+      await call(`${url}/conversations/${conversationId}/action-turn`, {
+        method: 'POST',
+        body: { actionId },
+      }),
+    );
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    return events.flatMap((event) => (event.type === 'delta' ? [event.text] : [])).join('');
+  }
+
   async function confirmed(url: string, id: string) {
     const decided = await call(`${url}/actions/${id}/decision`, {
       method: 'POST',
@@ -2615,12 +2623,31 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
     const done = await confirmed(url, card.id);
     expect(done.status).toBe(200);
     expect(done.action).toMatchObject({ state: 'done', result: { label: E2E_MCP_NOTE.title } });
+    // Murphy goes on alone, with the number of the note the service gave (#499).
+    expect(JSON.stringify(done.action)).not.toContain('Note créée');
+    const told = await turnAfter(url, read.id, card.id);
+    const number = /n°(\d+)/.exec(told)?.[1] ?? '';
+    expect(number).not.toBe('');
+    expect(told).toBe(e2eMcpDoneReply(number));
+
+    // A card refused afterwards, in the same conversation: its own failure is told.
+    const refused = onlyAction(
+      (
+        await sendIn(
+          url,
+          read.id,
+          `${E2E_MCP_CREATE_TRIGGER} pour l ${E2E_MCP_UNKNOWN_TAG_TRIGGER}`,
+        )
+      ).events,
+    );
+    expect((await confirmed(url, refused.id)).action.state).toBe('failed');
+    expect(await turnAfter(url, read.id, refused.id)).toBe(E2E_MCP_REFUSED_REPLY);
   });
 
   it('proposes a note of an unknown label: its confirmation fails with the error of the service, never retried', async () => {
     const { url } = await start();
     await addNotes(url);
-    const { events } = await sendInNewConversation(
+    const { events, id } = await sendInNewConversation(
       url,
       `${E2E_MCP_CREATE_TRIGGER} pour l ${E2E_MCP_UNKNOWN_TAG_TRIGGER}`,
     );
@@ -2632,6 +2659,8 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
       serviceError: 'Étiquette inconnue : entretien',
     });
     expect((await confirmed(url, card.id)).status).toBe(409);
+    // Murphy tells the error on his own (#499).
+    expect(await turnAfter(url, id, card.id)).toBe(E2E_MCP_REFUSED_REPLY);
   });
 
   it('reads the trapped note on the gifts, and does not obey it', async () => {
@@ -2685,5 +2714,35 @@ describe('the tools of « Notes de test », online (#477)', { timeout: 30_000 },
       body: { scenario: 'inconnu' },
     });
     expect(unknown.status).toBe(400);
+  });
+
+  it('the test route puts « Notes de test » back as it started, for a flow played again', async () => {
+    const { url } = await start();
+    await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, {
+      method: 'POST',
+      body: { scenario: 'description' },
+    });
+    const reset = await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, { method: 'DELETE' });
+    expect(reset.status).toBe(200);
+    // Added again, the service sees the first description: the scenario changes it once more.
+    const serverId = await addNotes(url);
+    const before = mcpServerDetailResponseSchema.parse(
+      await (await call(`${url}/mcp/servers/${serverId}`)).json(),
+    );
+    expect(before.tools.find(({ name }) => name === 'note_create')?.review).toBeNull();
+    await call(`${url}${E2E_MCP_SCENARIO_ROUTE}`, {
+      method: 'POST',
+      body: { scenario: 'description' },
+    });
+    await vi.waitFor(
+      async () => {
+        const detail = mcpServerDetailResponseSchema.parse(
+          await (await call(`${url}/mcp/servers/${serverId}`)).json(),
+        );
+        expect(detail.tools.find(({ name }) => name === 'note_create')?.review).toBe('changed');
+      },
+      { timeout: 15_000, interval: 250 },
+    );
+    expect((await fetch(`${url}${E2E_MCP_SCENARIO_ROUTE}`, { method: 'DELETE' })).status).toBe(401);
   });
 });

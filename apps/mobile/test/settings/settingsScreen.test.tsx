@@ -7,9 +7,10 @@ import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, MIN_TOUCH, spacing } from '../../src/theme';
 import { memoryCard } from '../memoryFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { scrollBottomPadding } from '../scrollContent';
 import {
   TEST_SETTINGS,
   nativeSecureStoreMock,
@@ -392,6 +393,23 @@ describe('navigation des réglages', () => {
 });
 
 describe('écran Réglages', () => {
+  it('laisse la place à la barre de navigation sous le défilement (#500)', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    await openSettings();
+
+    expect(scrollBottomPadding('settings-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
+  it('laisse la place à la barre de navigation sous le défilement des Crédits (#500)', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    await renderRouter('./src/app', { initialUrl: '/credits' });
+    await screen.findByTestId('credits-screen');
+
+    expect(scrollBottomPadding('credits-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
   it('affiche « Code d’accès incorrect. » quand il est ouvert après un code refusé', async () => {
     seedSettings();
 
@@ -1276,9 +1294,10 @@ describe('ligne Briefing du matin (#385)', () => {
       .map((element) => element.props['accessibilityLabel'] as string);
     const calendar = names.findIndex((name) => name.startsWith('Google'));
     expect(names.indexOf('Briefing du matin, 7 h 30')).toBe(calendar + 1);
-    // Puis la ligne « Voix » (#414), avant les crédits.
+    // Puis la ligne « Voix » (#414), la section Application (#509), et les crédits.
     expect(names.indexOf('Voix')).toBe(calendar + 2);
-    expect(names.indexOf('Crédits')).toBe(calendar + 3);
+    expect(names.indexOf('Vérifier maintenant')).toBe(calendar + 3);
+    expect(names.indexOf('Crédits')).toBe(calendar + 4);
   });
 
   it('montre « Désactivé » quand le briefing est coupé', async () => {

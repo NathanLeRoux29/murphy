@@ -3,7 +3,7 @@ import type { Action, McpCard, McpServer, McpTool } from '@murphy/shared';
 const SERVER_ID = '00000000-0000-4000-8000-000000000001';
 const OTHER_ID = '00000000-0000-4000-8000-000000000002';
 const THIRD_ID = '00000000-0000-4000-8000-000000000003';
-const MCP_ACTION_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f00000480';
+export const MCP_ACTION_ID = '9c8b7a6d-5e4f-4a3b-8c2d-1e0f00000480';
 
 /** « Notes de test », en ligne, connecté, avec une clé : 2 outils allumés sur 3. */
 export const NOTES: McpServer = {

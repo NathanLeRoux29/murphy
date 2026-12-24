@@ -30,7 +30,16 @@ interface SpeechState {
    * server. Stops any other reading first: one at a time in the app.
    */
   read: (key: string, text: string, voice?: string) => void;
-  /** Stops the reading under way, if any. */
+  /**
+   * Opens a reading under `key` whose pieces come later (`append`), as a reply streams (#521):
+   * each plays as soon as it comes and the one before has ended. Stops any other reading first.
+   */
+  open: (key: string, voice?: string) => void;
+  /** Adds pieces to the reading `key`, if it is still the one under way. */
+  append: (key: string, pieces: readonly string[]) => void;
+  /** No piece will come any more: the reading `key` ends once its last piece has played. */
+  close: (key: string) => void;
+  /** Stops the reading under way, if any, with the pieces still to come. */
   stop: () => void;
   clearNotice: () => void;
 }
@@ -89,6 +98,12 @@ export function createSpeechStore(deps: SpeechDeps) {
     let session = 0;
     let current: Piece | null = null;
     let next: Piece | null = null;
+    /** The pieces of the reading under way; more may come (`append`) until it is `closed`. */
+    let pieces: string[] = [];
+    let closed = true;
+    /** The piece that plays, or is to play next once it comes. */
+    let index = 0;
+    let voice: string | undefined;
     /** Who listens to the volume of the sound played (`listenLevel`). */
     const levelListeners = new Set<(level: number) => void>();
 
@@ -104,11 +119,29 @@ export function createSpeechStore(deps: SpeechDeps) {
       drop(next);
       current = null;
       next = null;
+      pieces = [];
+      closed = true;
       set({ reading: null, notice, sounding: false });
     }
 
-    function play(own: number, pieces: readonly string[], index: number, voice?: string): void {
-      const piece = next ?? open(own, pieces, index, voice);
+    /** Starts a reading under `key`: the others end first. */
+    function begin(key: string, chosen: string | undefined): number {
+      end(null);
+      voice = chosen;
+      index = 0;
+      set({ reading: key });
+      setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => undefined);
+      return session;
+    }
+
+    /** Plays the piece `index`, if it came; the reading ends after the last one once closed. */
+    function play(own: number): void {
+      if (index >= pieces.length) {
+        current = null;
+        if (closed) end(null);
+        return;
+      }
+      const piece = next ?? load(own, index);
       next = null;
       current = piece;
       if (piece === null) return;
@@ -119,9 +152,14 @@ export function createSpeechStore(deps: SpeechDeps) {
       piece.player.play();
     }
 
-    /** A player on piece `index`, listened to; `null` once the reading has failed. */
-    function open(own: number, pieces: readonly string[], index: number, voice?: string) {
-      const text = pieces[index] ?? '';
+    /** Asks for the piece after the one playing, if it came and is not asked for yet. */
+    function prefetch(own: number): void {
+      if (next === null && index + 1 < pieces.length) next = load(own, index + 1);
+    }
+
+    /** A player on piece `at`, listened to; `null` once the reading has failed. */
+    function load(own: number, at: number) {
+      const text = pieces[at] ?? '';
       let source: SpeechSource;
       try {
         source = deps.source(text, voice);
@@ -151,13 +189,11 @@ export function createSpeechStore(deps: SpeechDeps) {
         }
         if (current !== piece) return;
         if (status.playing !== get().sounding) set({ sounding: status.playing });
-        if (status.playing && next === null && index + 1 < pieces.length) {
-          next = open(own, pieces, index + 1, voice);
-        }
+        if (status.playing) prefetch(own);
         if (status.didJustFinish) {
           drop(piece);
-          if (index + 1 < pieces.length) play(own, pieces, index + 1, voice);
-          else end(null);
+          index = at + 1;
+          play(own);
         }
       });
       piece.unsubscribe = () => {
@@ -177,19 +213,33 @@ export function createSpeechStore(deps: SpeechDeps) {
           levelListeners.delete(listener);
         };
       },
-      read(key, text, voice) {
-        end(null);
-        const pieces = speechChunks(text);
-        if (pieces.length === 0) {
-          set({ notice: SPEECH_FAILED });
+      read(key, text, chosen) {
+        const chunks = speechChunks(text);
+        if (chunks.length === 0) {
+          end(SPEECH_FAILED);
           return;
         }
+        const own = begin(key, chosen);
+        pieces = chunks;
+        play(own);
+      },
+      open(key, chosen) {
+        begin(key, chosen);
+        closed = false;
+      },
+      append(key, more) {
+        if (get().reading !== key || closed || more.length === 0) return;
         const own = session;
-        set({ reading: key });
-        setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
-          () => undefined,
-        );
-        play(own, pieces, 0, voice);
+        pieces = [...pieces, ...more];
+        // Waiting for it: plays now; otherwise asked for ahead at once, one piece ahead at most,
+        // whether the one before already sounds or not.
+        if (current === null) play(own);
+        else prefetch(own);
+      },
+      close(key) {
+        if (get().reading !== key || closed) return;
+        closed = true;
+        if (current === null) end(null);
       },
       stop() {
         if (get().reading !== null) end(get().notice);

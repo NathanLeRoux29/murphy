@@ -559,6 +559,60 @@ describe('onglet Semaine', () => {
     });
   });
 
+  it('une relecture qui échoue garde la semaine, avec « Pas pu actualiser · Réessayer » (#520)', async () => {
+    const state = defaultServer();
+    await openScreen(state);
+
+    state.program = OFFLINE;
+    await act(() => {
+      router.push('/settings');
+    });
+    await act(() => {
+      router.back();
+    });
+
+    const banner = await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
+    expect(screen.getByTestId('training-content')).toBeOnTheScreen();
+    expect(screen.queryByTestId('training-failed')).toBeNull();
+
+    state.program = activeProgram;
+    await fireEvent.press(banner);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toBeNull();
+    });
+    expect(screen.getByTestId('training-content')).toBeOnTheScreen();
+  });
+
+  it('la page et son onglet en échec tous les deux : un seul bandeau « Pas pu actualiser » (#520)', async () => {
+    const state = defaultServer();
+    const requests = await openScreen(state);
+    await openTab('Profil');
+    await screen.findByTestId('training-profile');
+    const painReads = () =>
+      requests.filter((one) => one.method === 'GET' && one.path === '/training/pains').length;
+    const before = painReads();
+
+    state.program = OFFLINE;
+    state.pains = OFFLINE;
+    await act(() => {
+      router.push('/settings');
+    });
+    await act(() => {
+      router.back();
+    });
+
+    await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
+    // L'onglet a lui aussi relu, et échoué.
+    await waitFor(() => {
+      expect(painReads()).toBe(before + 1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getAllByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toHaveLength(1);
+  });
+
   it('« Commencer la séance du jour » ouvre la séance prévue aujourd’hui', async () => {
     await openScreen();
 

@@ -1,6 +1,6 @@
-import type { Action, ActionState } from '@murphy/shared';
+import { sentenceChunks, type Action, type ActionState } from '@murphy/shared';
 import { useEffect, useState } from 'react';
-import { Animated, AppState } from 'react-native';
+import { Animated, AppState, Vibration } from 'react-native';
 
 import { voiceApi } from '../api';
 import { deletesSomething } from '../format/actionCard';
@@ -15,12 +15,16 @@ import {
   type HandsFreeStore,
   type ReplyOutcome,
   type SpeakOutcome,
+  spokenSentences,
 } from './handsFree';
 import { useSpeechStore } from './speech';
 import { LEVEL_POLL_MS, useVoiceRecorder, type VoiceRecorder } from './useVoiceRecorder';
 
 /** A reply that ended without text nor a message of the store: it is said all the same. */
 const REPLY_FAILED = 'Murphy n’a pas pu répondre. Réessaie.';
+
+/** The conversation of the mode could not be opened again: nothing is sent elsewhere (#522). */
+const CONVERSATION_LOST = 'Je n’arrive pas à rouvrir la discussion. Réessaie.';
 
 /** The cards of a reply still waiting for the owner, said aloud: a deletion asks for a plain « oui ». */
 function askingCards(actions: readonly Action[] | undefined): AskingCard[] {
@@ -51,14 +55,49 @@ function outcomeOf(key: string | undefined): ReplyOutcome {
   return { kind: 'failed', notice: state.error ?? REPLY_FAILED };
 }
 
+/**
+ * Right after a decision: the reply of the turn of Murphy it started, if any (a card of a service,
+ * a week validated: `actionCard.ts`), once no turn is asked nor streams any more; `null` when
+ * none goes on (#522). The turn is asked synchronously by the decision, its reply streams once its
+ * conversation is read: the store counts it in between (`turnsStarting`).
+ */
+function followUp(): Promise<ReplyOutcome> | null {
+  const initial = useMessageStore.getState();
+  if (!initial.replying && initial.turnsStarting === 0) return null;
+  return new Promise((resolve) => {
+    /** The bubble of the reply, once it streams. */
+    let key: string | undefined;
+    const settled = (state: typeof initial): boolean => {
+      if (state.replying) {
+        key ??= state.keys.at(-1);
+        return false;
+      }
+      if (state.turnsStarting > 0) return false;
+      // Refused before any reply (another one under way, a conversation left): nothing to read.
+      resolve(key === undefined ? { kind: 'stopped' } : outcomeOf(key));
+      return true;
+    };
+    if (settled(initial)) return;
+    const unsubscribe = useMessageStore.subscribe((state) => {
+      if (settled(state)) unsubscribe();
+    });
+  });
+}
+
+/** How long the phone vibrates when the voice cannot say what went wrong (#515). */
+const BUZZ_MS = 300;
+
 /** How many readings the hands-free mode asked for: each one has its own key. */
 let readings = 0;
 
-/** Reads `text` aloud with the voice of the app, and resolves at its end. */
-function speak(text: string): Promise<SpeakOutcome> {
+/** A new key for a reading of the hands-free mode. */
+function readingKey(): string {
   readings += 1;
-  const key = `hands-free-${String(readings)}`;
-  useSpeechStore.getState().read(key, text);
+  return `hands-free-${String(readings)}`;
+}
+
+/** Resolves once the reading `key` is over: read to its end, stopped, or failed. */
+function whenRead(key: string): Promise<SpeakOutcome> {
   const outcome = (state: { reading: string | null; notice: string | null }): SpeakOutcome =>
     state.notice !== null ? 'failed' : state.reading === null ? 'done' : 'stopped';
   if (useSpeechStore.getState().reading !== key) {
@@ -71,6 +110,93 @@ function speak(text: string): Promise<SpeakOutcome> {
       resolve(outcome(state));
     });
   });
+}
+
+/** Reads `text` aloud with the voice of the app, and resolves at its end. */
+function speak(text: string): Promise<SpeakOutcome> {
+  const key = readingKey();
+  useSpeechStore.getState().read(key, text);
+  return whenRead(key);
+}
+
+/**
+ * Reads the reply under `replyKey` aloud as it streams (#521): each sentence it can read
+ * (`spokenSentences`) joins the reading as soon as it comes, never twice; `speaking` hears of
+ * what is read so far. A reply that starts afresh under the same bubble (a retry) is read afresh
+ * from its first sentence. A voice that fails meanwhile: `speaking(null)`, and nothing more is
+ * read. `finish`, once the reply is over, adds what is left and gives the end of the reading —
+ * `undefined` when nothing was read, the reply then to read as before.
+ */
+function readAlong(replyKey: string, speaking: (said: string | null) => void) {
+  let key = readingKey();
+  let read: string[] = [];
+  let complete = false;
+  let opened = false;
+  let lost = false;
+  let seen: string | null = null;
+
+  /** Forgets what was read: the reading under way stops, the next one opens anew. */
+  function restart(): void {
+    if (opened && useSpeechStore.getState().reading === key) useSpeechStore.getState().stop();
+    key = readingKey();
+    read = [];
+    complete = false;
+    opened = false;
+    seen = null;
+  }
+
+  function take(content: string, done: boolean): void {
+    if (lost) return;
+    let next = spokenSentences(content, done);
+    // No longer what was read, followed by more: another text took its place.
+    if (read.some((sentence, index) => next.sentences[index] !== sentence)) {
+      restart();
+      next = spokenSentences(content, done);
+    }
+    complete = next.complete;
+    const fresh = next.sentences.slice(read.length);
+    if (fresh.length === 0) return;
+    if (!opened) {
+      useSpeechStore.getState().open(key);
+      opened = true;
+    }
+    read = [...read, ...fresh];
+    useSpeechStore.getState().append(key, sentenceChunks(fresh));
+    speaking(read.join(' '));
+  }
+
+  const unsubscribe = useMessageStore.subscribe((state) => {
+    const reply = state.messages[replyKey];
+    if (reply?.role !== 'assistant') return;
+    // A retry: its text will take the place of the one read.
+    if (reply.status === 'retrying') {
+      if (read.length > 0 || opened) restart();
+      return;
+    }
+    // While it streams only: a reply stopped (a touch, Pause) has nothing more to read.
+    if (complete || reply.status !== 'streaming' || reply.content === seen) return;
+    seen = reply.content;
+    take(reply.content, false);
+  });
+
+  // The voice failed while the reply still comes: said at once, the rest is not read.
+  const unsubscribeVoice = useSpeechStore.subscribe((state) => {
+    if (!opened || lost || state.reading === key || state.notice === null) return;
+    lost = true;
+    speaking(null);
+  });
+
+  return {
+    finish(outcome: ReplyOutcome): Promise<SpeakOutcome> | undefined {
+      unsubscribe();
+      unsubscribeVoice();
+      if (lost) return Promise.resolve('failed');
+      if (outcome.kind === 'reply' && !complete) take(outcome.text, true);
+      if (!opened) return undefined;
+      useSpeechStore.getState().close(key);
+      return whenRead(key);
+    },
+  };
 }
 
 /**
@@ -143,9 +269,16 @@ function createAppHandsFree(
       return bytes.length === 0 ? '' : voiceApi.transcribe(bytes, signal);
     },
     discard: deleteRecording,
-    async send(text) {
+    async send(text, speaking) {
       // A reply already under way in the conversation opened over: its end first.
       await whenIdle();
+      // Another conversation opened meanwhile (a notification touched): the mode's, first (#522).
+      if (conversation !== null && useMessageStore.getState().conversationId !== conversation) {
+        await useMessageStore.getState().open(conversation);
+        if (useMessageStore.getState().conversationId !== conversation) {
+          return { kind: 'failed', notice: CONVERSATION_LOST };
+        }
+      }
       if (conversation === null) {
         const created = await useConversationStore.getState().create();
         if (!created.ok) return { kind: 'failed', notice: created.message };
@@ -155,10 +288,15 @@ function createAppHandsFree(
       } else if (!useMessageStore.getState().send(text, [], [], { spoken: true })) {
         return { kind: 'failed', notice: useMessageStore.getState().error ?? REPLY_FAILED };
       }
-      // The reply's bubble, added with the message.
+      // The reply's bubble, added with the message: read as it comes (#521).
       const key = useMessageStore.getState().keys.at(-1);
+      const voice = key === undefined ? null : readAlong(key, speaking);
       await whenIdle();
-      return outcomeOf(key);
+      const outcome = outcomeOf(key);
+      const reading = voice?.finish(outcome);
+      return reading === undefined || outcome.kind === 'stopped'
+        ? outcome
+        : { ...outcome, reading };
     },
     stopReply: () => {
       useMessageStore.getState().stop();
@@ -169,6 +307,10 @@ function createAppHandsFree(
     },
     decide,
     stillPending,
+    followUp,
+    buzz: () => {
+      Vibration.vibrate(BUZZ_MS);
+    },
     onLevel: (level) => {
       Animated.timing(rings, {
         toValue: level,

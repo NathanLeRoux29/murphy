@@ -27,6 +27,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Photos](#photos)
 - [Google](#google)
 - [Serveurs MCP](#serveurs-mcp)
+- [Mises à jour de l'appli](#mises-à-jour-de-lappli)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -72,6 +73,7 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 | `GITHUB_REPO`          | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
 | `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application de bureau » de la [connexion Google](#google)                                 | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a accès ni à l'agenda ni à Gmail.                                                                                        | aucune                 |
 | `GOOGLE_CLIENT_SECRET` | Code secret de ce client                                                                                       | Facultative, sans espace, avec `GOOGLE_CLIENT_ID`                                                                                                                                                                            | aucune                 |
+| `APP_UPDATES_DIR`      | Le dossier des APK de l'appli et de leur `latest.json` ([mises à jour de l'appli](#mises-à-jour-de-lappli))    | Facultative, chemin absolu. Fixée à `/apk` par `deploy/compose.yaml`. Absente : aucune version proposée                                                                                                                      |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -138,14 +140,14 @@ Il fait ces essais, l'un après l'autre, chaque requête avec un délai maximal 
 1. **Streaming** : il demande « Réponds par le mot : pong » et mesure le délai avant le premier mot et la durée totale. C'est le seul essai qui compte pour le résultat.
 2. **Appels d'outils, sans streaming** (informatif) : il déclare un outil `get_time` et regarde si le modèle l'appelle. Cela prépare l'étape 2. Un « OUI » ne garantit pas que les appels d'outils marchent aussi en streaming.
 3. **Deux messages utilisateur consécutifs** (informatif) : c'est la forme d'une conversation après une réponse en erreur. Il regarde si le modèle l'accepte.
-4. **Titres** (informatif) : il demande plusieurs fois (5 par défaut) le titre d'une même question, avec exactement la requête de l'appli, et résume les durées et les réponses vides (voir ci-dessous).
+4. **Titres** (informatif) : il demande plusieurs fois (5 par défaut) le titre d'une même question, avec la requête de l'appli mais sans couper la réflexion (l'appli la coupe, voir `--no-thinking`), et résume les durées et les réponses vides (voir ci-dessous).
 
 Options (à mettre après `pnpm smoke`, avec ou sans `--`) :
 
-| Option                  | Effet                                                                                                                                                                        |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--titles=<n>`          | Nombre de demandes de titre, de 0 à 50 (5 par défaut). `0` saute l'essai des titres.                                                                                         |
-| `--no-thinking=<champ>` | Ajoute une seconde série de titres, de même taille, dont chaque requête porte un champ qui demande au serveur du modèle de ne pas réfléchir. L'appli, elle, ne l'envoie pas. |
+| Option                  | Effet                                                                                                                                                                                                                                                           |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--titles=<n>`          | Nombre de demandes de titre, de 0 à 50 (5 par défaut). `0` saute l'essai des titres.                                                                                                                                                                            |
+| `--no-thinking=<champ>` | Ajoute une seconde série de titres, de même taille, dont chaque requête porte un champ qui demande au serveur du modèle de ne pas réfléchir. L'appli envoie `chat_template_kwargs` pour ses titres, ses salutations, le tri des mails et les réponses à l'oral. |
 
 Les champs de `--no-thinking` ne sont pas standard : chaque serveur reconnaît le sien, et peut refuser (erreur HTTP 400) ou ignorer les autres.
 
@@ -224,13 +226,16 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | Méthode  | Chemin                                    | Rôle                                                                                                                                                                                                                                          | Succès                                                                           |
 | -------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `GET`    | `/health`                                 | État du serveur, nom du modèle et version : `{ "status": "ok", "model": "…", "version": "0.1.N" }`                                                                                                                                            | `200`                                                                            |
+| `GET`    | `/app/latest`                             | La dernière version de l'appli construite sur le PC : `{ "version": "0.1.N", "versionCode", "size", "sha256" }` (voir [Mises à jour de l'appli](#mises-à-jour-de-lappli))                                                                     | `200` ; `404` (`not_found`) sans version                                         |
+| `GET`    | `/app/apk/:versionCode`                   | L'APK de cette version, en flux (`application/vnd.android.package-archive`, `Content-Length`) ; seule la version de `/app/latest`                                                                                                             | `200` ; `404` (`not_found`) sinon                                                |
 | `GET`    | `/conversations`                          | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                                                                                                                                 | `200`                                                                            |
 | `POST`   | `/conversations`                          | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                                                                                                                                   | `201`, la conversation                                                           |
 | `PATCH`  | `/conversations/:id`                      | Renomme : corps `{ "title": "…" }`                                                                                                                                                                                                            | `200`, la conversation                                                           |
 | `DELETE` | `/conversations/:id`                      | Supprime la conversation, ses messages et leurs photos ; une réponse en cours est abandonnée                                                                                                                                                  | `204`, sans corps                                                                |
-| `GET`    | `/conversations/:id/messages`             | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`                                                                                                                                                                  | `200`                                                                            |
+| `GET`    | `/conversations/:id/messages`             | Tous les messages de la conversation, dans l'ordre : `{ "messages": [...] }`. La réponse en cours porte `"replying": true`                                                                                                                    | `200`                                                                            |
 | `POST`   | `/conversations/:id/messages`             | Envoie un message : corps `{ "content": "…", "photos": ["…"], "spoken"? }` ([Photos](#photos), [mode oral](#dicter-et-écouter)). Réponse en SSE.                                                                                              | `200`, flux `text/event-stream`                                                  |
 | `POST`   | `/conversations/:id/messages/retry`       | Régénère la dernière réponse si elle est en erreur ou interrompue, sans corps. Réponse en flux SSE.                                                                                                                                           | `200`, flux `text/event-stream`                                                  |
+| `POST`   | `/conversations/:id/stop`                 | Arrête la réponse en cours, sans corps ; ne change rien sans réponse en cours                                                                                                                                                                 | `204`                                                                            |
 | `GET`    | `/memory`                                 | La fiche mémoire, le fait le plus récemment appris en premier : `{ "facts": [...] }`                                                                                                                                                          | `200`                                                                            |
 | `POST`   | `/memory`                                 | Ajoute un fait à la main : corps `{ "text": "…" }`                                                                                                                                                                                            | `201`, le fait                                                                   |
 | `PATCH`  | `/memory/:id`                             | Corrige un fait : corps `{ "text": "…" }`                                                                                                                                                                                                     | `200`, le fait                                                                   |
@@ -272,6 +277,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/training/sessions/:id/feedback`         | Le ressenti et les douleurs pendant : corps `{ "difficulty", "form", "note"?, "pains"?: [{ "painId", "value" }] }`                                                                                                                            | `200`, la séance                                                                 |
 | `POST`   | `/training/sessions/:id/reschedule`       | Déplace (`{ "action": "move", "day", "time"? }`), reporte (`{ "action": "postpone" }`) ou saute (`{ "action": "skip" }`)                                                                                                                      | `200`, la séance                                                                 |
 | `GET`    | `/training/history`                       | Les séances faites du programme actif, par semaine, la plus récente d'abord                                                                                                                                                                   | `200`, `{ "weeks": [...] }`                                                      |
+| `GET`    | `/training/progress`                      | Les progrès de tous les exercices faits (genre, un point par séance faite, séries notées) et les sorties de course, tous programmes confondus                                                                                                 | `200`, `{ "exercises": [...], "runs": [...] }`                                   |
 | `GET`    | `/training/progress/:exerciseId`          | Les progrès d'un exercice du catalogue, séance par séance, tous programmes confondus                                                                                                                                                          | `200`, `{ "exerciseId", "name", "points": [...] }`                               |
 | `POST`   | `/training/next-morning`                  | La réponse du lendemain matin : corps `{ "painId", "sessionId", "value", "at"? }`                                                                                                                                                             | `200`, le relevé                                                                 |
 | `PATCH`  | `/actions/:id`                            | Modifie les arguments d'une action proposée par Murphy : corps `{ "args": {...} }`                                                                                                                                                            | `200`, l'action                                                                  |
@@ -285,6 +291,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `POST`   | `/mail/alerts/claim`                      | Le téléphone prend les alertes pas encore livrées : corps `{ "claimId" }` (uuid)                                                                                                                                                              | `200`, `{ "batch", "accessExpired" }`                                            |
 | `POST`   | `/mail/alerts/batches/:id/conversation`   | La discussion d'un lot d'alertes, créée ou retrouvée                                                                                                                                                                                          | `200`, `{ "conversationId", "written" }`                                         |
 | `POST`   | `/conversations/:id/mail-turn`            | Le tour de Murphy dans la discussion d'un lot : il présente les mails, sans corps                                                                                                                                                             | `200`, flux SSE                                                                  |
+| `POST`   | `/conversations/:id/action-turn`          | Le tour de Murphy après une carte d'un outil externe faite ou en échec : corps `{ "actionId" }`                                                                                                                                               | `200`, flux SSE                                                                  |
 | `GET`    | `/voice`                                  | Ce que peuvent faire les services vocaux (voir [Services vocaux](#services-vocaux-profil-voix))                                                                                                                                               | `200`, `{ "transcription", "speech" }`                                           |
 | `POST`   | `/voice/transcriptions`                   | Le texte d'un enregistrement, en français : corps brut M4A (AAC), Ogg ou WAV, `Content-Type: audio/…` (voir [Dicter et écouter](#dicter-et-écouter))                                                                                          | `200`, `{ "text" }`                                                              |
 | `POST`   | `/voice/speech`                           | La voix lit un texte : corps `{ "text", "voice"? }`                                                                                                                                                                                           | `200`, flux `audio/wav`                                                          |
@@ -449,7 +456,8 @@ Le délai d'inactivité repart à chaque morceau reçu du modèle, texte ou rais
 
 ### Cas où le flux se ferme sans `done` ni `error`
 
-- **Stop par le client** : si le client coupe la connexion (bouton stop de l'appli, `Ctrl+C` sur `curl`), le serveur abandonne l'appel au modèle et enregistre le texte reçu jusque-là avec le statut `interrupted`, même s'il est vide. Aucun événement n'est envoyé : plus personne n'écoute. Un départ du client **après** `done` ne change rien : le message reste `complete` et le titre est quand même enregistré.
+- **Stop** : `POST /conversations/:id/stop` (bouton stop de l'appli) arrête la réponse en cours. Le serveur abandonne l'appel au modèle et enregistre le texte reçu jusque-là avec le statut `interrupted`, même s'il est vide. Aucun événement n'est envoyé.
+- **Départ du client** : si le client coupe la connexion (passage Wi-Fi/4G, autre discussion ouverte, `Ctrl+C` sur `curl`), la réponse **continue jusqu'au bout** et est enregistrée. Tant qu'elle n'est pas finie, `GET /conversations/:id/messages` la marque `"replying": true` (sa ligne garde ce qu'elle avait avant) : l'appli relit la discussion jusqu'à la fin. Seul un client parti avant l'ouverture du flux arrête la réponse aussitôt.
 - **Suppression de la conversation** pendant la réponse : la réponse est abandonnée et le flux se ferme, sans `done` ni `error`. La conversation et ses messages n'existent plus.
 - **Arrêt du serveur** pendant la réponse : le texte reçu est enregistré avec le statut `interrupted`, puis la connexion est coupée, sans `done` ni `error`. Un client qui attendait encore le `title` voit aussi sa connexion coupée après `done`.
 
@@ -850,8 +858,9 @@ Le dossier [`deploy/`](../../deploy/) du dépôt rassemble tout ce qu'il faut po
 - [`compose.yaml`](../../deploy/compose.yaml) : les deux conteneurs côte à côte — `murphy`, construit depuis `apps/server/Dockerfile`, et `searxng`, avec la même image épinglée et le même `settings.yml` que dans ce guide ;
 - [`murphy-update`](../../deploy/murphy-update) : le script de mise à jour, lancé par un minuteur ;
 - [`murphy-update.service`](../../deploy/murphy-update.service) et [`murphy-update.timer`](../../deploy/murphy-update.timer) : les unités systemd utilisateur qui le lancent toutes les 5 minutes et au démarrage du PC.
+- [`murphy-apk`](../../deploy/murphy-apk), [`murphy-apk.service`](../../deploy/murphy-apk.service) et [`murphy-apk.timer`](../../deploy/murphy-apk.timer) : la construction de l'APK de l'appli, signé par la clé de Murphy, toutes les 10 minutes (voir [L'APK de l'appli : `murphy-apk`](#lapk-de-lappli--murphy-apk)).
 
-Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour. Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
+Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `apk`, les APK de l'appli et leur `latest.json` (voir [Mises à jour de l'appli](#mises-à-jour-de-lappli)), monté en lecture seule dans `murphy` et créé par le script de mise à jour s'il manque ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour ; `apk-src`, le clone qui sert à construire l'APK, et `keys`, la clé de signature de l'appli (voir plus bas). Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
 
 Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecStart=` de `murphy-update.service` (ou ajoute-lui une ligne `Environment=MURPHY_HOME=…`) : le chemin du script à lancer y est écrit avec `%h/murphy`.
 
@@ -920,6 +929,101 @@ Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecSta
 Le script écrit dans `update.log` les changements et les erreurs : le commit visé, la construction, la sauvegarde, le résultat, les retours en arrière. Les passages de 5 minutes sans rien à faire n'y écrivent rien, et seules les 1000 dernières lignes sont gardées. Jamais de secret dedans.
 
 Si un commit n'a jamais abouti (construction ratée, ou contrôle de santé jamais au vert), le script ne le retente pas à chaque passage : il attend un nouveau commit sur `dev`. Pour retenter quand même (par exemple si le problème venait d'ailleurs), retire `~/murphy/.update-failed` et relance le script.
+
+#### L'APK de l'appli : `murphy-apk`
+
+Le script [`murphy-apk`](../../deploy/murphy-apk) construit l'APK de l'appli quand un commit de `dev` la change, le signe avec **la clé de Murphy** et le range dans `~/murphy/apk` pour [les mises à jour de l'appli](#mises-à-jour-de-lappli) :
+
+- **Son clone** : `~/murphy/apk-src`, mis sur `origin/dev` à chaque construction. Il ne construit que si un commit depuis le dernier APK touche `apps/mobile/`, `packages/shared/`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` ou le `package.json` racine ; sinon il ne fait rien, sans rien écrire au journal.
+- **La construction**, comme à la main : `pnpm install`, `expo prebuild`, puis Gradle `assembleRelease` pour `arm64-v8a` (3 à 5 minutes), un seul à la fois, 30 minutes au plus (au-delà, systemd l'arrête), avec une priorité basse pour ne pas gêner le PC. Node vient de nvm (`~/.nvm`, version de `.nvmrc`), le SDK Android de `ANDROID_HOME` (défaut `~/Android/Sdk`), le JDK de `JAVA_HOME` (défaut : celui d'Android Studio, dans `/opt/android-studio/jbr`, `~/android-studio/jbr` ou `/snap/android-studio/current/jbr`). Ailleurs : `systemctl --user edit murphy-apk.service`, puis `Environment=ANDROID_HOME=…` ou `Environment=JAVA_HOME=…` sous `[Service]`.
+- **Ce qu'il range** dans `~/murphy/apk` : `murphy-0.1.N.apk`, puis `latest.json`, écrit en dernier, par renommage (jamais à moitié). Il garde les 3 derniers APK de cette forme et ne touche à aucun autre fichier (les `murphy-dev-*.apk` faits à la main restent).
+- **Sans clé**, il ne construit rien et le dit une fois dans son journal. Une construction ratée ou interrompue laisse `latest.json` tel quel : aucune version n'est proposée, et le commit n'est retenté qu'au commit suivant.
+
+##### Créer la clé de signature (une fois)
+
+Jusqu'ici, l'APK était signé avec la clé de débogage du gabarit d'Expo, qui est publique : n'importe qui pourrait signer un APK qu'Android accepterait par-dessus Murphy. La clé de Murphy se crée une fois, sur le PC, **hors du dépôt** :
+
+```bash
+mkdir -p ~/murphy/keys && chmod 700 ~/murphy/keys
+keytool -genkeypair -v -keystore ~/murphy/keys/murphy-release.jks -storetype PKCS12 \
+  -alias murphy -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Murphy"
+chmod 600 ~/murphy/keys/murphy-release.jks
+```
+
+`keytool` est dans le JDK d'Android Studio (`/opt/android-studio/jbr/bin/keytool`, par exemple). Il demande le mot de passe lui-même : il n'apparaît ni à l'écran ni dans l'historique du terminal. Choisis-le long. La clé vaut 10 000 jours (plus de 27 ans) : Android n'accepte une mise à jour que signée par la même clé, et une clé ne se renouvelle pas.
+
+Puis le fichier qui la décrit, lisible par toi seul (le script refuse des droits plus larges que `600`) :
+
+```bash
+install -m 600 /dev/null ~/murphy/keys/murphy-release.env
+nano ~/murphy/keys/murphy-release.env
+```
+
+```bash
+MURPHY_RELEASE_STORE_FILE=murphy-release.jks
+MURPHY_RELEASE_STORE_PASSWORD=<le mot de passe donné à keytool>
+MURPHY_RELEASE_KEY_ALIAS=murphy
+MURPHY_RELEASE_KEY_PASSWORD=<le même mot de passe>
+```
+
+Un magasin PKCS12 n'a qu'un mot de passe : celui de la clé est le même. `MURPHY_RELEASE_STORE_FILE` est relatif au dossier `keys` (un chemin absolu marche aussi). Le script lit ce fichier ligne à ligne, sans jamais l'exécuter ni en écrire le contenu nulle part, et passe les mots de passe à Gradle par l'environnement (`ORG_GRADLE_PROJECT_…`), jamais sur une ligne de commande (visible dans `ps`). Sans ces quatre valeurs, une construction `release` garde la clé de débogage : c'est le cas du CI, qui n'a jamais la clé.
+
+**Sauvegarde `~/murphy/keys`** (les deux fichiers) hors du PC, avec le reste de `~/murphy` : sur une clé USB chiffrée, par exemple, et le mot de passe dans un gestionnaire de mots de passe. Clé perdue : plus aucune mise à jour possible par-dessus l'appli installée, il faudra une nouvelle clé et une désinstallation de plus.
+
+##### Le clone et le premier APK
+
+Comme pour `src`, un clone **complet** (sans `--depth`) : la version `0.1.N` compte ses commits, et le script refuse de construire sans elle.
+
+```bash
+git clone https://github.com/<propriétaire>/murphy.git ~/murphy/apk-src
+~/murphy/src/deploy/murphy-apk
+tail -n 5 ~/murphy/apk.log
+cat ~/murphy/apk/latest.json
+```
+
+Pour vérifier la signature de l'APK, `apksigner` (dans `~/Android/Sdk/build-tools/<version>/`) doit donner le même certificat que `keytool` :
+
+```bash
+~/Android/Sdk/build-tools/*/apksigner verify --print-certs ~/murphy/apk/murphy-0.1.N.apk | grep SHA-256
+keytool -list -v -keystore ~/murphy/keys/murphy-release.jks -alias murphy | grep SHA256
+```
+
+##### La réinstallation de l'appli (une seule fois)
+
+Android refuse d'installer par-dessus une appli signée par une autre clé. Une seule fois, donc :
+
+1. Sur le téléphone : Réglages d'Android › Applis › Murphy › **Désinstaller** (l'ancienne, signée par la clé de débogage).
+2. Copie le premier APK signé par la clé de Murphy (`~/murphy/apk/murphy-0.1.N.apk`, le nom est dans `latest.json`) sur le téléphone par câble, et installe-le.
+3. Ouvre Murphy et ressaisis l'adresse du serveur et le code d'accès. Les discussions, la mémoire, les listes et le reste sont sur le serveur : rien n'est perdu.
+
+Ensuite, chaque APK construit par `murphy-apk` s'installe par-dessus. Un APK signé par la clé de débogage (un `assembleRelease` lancé sans la clé, l'APK d'un CI), lui, ne s'installe plus par-dessus.
+
+##### Le minuteur
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp ~/murphy/src/deploy/murphy-apk.service ~/murphy/src/deploy/murphy-apk.timer \
+  ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now murphy-apk.timer
+systemctl --user list-timers murphy-apk.timer
+```
+
+Le service lance le script de `~/murphy/src`, le clone que `murphy-update` tient à jour : une nouvelle version du script arrive avec le serveur. Comme pour `murphy-update`, la session doit rester active (« linger ») pour que le minuteur tourne sans connexion graphique.
+
+##### Journaux et état de l'APK
+
+| Quoi                                 | Comment                                                                     |
+| ------------------------------------ | --------------------------------------------------------------------------- |
+| Journal des constructions            | `tail -f ~/murphy/apk.log`                                                  |
+| Sortie complète de la dernière       | `less ~/murphy/apk-build.log` (pnpm, prebuild, Gradle)                      |
+| Sortie du dernier passage du service | `journalctl --user -u murphy-apk.service`                                   |
+| Dernière version proposée            | `cat ~/murphy/apk/latest.json`                                              |
+| Commit du dernier APK                | `cat ~/murphy/.apk-state`                                                   |
+| Commit en attente de réessai         | `cat ~/murphy/.apk-failed` (vide ou absent : rien en attente)               |
+| Construire tout de suite             | `systemctl --user start murphy-apk.service` (ou lancer le script à la main) |
+
+`apk.log` dit le début de chaque construction, l'APK rangé (version, taille, commit) et les erreurs ; il garde les 1000 dernières lignes, jamais un secret. Pour retenter un commit raté sans attendre le suivant : retire `~/murphy/.apk-failed` et relance le script.
 
 #### Connexion du compte Google
 
@@ -2170,6 +2274,7 @@ Murphy branche des serveurs [MCP](https://modelcontextprotocol.io) **en ligne** 
 - **Adresses** : `https://` seulement, sans identifiants ni fragment. Le nom est résolu **à chaque connexion**, toutes ses adresses doivent être publiques, et la socket ne va qu'à elles : `localhost`, `127.0.0.1`, `10.x`, `192.168.x.x`, `169.254.x.x`, `fd00::/8`, les adresses IPv4 cachées dans IPv6 et un nom qui résout vers l'une d'elles sont refusés, à l'ajout comme ensuite. Aucune redirection n'est suivie, et une réponse s'arrête à 2 Mo : la réponse d'un appel d'outil qui dépasse fait échouer cet appel seul, le serveur reste connecté. Le flux des notifications d'un serveur est rouvert 5 s après sa fin au plus tôt, quel que soit le délai que le serveur demande (`retry:`), et 20 fois au plus par connexion.
 - **Délais** : 10 s pour joindre un serveur et lire ses outils ; 30 s par appel, 4 appels en même temps par serveur. Un serveur injoignable est réessayé toutes les 5 minutes ; ses outils sont relus 5 s après un `notifications/tools/list_changed` (les annonces reçues entre-temps comptent pour une), une fois par minute au plus, et toutes les heures. Une clé refusée ou une demande d'OAuth le mettent en `error`, sans nouvel essai automatique.
 - **Outils** : 100 lus par serveur, 20 actifs au plus tous serveurs confondus. Description coupée à 1 000 caractères, sans caractères de contrôle ni caractères invisibles (bidirectionnels, de largeur nulle) ; un schéma de plus de 8 Ko, illisible ou trop imbriqué, ou un nom invalide rendent l'outil inutilisable. Le nom donné au modèle est toujours unique : un nom déjà pris reçoit un bout d'empreinte, puis un numéro. À l'ajout, les outils arrivent allumés, avec validation, dans la limite des 20 ; un nouvel outil arrive coupé ; un outil dont la description, le schéma ou l'annonce « lecture seule » change est mis en pause jusqu'à « J'ai lu ».
+- **Cartes** : un outil avec validation passe par une carte. Confirmée, l'action garde pour le modèle seul ce que le service a répondu (`model_result`, borné à 20 000 caractères et neutralisé, jamais renvoyé à l'appli), que la note du serveur sur la carte lui donne (`serviceResult`). Une fois la décision rendue, l'appli lance `POST /conversations/:id/action-turn` : Murphy présente le résultat, ou raconte l'échec, sans nouvelle validation ; une suite par carte, une seule fois, jamais pendant une autre réponse.
 - **Serveurs locaux** : la commande est découpée comme dans un terminal, sans shell (`;`, `$()`, `>` ne sont que des caractères) ; elle commence par `npx` ou `uvx`, 20 arguments au plus. 20 variables au plus, nom `^[A-Z_][A-Z0-9_]{0,63}$`, sans celles que le runner pose (`PATH`, `HOME`, `TMPDIR`, `NODE_OPTIONS`, `LD_*`, les réglages de npm et d'uv qu'il fixe). Le paquet est téléchargé à chaque démarrage, et le relais du runner relance le processus à chaque nouvelle connexion : **2 minutes** pour joindre un serveur local et lire ses outils. Un serveur arrêté est relancé une fois par le runner ; arrêté une seconde fois dans les 10 minutes, il passe en `error` (`crashed`) avec sa dernière ligne (`lastLine`, les valeurs des variables masquées), jusqu'à « Réessayer » ou « Modifier ». 3 serveurs locaux au plus.
 - **Secrets** : la clé et les valeurs des variables restent dans la base, effacées pour de bon quand elles sont remplacées ou le serveur retiré. Aucune réponse ne les contient (`hasKey`, les noms des variables seuls), ni le jeton du runner, et les journaux ne disent que des identifiants de serveur, des nombres et des motifs fixes. La dernière ligne d'un serveur local ne va qu'à l'appli, jamais au modèle ni aux journaux.
 
@@ -2193,6 +2298,24 @@ Un échec d'ajout porte son motif dans `error.reason`, à côté du `code` :
 | `502`  | `crashed`           | Serveur local arrêté au démarrage, avec `error.lastLine`     |
 
 Les tests n'appellent aucun vrai serveur : ils passent par le serveur MCP de test du dépôt, [`packages/mcp-test-server`](../../packages/mcp-test-server) (« Notes de test »), par un faux réseau que seul le code des tests donne au serveur, et pour les serveurs locaux par un faux runner (`test/fakeRunner.ts`) : le vrai runner, sans isolement, qui lance « Notes de test » pour `npx murphy-mcp-test`.
+
+## Mises à jour de l'appli
+
+Le PC construit l'APK de l'appli quand `dev` la change (`deploy/murphy-apk`, voir [L'APK de l'appli : `murphy-apk`](#lapk-de-lappli--murphy-apk) et la [spec](../../docs/superpowers/specs/2026-12-24-mises-a-jour-design.md)) et le range dans `~/murphy/apk`, avec `latest.json` écrit en dernier : `{ "version", "versionCode", "size", "sha256", "commit", "builtAt" }`. Le serveur ne fait que lire ce dossier, que `deploy/compose.yaml` monte **en lecture seule** sur `/apk` (variable `APP_UPDATES_DIR`). Le téléphone demande `GET /app/latest`, compare le `versionCode` au sien, puis télécharge `GET /app/apk/:versionCode` et vérifie la taille et l'empreinte.
+
+- **Sans version** : sans `APP_UPDATES_DIR`, sans `latest.json`, ou avec un `latest.json` illisible (pas du JSON, plus de 4 Ko, un lien, un champ manquant ou faux), les deux routes répondent `404` (`not_found`). `latest.json` est relu à chaque appel : une nouvelle construction est proposée aussitôt.
+- **Ce qui est servi** : seule la version de `latest.json`, sous le nom qu'il donne, `murphy-<version>.apk` (`<version>` en chiffres seulement, `X.Y.N`, dont `N` est le `versionCode`). L'adresse ne choisit jamais un fichier : un autre `versionCode`, un autre nom ou un chemin répondent `404`. Le fichier est ouvert sans suivre de lien (`O_NOFOLLOW`), doit être un fichier ordinaire et avoir la taille annoncée, sinon `404` ; il part en flux, `Cache-Control: no-store`.
+- **Code d'accès** exigé, comme partout. Les journaux disent la version et la taille d'un APK servi, et le motif d'un `latest.json` illisible (`not_a_file`, `too_large`, `invalid`), jamais son contenu, son empreinte ni le chemin du dossier.
+- **Le dossier** : `murphy-update` crée `~/murphy/apk` s'il manque, à ton nom ; compose ne le crée pas (`create_host_path: false`) : créé par Docker, il appartiendrait à root et `murphy-apk` ne pourrait plus y écrire. Pour un `docker compose up` à la main sur une machine neuve, crée-le d'abord : `mkdir -p ~/murphy/apk`. Le serveur (utilisateur 1000 dans l'image) doit pouvoir lire les fichiers : les droits par défaut (`644`) suffisent.
+
+Exemple :
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" http://localhost:3000/app/latest
+# {"version":"0.1.512","versionCode":512,"size":39845123,"sha256":"…"}
+curl -H "Authorization: Bearer $ACCESS_TOKEN" -o murphy.apk http://localhost:3000/app/apk/512
+sha256sum murphy.apk
+```
 
 ## Données et sauvegarde
 
@@ -2284,7 +2407,7 @@ Le serveur écrit ses journaux sur la sortie standard, une ligne JSON par évén
 - le niveau, l'heure, le numéro de processus et le nom de la machine ;
 - au démarrage, les adresses d'écoute (`Server listening at …`) puis `server ready` avec le port ;
 - pour chaque requête : la méthode, le chemin **sans** la partie `?…`, un identifiant de requête, le statut et la durée. `/health` n'écrit rien au niveau `info` ;
-- pour chaque flux de réponse, une ligne `reply stream ended` : identifiant de conversation, issue (`complete`, `stopped` pour un stop du client, `interrupted` pour une suppression ou un arrêt du serveur, `error:llm_error`, `error:llm_timeout`, `error:interrupted` ou `error:internal`), titre généré ou non, durée totale, délai du premier mot et nombre de caractères ;
+- pour chaque flux de réponse, une ligne `reply stream ended` : identifiant de conversation, issue (`complete`, `stopped` pour un stop du propriétaire, `given-up` pour un client parti avant l'ouverture du flux, `interrupted` pour une suppression ou un arrêt du serveur, `error:llm_error`, `error:llm_timeout`, `error:interrupted` ou `error:internal`), titre généré ou non, durée totale, délai du premier mot et nombre de caractères ;
 - une erreur du modèle n'est pas détaillée : la ligne `reply stream ended` donne seulement l'issue (`error:llm_error`, `error:llm_timeout`…), sans statut HTTP. Pour en connaître la cause, lance `pnpm smoke`. Une erreur inattendue du serveur écrit à la place une ligne `reply stream failed`, au niveau `error`, avec le type, le message et la pile d'appels de l'erreur.
 
 Exemple de ligne de fin de flux (extrait, sans l'heure, le processus, la machine ni l'identifiant de requête) :

@@ -89,11 +89,14 @@ export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinitio
     timeStyle: 'short',
     timeZone,
   });
+  const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', timeZone });
   return {
     name: DATETIME_TOOL_NAME,
     description:
-      "Get the current date and time, in the server's time zone (see `timeZone`). Use it for " +
-      'any question about today, the day of the week or the time.',
+      "Get the current date and time, in the server's time zone (see `timeZone`). The date of " +
+      'the day is in the instructions already: use this tool only to read the exact time ' +
+      'again. `day` (YYYY-MM-DD), `time` (HH:mm) and `weekday` are local, in that zone; `iso` ' +
+      'is in UTC.',
     parameters: object({}),
     kind: 'read',
     labels: WORDINGS,
@@ -101,7 +104,13 @@ export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinitio
       const instant = now();
       return Promise.resolve({
         ok: true,
-        value: { iso: instant.toISOString(), local: format.format(instant), timeZone },
+        value: {
+          iso: instant.toISOString(),
+          local: format.format(instant),
+          ...localDateTime(instant, timeZone),
+          weekday: weekday.format(instant),
+          timeZone,
+        },
       });
     },
   };

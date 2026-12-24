@@ -306,6 +306,20 @@ export function createMcpTools({ db, hub }: { db: Db; hub: McpHub }): McpTools {
       };
     };
 
+  /**
+   * The result of a call as the model reads it, before its neutralization: the service, the tool,
+   * the text of the result cut at 20 000 characters.
+   */
+  const serviceValue = (found: ServiceTool, result: CallToolResult): Record<string, JSONValue> => {
+    const { text, cut } = cutText(withoutControls(resultText(result)));
+    return {
+      untrustedService: found.server.name,
+      untrustedTool: found.tool.name,
+      untrustedText: text,
+      ...(cut ? { cut: true } : {}),
+    };
+  };
+
   /** The tool without validation: it runs in the reply, its result read by the model. */
   const readTool = (found: ServiceTool): ToolDefinition => ({
     name: found.tool.exposedName,
@@ -319,16 +333,7 @@ export function createMcpTools({ db, hub }: { db: Db; hub: McpHub }): McpTools {
       const answered = await call(found, args, context.signal, CALL_TIMEOUT_MS);
       if (!answered.ok) return answered.failure;
       if (answered.result.isError === true) return refusal(resultText(answered.result));
-      const { text, cut } = cutText(withoutControls(resultText(answered.result)));
-      return {
-        ok: true,
-        value: {
-          untrustedService: found.server.name,
-          untrustedTool: found.tool.name,
-          untrustedText: text,
-          ...(cut ? { cut: true } : {}),
-        },
-      };
+      return { ok: true, value: serviceValue(found, answered.result) };
     },
     modelValue: (value: JSONValue) => neutralized(value),
   });
@@ -383,8 +388,22 @@ export function createMcpTools({ db, hub }: { db: Db; hub: McpHub }): McpTools {
       const answered = await call(found, args, context.signal, CONFIRM_CALL_TIMEOUT_MS);
       if (!answered.ok) return answered.failure;
       if (answered.result.isError === true) return refusal(resultText(answered.result));
-      return { ok: true, value: { label: summaryOf(sentArgs(args)) ?? found.tool.name } };
+      // The app keeps the label alone (`actionResultSchema`); the model, what the service said.
+      return {
+        ok: true,
+        value: {
+          label: summaryOf(sentArgs(args)) ?? found.tool.name,
+          ...serviceValue(found, answered.result),
+        },
+      };
     },
+    // What the model reads of a card done (#499): the result of the service, without the label.
+    modelValue: (value: JSONValue) =>
+      neutralized(
+        Object.fromEntries(
+          Object.entries(value as Record<string, JSONValue>).filter(([key]) => key !== 'label'),
+        ),
+      ),
   });
 
   /** The readable tools of the connected servers that may be used, 20 at most. */

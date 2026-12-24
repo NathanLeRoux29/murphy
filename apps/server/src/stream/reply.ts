@@ -9,13 +9,14 @@ import {
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/client.js';
 import { INTERNAL_MESSAGE } from '../errors.js';
-import { LlmError, type LlmClient } from '../llm/client.js';
+import { LlmError, NO_THINKING, type LlmClient } from '../llm/client.js';
 import { sentDocumentParts, type ScannedPage } from '../llm/documents.js';
 import { selectHistory, shownPhotos } from '../llm/history.js';
 import { documentTitle, generateTitle, photoTitle } from '../llm/title.js';
 import { chatInstructions } from '../llm/chatInstructions.js';
 import { ReplyMemory } from '../memory/replyMemory.js';
 import type { Timers } from '../timers.js';
+import { serverTimeZone } from '../tools/date.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import type { ReplyActions, ToolDefinition } from '../tools/registry.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
@@ -27,13 +28,18 @@ import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js'
 import { ReplySources } from '../tools/sources.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
+import { TRAINING_HELD_TOOL_NAMES, trainingConversation } from '../tools/trainingOffer.js';
 import type { ActionWatchers } from '../actions/watchers.js';
 import type { McpTools } from '../mcp/tools.js';
 import { ReplyActivity } from './activity.js';
 import type { SseStream } from './sse.js';
 
-/** Why a reply was aborted before its end. */
-type StopReason = 'client' | 'idle' | 'delete' | 'shutdown';
+/**
+ * Why a reply was aborted before its end: `user`, the owner stopped it (`POST
+ * /conversations/:id/stop`). A client that leaves no longer stops it (#526): the reply goes on to
+ * its end, and the app reads it again. `given-up`, the client left before the stream opened.
+ */
+type StopReason = 'user' | 'given-up' | 'idle' | 'delete' | 'shutdown';
 
 /** The value given to `AbortController.abort`: the model call fails the same way whatever the reason. */
 interface ReplyAbort {
@@ -109,6 +115,20 @@ export class ActiveReplies {
     if (this.#controllers.get(conversationId) === controller) {
       this.#controllers.delete(conversationId);
     }
+  }
+
+  /**
+   * Whether a reply of the conversation is in progress: its row, the last of the conversation,
+   * is not written yet (#526).
+   */
+  running(conversationId: string): boolean {
+    return this.#controllers.has(conversationId);
+  }
+
+  /** The owner stops the reply of the conversation, if one is in progress (#526). */
+  stop(conversationId: string): void {
+    const controller = this.#controllers.get(conversationId);
+    if (controller !== undefined) stopReply(controller, 'user');
   }
 
   /** The conversation is being deleted. */
@@ -277,7 +297,7 @@ const FAILURE_MESSAGES: Record<FailureCode, string> = {
  * `stopped`: the client left. `interrupted`: the server stopped the reply
  * (deletion, shutdown). `error:<code>`: the reply failed with that error event.
  */
-type ReplyOutcome = 'complete' | 'stopped' | 'interrupted' | `error:${FailureCode}`;
+type ReplyOutcome = 'complete' | 'stopped' | 'given-up' | 'interrupted' | `error:${FailureCode}`;
 
 /** How a reply that did not complete ends. */
 interface Failure {
@@ -312,6 +332,12 @@ function describeFailure(
   return { ...failure, row };
 }
 
+/** What the log says of a reply aborted for `reason`. */
+function outcomeOfStop(reason: StopReason): ReplyOutcome {
+  if (reason === 'user') return 'stopped';
+  return reason === 'given-up' ? 'given-up' : 'interrupted';
+}
+
 /**
  * How a reply whose row held nothing before fails. Decided from why the call
  * was aborted, never from the error: the model call fails with the same
@@ -323,10 +349,10 @@ function failureOfNewReply(
   text: string,
 ): Failure & Required<Pick<Failure, 'row'>> {
   if (reason !== undefined && reason !== 'idle') {
-    // The client left, the conversation is being deleted or the server is closing: no event.
+    // The owner stopped it, the conversation is being deleted or the server is closing: no event.
     return {
       row: { status: error instanceof LlmError ? 'interrupted' : 'error', content: text },
-      outcome: reason === 'client' ? 'stopped' : 'interrupted',
+      outcome: outcomeOfStop(reason),
     };
   }
   if (!(error instanceof LlmError)) {
@@ -473,9 +499,6 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   let sourcesSent = 0;
   // Whether this reply wrote its bubbles to the row: a row left as it was gets its own back.
   let activitySaved = false;
-  // Set at the end of the reply: a client leaving afterwards no longer stops anything.
-  // It documents intent: `controller.abort()` right after it already makes that callback a no-op.
-  let replyOver = false;
   // Until the reply is over: a decision on its action then goes into its stream.
   const stopWatching = context.actionWatchers.watch(assistantMessageId, (action) => {
     stream.send({ type: 'action-decided', action });
@@ -491,9 +514,10 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
   };
   try {
     try {
-      stream.onClientClose(() => {
-        if (!replyOver) stopReply(controller, 'client');
-      });
+      // A client that leaves no longer stops the reply (#526): it goes on to its end, saved for
+      // the app to read again. Only one gone before the stream opened stops it: its request was
+      // given up before any answer, as a stop before the lock would be lost.
+      if (stream.closed) stopReply(controller, 'given-up');
       stream.send({
         type: 'start',
         ...(context.userMessageId === undefined ? {} : { userMessageId: context.userMessageId }),
@@ -516,14 +540,17 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
       }
       firstQuestion = firstQuestionOf(history, context.userMessageId);
       const sent = history.find(({ id }) => id === context.userMessageId)?.documents ?? [];
+      const conversationExists = (id: string) => db.conversations.get(id) !== undefined;
       const messages = selectHistory(history, undefined, assistantMessageId, {
-        conversationExists: (id) => db.conversations.get(id) !== undefined,
+        conversationExists,
+        // Within the same budget as the history: a photo of a message left out is not read.
         photos: await shownPhotos(
           history,
           context.readPhoto,
           undefined,
           assistantMessageId,
           prompts,
+          { conversationExists },
         ),
         // The text of the documents sent with the message answered; awaited only when there are.
         documents:
@@ -534,6 +561,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
                 scannedPages: context.readScannedPages ?? noScannedPages,
               }),
         prompts,
+        actionResults: db.actions.modelResults(conversationId),
       });
       const holdsPhotos = history.some(({ photos }) => photos !== undefined && photos.length > 0);
       const holdsDocuments = history.some(
@@ -555,6 +583,11 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         ...external,
       ];
       const offered = (name: string): boolean => tools.some((tool) => tool.name === name);
+      // Outside a conversation of the training, its writes wait for a reading in the reply (#524).
+      const heldTraining =
+        offered(TRAINING_READ_TOOL_NAME) && !trainingConversation(db, conversationId, history)
+          ? TRAINING_HELD_TOOL_NAMES.filter(offered)
+          : [];
       // The card as the reply starts, under refs that hold for this reply only.
       const memory = new ReplyMemory({
         messageId: assistantMessageId,
@@ -573,30 +606,46 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
         toolsUsed: () => toolsOf(activity.entries()),
         proposedSoFar: () => db.actions.byMessage(conversationId).get(assistantMessageId) ?? [],
       };
-      for await (const chunk of llm.streamChat({
-        // Read at reply time: a personality change applies from the next reply on, and the card
-        // from the next reply after a change. Given once for the whole reply: every round of the
-        // tool loop sends it as its single system message.
-        instructions: chatInstructions(db, {
+      // Read once, as the reply starts: the same card and day if the instructions change in the
+      // reply, when the held tools come (#524).
+      const memoryCard = offered(MEMORY_TOOL_NAME) ? memory.card() : undefined;
+      const today = { instant: new Date(db.now()), timeZone: serverTimeZone() };
+      // Read at reply time: a personality change applies from the next reply on, and the card
+      // from the next reply after a change. Every round of the tool loop sends them as its single
+      // system message: those of the tools it offers.
+      const instructionsFor = (shown: ReadonlySet<string>): string =>
+        chatInstructions(db, {
           webSearch: offered(WEB_SEARCH_TOOL_NAME),
           conversationSearch: offered(SEARCH_CONVERSATIONS_TOOL_NAME),
-          memoryCard: offered(MEMORY_TOOL_NAME) ? memory.card() : undefined,
+          memoryCard,
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
           gmail: tools.some(({ name }) => isGmailTool(name)),
           gmailWrite: offered(GMAIL_SEND_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,
           documents: offered(DOCUMENTS_TOOL_NAME),
-          training: offered(TRAINING_READ_TOOL_NAME),
+          training:
+            offered(TRAINING_READ_TOOL_NAME) &&
+            (heldTraining.every((name) => shown.has(name)) || 'read'),
           // Their rules once a tool of a service is offered, or a service cannot be reached.
           mcp:
             external.length > 0 || services.some(({ state }) => state !== 'connected')
               ? { services }
               : undefined,
+          // The date of the day, read as the reply starts: the model needs no tool for it.
+          today,
           spoken: context.spoken,
-        }),
+        });
+      const names = tools.map(({ name }) => name);
+      for await (const chunk of llm.streamChat({
+        instructions: instructionsFor(
+          new Set(names.filter((name) => !heldTraining.includes(name))),
+        ),
         messages,
         signal: controller.signal,
+        // Said aloud: the voice waits for the first words, a silent reasoning only delays them
+        // (#523).
+        extraBody: context.spoken === true ? NO_THINKING : undefined,
         tools: {
           definitions: tools,
           db,
@@ -605,6 +654,14 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           memory,
           actions,
           timers: context.timers,
+          ...(heldTraining.length === 0
+            ? {}
+            : {
+                held: {
+                  groups: [{ tools: heldTraining, after: [TRAINING_READ_TOOL_NAME] }],
+                  instructions: instructionsFor,
+                },
+              }),
         },
       })) {
         if (chunk.type === 'text') {
@@ -721,7 +778,6 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
 
     // The reply is over, whatever its end. All synchronous: no other request
     // can come in between.
-    replyOver = true;
     stopWatching();
     timers.clearTimeout(idleTimer);
     controller.abort();

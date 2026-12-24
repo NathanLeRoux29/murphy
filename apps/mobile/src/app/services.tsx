@@ -2,12 +2,14 @@ import type { McpServer } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mcpApi } from '../api';
 import { Icon } from '../components/Icon';
 import { ChevronRight, Globe, Plug, Plus, Terminal } from '../components/icons';
 import { MCP_STATE_COLORS, McpBox, McpButton } from '../components/McpParts';
 import { useFocusLoad } from '../components/useFocusLoad';
+import { RefreshFailed } from '../components/RefreshFailed';
 import { serverStateLabel, toolsCountLabel } from '../format/mcp';
 import { listenForeground } from '../state/conversations';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -27,6 +29,7 @@ function openAdd() {
  * a server, the empty state of the maquette. Read again on each focus and back to the foreground.
  */
 export default function ServicesScreen() {
+  const insets = useSafeAreaInsets();
   const { load, retry, reread } = useFocusLoad(readServers);
 
   useFocusEffect(useCallback(() => listenForeground(AppState, reread), [reread]));
@@ -61,11 +64,16 @@ export default function ServicesScreen() {
     <ScrollView
       testID="services-screen"
       style={styles.screen}
-      contentContainerStyle={[styles.content, styles.grow]}
+      contentContainerStyle={[
+        styles.content,
+        styles.grow,
+        { paddingBottom: insets.bottom + spacing[4] },
+      ]}
     >
       <Text style={styles.explanation}>
         Branche des serveurs MCP : leurs outils deviennent des outils de Murphy.
       </Text>
+      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
       {servers.length === 0 ? (
         <View testID="services-empty" style={[styles.card, styles.empty]}>
           <Icon icon={Plug} size={28} color={colors.accent} />

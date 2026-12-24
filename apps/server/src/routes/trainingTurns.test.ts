@@ -323,7 +323,8 @@ describe('a turn the app launches', () => {
 
     // A second press while the first turn runs.
     await expectError(await launch(server, conversationId), 409, 'Une réponse est déjà en cours.');
-    client.abort();
+    // The owner stops it (#526): a client that leaves no longer would.
+    expect((await post(server, `/conversations/${conversationId}/stop`, {})).status).toBe(204);
     await expect
       .poll(() => server.db.messages.list(conversationId).at(-1)?.status)
       .toBe('interrupted');
@@ -533,6 +534,125 @@ describe('the turn after a week validated (#337)', () => {
       }),
       400,
       'Demande de tour invalide.',
+    );
+    expect(server.fake.requests).toEqual([]);
+  });
+});
+
+describe('the pains of the morning after a session (#528)', () => {
+  /** The first session done, the knee and the back noted during it; the ankle not. */
+  function seedPains(server: TestServer) {
+    const seeded = seedProgram(server);
+    const knee = server.db.training.createPain({ zone: 'Genou droit' });
+    const back = server.db.training.createPain({ zone: 'Bas du dos' });
+    const ankle = server.db.training.createPain({ zone: 'Cheville' });
+    server.db.training.giveFeedback(seeded.first.id, {
+      difficulty: 6,
+      form: 'normal',
+      note: null,
+      pains: [
+        { painId: knee.id, value: 3 },
+        { painId: back.id, value: 2 },
+      ],
+    });
+    return { ...seeded, knee, back, ankle };
+  }
+
+  it('runs in the conversation of the session, the one of the turn after it', async () => {
+    const server = await trainingServer();
+    const { first, knee } = seedPains(server);
+
+    const morning = await weekConversation(server, {
+      reason: 'pains-morning',
+      sessionId: first.id,
+      painIds: [knee.id],
+    });
+
+    expect(morning).toEqual(
+      await weekConversation(server, { reason: 'session-done', sessionId: first.id }),
+    );
+    expect(server.db.conversations.get(morning.conversationId)?.title).toBe(
+      'Séance du jeudi 17 décembre',
+    );
+  });
+
+  it('has Murphy ask how the pains are, after which session, read by the tools', async () => {
+    const server = await trainingServer();
+    const { first, knee, back } = seedPains(server);
+    const request: TrainingTurnRequest = {
+      reason: 'pains-morning',
+      sessionId: first.id,
+      painIds: [knee.id, back.id],
+    };
+    const { conversationId } = await weekConversation(server, request);
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Et ce genou, ce matin ?'] });
+
+    expectDone(await readSse(await launch(server, conversationId, request)));
+
+    const text = String(modelMessages(server, 0)[0]?.content);
+    expect(text).toContain(first.id);
+    expect(text).toContain('jeudi 17 décembre');
+    expect(text).toContain(knee.id);
+    expect(text).toContain(back.id);
+    expect(text).toContain('part overview');
+    expect(text).toContain('demande-lui comment vont ces douleurs ce matin');
+    // Never the text the owner wrote: the zones are read by the tools.
+    expect(text).not.toContain('Genou droit');
+    expect(text).not.toContain(first.title);
+    const [reply] = await messagesOf(server, conversationId);
+    expect(reply).toMatchObject({ role: 'assistant', content: 'Et ce genou, ce matin ?' });
+  });
+
+  it('answered « Moins bien », has Murphy know it, and ask what is going on', async () => {
+    const server = await trainingServer();
+    const { first, knee } = seedPains(server);
+    const request: TrainingTurnRequest = {
+      reason: 'pains-morning',
+      sessionId: first.id,
+      painIds: [knee.id],
+      answer: 'worse',
+    };
+    const { conversationId } = await weekConversation(server, request);
+    server.fake.enqueueStream({ kind: 'stream', chunks: ['Que se passe-t-il ?'] });
+
+    expectDone(await readSse(await launch(server, conversationId, request)));
+
+    const text = String(modelMessages(server, 0)[0]?.content);
+    expect(text).toContain('cette douleur va moins bien');
+    // La réponse peut attendre dans la file du téléphone : rien n'affirme qu'elle est notée.
+    expect(text).not.toContain('déjà notée');
+    expect(text).toContain('arrive avec la prochaine synchronisation');
+    expect(text).toContain('ne la contredis pas');
+    expect(text).toContain('demande-lui ce qui se passe');
+    expect(text).not.toContain('demande-lui comment va');
+  });
+
+  it('refuses a pain not noted during the session, or another conversation', async () => {
+    const server = await trainingServer();
+    const { first, later, knee, ankle } = seedPains(server);
+    const own = await weekConversation(server, { reason: 'session-done', sessionId: first.id });
+    const another = await weekConversation(server, {
+      reason: 'session-done',
+      sessionId: later.id,
+    });
+
+    await expectError(
+      await launch(server, own.conversationId, {
+        reason: 'pains-morning',
+        sessionId: first.id,
+        painIds: [knee.id, ankle.id],
+      }),
+      409,
+      "Ces douleurs n'ont pas été notées pendant cette séance.",
+    );
+    await expectError(
+      await launch(server, another.conversationId, {
+        reason: 'pains-morning',
+        sessionId: first.id,
+        painIds: [knee.id],
+      }),
+      409,
+      "Cette discussion n'est pas celle de cette séance.",
     );
     expect(server.fake.requests).toEqual([]);
   });

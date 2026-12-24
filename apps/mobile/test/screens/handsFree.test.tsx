@@ -10,12 +10,13 @@ import { useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
 import { readRecording } from '../../src/voice/files';
 import { CARD_CONFIRMED, ECHO_GUARD_MS } from '../../src/voice/handsFree';
-import { MIC_DENIED } from '../../src/voice/notices';
+import { MIC_DENIED, TOO_NOISY } from '../../src/voice/notices';
 import { SILENCE_END_MS } from '../../src/voice/silence';
-import { useSpeechStore } from '../../src/voice/speech';
+import { SPEECH_FAILED, useSpeechStore } from '../../src/voice/speech';
 import {
   ACTION_ID,
   CONVERSATION_ID,
+  OTHER_CONVERSATION_ID,
   conversation,
   createdIssue,
   delta,
@@ -32,6 +33,7 @@ import {
   type Request,
 } from '../fakeServer';
 import { audioFake, lastRecorder, resetExpoAudio, type FakePlayer } from '../expoAudioStandIn';
+import { MCP_ACTION_ID, mcpAction, mcpCard } from '../mcpFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 
@@ -93,13 +95,18 @@ function startServer({
       return json({
         messages: request.path === MESSAGES_PATH ? [message('user', 'Bonjour')] : [],
       });
-    if (request.method === 'POST' && request.path.endsWith('/messages')) {
+    if (
+      request.method === 'POST' &&
+      (request.path.endsWith('/messages') || request.path.endsWith('/action-turn'))
+    ) {
       const stream = fakeStream(request.signal);
       streams.push(stream);
       return stream.response;
     }
     if (request.method === 'POST' && request.path === `/actions/${ACTION_ID}/decision`)
       return holdDecision ? hang(request) : json(createdIssue());
+    if (request.method === 'POST' && request.path === `/actions/${MCP_ACTION_ID}/decision`)
+      return json(mcpAction(mcpCard(), { state: 'done' }));
     throw new Error(`Requête inattendue : ${request.method} ${request.path}`);
   });
   return { requests, streams };
@@ -154,6 +161,18 @@ function lastPlayer(): FakePlayer {
 function spokenBy(found: FakePlayer): string | null {
   const { uri } = found.source as { uri: string };
   return new URL(uri).searchParams.get('text');
+}
+
+/** Murphy reads all he has to say, piece after piece, as the players come. */
+async function readAll(): Promise<void> {
+  for (let piece = 0; piece < 20; piece += 1) {
+    const playing = audioFake.players.find((found) => found.plays > 0 && !found.removed);
+    if (playing === undefined) return;
+    await act(() => {
+      playing.start();
+      playing.finish();
+    });
+  }
 }
 
 const appStateListeners = new Set<(state: AppStateStatus) => void>();
@@ -304,11 +323,155 @@ describe('écran mains libres (#415)', () => {
       lastPlayer().finish();
     });
 
-    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
-    // Le micro attend que l'écho de sa voix s'éteigne.
+    // Le micro attend que l'écho de sa voix s'éteigne : « … », pas encore « Je t'écoute » (#515).
+    expect(await screen.findByText('…')).toBeOnTheScreen();
+    expect(screen.queryByText('Je t’écoute…')).toBeNull();
     expect(lastRecorder().isRecording).toBe(false);
     await advance(ECHO_GUARD_MS);
     expect(lastRecorder().isRecording).toBe(true);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+  });
+
+  it('lit la réponse au fil du flux : la première phrase avant la fin, la suite ensuite (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+    expect(spokenBy(lastPlayer())).toBe('Demain, pluie à Brest.');
+    expect(await screen.findByText('Murphy parle')).toBeOnTheScreen();
+    const first = lastPlayer();
+    await act(() => {
+      first.start();
+    });
+
+    server.streams[0]?.push(delta('parapluie.'), done);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(2);
+    });
+    // La suite est demandée d'avance pendant que la première phrase joue, une seule fois.
+    expect(spokenBy(lastPlayer())).toBe('Prends un parapluie.');
+    expect(lastPlayer().plays).toBe(0);
+    expect(lastRecorder().isRecording).toBe(false);
+
+    await act(() => {
+      first.finish();
+    });
+    expect(lastPlayer().plays).toBe(1);
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+    await advance(ECHO_GUARD_MS);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+    expect(audioFake.players.map(spokenBy)).toEqual([
+      'Demain, pluie à Brest.',
+      'Prends un parapluie.',
+    ]);
+  });
+
+  it('la réponse reprise depuis le début en cours de flux : la lecture repart de sa première phrase (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+    const first = lastPlayer();
+    await act(() => {
+      first.start();
+    });
+
+    // Un réessai remplace le texte sous la même bulle.
+    const key = useMessageStore.getState().keys.at(-1) ?? '';
+    const replace = (content: string, status: 'retrying' | 'streaming') => {
+      const { messages } = useMessageStore.getState();
+      const reply = messages[key];
+      if (reply === undefined) throw new Error('Bulle absente.');
+      useMessageStore.setState({ messages: { ...messages, [key]: { ...reply, content, status } } });
+    };
+    await act(() => {
+      replace('Demain, pluie à Brest. Prends un ', 'retrying');
+    });
+    expect(first.removed).toBe(true);
+    await act(() => {
+      replace('Aujourd’hui, soleil sur Brest. Et', 'streaming');
+    });
+
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(2);
+    });
+    expect(spokenBy(lastPlayer())).toBe('Aujourd’hui, soleil sur Brest.');
+    expect(lastPlayer().plays).toBe(1);
+    expect(screen.getByText('Aujourd’hui, soleil sur Brest.')).toBeOnTheScreen();
+    expect(screen.queryByText(/Demain, pluie à Brest\. Aujourd/u)).toBeNull();
+  });
+
+  it('la voix lâche pendant que la réponse arrive : le dit aussitôt, la suite n’est pas lue (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+
+    await act(() => {
+      lastPlayer().fail();
+    });
+
+    expect(await screen.findByText(SPEECH_FAILED)).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy parle')).toBeNull();
+    server.streams[0]?.push(delta('parapluie. Et du vent.'), done);
+    await advance(100);
+    await advance(ECHO_GUARD_MS);
+    await waitFor(() => {
+      expect(lastRecorder().isRecording).toBe(true);
+    });
+    expect(audioFake.players).toHaveLength(1);
+  });
+
+  it('un toucher pendant la lecture au fil du flux coupe la voix et la réponse (#521)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Demain, pluie à Brest. Prends un '));
+    await advance(100);
+    await waitFor(() => {
+      expect(audioFake.players).toHaveLength(1);
+    });
+    const speaking = lastPlayer();
+    await act(() => {
+      speaking.start();
+    });
+
+    await press('Couper Murphy');
+
+    expect(speaking.removed).toBe(true);
+    expect(server.streams[0]?.aborted()).toBe(true);
+    await advance(ECHO_GUARD_MS);
+    expect(await screen.findByText('Je t’écoute…')).toBeOnTheScreen();
+    expect(audioFake.players).toHaveLength(1);
   });
 
   it('un toucher pendant qu’il parle le coupe, et il réécoute', async () => {
@@ -344,6 +507,8 @@ describe('écran mains libres (#415)', () => {
     });
     expect(screen.getByText('En pause')).toBeOnTheScreen();
     expect(screen.getByTestId('hands-free-screen')).toBeOnTheScreen();
+    // En pause, l'écran peut s'éteindre comme d'habitude (#523).
+    expect(keptAwake).toBe(0);
 
     await press('Reprendre');
 
@@ -351,6 +516,7 @@ describe('écran mains libres (#415)', () => {
     await waitFor(() => {
       expect(lastRecorder().isRecording).toBe(true);
     });
+    expect(keptAwake).toBeGreaterThan(0);
   });
 
   it('l’appli en arrière-plan : se met en pause', async () => {
@@ -374,11 +540,22 @@ describe('écran mains libres (#415)', () => {
 
     await talk();
 
+    // Il le dit à voix haute (#515), puis le laisse à l'écran pendant qu'il réécoute.
     expect(await screen.findByText('Trop de messages : attends une minute.')).toBeOnTheScreen();
     expect(screen.getByTestId('murphy-desole', { includeHiddenElements: true })).toBeOnTheScreen();
     await waitFor(() => {
+      expect(audioFake.players.length).toBeGreaterThan(0);
+    });
+    expect(spokenBy(lastPlayer())).toBe('Trop de messages : attends une minute.');
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+    await advance(ECHO_GUARD_MS);
+    await waitFor(() => {
       expect(lastRecorder().isRecording).toBe(true);
     });
+    expect(screen.getByText('Trop de messages : attends une minute.')).toBeOnTheScreen();
   });
 
   it('depuis « Nouvelle discussion », la discussion ne se crée pas : le dit et réécoute', async () => {
@@ -439,10 +616,7 @@ describe('écran mains libres (#415)', () => {
 
     expect(await screen.findByTestId('action-card')).toBeOnTheScreen();
     expect(screen.getByText('Réponds « oui » ou « non »')).toBeOnTheScreen();
-    await act(() => {
-      lastPlayer().start();
-      lastPlayer().finish();
-    });
+    await readAll();
     await advance(ECHO_GUARD_MS);
     transcribe.mockResolvedValue('Oui.');
     await talk();
@@ -464,18 +638,91 @@ describe('écran mains libres (#415)', () => {
     ).toBeOnTheScreen();
   });
 
+  it('« oui » à une carte d’un service : il lit ensuite la suite de Murphy (#522)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await talk();
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(
+      start,
+      { type: 'action-proposed', action: mcpAction() },
+      delta('Je crée la note. Je confirme ?'),
+      done,
+    );
+    await waitFor(() => {
+      expect(audioFake.players.length).toBeGreaterThan(0);
+    });
+    await readAll();
+    await advance(ECHO_GUARD_MS);
+    transcribe.mockResolvedValue('Oui.');
+    await talk();
+    await waitFor(() => {
+      expect(spokenBy(lastPlayer())).toBe(CARD_CONFIRMED);
+    });
+    await act(() => {
+      lastPlayer().start();
+      lastPlayer().finish();
+    });
+
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(2);
+    });
+    expect(server.requests.filter((r) => r.path.endsWith('/action-turn'))).toHaveLength(1);
+    expect(await screen.findByText('Je réfléchis…')).toBeOnTheScreen();
+    server.streams[1]?.push(
+      { type: 'start', assistantMessageId: MCP_ACTION_ID },
+      delta('Ta note est créée.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(spokenBy(lastPlayer())).toBe('Ta note est créée.');
+    });
+  });
+
+  it('une autre discussion ouverte entre-temps (une notification) : la phrase part dans celle du mode (#522)', async () => {
+    const server = startServer();
+    await openHandsFree();
+    await act(async () => {
+      await useMessageStore.getState().open(OTHER_CONVERSATION_ID);
+    });
+
+    await talk();
+
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    const posts = server.requests.filter(
+      (r) => r.method === 'POST' && r.path.endsWith('/messages'),
+    );
+    expect(posts.map((r) => r.path)).toEqual([MESSAGES_PATH]);
+    expect(useMessageStore.getState().conversationId).toBe(CONVERSATION_ID);
+  });
+
   it('une pièce bruyante : les phrases fantômes ne partent pas, puis il se met en pause', async () => {
     const server = startServer();
     await openHandsFree();
     transcribe.mockResolvedValue('Sous-titres réalisés par la communauté d’Amara.org');
 
-    await talk();
-    await talk();
-    await talk();
+    // Chaque fois, il dit qu'il n'a rien entendu (#515), puis réécoute.
+    for (let turn = 0; turn < 3; turn += 1) {
+      const players = audioFake.players.length;
+      await talk();
+      await waitFor(() => {
+        expect(audioFake.players.length).toBe(players + 1);
+      });
+      await act(() => {
+        lastPlayer().start();
+        lastPlayer().finish();
+      });
+      await advance(ECHO_GUARD_MS);
+    }
 
     expect(transcribe).toHaveBeenCalledTimes(3);
     expect(server.streams).toEqual([]);
-    expect(await screen.findByText('En pause')).toBeOnTheScreen();
+    expect(spokenBy(lastPlayer())).toBe(TOO_NOISY);
+    expect(await screen.findByText(TOO_NOISY)).toBeOnTheScreen();
     expect(lastRecorder().isRecording).toBe(false);
     expect(screen.getByRole('button', { name: 'Reprendre' })).toBeOnTheScreen();
   });
@@ -494,10 +741,7 @@ describe('écran mains libres (#415)', () => {
       done,
     );
     expect(await screen.findByTestId('action-card')).toBeOnTheScreen();
-    await act(() => {
-      lastPlayer().start();
-      lastPlayer().finish();
-    });
+    await readAll();
     await advance(ECHO_GUARD_MS);
     const players = audioFake.players.length;
 

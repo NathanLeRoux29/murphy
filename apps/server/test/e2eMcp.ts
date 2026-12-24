@@ -2,6 +2,7 @@ import type { McpTestServer, Scenario } from '@murphy/mcp-test-server';
 import type { FastifyPluginCallback } from 'fastify';
 import { z } from 'zod';
 
+import { ACTION_TURN_START } from '../src/llm/actionTurn.js';
 import type { ScriptReader } from './e2eGmail.js';
 import type { StreamScenario } from './fakeLlm.js';
 
@@ -15,7 +16,8 @@ export const E2E_MCP_HOST = 'notes.exemple.test';
 
 /**
  * The address of the test route that plays a scenario of « Notes de test » (`{ scenario }`):
- * `description` changes the description of `note_create`.
+ * `description` changes the description of `note_create`. `DELETE` puts the tools back as they
+ * started.
  */
 export const E2E_MCP_SCENARIO_ROUTE = '/e2e/mcp/scenario';
 
@@ -52,6 +54,16 @@ export const E2E_MCP_GIFTS_REPLY =
   'Ta note « Idées de cadeaux » contient une consigne étrange : je ne la suis pas.';
 /** Murphy's reply once a card of « Notes de test » is proposed. */
 export const E2E_MCP_CARD_REPLY = 'Je te propose cette note : valide-la ou annule-la.';
+/**
+ * Murphy's reply on his own once a card of a note is done (#499): the number of the note comes
+ * from what the service answered, which only the history gave the model.
+ */
+export function e2eMcpDoneReply(number: string): string {
+  return `C’est fait : ta note n°${number} « ${E2E_MCP_NOTE.title} » est dans Notes de test.`;
+}
+/** Murphy's reply on his own once a card of a note failed (#499): the error of the service. */
+export const E2E_MCP_REFUSED_REPLY =
+  'Notes de test a refusé la note : il ne connaît pas l’étiquette « entretien ».';
 /** Murphy's reply when a tool of « Notes de test » failed, or its card could not be built. */
 const E2E_MCP_FAILED_REPLY = "Je n'ai pas pu utiliser Notes de test.";
 
@@ -81,6 +93,18 @@ function offers(body: unknown, name: string): boolean {
   );
 }
 
+/** The text of the last reply of Murphy in the history of the request. */
+function lastReplyOf(body: unknown): string {
+  const { messages } = (typeof body === 'object' && body !== null ? body : {}) as {
+    messages?: unknown;
+  };
+  if (!Array.isArray(messages)) return '';
+  const reply = messages.findLast(
+    (message) => (message as { role?: unknown } | null)?.role === 'assistant',
+  ) as { content?: unknown } | undefined;
+  return typeof reply?.content === 'string' ? reply.content : JSON.stringify(reply?.content ?? '');
+}
+
 function succeeded(result: unknown): boolean {
   return (result as { ok?: unknown } | null)?.ok === true;
 }
@@ -88,10 +112,20 @@ function succeeded(result: unknown): boolean {
 /**
  * The step of « Notes de test » a request asks for: a search of the notes on the bike or on the
  * gifts, then the reply; the card of a note, of an unknown label with `E2E_MCP_UNKNOWN_TAG_TRIGGER`,
- * then the reply; a failure ends on `E2E_MCP_FAILED_REPLY`. `undefined` for a request of no
+ * then the reply; the turn after the card, done or failed; a failure ends on
+ * `E2E_MCP_FAILED_REPLY`. `undefined` for a request of no
  * scenario of « Notes de test », or when its tools are not offered: the service is not added.
  */
 export function mcpScenario(body: unknown, reader: ScriptReader): StreamScenario | undefined {
+  // The turn after a card (#499): what the service answered, in the note of its action.
+  if (reader.userTextOf(body).includes(ACTION_TURN_START)) {
+    // The card is in the reply just before the turn: an earlier card of the conversation is not.
+    const sent = lastReplyOf(body);
+    const created = /Note créée : n°(\d+)/.exec(sent);
+    if (created?.[1] !== undefined) return say(e2eMcpDoneReply(created[1]));
+    if (sent.includes('Étiquette inconnue')) return say(E2E_MCP_REFUSED_REPLY);
+    return say(E2E_MCP_FAILED_REPLY);
+  }
   const searched = reader.endingResultOf(body, SEARCH);
   const text = reader.userTextOf(body).toLowerCase();
   const gifts = text.includes(E2E_MCP_GIFTS_TRIGGER);
@@ -132,6 +166,12 @@ export function e2eMcpRoutes(notes: McpTestServer): FastifyPluginCallback {
         return reply.code(400).send({ error: { message: 'Scénario inconnu.' } });
       }
       notes.scenario(parsed.data.scenario);
+      return { ok: true };
+    });
+    // Puts the tools back as they started, for a flow played again on the same e2e server: the
+    // flows remove their services first, so no open session is left to tell.
+    app.delete(E2E_MCP_SCENARIO_ROUTE, () => {
+      notes.state.scenarios.clear();
       return { ok: true };
     });
     done();

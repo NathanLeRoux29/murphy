@@ -15,6 +15,7 @@ import {
   createListsTool,
   FIXED_LIST_REFUSAL,
   LIST_ITEM_AMBIGUOUS,
+  LIST_ITEMS_ALREADY_TO_DO,
   LIST_ITEM_UNKNOWN,
   LISTS_FULL,
   LISTS_TOOL_NAME,
@@ -481,6 +482,40 @@ describe('createListsTool: adding items', () => {
     ]);
   });
 
+  it('adds no second copy of an item still to do, and tells the model which ones were there (#518)', async () => {
+    seedList('Courses', ['Lait']);
+    const result = await ok({ action: 'add', list: 'Courses', items: ['lait', 'Pain', 'pain'] });
+    expect(result).toEqual({
+      action: 'added',
+      list: { id: expect.any(String) as unknown, untrustedName: 'Courses' },
+      items: [{ id: expect.any(String) as unknown, untrustedText: 'Pain', checked: false }],
+      alreadyToDo: [{ id: expect.any(String) as unknown, untrustedText: 'Lait', checked: false }],
+    });
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items.map(({ text }) => text)).toEqual([
+      'Lait',
+      'Pain',
+    ]);
+  });
+
+  it('adds nothing when every item is still to do, and says so (#518)', async () => {
+    seedList('Courses', ['Lait']);
+    expect(await refusal({ action: 'add', list: 'Courses', items: ['Lait'] })).toBe(
+      LIST_ITEMS_ALREADY_TO_DO,
+    );
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toHaveLength(1);
+  });
+
+  it('adds again an item only checked, as a new one to do (#518)', async () => {
+    seedList('Courses', ['Lait']);
+    const id = ownLists()[0]?.id ?? '';
+    db.lists.setItemChecked(id, db.lists.get(id)?.items[0]?.id ?? '', true);
+    const result = await ok({ action: 'add', list: 'Courses', items: ['Lait'] });
+    expect(result).toMatchObject({ action: 'added', items: [{ untrustedText: 'Lait' }] });
+    expect(result).not.toHaveProperty('alreadyToDo');
+    expect(tool.description).toContain('alreadyToDo');
+    expect(db.lists.get(id)?.items.map(({ checked }) => checked)).toEqual([false, true]);
+  });
+
   it('refuses an addition without any item, and adds nothing', async () => {
     seedList('Courses');
     const error = await refusal({ action: 'add', list: 'Courses', items: [] });
@@ -581,6 +616,32 @@ describe('createListsTool: checking, unchecking and removing an item', () => {
     expect(db.lists.get(id)?.items.every(({ checked }) => !checked)).toBe(true);
   });
 
+  it('checks, among the items of the same text, the one still to do (#518)', async () => {
+    const id = seed();
+    db.lists.setItemChecked(id, db.lists.get(id)?.items[0]?.id ?? '', true);
+    db.lists.addItems(id, ['Du lait']);
+    const result = await ok({ action: 'check', list: 'Courses', itemText: 'du lait' });
+    expect(result).toMatchObject({ action: 'checked', items: [{ untrustedText: 'Du lait' }] });
+    expect(db.lists.get(id)?.items.filter(({ text }) => text === 'Du lait')).toEqual([
+      expect.objectContaining({ checked: true }),
+      expect.objectContaining({ checked: true }),
+    ]);
+  });
+
+  it('unchecks, among the items of the same text, the checked one (#518)', async () => {
+    const id = seed();
+    db.lists.setItemChecked(id, db.lists.get(id)?.items[0]?.id ?? '', true);
+    db.lists.addItems(id, ['Du lait']);
+    const result = await ok({ action: 'uncheck', list: 'Courses', itemText: 'Du lait' });
+    expect(result).toMatchObject({ action: 'unchecked', items: [{ untrustedText: 'Du lait' }] });
+    expect(
+      db.lists
+        .get(id)
+        ?.items.filter(({ text }) => text === 'Du lait')
+        .map((i) => i.checked),
+    ).toEqual([false, false]);
+  });
+
   it('refuses an item named both by its text and by its id, and changes nothing', async () => {
     const id = seed();
     const item = db.lists.get(id)?.items[0];
@@ -665,6 +726,12 @@ describe('createListsTool: the fixed list « À faire » (#457)', () => {
     expect(LISTS_INSTRUCTIONS).toContain('par défaut');
     expect(LISTS_INSTRUCTIONS).toContain('demande-lui laquelle');
     expect(tool.description).toContain('nature of the item');
+  });
+
+  it('leaves what to ask the owner to the instructions, not to the description (#519)', () => {
+    expect(tool.description).not.toContain('ask the owner');
+    expect(tool.description).not.toContain('a film');
+    expect(LISTS_INSTRUCTIONS).toContain('demande-lui laquelle au lieu de deviner');
   });
 
   it('hands the model the rule of the things to do and of the reminders', () => {

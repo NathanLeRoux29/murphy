@@ -37,7 +37,13 @@ export const listModelResultSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('read'), list: listModelList, items: z.array(listModelItem) }),
   z.object({ action: z.literal('created'), list: listModelList }),
   z.object({ action: z.literal('renamed'), list: listModelList }),
-  z.object({ action: z.literal('added'), list: listModelList, items: listModelItems }),
+  z.object({
+    action: z.literal('added'),
+    list: listModelList,
+    items: listModelItems,
+    /** The items asked for that were already there, still to do: not added again (#518). */
+    alreadyToDo: listModelItems.optional(),
+  }),
   z.object({ action: z.literal('checked'), list: listModelList, items: listModelItems }),
   z.object({ action: z.literal('unchecked'), list: listModelList, items: listModelItems }),
   z.object({ action: z.literal('removed_item'), list: listModelList, items: listModelItems }),

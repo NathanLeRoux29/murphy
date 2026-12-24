@@ -14,7 +14,15 @@ import { cancelWorkRing, scheduleWorkRing } from './trainingWork';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
 import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
-import { act, enqueue, RESPONSE_TASK, respondToResponse, type RespondDeps } from './respond';
+import {
+  act,
+  enqueue,
+  opensApp,
+  RESPONSE_TASK,
+  respondToResponse,
+  type PainsMorningTurn,
+  type RespondDeps,
+} from './respond';
 import {
   askReminderPermissions,
   createReminderSync,
@@ -243,6 +251,32 @@ async function openWeekReview(): Promise<void> {
 }
 
 /**
+ * How the discussion of the pains of the next morning opens (#528): `openTrainingTurn`, given by
+ * the root layout. Not imported here, as for the review: the background task of the buttons loads
+ * this module. Before the layout gives it, a touch on the notification opens nothing.
+ */
+let painsMorningOpener: ((turn: PainsMorningTurn) => Promise<TrainingTurnResult>) | undefined;
+
+export function setPainsMorningOpener(
+  open: ((turn: PainsMorningTurn) => Promise<TrainingTurnResult>) | undefined,
+): void {
+  painsMorningOpener = open;
+}
+
+/** The touch on the next morning's notification: the turn launched, or why it was not, said. */
+async function openPainsMorning(turn: PainsMorningTurn): Promise<void> {
+  const open = painsMorningOpener;
+  if (open === undefined) return;
+  let result: TrainingTurnResult;
+  try {
+    result = await open(turn);
+  } catch {
+    result = { ok: false, message: 'Murphy n’a pas pu ouvrir la discussion.' };
+  }
+  if (!result.ok) Alert.alert('Douleurs du matin', result.message);
+}
+
+/**
  * How the briefing of the day opens (#386): `openBriefing`, given by the root layout, which tells
  * a failure itself. Not imported here, as for the review: the background task of the buttons
  * loads this module. Before the layout gives it, a touch on the briefing does nothing.
@@ -288,20 +322,35 @@ async function openMailAlerts(batchId: string): Promise<void> {
   }
 }
 
+/**
+ * How the installation of a version ready opens (#509): `installAppUpdate`, given by the root
+ * layout, which tells a failure itself. Not imported here, as for the briefing: the background
+ * tasks load this module. Before the layout gives it, a touch on the update does nothing.
+ */
+let appUpdateOpener: (() => Promise<unknown>) | undefined;
+
+export function setAppUpdateOpener(open: (() => Promise<unknown>) | undefined): void {
+  appUpdateOpener = open;
+}
+
+/** The touch on the notification of a version ready: the installation, opened. */
+async function openAppUpdate(): Promise<void> {
+  await appUpdateOpener?.();
+}
+
 /** What a touch on a notification does, wired to the real app. */
 export function respondDeps(): RespondDeps {
   return {
     openWeekReview,
+    openPainsMorning,
     openBriefing,
     openMailAlerts,
+    openAppUpdate,
     openGoogleSettings: () => {
       router.push('/google-settings');
     },
     openPage: () => {
       router.push('/reminders');
-    },
-    openTraining: () => {
-      router.push('/training');
     },
     // Une même réponse n'agit qu'une fois, même sortie deux fois d'expo-notifications.
     seen: secureStorage(SEEN_KEY),
@@ -370,7 +419,8 @@ export function startReminders(): void {
     // Un bouton, hors du premier plan, revient à la tâche ci-dessus. Le toucher du corps, lui,
     // ramène l'appli au premier plan : il arrive avant qu'elle ne soit active, et la tâche ne le
     // reçoit jamais (#434). Il est traité dès que les écrans peuvent naviguer.
-    const body = response.actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER;
+    // « Installer » d'une mise à jour (#509) ouvre l'appli lui aussi : traité comme le corps.
+    const body = opensApp(response.actionIdentifier);
     if (body ? !screensReady : AppState.currentState !== 'active') return;
     void respondToResponse(response, respondDeps()).catch(() => {
       // A touch whose action failed stays queued: nothing to answer to the user here.

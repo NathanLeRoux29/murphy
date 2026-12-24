@@ -35,6 +35,7 @@ import { SearchError, type SearchService } from '../src/tools/searxng.js';
 import { TIMERS_TOOL_NAME } from '../src/tools/timers.js';
 import { TRAINING_PHASES_TOOL_NAME } from '../src/tools/trainingPhases.js';
 import { TRAINING_PROGRAM_TOOL_NAME } from '../src/tools/trainingPlan.js';
+import { TRAINING_READ_TOOL_NAME } from '../src/tools/trainingRead.js';
 import { WEB_SEARCH_TOOL_NAME } from '../src/tools/webSearch.js';
 import {
   FAKE_GITHUB_OUTAGE_WORD,
@@ -63,6 +64,7 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { type FakeRunner, startFakeRunner } from './fakeRunner.js';
+import { e2eAppUpdateRoutes } from './e2eAppUpdates.js';
 import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
 import { E2E_MCP_HOST, e2eMcpRoutes, mcpScenario } from './e2eMcp.js';
 import { mcpLocalNetwork } from './mcpLocalNetwork.js';
@@ -1092,6 +1094,27 @@ function afterSearch(result: unknown): StreamScenario {
     : { kind: 'stream', chunks: [E2E_SEARCH_FAILED_REPLY] };
 }
 
+/** The names of the tools the request offers. */
+function offeredTools(body: unknown): string[] {
+  const tools = (body as { tools?: unknown } | null)?.tools;
+  return (Array.isArray(tools) ? tools : []).flatMap((tool) => {
+    const name = (tool as { function?: { name?: unknown } } | null)?.function?.name;
+    return typeof name === 'string' ? [name] : [];
+  });
+}
+
+/**
+ * A call to a write of the training when the request offers it; otherwise, outside a conversation
+ * of the training, the reading that brings it (#524).
+ */
+function trainingWrite(body: unknown, call: { name: string; arguments: string }): StreamScenario {
+  if (offeredTools(body).includes(call.name)) return { kind: 'toolCalls', calls: [call] };
+  return {
+    kind: 'toolCalls',
+    calls: [{ name: TRAINING_READ_TOOL_NAME, arguments: '{"part":"overview"}' }],
+  };
+}
+
 /**
  * The answer of the fake model to a reply's request: after the results of a web search,
  * `afterSearch`; after the clock read for `E2E_STEPS_TRIGGER`, a call to `web_search`; after a
@@ -1110,7 +1133,7 @@ function afterSearch(result: unknown): StreamScenario {
  * a timer, a call to `reminders` or `timers`, and to a reminder without an hour, the question of
  * the hour; to one asking to build the program, a call to
  * `training_program_propose`; to one asking for the phases described, a call to
- * `training_phases_describe`; to one asking for a note, a call to the test
+ * `training_phases_describe` (each after a reading of the training, when not offered yet: #524); to one asking for a note, a call to the test
  * write tool; to one reporting a bug or an idea, a call to `report_issue` (`issueRequest`);
  * otherwise `E2E_REPLY`.
  */
@@ -1267,18 +1290,24 @@ function e2eReply(body: unknown): StreamScenario {
   if (asksFor(body, E2E_REMINDER_VAGUE_TRIGGER)) {
     return { kind: 'stream', chunks: [E2E_REMINDER_HOUR_QUESTION] };
   }
-  if (asksFor(body, E2E_TRAINING_PROGRAM_TRIGGER)) {
+  // The writes of the training come once the reply has read it (#524): the reading first, then,
+  // on its result, the write the message asks for.
+  const read = endingResultOf(body, TRAINING_READ_TOOL_NAME) !== undefined;
+  if (
+    asksFor(body, E2E_TRAINING_PROGRAM_TRIGGER) ||
+    (read && lastUserText(body).toLowerCase().includes(E2E_TRAINING_PROGRAM_TRIGGER))
+  ) {
     const today = localDateTime(new Date(), serverTimeZone()).day;
-    return {
-      kind: 'toolCalls',
-      calls: [{ name: TRAINING_PROGRAM_TOOL_NAME, arguments: trainingProgramArguments(today) }],
-    };
+    return trainingWrite(body, {
+      name: TRAINING_PROGRAM_TOOL_NAME,
+      arguments: trainingProgramArguments(today),
+    });
   }
-  if (roleOf(messagesOf(body).at(-1)) === 'user' && asksForPhases(body)) {
-    return {
-      kind: 'toolCalls',
-      calls: [{ name: TRAINING_PHASES_TOOL_NAME, arguments: TRAINING_PHASES_ARGUMENTS }],
-    };
+  if ((read || roleOf(messagesOf(body).at(-1)) === 'user') && asksForPhases(body)) {
+    return trainingWrite(body, {
+      name: TRAINING_PHASES_TOOL_NAME,
+      arguments: TRAINING_PHASES_ARGUMENTS,
+    });
   }
   if (asksFor(body, E2E_CONVERSATION_SEARCH_TRIGGER)) {
     return {
@@ -1509,6 +1538,9 @@ export async function startE2eServer({
     runner = await startFakeRunner();
     const mailRoutes = e2eMailRoutes(google, join(dataDir, 'murphy.sqlite'));
     const notesRoutes = e2eMcpRoutes(notes);
+    // The versions of the app: none at first, the test route announces one.
+    const appUpdatesDir = join(dataDir, 'apk');
+    const appUpdateRoutes = e2eAppUpdateRoutes(appUpdatesDir);
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1562,6 +1594,7 @@ export async function startE2eServer({
         VOICE_TTS_VOICES: 'Serena,Aiden',
         MCP_RUNNER_URL: runner.url,
         MCP_RUNNER_TOKEN: runner.token,
+        APP_UPDATES_DIR: appUpdatesDir,
       },
       // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
       // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool
@@ -1582,10 +1615,12 @@ export async function startE2eServer({
         },
         extraTools: [createTestWriteTool()],
         // The test routes that drop an important mail, then read the inbox at once, that give
-        // the batch last claimed, and that play a scenario of « Notes de test ».
+        // the batch last claimed, that play a scenario of « Notes de test », and that announce a
+        // version of the app (`E2E_APP_UPDATE_ROUTE`).
         extraRoutes: (app, options, done) => {
           void app.register(mailRoutes, options);
           void app.register(notesRoutes);
+          void app.register(appUpdateRoutes);
           done();
         },
         // The online MCP servers: only the address of « Notes de test » leads anywhere.

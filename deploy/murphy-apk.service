@@ -1,0 +1,13 @@
+[Unit]
+Description=Construction de l'APK de Murphy depuis dev
+
+[Service]
+Type=oneshot
+# Une construction prend quelques minutes ; au-delà de 30, systemd l'arrête :
+# latest.json reste tel quel et le commit n'est retenté qu'au suivant.
+TimeoutStartSec=30min
+# Le PC reste à toi pendant la construction : processeur et disque en dernier.
+Nice=15
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle
+ExecStart=%h/murphy/src/deploy/murphy-apk

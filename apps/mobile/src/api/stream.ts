@@ -170,9 +170,14 @@ export function retryLastReply(
 /**
  * A turn of Murphy the app launches, without a message of the owner: a turn of the training in
  * the conversation of a week (#333), the morning briefing in the conversation of a day (#386), or
- * the important mails in the conversation of a batch (#443).
+ * the important mails in the conversation of a batch (#443), or the turn after a card of a tool
+ * of a service, done or failed, in the conversation of the card (#499).
  */
-export type AppTurn = TrainingTurnRequest | { reason: 'briefing' } | { reason: 'mail' };
+export type AppTurn =
+  | TrainingTurnRequest
+  | { reason: 'briefing' }
+  | { reason: 'mail' }
+  | { reason: 'action-decided'; actionId: string };
 
 /** The routes of the turns that send no body: the conversation itself says the day or the batch. */
 const BODYLESS_TURNS = { briefing: 'briefing-turn', mail: 'mail-turn' } as const;
@@ -189,6 +194,18 @@ export function startAppTurn(
   handlers: StreamHandlers,
 ): StreamControl {
   const headers = clientHeaders(deps.clientInfo ?? {});
+  if (turn.reason === 'action-decided') {
+    return openStream(
+      deps,
+      {
+        method: 'POST',
+        path: `${conversationPath(conversationId)}/action-turn`,
+        body: { actionId: turn.actionId },
+        headers,
+      },
+      handlers,
+    );
+  }
   return openStream(
     deps,
     turn.reason === 'briefing' || turn.reason === 'mail'

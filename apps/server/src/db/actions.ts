@@ -9,7 +9,8 @@ import {
   type ActionResult,
   type ActionState,
 } from '@murphy/shared';
-import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import type { JSONValue } from 'ai';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { isServiceTool, NOT_RETRIED, SERVICE_TOOL_MARK } from '../mcp/serviceTools.js';
 import type { DrizzleDb } from './client';
 import { readJson } from './json';
@@ -93,10 +94,12 @@ export function shownAction({
  * service broke down or the run was cut short, after writing or not), with the reason the tool
  * gave, when it knows one, and whether part of the writes went through before (`halfDone`). A
  * failure of the reason `refused` says why the service refused (`refusal`), when it said. A failure
- * of a tool of a service may keep what the service answered (`serviceError`), already bounded.
+ * of a tool of a service may keep what the service answered (`serviceError`), already bounded. A
+ * success of a tool of a service keeps what the model reads of its result (`modelResult`), already
+ * bounded and neutralized: never the app's.
  */
 export type ActionOutcome =
-  | { state: 'done'; result?: ActionResult }
+  | { state: 'done'; result?: ActionResult; modelResult?: JSONValue }
   | {
       state: 'failed';
       failure?: ActionFailure;
@@ -170,6 +173,11 @@ export interface ActionStore {
   cancelOfService(prefix: string): string[];
   /** The actions of the replies of a conversation, by message, as the app reads them. */
   byMessage(conversationId: string): Map<string, Action[]>;
+  /**
+   * What the model reads of the result of the done actions of a conversation that keep one (the
+   * tools of a service), by action: for the history alone, never for the app (#499).
+   */
+  modelResults(conversationId: string): Map<string, JSONValue>;
   /**
    * The actions of a tool still to answer or under way (`pending`, `running`), in every
    * conversation, oldest first, with all their arguments: what a card checks it would not
@@ -438,6 +446,7 @@ export function createActionStore(
       const refusal =
         outcome.state === 'failed' && failure === 'refused' ? outcome.refusal : undefined;
       const serviceError = outcome.state === 'failed' ? outcome.serviceError : undefined;
+      const modelResult = outcome.state === 'done' ? outcome.modelResult : undefined;
       // On a failure, the flag of an earlier attempt stands until the action ends: this attempt
       // may have stopped before the cut it tells of, which is still there all the same.
       const previous = rowOf(id);
@@ -456,6 +465,7 @@ export function createActionStore(
           refusal: refusal ?? null,
           halfDone,
           serviceError: serviceError ?? null,
+          modelResult: modelResult === undefined ? null : JSON.stringify(modelResult),
           updatedAt: version(),
         })
         .where(and(eq(actions.id, id), eq(actions.state, 'running')))
@@ -574,6 +584,27 @@ export function createActionStore(
         ]);
       }
       return byMessage;
+    },
+    modelResults(conversationId) {
+      const rows = db
+        .select({ id: actions.id, modelResult: actions.modelResult })
+        .from(actions)
+        .innerJoin(messages, eq(actions.messageId, messages.id))
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            eq(actions.state, 'done'),
+            isNotNull(actions.modelResult),
+          ),
+        )
+        .all();
+      const results = new Map<string, JSONValue>();
+      for (const { id, modelResult } of rows) {
+        // A value this version cannot read is left out.
+        const value = modelResult === null ? undefined : readJson(modelResult);
+        if (value !== undefined) results.set(id, value as JSONValue);
+      }
+      return results;
     },
     openOf(tool) {
       const rows = db

@@ -31,6 +31,7 @@ import {
   type LlmClient,
   type LlmErrorKind,
   MAX_TOOL_ROUNDS,
+  NO_THINKING,
   ToolLabelError,
 } from './client.js';
 
@@ -691,6 +692,64 @@ describe('streamChat with tools', () => {
         content: JSON.stringify({ ok: true, value: { found: 'vert' } }),
       },
     ]);
+  });
+});
+
+describe('streamChat without reasoning (#523)', () => {
+  it('turns the reasoning off by the field of the chat template', () => {
+    expect(NO_THINKING).toEqual({ chat_template_kwargs: { enable_thinking: false } });
+  });
+
+  it('adds the extra body fields to the streaming request, as they are', async () => {
+    await consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: signal(),
+        extraBody: NO_THINKING,
+      }),
+    );
+
+    expect(fake.requests[0]?.body).toEqual({
+      model: MODEL,
+      stream: true,
+      messages: [{ role: 'system', content: INSTRUCTIONS }, ...HISTORY],
+      chat_template_kwargs: { enable_thinking: false },
+    });
+  });
+
+  it('adds them to every round of the tools', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ name: 'lookup', arguments: '{"key":"couleur"}' }] },
+      { kind: 'stream', chunks: ['Vert.'] },
+    );
+
+    await consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: signal(),
+        extraBody: NO_THINKING,
+        tools: {
+          definitions: [lookupTool(found('vert'))],
+          db: DB,
+          conversationId: CONVERSATION_ID,
+          sources: new ReplySources(),
+          memory: replyMemory(),
+          actions: REPLY_ACTIONS,
+        },
+      }),
+    );
+
+    expect(fake.requests).toHaveLength(2);
+    expect(bodyOf(0)['chat_template_kwargs']).toEqual({ enable_thinking: false });
+    expect(bodyOf(1)['chat_template_kwargs']).toEqual({ enable_thinking: false });
+  });
+
+  it('sends none of them without extra body fields', async () => {
+    await streamHistory();
+
+    expect(bodyOf(0)).not.toHaveProperty('chat_template_kwargs');
   });
 });
 
@@ -1886,6 +1945,97 @@ describe('streamChat with tools: limit of rounds', () => {
     } finally {
       await looping.close();
     }
+  });
+});
+
+describe('streamChat with tools: tools held back until a reading (#524)', () => {
+  /** A second tool of the tests, held back until `lookup` ran. */
+  function noteTool(execute: Execute): ToolDefinition {
+    return lookupTool(execute, { name: 'note', description: 'Note a value.' });
+  }
+
+  function namesOf(index: number): string[] {
+    const tools = (bodyOf(index)['tools'] ?? []) as { function: { name: string } }[];
+    return tools.map(({ function: { name } }) => name);
+  }
+
+  function systemOf(index: number): unknown {
+    return (bodyOf(index)['messages'] as { role: string; content: unknown }[])[0]?.content;
+  }
+
+  function streamHeld(definitions: readonly ToolDefinition[]) {
+    return consume(
+      client.streamChat({
+        instructions: INSTRUCTIONS,
+        messages: HISTORY,
+        signal: signal(),
+        tools: {
+          definitions,
+          db: DB,
+          conversationId: CONVERSATION_ID,
+          sources: new ReplySources(),
+          memory: replyMemory(),
+          actions: REPLY_ACTIONS,
+          held: {
+            groups: [{ tools: ['note'], after: ['lookup'] }],
+            instructions: (offered) => `${INSTRUCTIONS} Offerts : ${[...offered].join(', ')}.`,
+          },
+        },
+      }),
+    );
+  }
+
+  it('offers a held tool from the round after the reading, with the instructions of the tools offered then', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"a"}' }] },
+      { kind: 'toolCalls', calls: [{ id: 'call_b', name: 'lookup', arguments: '{"key":"b"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { error } = await streamHeld([lookupTool(found('a')), noteTool(found('b'))]);
+
+    expect(error).toBeUndefined();
+    expect(namesOf(0)).toEqual(['lookup']);
+    expect(systemOf(0)).toBe(INSTRUCTIONS);
+    expect(namesOf(1)).toEqual(['lookup', 'note']);
+    expect(systemOf(1)).toBe(`${INSTRUCTIONS} Offerts : lookup, note.`);
+    expect(namesOf(2)).toEqual(['lookup', 'note']);
+    expect(systemOf(2)).toBe(`${INSTRUCTIONS} Offerts : lookup, note.`);
+  });
+
+  it('never offers a held tool, nor changes the instructions, without the reading', async () => {
+    fake.enqueueStream({ kind: 'stream', chunks: ['Bonjour.'] });
+
+    const { error } = await streamHeld([lookupTool(found('a')), noteTool(found('b'))]);
+
+    expect(error).toBeUndefined();
+    expect(fake.requests).toHaveLength(1);
+    expect(namesOf(0)).toEqual(['lookup']);
+    expect(systemOf(0)).toBe(INSTRUCTIONS);
+  });
+
+  it('never runs a held tool the model calls before the reading', async () => {
+    const execute = found('b');
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'note', arguments: '{"key":"a"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks, error } = await streamHeld([lookupTool(found('a')), noteTool(execute)]);
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(chunks.filter((chunk) => chunk.type === 'tool-start')).toEqual([]);
+    // The reply goes on: the model gets a result for its call, which tells it to read first.
+    expect(error).toBeUndefined();
+    expect(chunks).toContainEqual({ type: 'text', text: 'Fini.' });
+    const results = toolTurnOf(1).filter(
+      (message): message is { role: 'tool'; tool_call_id: string; content: string } =>
+        (message as { role: string }).role === 'tool',
+    );
+    expect(results).toEqual([expect.objectContaining({ tool_call_id: 'call_a' })]);
+    expect(results[0]?.content).toContain(
+      "Cet outil n'est disponible qu'après lookup : appelle-le d'abord, puis réessaie.",
+    );
   });
 });
 

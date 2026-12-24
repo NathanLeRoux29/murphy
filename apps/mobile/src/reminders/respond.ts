@@ -1,6 +1,13 @@
+import type { TrainingTurnRequest } from '@murphy/shared';
 import * as ExpoNotifications from 'expo-notifications';
 
 import { GOOGLE_EXPIRED_MARK, MAIL_MARK } from '../mail/alerts';
+import {
+  APP_UPDATE_INSTALL_ACTION,
+  APP_UPDATE_LATER_ACTION,
+  APP_UPDATE_MARK,
+} from '../updates/check';
+import { NEXT_MORNING_WORSE_ACTION } from './notifier';
 import {
   capQueue,
   mergeAction,
@@ -12,8 +19,8 @@ import {
 } from './queue';
 
 /**
- * What a touch on a notification asks: the body opens the Rappels page; a button acts without
- * opening the app — sent to the server as soon as it can be reached, queued otherwise — and the
+ * What a touch on a notification asks: the body opens the Rappels page (or the screen of its
+ * kind); a button acts without opening the app — sent to the server as soon as it can be reached, queued otherwise — and the
  * notification is closed. The data read here are the ones the app itself put on the
  * notification, so a foreign notification is left alone.
  */
@@ -25,8 +32,12 @@ export const RESPONSE_TASK = 'murphy-reminders-response';
 export interface RespondDeps {
   /** Opens the Rappels page (`/reminders`). */
   openPage(): void;
-  /** Opens the Entraînement page (`/training`): the body of the next morning's notification. */
-  openTraining?(): void;
+  /**
+   * Opens the conversation of the session and launches Murphy's turn about its pains there
+   * (#528): the body of the next morning's notification, or its « Moins bien » once the answer is
+   * handed over. Never throws: a failure is told to the owner.
+   */
+  openPainsMorning?(turn: PainsMorningTurn): Promise<void>;
   /**
    * Opens the conversation of the week and launches the review there (#336): the body of the
    * review's notification. Never throws: a failure is told to the owner.
@@ -47,6 +58,11 @@ export interface RespondDeps {
   /** Opens Réglages › Google: the body of the notification of an expired Google access (#443). */
   openGoogleSettings?(): void;
   /**
+   * Opens the installation of the version ready (#509): the body of its notification, or its
+   * button « Installer ». Never throws: a failure is told to the owner.
+   */
+  openAppUpdate?(): Promise<void>;
+  /**
    * Sends the action now, or queues it (`act` below). The title is the notification's own. A list
    * is one press with several answers (the pains of the next morning, #435): all queued before the
    * first send, so a killed app loses none.
@@ -61,6 +77,9 @@ export interface RespondDeps {
    */
   seen?: QueueStorage;
 }
+
+/** The turn of Murphy about the pains of the next morning (#528). */
+export type PainsMorningTurn = Extract<TrainingTurnRequest, { reason: 'pains-morning' }>;
 
 /** The shape of a response the app reads: the subset of `expo-notifications`' one. */
 export interface ResponseLike {
@@ -139,6 +158,13 @@ function isGoogleExpired(data: unknown): boolean {
   return murphy === GOOGLE_EXPIRED_MARK;
 }
 
+/** Whether the data are the ones of a version of the app ready (#509), the app's own. */
+function isAppUpdate(data: unknown): boolean {
+  if (typeof data !== 'object' || data === null) return false;
+  const { murphy } = data as Record<string, unknown>;
+  return murphy === APP_UPDATE_MARK;
+}
+
 /** The buttons of the next morning's notification, and the answer each one gives. */
 const MORNING_ANSWERS: ReadonlyMap<string, 'better' | 'same' | 'worse'> = new Map([
   ['better', 'better'],
@@ -193,24 +219,42 @@ export async function respondToData(
   }
   const morning = morningOfData(data);
   if (morning !== undefined) {
+    const turn: PainsMorningTurn = {
+      reason: 'pains-morning',
+      sessionId: morning.sessionId,
+      painIds: morning.painIds,
+    };
     const value = MORNING_ANSWERS.get(actionIdentifier ?? '');
-    if (value !== undefined) {
-      // Le moment de la réponse part avec elle : rejouée plus tard, elle garde l'heure du matin.
-      // La même réponse pour chaque douleur de la séance (#435), en un seul appel.
-      const at = new Date().toISOString();
-      await deps.act(
-        morning.painIds.map((painId) => ({
-          kind: 'training-morning' as const,
-          painId,
-          sessionId: morning.sessionId,
-          value,
-          at,
-        })),
-      );
+    if (value === undefined) {
+      // Le corps ouvre la discussion où Murphy demande comment vont les douleurs (#528), et
+      // referme la notification, comme « Installer » : un « Moins bien » pressé ensuite
+      // relancerait un second tour.
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      await deps.openPainsMorning?.(turn);
+      return 'opened';
+    }
+    // Le moment de la réponse part avec elle : rejouée plus tard, elle garde l'heure du matin.
+    // La même réponse pour chaque douleur de la séance (#435), en un seul appel.
+    const at = new Date().toISOString();
+    const answered = deps.act(
+      morning.painIds.map((painId) => ({
+        kind: 'training-morning' as const,
+        painId,
+        sessionId: morning.sessionId,
+        value,
+        at,
+      })),
+    );
+    if (value !== 'worse') {
+      await answered;
       if (notificationId !== '') await deps.dismiss(notificationId);
       return 'acted';
     }
-    deps.openTraining?.();
+    // « Moins bien » (#528) : la réponse est confiée d'abord, puis la discussion s'ouvre, qui le
+    // sait — sans attendre l'envoi, qui peut attendre derrière une synchronisation.
+    await deps.openPainsMorning?.({ ...turn, answer: 'worse' });
+    await answered;
+    if (notificationId !== '') await deps.dismiss(notificationId);
     return 'opened';
   }
   if (isWeekReview(data) && deps.openWeekReview !== undefined) {
@@ -228,6 +272,19 @@ export async function respondToData(
   }
   if (isGoogleExpired(data) && deps.openGoogleSettings !== undefined) {
     deps.openGoogleSettings();
+    return 'opened';
+  }
+  if (isAppUpdate(data) && deps.openAppUpdate !== undefined) {
+    // « Plus tard » ferme la notification : elle ne revient pas pour cette version.
+    if (actionIdentifier === APP_UPDATE_LATER_ACTION) {
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      return 'acted';
+    }
+    // « Installer » ne ferme pas sa notification de lui-même, le toucher du corps si.
+    if (actionIdentifier === APP_UPDATE_INSTALL_ACTION && notificationId !== '') {
+      await deps.dismiss(notificationId);
+    }
+    await deps.openAppUpdate();
     return 'opened';
   }
   return 'ignored';
@@ -306,6 +363,19 @@ export async function respondToResponse(
 }
 
 /**
+ * Whether a touch brings the app to the foreground, and is answered there once the screens are
+ * ready: the body of any notification, « Installer » of a version ready (#509), and « Moins
+ * bien » of the next morning (#528).
+ */
+export function opensApp(actionIdentifier: string | null | undefined): boolean {
+  return (
+    actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER ||
+    actionIdentifier === APP_UPDATE_INSTALL_ACTION ||
+    actionIdentifier === NEXT_MORNING_WORSE_ACTION
+  );
+}
+
+/**
  * The touch on a notification that the background task received, read loosely: `undefined` for
  * anything that is not a press on one of the app's buttons — the touch on the *body* opens the
  * app, and is answered there (the listener, or the last response read once the screens are
@@ -328,8 +398,9 @@ export function responseOfTask(payload: unknown): ResponseLike | undefined {
   if (request === null || typeof request !== 'object') return undefined;
   const content = (request as { content?: unknown }).content;
   if (content === null || typeof content !== 'object') return undefined;
-  // Le toucher du corps ouvre l'appli : l'appli le traite elle-même, la tâche passe.
-  if (actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER) return undefined;
+  // Le toucher du corps ouvre l'appli : l'appli le traite elle-même, la tâche passe. De même pour
+  // « Installer » d'une mise à jour (#509), qui ouvre l'appli : l'installateur part du premier plan.
+  if (opensApp(actionIdentifier)) return undefined;
   const { data, dataString } = content as { data?: unknown; dataString?: unknown };
   let read = data;
   if (read === undefined && typeof dataString === 'string') {

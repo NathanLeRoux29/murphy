@@ -21,6 +21,7 @@ import { manualTimers, type ManualTimers } from '../../test/timers.js';
 import { MCP_INSTRUCTIONS } from '../llm/chatInstructions.js';
 import { CHANGE_DELAY_MS } from '../mcp/hub.js';
 import { NOT_RETRIED } from '../mcp/serviceTools.js';
+import { NOT_A_SERVICE_CARD_DECIDED } from '../llm/actionTurn.js';
 import { CHANGED_TOOL, UNAVAILABLE_TOOL } from '../mcp/tools.js';
 
 const NOTES_URL = 'https://notes.exemple.test/mcp';
@@ -38,6 +39,8 @@ interface Setup extends TestServer {
   /** Sends a message, the fake model answering with the scenarios; its events. */
   ask(content: string, ...scenarios: StreamScenario[]): Promise<StreamEvent[]>;
   confirm(id: string): Promise<Response>;
+  /** Launches the turn after the card `id`, as the app does once it is decided (#499). */
+  turn(id: string, conversationId?: string): Promise<Response>;
 }
 
 async function setup({ added = true }: { added?: boolean } = {}): Promise<Setup> {
@@ -73,7 +76,9 @@ async function setup({ added = true }: { added?: boolean } = {}): Promise<Setup>
     return readSse(await call('POST', `/conversations/${conversationId}/messages`, { content }));
   };
   const confirm = (id: string) => call('POST', `/actions/${id}/decision`, { decision: 'confirm' });
-  return { ...test, notes, timers, serverId, conversationId, call, ask, confirm };
+  const turn = (id: string, conversation = conversationId) =>
+    call('POST', `/conversations/${conversation}/action-turn`, { actionId: id });
+  return { ...test, notes, timers, serverId, conversationId, call, ask, confirm, turn };
 }
 
 /** The fake model calls a tool, then says « C'est fait. ». */
@@ -200,8 +205,16 @@ describe('the tools of a service in the discussion', () => {
     ]);
     const statuses = [first.status, second.status].sort();
     expect(statuses).toEqual([200, 409]);
-    const done = actionSchema.parse(await (first.status === 200 ? first : second).json());
+    const answer = await (first.status === 200 ? first : second).text();
+    const done = actionSchema.parse(JSON.parse(answer));
     expect(done).toMatchObject({ state: 'done', result: { label: 'Révision du vélo' } });
+    // What the service answered is the model's alone (#499): never in the app's answer.
+    expect(answer).not.toContain('Note créée');
+    expect(test.db.actions.modelResults(test.conversationId).get(proposed.id)).toEqual({
+      untrustedService: SERVER_NAME,
+      untrustedTool: 'note_create',
+      untrustedText: expect.stringMatching(/^Note créée : n°\d+ · Révision du vélo/) as string,
+    });
     expect(test.notes.state.calls).toBe(1);
     expect(test.notes.state.notes.at(-1)).toMatchObject(NOTE);
     expect((await test.confirm(proposed.id)).status).toBe(409);
@@ -290,5 +303,94 @@ describe('the tools of a service in the discussion', () => {
     expect((await test.call('DELETE', `/mcp/servers/${test.serverId}`)).status).toBe(204);
     expect(test.db.actions.get(proposed.id)?.state).toBe('cancelled');
     await expectConflict(await test.confirm(proposed.id), 'Cette action est annulée.');
+  });
+});
+
+describe('the turn after a card of a service (#499)', () => {
+  /** A card of note_create, proposed then confirmed: its action. */
+  async function confirmedCard(test: Setup, note: unknown = NOTE): Promise<Action> {
+    const proposed = proposedIn(await test.ask('Crée une note', ...calling(CREATE, note)));
+    return actionSchema.parse(await (await test.confirm(proposed.id)).json());
+  }
+
+  /** What the fake model got last, as JSON text. */
+  function lastRequest(test: Setup): string {
+    return JSON.stringify(requestOf(test, test.fake.requests.length - 1).messages);
+  }
+
+  it('goes on alone once a card is done: the model reads what the service answered', async () => {
+    const test = await setup();
+    const done = await confirmedCard(test);
+    expect(done.state).toBe('done');
+    test.fake.enqueueStream({ kind: 'stream', chunks: ['Ta note n°3 est créée.'] });
+    const events = await readSse(await test.turn(done.id));
+    expect(events[0]).toMatchObject({ type: 'start' });
+    expect(events[0]).not.toHaveProperty('userMessageId');
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    const sent = lastRequest(test);
+    expect(sent).toContain(`carte ${done.id}`);
+    expect(sent).toMatch(/serviceResult\\":/);
+    expect(sent).toMatch(/Note créée : n°\d+ · Révision du vélo/);
+    // The tool is never called again.
+    expect(test.notes.state.calls).toBe(1);
+
+    const listed = await fetch(`${test.url}/conversations/${test.conversationId}/messages`, {
+      headers: test.authHeaders,
+    });
+    const text = await listed.text();
+    const { messages } = messageListResponseSchema.parse(JSON.parse(text));
+    expect(messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Ta note n°3 est créée.' });
+    // What the service answered, and the instruction, are the model's alone.
+    expect(text).not.toContain('Note créée');
+    expect(text).not.toContain(`carte ${done.id}`);
+
+    // Once only.
+    await expectConflict(await test.turn(done.id), 'Murphy a déjà répondu.');
+  });
+
+  it('goes on alone once a card failed: the model reads the error of the service', async () => {
+    const test = await setup();
+    const failed = await confirmedCard(test, { ...NOTE, tags: [UNKNOWN_TAG] });
+    expect(failed.state).toBe('failed');
+    test.fake.enqueueStream({ kind: 'stream', chunks: ['Notes de test a refusé.'] });
+    const events = await readSse(await test.turn(failed.id));
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    const sent = lastRequest(test);
+    expect(sent).toContain(`carte ${failed.id}`);
+    expect(sent).toContain(`Étiquette inconnue : ${UNKNOWN_TAG}`);
+    expect(sent).not.toMatch(/serviceResult\\":/);
+  });
+
+  it('refuses a turn for a card still pending, cancelled, elsewhere, or not of a service', async () => {
+    const test = await setup();
+    const pending = proposedIn(await test.ask('Crée une note', ...calling(CREATE, NOTE)));
+    await expectConflict(await test.turn(pending.id), NOT_A_SERVICE_CARD_DECIDED);
+    await test.call('POST', `/actions/${pending.id}/decision`, { decision: 'cancel' });
+    await expectConflict(await test.turn(pending.id), NOT_A_SERVICE_CARD_DECIDED);
+
+    const done = await confirmedCard(test);
+    const other = test.db.conversations.create();
+    await expectConflict(await test.turn(done.id, other.id), NOT_A_SERVICE_CARD_DECIDED);
+
+    const reply = test.db.messages.append({
+      conversationId: test.conversationId,
+      role: 'assistant',
+      content: 'Je te propose cette issue.',
+      status: 'complete',
+    });
+    const own = test.db.actions.propose({
+      messageId: reply.id,
+      tool: 'report_issue',
+      args: {},
+      proposal: { title: 'Issue', detail: 'Détail' },
+    });
+    test.db.actions.start(own.id);
+    test.db.actions.finish(own.id, { state: 'done' });
+    await expectConflict(await test.turn(own.id), NOT_A_SERVICE_CARD_DECIDED);
+
+    const invalid = await test.call('POST', `/conversations/${test.conversationId}/action-turn`, {
+      actionId: 'x',
+    });
+    expect(invalid.status).toBe(400);
   });
 });

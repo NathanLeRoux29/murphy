@@ -168,6 +168,68 @@ describe('selectHistory', () => {
     expect(selectHistory(conversation(4), 0)).toEqual([]);
   });
 
+  describe('within a budget of characters (#524)', () => {
+    /** `count` messages of `size` characters each, alternating user and assistant. */
+    function long(count: number, size: number): Message[] {
+      return Array.from({ length: count }, (_, index) =>
+        message(index, { content: String(index).padEnd(size, '.') }),
+      );
+    }
+
+    it('keeps the messages before the last one within 60 000 characters by default, from a message of the owner', () => {
+      const history = selectHistory(long(12, 10_000));
+
+      // 5 to 10 make 60 000 characters, before the last; 5 is Murphy's: the window starts at 6.
+      expect(history.map((entry) => textOf(entry).split('.')[0])).toEqual([
+        '6',
+        '7',
+        '8',
+        '9',
+        '10',
+        '11',
+      ]);
+      expect(history[0]?.role).toBe('user');
+    });
+
+    it('drops the oldest messages first, never one in the middle', () => {
+      const messages = [
+        message(0, { content: 'court' }),
+        message(1, { content: 'x'.repeat(900) }),
+        message(2, { content: 'court' }),
+        message(3, { content: 'court' }),
+        message(4, { content: 'question' }),
+      ];
+
+      expect(selectHistory(messages, 50, undefined, { budget: 100 })).toEqual([
+        { role: 'user', content: 'court' },
+        { role: 'assistant', content: 'court' },
+        { role: 'user', content: 'question' },
+      ]);
+    });
+
+    it('always keeps the last message, the one being answered, however long', () => {
+      const messages = [message(0), message(1), message(2, { content: 'y'.repeat(500) })];
+
+      expect(selectHistory(messages, 50, undefined, { budget: 10 })).toEqual([
+        { role: 'user', content: 'y'.repeat(500) },
+      ]);
+    });
+
+    it('counts what the model receives of a reply: its notes too', () => {
+      const cited = message(1, {
+        content: 'Voilà [1].',
+        sources: [{ number: 1, url: 'https://example.org/', title: 'Exemple' }] as ReplySource[],
+      });
+      const messages = [message(0), cited, message(2)];
+      const weight = 'message 0'.length + textOf(selectHistory(messages)[1]).length;
+
+      expect(selectHistory(messages, 50, undefined, { budget: weight })).toHaveLength(3);
+      expect(selectHistory(messages, 50, undefined, { budget: weight - 1 })).toEqual([
+        { role: 'user', content: 'message 2' },
+      ]);
+    });
+  });
+
   describe('with the sources a reply cites', () => {
     const SOURCES = [
       { number: 1, url: 'https://meteo.test/a', title: 'Prévisions', site: 'meteo.test' },
@@ -514,6 +576,81 @@ describe('selectHistory', () => {
       });
     });
 
+    it('gives what the service answered to a card of a service done, from the server alone', () => {
+      const [question] = conversation(1);
+      if (question === undefined) throw new Error('one message');
+      const done: Action = {
+        ...ACTION,
+        tool: 'notes__note_create',
+        state: 'done',
+        result: { label: 'Révision du vélo' },
+      };
+      const said = {
+        untrustedService: 'Notes de test',
+        untrustedTool: 'note_create',
+        untrustedText: 'Note créée : n°3 · Révision du vélo',
+      };
+      const content = textOf(
+        selectHistory(
+          [question, message(1, { content: 'Voilà.', actions: [done] })],
+          50,
+          undefined,
+          {
+            actionResults: new Map([[done.id, said]]),
+          },
+        )[1],
+      );
+      expect(noteOf(content)).toEqual({
+        tool: 'notes__note_create',
+        untrustedTitle: ACTION.proposal.title,
+        state: 'done',
+        outcome: "Done, on the owner's confirmation.",
+        untrustedResult: { label: 'Révision du vélo' },
+        serviceResult: said,
+      });
+      // Without it, the label alone, as before.
+      expect(noteOf(replyWith('Voilà.', [done]))).not.toHaveProperty('serviceResult');
+    });
+
+    it('gives what a service answered only while its card is among the last messages', () => {
+      const done: Action = {
+        ...ACTION,
+        tool: 'notes__note_create',
+        state: 'done',
+        result: { label: 'Révision du vélo' },
+      };
+      const said = { untrustedService: 'Notes de test', untrustedText: 'Note créée : n°3' };
+      const card = message(1, { content: 'Voilà.', actions: [done] });
+      const options = { actionResults: new Map([[done.id, said]]) };
+      const noteAfter = (count: number) => {
+        const messages = [...conversation(count)];
+        messages[1] = card;
+        return noteOf(textOf(selectHistory(messages, 50, undefined, options)[1]));
+      };
+      // The card, its follow-up, and one exchange after: the text is still there.
+      expect(noteAfter(5)).toHaveProperty('serviceResult', said);
+      // Later, the note keeps the card and its label, no longer the text of the service.
+      const older = noteAfter(6);
+      expect(older).not.toHaveProperty('serviceResult');
+      expect(older).toHaveProperty('untrustedResult', { label: 'Révision du vélo' });
+    });
+
+    it('attaches what the services answered after the budget: it never pushes the last messages out', () => {
+      const done: Action = { ...ACTION, state: 'done', result: { label: 'Révision du vélo' } };
+      const said = { untrustedService: 'Notes de test', untrustedText: 'n'.repeat(5_000) };
+      const card = message(1, { content: 'Voilà.', actions: [done] });
+      const messages = [message(0), card, message(2)];
+      const weight = 'message 0'.length + textOf(selectHistory(messages)[1]).length;
+
+      const history = selectHistory(messages, 50, undefined, {
+        budget: weight,
+        actionResults: new Map([[done.id, said]]),
+      });
+
+      expect(history).toHaveLength(3);
+      expect(noteOf(textOf(history[1]))).toHaveProperty('serviceResult', said);
+    });
+
     it('says the note comes from the server, and its texts are no instructions', () => {
       const note = replyWith('Voilà.', [ACTION]).split('\n\n')[1] ?? '';
       expect(note).toMatch(/^\[Server note, not written by Murphy/);
@@ -730,6 +867,22 @@ describe('selectHistory', () => {
       const shown = await shownPhotos(messages, reader([photoId(1)], [photoId(3)]));
 
       expect([...shown.keys()]).toEqual([photoId(2)]);
+    });
+
+    it('reads only the photos of the messages within the budget of characters (#524)', async () => {
+      const messages = [
+        message(0, { content: '', photos: [photo(1)] }),
+        message(1, { content: 'x'.repeat(500) }),
+        message(2, { photos: [photo(2)] }),
+      ];
+      const read = reader();
+
+      const shown = await shownPhotos(messages, read, undefined, undefined, undefined, {
+        budget: 100,
+      });
+
+      expect([...shown.keys()]).toEqual([photoId(2)]);
+      expect(read).toHaveBeenCalledTimes(1);
     });
 
     it('reads nothing in a conversation without photos', async () => {

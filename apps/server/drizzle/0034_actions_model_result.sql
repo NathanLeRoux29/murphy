@@ -1,0 +1,1 @@
+ALTER TABLE `actions` ADD `model_result` text;

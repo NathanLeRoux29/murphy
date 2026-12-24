@@ -38,6 +38,20 @@ describe('a message said aloud (`spoken`)', () => {
     expect(notSpoken).not.toContain(SPOKEN_INSTRUCTIONS);
   });
 
+  it('turns the reasoning off for its turn, and for it alone (#523)', async () => {
+    const server = await startTestServer();
+    const { id } = server.db.conversations.create();
+
+    await readSse(await post(server, id, { content: 'Ajoute du lait.', spoken: true }));
+    await readSse(await post(server, id, { content: 'Et demain ?' }));
+
+    const [spoken, written] = server.fake.requests
+      .filter((request) => request.stream)
+      .map((request) => request.body as Record<string, unknown>);
+    expect(spoken?.['chat_template_kwargs']).toEqual({ enable_thinking: false });
+    expect(written).not.toHaveProperty('chat_template_kwargs');
+  });
+
   it('stores the message as any other: what was said, nothing more', async () => {
     const server = await startTestServer();
     const { id } = server.db.conversations.create();

@@ -1154,7 +1154,8 @@ describe('retour au premier plan', () => {
     startServer();
     const { unmount } = await renderRouter('./src/app', { initialUrl: `/c/${CONVERSATION_ID}` });
     await waitForHistory();
-    expect(appStateListeners.size).toBe(1);
+    // Le retour au premier plan de l'appli, et la reconnexion automatique du bandeau (#520).
+    expect(appStateListeners.size).toBe(2);
 
     await unmount();
 

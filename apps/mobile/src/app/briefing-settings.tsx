@@ -2,6 +2,7 @@ import type { BriefingSettings } from '@murphy/shared';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { briefingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
@@ -36,6 +37,7 @@ function pickerValue(time: string): Date {
  * it; a change the server did not take goes back to what it was, and the screen says why.
  */
 export default function BriefingSettingsScreen() {
+  const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -99,7 +101,7 @@ export default function BriefingSettingsScreen() {
     <ScrollView
       testID="briefing-settings-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       <View style={styles.card}>
         <Pressable
