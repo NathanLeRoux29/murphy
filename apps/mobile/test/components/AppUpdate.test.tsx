@@ -161,7 +161,7 @@ describe('le bandeau de l’accueil (#509)', () => {
     const pill = StyleSheet.flatten(
       screen.getByTestId('update-banner-install').props['style'] as ViewStyle,
     );
-    expect(pill.backgroundColor).toBe(colors.primaryButton);
+    expect(pill?.backgroundColor).toBe(colors.primaryButton);
   });
 
   it('reste caché pour la version cachée, et revient pour la suivante', async () => {
