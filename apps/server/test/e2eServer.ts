@@ -63,6 +63,7 @@ import {
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
 import { type FakeRunner, startFakeRunner } from './fakeRunner.js';
+import { e2eAppUpdateRoutes } from './e2eAppUpdates.js';
 import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
 import { E2E_MCP_HOST, e2eMcpRoutes, mcpScenario } from './e2eMcp.js';
 import { mcpLocalNetwork } from './mcpLocalNetwork.js';
@@ -1509,6 +1510,9 @@ export async function startE2eServer({
     runner = await startFakeRunner();
     const mailRoutes = e2eMailRoutes(google, join(dataDir, 'murphy.sqlite'));
     const notesRoutes = e2eMcpRoutes(notes);
+    // The versions of the app: none at first, the test route announces one.
+    const appUpdatesDir = join(dataDir, 'apk');
+    const appUpdateRoutes = e2eAppUpdateRoutes(appUpdatesDir);
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1562,6 +1566,7 @@ export async function startE2eServer({
         VOICE_TTS_VOICES: 'Serena,Aiden',
         MCP_RUNNER_URL: runner.url,
         MCP_RUNNER_TOKEN: runner.token,
+        APP_UPDATES_DIR: appUpdatesDir,
       },
       // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
       // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool
@@ -1582,10 +1587,12 @@ export async function startE2eServer({
         },
         extraTools: [createTestWriteTool()],
         // The test routes that drop an important mail, then read the inbox at once, that give
-        // the batch last claimed, and that play a scenario of « Notes de test ».
+        // the batch last claimed, that play a scenario of « Notes de test », and that announce a
+        // version of the app (`E2E_APP_UPDATE_ROUTE`).
         extraRoutes: (app, options, done) => {
           void app.register(mailRoutes, options);
           void app.register(notesRoutes);
+          void app.register(appUpdateRoutes);
           done();
         },
         // The online MCP servers: only the address of « Notes de test » leads anywhere.

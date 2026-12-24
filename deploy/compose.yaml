@@ -48,9 +48,19 @@ services:
         target: /data
         bind:
           create_host_path: false
+      # Les APK de l'appli construits sur le PC (deploy/murphy-apk) et leur latest.json, lus
+      # seulement. Le dossier doit exister (murphy-update le crée) : compose ne le crée pas, il
+      # appartiendrait à root et murphy-apk ne pourrait plus y écrire.
+      - type: bind
+        source: ${MURPHY_HOME:-$HOME/murphy}/apk
+        target: /apk
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       TZ: Europe/Paris
       SEARXNG_URL: http://searxng:8080
+      APP_UPDATES_DIR: /apk
     # `mcp-internal` le relie au seul mcp-runner (profil mcp) ; l'adresse et le jeton du runner
     # vont dans murphy.env.
     networks: [default, mcp-internal]

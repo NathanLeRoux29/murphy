@@ -27,6 +27,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Photos](#photos)
 - [Google](#google)
 - [Serveurs MCP](#serveurs-mcp)
+- [Mises à jour de l'appli](#mises-à-jour-de-lappli)
 - [Données et sauvegarde](#données-et-sauvegarde)
 - [Journaux](#journaux)
 - [Arrêt du serveur](#arrêt-du-serveur)
@@ -72,6 +73,7 @@ Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est
 | `GITHUB_REPO`          | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
 | `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application de bureau » de la [connexion Google](#google)                                 | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a accès ni à l'agenda ni à Gmail.                                                                                        | aucune                 |
 | `GOOGLE_CLIENT_SECRET` | Code secret de ce client                                                                                       | Facultative, sans espace, avec `GOOGLE_CLIENT_ID`                                                                                                                                                                            | aucune                 |
+| `APP_UPDATES_DIR`      | Le dossier des APK de l'appli et de leur `latest.json` ([mises à jour de l'appli](#mises-à-jour-de-lappli))    | Facultative, chemin absolu. Fixée à `/apk` par `deploy/compose.yaml`. Absente : aucune version proposée                                                                                                                      |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -224,6 +226,8 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | Méthode  | Chemin                                    | Rôle                                                                                                                                                                                                                                          | Succès                                                                           |
 | -------- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | `GET`    | `/health`                                 | État du serveur, nom du modèle et version : `{ "status": "ok", "model": "…", "version": "0.1.N" }`                                                                                                                                            | `200`                                                                            |
+| `GET`    | `/app/latest`                             | La dernière version de l'appli construite sur le PC : `{ "version": "0.1.N", "versionCode", "size", "sha256" }` (voir [Mises à jour de l'appli](#mises-à-jour-de-lappli))                                                                     | `200` ; `404` (`not_found`) sans version                                         |
+| `GET`    | `/app/apk/:versionCode`                   | L'APK de cette version, en flux (`application/vnd.android.package-archive`, `Content-Length`) ; seule la version de `/app/latest`                                                                                                             | `200` ; `404` (`not_found`) sinon                                                |
 | `GET`    | `/conversations`                          | Liste des conversations, la plus récemment modifiée en premier : `{ "conversations": [...] }`                                                                                                                                                 | `200`                                                                            |
 | `POST`   | `/conversations`                          | Crée une conversation vide, sans titre (corps vide ou `{}`)                                                                                                                                                                                   | `201`, la conversation                                                           |
 | `PATCH`  | `/conversations/:id`                      | Renomme : corps `{ "title": "…" }`                                                                                                                                                                                                            | `200`, la conversation                                                           |
@@ -851,7 +855,7 @@ Le dossier [`deploy/`](../../deploy/) du dépôt rassemble tout ce qu'il faut po
 - [`murphy-update`](../../deploy/murphy-update) : le script de mise à jour, lancé par un minuteur ;
 - [`murphy-update.service`](../../deploy/murphy-update.service) et [`murphy-update.timer`](../../deploy/murphy-update.timer) : les unités systemd utilisateur qui le lancent toutes les 5 minutes et au démarrage du PC.
 
-Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour. Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
+Tout vit dans `~/murphy` (réglable avec la variable `MURPHY_HOME`) : `src`, le clone du dépôt qui sert au déploiement ; `murphy.env` et `searxng.env`, les secrets, hors du dépôt ; `data`, la base SQLite et le dossier des photos ; `apk`, les APK de l'appli et leur `latest.json` (voir [Mises à jour de l'appli](#mises-à-jour-de-lappli)), monté en lecture seule dans `murphy` et créé par le script de mise à jour s'il manque ; `backups`, les 5 dernières sauvegardes des données ; `update.log`, l'état des mises à jour. Aucun chemin absolu dans ces fichiers : tout passe par `MURPHY_HOME`. Le script de mise à jour ne touche jamais un dossier de développement : il ne travaille que dans son clone.
 
 Si tu poses `MURPHY_HOME` ailleurs que dans `~/murphy`, ajuste aussi le `ExecStart=` de `murphy-update.service` (ou ajoute-lui une ligne `Environment=MURPHY_HOME=…`) : le chemin du script à lancer y est écrit avec `%h/murphy`.
 
@@ -2193,6 +2197,24 @@ Un échec d'ajout porte son motif dans `error.reason`, à côté du `code` :
 | `502`  | `crashed`           | Serveur local arrêté au démarrage, avec `error.lastLine`     |
 
 Les tests n'appellent aucun vrai serveur : ils passent par le serveur MCP de test du dépôt, [`packages/mcp-test-server`](../../packages/mcp-test-server) (« Notes de test »), par un faux réseau que seul le code des tests donne au serveur, et pour les serveurs locaux par un faux runner (`test/fakeRunner.ts`) : le vrai runner, sans isolement, qui lance « Notes de test » pour `npx murphy-mcp-test`.
+
+## Mises à jour de l'appli
+
+Le PC construit l'APK de l'appli quand `dev` la change (`deploy/murphy-apk`, voir la [spec](../../docs/superpowers/specs/2026-12-24-mises-a-jour-design.md)) et le range dans `~/murphy/apk`, avec `latest.json` écrit en dernier : `{ "version", "versionCode", "size", "sha256", "commit", "builtAt" }`. Le serveur ne fait que lire ce dossier, que `deploy/compose.yaml` monte **en lecture seule** sur `/apk` (variable `APP_UPDATES_DIR`). Le téléphone demande `GET /app/latest`, compare le `versionCode` au sien, puis télécharge `GET /app/apk/:versionCode` et vérifie la taille et l'empreinte.
+
+- **Sans version** : sans `APP_UPDATES_DIR`, sans `latest.json`, ou avec un `latest.json` illisible (pas du JSON, plus de 4 Ko, un lien, un champ manquant ou faux), les deux routes répondent `404` (`not_found`). `latest.json` est relu à chaque appel : une nouvelle construction est proposée aussitôt.
+- **Ce qui est servi** : seule la version de `latest.json`, sous le nom qu'il donne, `murphy-<version>.apk` (`<version>` en chiffres seulement, `X.Y.N`, dont `N` est le `versionCode`). L'adresse ne choisit jamais un fichier : un autre `versionCode`, un autre nom ou un chemin répondent `404`. Le fichier est ouvert sans suivre de lien (`O_NOFOLLOW`), doit être un fichier ordinaire et avoir la taille annoncée, sinon `404` ; il part en flux, `Cache-Control: no-store`.
+- **Code d'accès** exigé, comme partout. Les journaux disent la version et la taille d'un APK servi, et le motif d'un `latest.json` illisible (`not_a_file`, `too_large`, `invalid`), jamais son contenu, son empreinte ni le chemin du dossier.
+- **Le dossier** : `murphy-update` crée `~/murphy/apk` s'il manque, à ton nom ; compose ne le crée pas (`create_host_path: false`) : créé par Docker, il appartiendrait à root et `murphy-apk` ne pourrait plus y écrire. Pour un `docker compose up` à la main sur une machine neuve, crée-le d'abord : `mkdir -p ~/murphy/apk`. Le serveur (utilisateur 1000 dans l'image) doit pouvoir lire les fichiers : les droits par défaut (`644`) suffisent.
+
+Exemple :
+
+```bash
+curl -H "Authorization: Bearer $ACCESS_TOKEN" http://localhost:3000/app/latest
+# {"version":"0.1.512","versionCode":512,"size":39845123,"sha256":"…"}
+curl -H "Authorization: Bearer $ACCESS_TOKEN" -o murphy.apk http://localhost:3000/app/apk/512
+sha256sum murphy.apk
+```
 
 ## Données et sauvegarde
 

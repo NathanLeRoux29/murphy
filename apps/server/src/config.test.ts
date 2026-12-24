@@ -30,6 +30,7 @@ const optional = [
   'VOICE_TTS_VOICE',
   'MCP_RUNNER_URL',
   'MCP_RUNNER_TOKEN',
+  'APP_UPDATES_DIR',
 ] as const;
 
 function errorOf(env: NodeJS.ProcessEnv): ConfigError {
@@ -81,6 +82,7 @@ describe('loadConfig', () => {
       google: null,
       voice: { transcription: null, speech: null },
       mcpRunner: null,
+      appUpdatesDir: null,
     });
   });
 
@@ -158,6 +160,7 @@ describe('loadConfig', () => {
       VOICE_TTS_VOICE: 'valeur voix secret',
       MCP_RUNNER_URL: 'valeur-runner-secret',
       MCP_RUNNER_TOKEN: 'valeur jeton runner secret',
+      APP_UPDATES_DIR: 'valeur-dossier-secret',
     });
     expect(message).not.toMatch(/secret/);
     for (const name of CONFIG_VARIABLES.filter((n) => n !== 'HOST' && n !== 'DB_PATH')) {
@@ -375,6 +378,22 @@ describe('loadConfig', () => {
         );
       },
     );
+  });
+
+  describe('APP_UPDATES_DIR', () => {
+    it('is null when unset: no version of the app is offered', () => {
+      expect(loadConfig(validEnv).appUpdatesDir).toBeNull();
+    });
+
+    it('is the folder of the APKs, an absolute path', () => {
+      expect(loadConfig({ ...validEnv, APP_UPDATES_DIR: '/apk' }).appUpdatesDir).toBe('/apk');
+    });
+
+    it.each(['apk', './apk', '~/murphy/apk'])('refuses the relative path %j', (dir) => {
+      expect(messageOf({ ...validEnv, APP_UPDATES_DIR: dir })).toBe(
+        'Configuration invalide : APP_UPDATES_DIR (doit être un chemin absolu)',
+      );
+    });
   });
 
   describe('voice services (VOICE_STT_* and VOICE_TTS_*)', () => {

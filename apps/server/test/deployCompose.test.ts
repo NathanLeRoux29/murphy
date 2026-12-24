@@ -60,6 +60,14 @@ describe('deploy/compose.yaml', () => {
     expect(text).toMatch(/SEARXNG_URL: http:\/\/searxng:8080/);
   });
 
+  it('monte le dossier des APK en lecture seule et le donne au serveur', () => {
+    // deploy/murphy-apk y range les APK et leur latest.json ; le serveur ne fait que les lire.
+    expect(text).toMatch(
+      /source: \$\{MURPHY_HOME:-\$HOME\/murphy\}\/apk\n\s+target: \/apk\n\s+read_only: true\n\s+bind:\n\s+create_host_path: false/,
+    );
+    expect(text).toMatch(/APP_UPDATES_DIR: \/apk/);
+  });
+
   it('définit searxng : même image épinglée que le README, port local, durcissement', () => {
     const readme = readFileSync(join(repoRoot, 'apps', 'server', 'README.md'), 'utf8');
     const pinned = /searxng\/searxng:\S+@sha256:[0-9a-f]{64}/.exec(readme)?.[0];
