@@ -121,6 +121,15 @@ async function getMessages(server: TestServer, conversationId: string): Promise<
   return messageListResponseSchema.parse(await response.json()).messages;
 }
 
+/** The owner stops the reply of the conversation (#526). */
+async function stop(server: TestServer, conversationId: string): Promise<void> {
+  const response = await fetch(`${server.url}/conversations/${conversationId}/stop`, {
+    method: 'POST',
+    headers: server.authHeaders,
+  });
+  expect(response.status).toBe(204);
+}
+
 function deltaText(events: StreamEvent[]): string {
   return events.map((event) => (event.type === 'delta' ? event.text : '')).join('');
 }
@@ -426,7 +435,7 @@ describe('POST /conversations/:id/messages', () => {
     );
     expect(deltaText(await readSse(await send(server, other.id, QUESTION)))).toBe('Midi.');
 
-    client.abort();
+    await stop(server, id);
     await vi.waitFor(() => {
       expect(logs.streamEnds().filter((entry) => entry['conversationId'] === id)).toHaveLength(1);
     });
@@ -435,7 +444,7 @@ describe('POST /conversations/:id/messages', () => {
     expect(deltaText(third)).toBe('Oui.');
   });
 
-  it('aborts the model call and keeps the text received when the client leaves', async () => {
+  it('aborts the model call and keeps the text received when the owner stops it', async () => {
     const { server, logs, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream(
       { kind: 'stall', chunks: ['Il est '] },
@@ -447,7 +456,7 @@ describe('POST /conversations/:id/messages', () => {
     await events.next();
     expect((await events.next()).value).toEqual({ type: 'delta', text: 'Il est ' });
 
-    client.abort();
+    await stop(server, id);
     await vi.waitFor(() => {
       expect(server.fake.requests[0]?.aborted).toBe(true);
     });
@@ -461,6 +470,44 @@ describe('POST /conversations/:id/messages', () => {
 
     const again = await readSse(await send(server, id, 'Et maintenant ?'));
     expect(deltaText(again)).toBe('Midi.');
+  });
+
+  describe('when the client leaves (#526)', () => {
+    it('lets the reply go on to its end, shown as under way while it runs', async () => {
+      const { server, ended } = await startRecordedServer();
+      server.fake.enqueueStream({
+        kind: 'stream',
+        chunks: ['Il est ', 'midi.'],
+        chunkDelayMs: 500,
+      });
+      const { id } = server.db.conversations.create();
+      const client = new AbortController();
+      const events = sseEvents(await send(server, id, QUESTION, client.signal));
+      await events.next();
+      expect((await events.next()).value).toEqual({ type: 'delta', text: 'Il est ' });
+
+      client.abort();
+      expect((await getMessages(server, id)).at(-1)).toMatchObject({
+        role: 'assistant',
+        replying: true,
+      });
+      expect(await ended()).toMatchObject({ conversationId: id, outcome: 'complete' });
+      const after = await getMessages(server, id);
+      expect(after.map(({ role }) => role)).toEqual(['user', 'assistant']);
+      expect(after.at(-1)).toMatchObject({ content: 'Il est midi.', status: 'complete' });
+      expect(after.at(-1)).not.toHaveProperty('replying');
+    });
+
+    it('answers a stop without any reply under way with a 204, and an unknown conversation with a 404', async () => {
+      const server = await startTestServer();
+      const { id } = server.db.conversations.create();
+      await stop(server, id);
+      const unknown = await fetch(`${server.url}/conversations/${UNKNOWN_ID}/stop`, {
+        method: 'POST',
+        headers: server.authHeaders,
+      });
+      expect(unknown.status).toBe(404);
+    });
   });
 
   it('completes a stream without leaving any timer behind', async () => {
@@ -614,8 +661,8 @@ describe('POST /conversations/:id/messages', () => {
     expect(raw).not.toContain('event: delta');
     expect(raw).not.toContain('event: error');
 
-    client.abort();
-    await expect(reading).rejects.toThrow();
+    await stop(server, id);
+    await reading;
     expect(await ended()).toMatchObject({ outcome: 'stopped' });
     expectNoTimerLeft(timers);
   });
@@ -1802,7 +1849,7 @@ describe('POST /conversations/:id/messages/retry', () => {
     expectNoTimerLeft(timers);
   });
 
-  it('keeps the previous text and status when the client stops the retry before any text', async () => {
+  it('keeps the previous text and status when the owner stops the retry before any text', async () => {
     const { server, logs, timers, ended } = await startRecordedServer();
     server.fake.enqueueStream({ kind: 'hang' });
     const id = conversationWith(server, [user(), PARTIAL]);
@@ -1813,7 +1860,7 @@ describe('POST /conversations/:id/messages/retry', () => {
       expect(server.fake.requests).toHaveLength(1);
     });
 
-    client.abort();
+    await stop(server, id);
     await vi.waitFor(() => {
       expect(server.fake.requests[0]?.aborted).toBe(true);
     });
@@ -1863,7 +1910,7 @@ describe('POST /conversations/:id/messages/retry', () => {
         expect(server.fake.requests).toHaveLength(1);
       });
 
-      client.abort();
+      await stop(server, id);
       expect(await ended()).toMatchObject({ outcome: 'stopped' });
       expectUnmoved();
     });
@@ -1996,7 +2043,7 @@ describe('POST /conversations/:id/messages/retry', () => {
       { role: 'user' },
       { role: 'assistant', content: '', status: 'interrupted' },
     ]);
-    client.abort();
+    await stop(server, id);
     await ended();
   });
 
@@ -2017,7 +2064,7 @@ describe('POST /conversations/:id/messages/retry', () => {
     await expectError(await again(server, id), 409, 'conflict', BUSY);
     expect(server.db.messages.list(id)).toEqual(before);
 
-    client.abort();
+    await stop(server, id);
     await ended();
     expectCompleted(await readSse(await again(server, id)));
   });
