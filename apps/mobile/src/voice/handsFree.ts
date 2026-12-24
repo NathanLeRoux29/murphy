@@ -2,7 +2,13 @@ import { createStore } from 'zustand/vanilla';
 
 import type { MurphyMood } from '../components/Murphy';
 import { answerOf, isPhantom } from './answers';
-import { MIC_DENIED, NOTHING_HEARD, RECOGNITION_FAILED, recognitionNotice } from './notices';
+import {
+  MIC_DENIED,
+  NOTHING_HEARD,
+  RECOGNITION_FAILED,
+  recognitionNotice,
+  TOO_NOISY,
+} from './notices';
 import { MAX_DICTATION_MS } from './recording';
 import { createSilenceDetector } from './silence';
 import { SPEECH_FAILED } from './speech';
@@ -31,10 +37,11 @@ export const ECHO_GUARD_MS = 500;
 export const IGNORED_BEFORE_PAUSE = 3;
 
 /**
- * Where the hands-free mode stands: it listens, it thinks (the recognition, the reply, a
- * decision), it speaks, or it waits (Pause, or a microphone that cannot open).
+ * Where the hands-free mode stands: it opens the microphone (the echo of his voice dying away, the
+ * recorder starting: nothing said then is heard, #515), it listens, it thinks (the recognition,
+ * the reply, a decision), it speaks, or it waits (Pause, or a microphone that cannot open).
  */
-export type HandsFreePhase = 'listening' | 'thinking' | 'speaking' | 'paused';
+export type HandsFreePhase = 'opening' | 'listening' | 'thinking' | 'speaking' | 'paused';
 
 /** A card waiting for « oui » or « non »; `strict`: it deletes, only a plain « oui » goes. */
 export interface AskingCard {
@@ -79,6 +86,8 @@ export interface HandsFreeDeps {
   stillPending(id: string): boolean;
   /** The level of the microphone, from 0 to 1, at each read: the rings follow it. */
   onLevel?(level: number): void;
+  /** A short vibration, when the voice cannot say what went wrong (#515). */
+  buzz?(): void;
   /** The time, in ms; `Date.now` by default. */
   now?: () => number;
 }
@@ -175,13 +184,15 @@ export function createHandsFree(deps: HandsFreeDeps) {
 
     /**
      * Opens the microphone, and listens until the end of what is said. `afterVoice`: Murphy's voice
-     * just ended, the microphone waits for its echo to die away (`ECHO_GUARD_MS`).
+     * just ended, the microphone waits for its echo to die away (`ECHO_GUARD_MS`). « Listening »
+     * only once it records (#515): what is said before would be lost.
      */
     function listen(notice: string | null = null, afterVoice = false): void {
       if (closed) return;
       halt();
       const own = turn;
-      set({ phase: 'listening', mood: notice === null ? 'ecoute' : 'desole', notice });
+      const mood = notice === null ? 'ecoute' : 'desole';
+      set({ phase: 'opening', mood, notice });
       onMicrophone(async () => {
         if (afterVoice && own === turn) {
           await new Promise((resolve) => setTimeout(resolve, ECHO_GUARD_MS));
@@ -199,6 +210,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
             return;
           }
           recording = true;
+          set({ phase: 'listening' });
           const detector = createSilenceDetector();
           poll = setInterval(() => {
             const { level, durationMs } = deps.recorder.read();
@@ -231,7 +243,8 @@ export function createHandsFree(deps: HandsFreeDeps) {
         const uri = await onMicrophone(() => deps.recorder.stop());
         text = uri === null || own !== turn ? '' : await deps.transcribe(uri, controller.signal);
       } catch (error) {
-        if (own === turn) listen(recognitionNotice(error));
+        // Said once the recording is gone (below), not after.
+        if (own === turn) void tell(own, recognitionNotice(error));
         return;
       } finally {
         if (file !== null) deps.discard(file);
@@ -239,7 +252,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
       }
       if (own !== turn) return;
       if (isPhantom(text)) {
-        ignore();
+        await ignore(own);
         return;
       }
       ignored = 0;
@@ -254,16 +267,20 @@ export function createHandsFree(deps: HandsFreeDeps) {
       } else await converse(own, text);
     }
 
-    /** Nothing worth sending was heard: listens again, or pauses after too many in a row. */
-    function ignore(): void {
+    /**
+     * Nothing worth sending was heard: says so and listens again, or, after too many in a row,
+     * says it pauses, and pauses (#515).
+     */
+    async function ignore(own: number): Promise<void> {
       ignored += 1;
       if (ignored < IGNORED_BEFORE_PAUSE) {
-        listen(NOTHING_HEARD);
+        await tell(own, NOTHING_HEARD);
         return;
       }
       ignored = 0;
-      halt();
-      set({ phase: 'paused', mood: 'content', notice: null });
+      await tell(own, TOO_NOISY, () => {
+        set({ phase: 'paused', mood: 'content', notice: TOO_NOISY });
+      });
     }
 
     /** Sends what was said to Murphy, and reads his reply. */
@@ -278,7 +295,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
         return;
       }
       if (reply.kind === 'failed') {
-        listen(reply.notice);
+        await tell(own, reply.notice);
         return;
       }
       askedAgain = false;
@@ -317,7 +334,7 @@ export function createHandsFree(deps: HandsFreeDeps) {
       );
       if (own !== turn) return;
       set({ asking: [] });
-      if (outcome.kind === 'failed') listen(outcome.notice);
+      if (outcome.kind === 'failed') await tell(own, outcome.notice);
       // Decided otherwise meanwhile: the cards say where they stand, Murphy says nothing wrong.
       else if (outcome.kind === 'elsewhere') listen();
       else if (said === 'yes') await say(own, CARD_CONFIRMED, 'ravi');
@@ -329,7 +346,25 @@ export function createHandsFree(deps: HandsFreeDeps) {
       set({ phase: 'speaking', mood, said: text });
       const outcome = await deps.speak(text);
       if (own !== turn) return;
+      if (outcome === 'failed') deps.buzz?.();
       listen(outcome === 'failed' ? SPEECH_FAILED : null, true);
+    }
+
+    /**
+     * Murphy says what went wrong aloud (#515), then listens again with it on screen, or does
+     * `then`. While he says it, it is the caption of his voice, not written twice. A voice that
+     * cannot say it either: a vibration instead.
+     */
+    async function tell(own: number, notice: string, then?: () => void): Promise<void> {
+      set({ phase: 'speaking', mood: 'desole', said: notice, notice: null });
+      const outcome = await deps.speak(notice);
+      if (own !== turn) return;
+      if (outcome === 'failed') deps.buzz?.();
+      if (then === undefined) listen(notice, true);
+      else {
+        halt();
+        then();
+      }
     }
 
     return {

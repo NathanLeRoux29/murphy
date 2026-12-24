@@ -31,7 +31,6 @@ describe('réponse à voix haute à une carte (#415)', () => {
     'peut-être',
     'oui mais à onze heures',
     'non, plutôt jeudi',
-    'ouais',
     'Et demain, j’ai quoi comme séance ?',
   ])('« %s » n’est ni oui ni non', (heard) => {
     expect(answerOf(heard)).toBeNull();
@@ -44,6 +43,52 @@ describe('réponse à voix haute à une carte (#415)', () => {
     expect(answerOf('c’est bon', { strict: true })).toBeNull();
     expect(answerOf('non', { strict: true })).toBe('no');
     expect(answerOf('laisse tomber', { strict: true })).toBe('no');
+  });
+});
+
+describe('un oui ou un non en tête de phrase (#515)', () => {
+  it.each([
+    'Oui, confirme.',
+    'Oui, je confirme.',
+    'Je confirme.',
+    'Ouais.',
+    'OK.',
+    'Okay, merci.',
+    'Exactement.',
+    'Oui oui.',
+    'Oui merci.',
+    'Oui, c’est bon, merci Murphy.',
+    'D’accord, vas-y.',
+  ])('« %s » veut dire oui', (heard) => {
+    expect(answerOf(heard)).toBe('yes');
+  });
+
+  it.each(['Non, annule.', 'Non merci.', 'Non non.', 'Annule, merci.', 'Non, laisse tomber.'])(
+    '« %s » veut dire non',
+    (heard) => {
+      expect(answerOf(heard)).toBe('no');
+    },
+  );
+
+  it.each([
+    'Oui, non, attends.',
+    'Oui mais demain.',
+    'Oui, à onze heures plutôt.',
+    'Non, oui.',
+    'Non, c’est bon.',
+    'Ouais mais non.',
+  ])('« %s » reste ni oui ni non : la suite dit autre chose', (heard) => {
+    expect(answerOf(heard)).toBeNull();
+  });
+
+  it('une suppression accepte « oui » suivi de n’importe quoi, sauf « non » ou « attends »', () => {
+    for (const heard of ['Oui, supprime-la.', 'Oui, je confirme.', 'Oui oui, vas-y.']) {
+      expect(answerOf(heard, { strict: true })).toBe('yes');
+    }
+    for (const heard of ['Oui… non.', 'Oui, attends.', 'Oui mais attends', 'Ouais.', 'OK.']) {
+      expect(answerOf(heard, { strict: true })).toBeNull();
+    }
+    expect(answerOf('Non merci.', { strict: true })).toBe('no');
   });
 });
 

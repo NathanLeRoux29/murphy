@@ -6,6 +6,9 @@ export const MIC_DENIED = 'Micro refusé : autorise-le dans les réglages d’An
 /** The recognition heard no word. */
 export const NOTHING_HEARD = 'Je n’ai rien entendu.';
 
+/** Too many turns in a row heard nothing worth sending: the hands-free mode pauses (#515). */
+export const TOO_NOISY = 'Trop de bruit, je me mets en pause.';
+
 /** The recognition failed, or the microphone did not start. */
 export const RECOGNITION_FAILED =
   'La reconnaissance vocale ne répond pas. Réessaie ou écris ton message.';
