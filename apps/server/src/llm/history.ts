@@ -369,6 +369,16 @@ const SHOWN_PHOTO_MESSAGES = 2;
 const HISTORY_LIMIT = 50;
 
 /**
+ * How many of the last messages of the window still carry what a service answered to their cards
+ * done (`serviceResult`, up to 20 000 characters each): the card, Murphy's follow-up, and one
+ * exchange after. Older, a card keeps its title and label only: the text of a service neither
+ * fills every later turn nor stays there for good (#499).
+ */
+const SERVICE_RESULT_MESSAGES = 4;
+
+const NO_ACTION_RESULTS: ReadonlyMap<string, JSONValue> = new Map();
+
+/**
  * The messages the model receives from a conversation: the last `limit` non-empty messages,
  * without `excludeId` (the reply being generated), starting with a user message.
  */
@@ -470,13 +480,16 @@ export function selectHistory(
     actionResults = new Map(),
   }: HistoryOptions = {},
 ): ChatMessage[] {
-  return historyWindow(messages, limit, excludeId, prompts).map((message): ChatMessage => {
+  const window = historyWindow(messages, limit, excludeId, prompts);
+  const recentFrom = window.length - SERVICE_RESULT_MESSAGES;
+  return window.map((message, index): ChatMessage => {
     if (message.role === 'user') {
       return { role: 'user', content: userContentOf(message, photos, documents) };
     }
+    const results = index >= recentFrom ? actionResults : NO_ACTION_RESULTS;
     return {
       role: 'assistant',
-      content: replyContentOf(message, { timeZone, conversationExists }, actionResults),
+      content: replyContentOf(message, { timeZone, conversationExists }, results),
     };
   });
 }
