@@ -2,6 +2,7 @@ import { MAX_MEMORY_FACTS, type MemoryFact } from '@murphy/shared';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { memoryApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
@@ -61,6 +62,7 @@ function attempt(change: () => Promise<void>, onNotFound?: () => void): Promise<
  * screen opens; each change waits for the server.
  */
 export default function MemoryScreen() {
+  const insets = useSafeAreaInsets();
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   const [request, setRequest] = useState<MemoryPanelRequest | null>(null);
   // Counted once per render: the dates of the facts are read against it.
@@ -155,7 +157,7 @@ export default function MemoryScreen() {
     <ScrollView
       testID="memory-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
       keyboardShouldPersistTaps="handled"
     >
       {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}

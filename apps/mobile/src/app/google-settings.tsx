@@ -2,6 +2,7 @@ import type { CalendarStatusResponse, GoogleStatusResponse } from '@murphy/share
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { calendarApi, googleApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
@@ -68,6 +69,7 @@ interface Written {
  * at its next read: each time it comes on focus, and back to the foreground.
  */
 export default function GoogleSettingsScreen() {
+  const insets = useSafeAreaInsets();
   // The writes of the switch finished so far: a read that started before the last one may hold
   // the value from before it, and does not replace it.
   const writesDone = useRef(0);
@@ -172,7 +174,7 @@ export default function GoogleSettingsScreen() {
     <ScrollView
       testID="google-settings-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       <View style={styles.card}>
         <StateLine status={status} />

@@ -7,9 +7,10 @@ import * as apiClient from '../../src/api/client';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH } from '../../src/theme';
+import { colors, MIN_TOUCH, spacing } from '../../src/theme';
 import { memoryCard } from '../memoryFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
+import { scrollBottomPadding } from '../scrollContent';
 import {
   TEST_SETTINGS,
   nativeSecureStoreMock,
@@ -392,6 +393,23 @@ describe('navigation des réglages', () => {
 });
 
 describe('écran Réglages', () => {
+  it('laisse la place à la barre de navigation sous le défilement (#500)', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    await openSettings();
+
+    expect(scrollBottomPadding('settings-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
+  it('laisse la place à la barre de navigation sous le défilement des Crédits (#500)', async () => {
+    seedSettings();
+    fetchMock.mockImplementation(() => Promise.resolve(json({ facts: memoryCard(0) })));
+    await renderRouter('./src/app', { initialUrl: '/credits' });
+    await screen.findByTestId('credits-screen');
+
+    expect(scrollBottomPadding('credits-screen')).toBe(INSETS.bottom + spacing[4]);
+  });
+
   it('affiche « Code d’accès incorrect. » quand il est ouvert après un code refusé', async () => {
     seedSettings();
 

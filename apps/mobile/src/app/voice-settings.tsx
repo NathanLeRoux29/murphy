@@ -1,6 +1,7 @@
 import { useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { voiceApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
@@ -61,6 +62,7 @@ function ServiceState({ id, text, ready }: { id: string; text: string; ready: bo
  * show). Without voice, only the state and what it means.
  */
 export default function VoiceSettingsScreen() {
+  const insets = useSafeAreaInsets();
   const status = useVoiceStore((state) => state.status);
   const reading = useSpeechStore((state) => state.reading);
   const speechNotice = useSpeechStore((state) => state.notice);
@@ -138,7 +140,7 @@ export default function VoiceSettingsScreen() {
     <ScrollView
       testID="voice-settings-screen"
       style={styles.screen}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       {speechOn && (
         <>
