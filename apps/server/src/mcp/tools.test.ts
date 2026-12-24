@@ -45,7 +45,10 @@ interface Setup {
   serverId: string;
 }
 
-/** The hub with « Notes de test » added, and the tools of the discussion on it. */
+/**
+ * The hub with « Notes de test » added, its tools then with validation as the owner switches it on
+ * (a service comes without), and the tools of the discussion on it.
+ */
 async function setup(): Promise<Setup> {
   const server = await startMcpTestServer();
   closing.push(() => server.close());
@@ -63,6 +66,9 @@ async function setup(): Promise<Setup> {
   });
   closing.push(() => hub.close());
   const serverId = await hub.addRemote({ name: 'Notes de test', url: NOTES_URL });
+  for (const tool of db.mcp.tools(serverId)) {
+    db.mcp.updateTool(serverId, tool.name, { confirm: true });
+  }
   return { db, hub, server, timers, tools: createMcpTools({ db, hub }), serverId };
 }
 

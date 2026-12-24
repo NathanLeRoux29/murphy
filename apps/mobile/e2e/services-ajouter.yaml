@@ -3,8 +3,8 @@
 # http:// est refusée tout de suite ; à l'adresse https://notes.exemple.test/mcp, « Notes de test »
 # (le serveur MCP de test, en mémoire, derrière le faux réseau du serveur de bout en bout) est
 # ajouté : son écran dit « Connecté », ses 3 outils, la lecture seule annoncée de notes_search.
-# « Demander une validation » de notes_search se coupe ; la liste et la ligne des Réglages
-# disent « 1 serveur ».
+# Ses outils arrivent sans validation (#498) : « Demander une validation » de note_create se
+# rallume ; la liste et la ligne des Réglages disent « 1 serveur ».
 # Puis un serveur local, « Dictionnaire de test » : `npx -y murphy-mcp-test --fail-without
 # DICO_CLE`, que le faux runner du serveur de bout en bout lance sans isolement. Sans sa variable,
 # il s'arrête au démarrage : le code de sortie et sa dernière ligne, « DICO_CLE manquante ». Avec
@@ -79,7 +79,7 @@ env:
 - takeScreenshot: services-http-refuse
 
 # La bonne adresse, dans un formulaire neuf (rien n'a été enregistré) : l'écran du serveur,
-# connecté, ses 3 outils allumés avec validation.
+# connecté, ses 3 outils allumés sans validation.
 - back
 - extendedWaitUntil:
     visible:
@@ -112,28 +112,35 @@ env:
 - assertVisible: Cherche dans les notes par mot\.
 - assertVisible: Lecture seule annoncée
 
-# « Demander une validation » de notes_search : allumée, puis coupée.
+# « Demander une validation » : coupée à l'ajout ; celle de note_create se rallume.
 - scrollUntilVisible:
     element:
       text: Demander une validation pour notes_search
     timeout: 10000
 - assertVisible:
     text: Demander une validation pour notes_search
-    checked: true
-- tapOn:
-    text: Demander une validation pour notes_search
-- extendedWaitUntil:
-    visible:
-      text: Demander une validation pour notes_search
-      checked: false
-    timeout: 15000
+    checked: false
 - scrollUntilVisible:
     element:
-      text: note_delete
+      text: Demander une validation pour note_create
     timeout: 10000
 - assertVisible:
     text: Demander une validation pour note_create
-    checked: true
+    checked: false
+- tapOn:
+    text: Demander une validation pour note_create
+- extendedWaitUntil:
+    visible:
+      text: Demander une validation pour note_create
+      checked: true
+    timeout: 15000
+- scrollUntilVisible:
+    element:
+      text: Demander une validation pour note_delete
+    timeout: 10000
+- assertVisible:
+    text: Demander une validation pour note_delete
+    checked: false
 - takeScreenshot: services-notes-de-test
 
 # Retour : la liste puis la ligne des Réglages disent le serveur.

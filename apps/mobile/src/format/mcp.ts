@@ -92,7 +92,7 @@ export function toolHint(
   if (!tool.enabled) return null;
   if (tool.confirm) {
     if (tool.confirmRestored) {
-      return { text: 'Remise par sécurité : tu l’avais coupée.', tone: 'warning' };
+      return { text: 'Remise par sécurité : elle était coupée.', tone: 'warning' };
     }
     return tool.readOnly
       ? {

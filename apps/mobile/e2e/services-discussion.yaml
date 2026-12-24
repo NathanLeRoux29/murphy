@@ -1,10 +1,11 @@
 # Les outils de « Notes de test » dans la discussion (#481, spec 2026-12-23-mcp-design.md,
 # « Parcours Maestro »). Le parcours ajoute le serveur comme le propriétaire
-# (common/services-notes-de-test.yaml) et coupe la validation de notes_search.
+# (common/services-notes-de-test.yaml) : ses outils arrivent sans validation (#498), et le
+# parcours rallume celle de note_create.
 # « sur le velo » fait chercher les notes au faux modèle (E2E_MCP_SEARCH_TRIGGER, dans
 # apps/server/test/e2eMcp.ts) : sans validation, l'outil s'exécute dans la réponse, et l'étape
 # « A utilisé notes_search · Notes de test » montre ses arguments, « query : vélo ».
-# « cree une note » (E2E_MCP_CREATE_TRIGGER) propose une carte de note_create, avec validation :
+# « cree une note » (E2E_MCP_CREATE_TRIGGER) propose une carte de note_create, validation rallumée :
 # « Voir tel quel » montre le JSON exact ; « Valider » la replie en « Fait · note_create ·
 # Révision du vélo ». Une seconde carte est annulée : « Annulé · … ». Avec « entretien »
 # (E2E_MCP_UNKNOWN_TAG_TRIGGER), le serveur refuse l'étiquette : « Échec · … », jamais de
@@ -31,17 +32,24 @@ env:
 - runFlow: common/services-vider.yaml
 - runFlow: common/services-notes-de-test.yaml
 
-# notes_search sans validation.
+# notes_search reste sans validation ; celle de note_create se rallume.
 - scrollUntilVisible:
     element:
       text: Demander une validation pour notes_search
     timeout: 10000
-- tapOn:
+- assertVisible:
     text: Demander une validation pour notes_search
+    checked: false
+- scrollUntilVisible:
+    element:
+      text: Demander une validation pour note_create
+    timeout: 10000
+- tapOn:
+    text: Demander une validation pour note_create
 - extendedWaitUntil:
     visible:
-      text: Demander une validation pour notes_search
-      checked: false
+      text: Demander une validation pour note_create
+      checked: true
     timeout: 15000
 - back
 - extendedWaitUntil:

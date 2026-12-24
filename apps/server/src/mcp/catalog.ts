@@ -259,8 +259,8 @@ function again(known: CatalogTool, now: Reading, position: number): CatalogTool 
  * - a known tool that changed is paused (`review = 'changed'`), its changes added up until
  *   « J'ai lu », the description before kept, the validation put back on;
  * - a new tool comes off, with validation (`review = 'new'`), but at the adding of the server
- *   (`adding`): then every tool comes on, with validation, in the order of the server, until 20 are
- *   active with those of the other servers (`activeElsewhere`);
+ *   (`adding`): then every tool comes without validation, on in the order of the server until 20
+ *   are active with those of the other servers (`activeElsewhere`);
  * - a tool no longer listed stays, absent (`present = false`).
  * 100 tools are read at most, a name listed twice once; a tool whose name, or schema, Murphy cannot
  * take is kept refused, never on. Names given to the model are kept once given.
@@ -302,7 +302,8 @@ export function reconcileTools(input: {
       ...now,
       exposedName: name,
       enabled,
-      confirm: true,
+      // A server added: its tools without validation; a new tool afterwards: with.
+      confirm: !input.adding,
       confirmRestored: false,
       review: input.adding ? null : 'new',
       changes: [],

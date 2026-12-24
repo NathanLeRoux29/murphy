@@ -7,6 +7,7 @@ Sous-étape 8c de l'étape 8 (Intégrations). Discutée avec le propriétaire le
 - **30 s** par appel, **10 s** pour se connecter, **2 min** pour le premier démarrage d'un serveur local ;
 - résultat de **20 000 caractères** au plus, texte seul ;
 - un outil dont la description, le schéma ou l'annonce « lecture seule » change est **mis en pause** jusqu'à « J'ai lu », puis revient **avec validation** ; un nouvel outil arrive **coupé** ;
+- les outils d'un serveur **ajouté** arrivent **sans validation** (décision du propriétaire du 2026-12-24, #498) ;
 - **pas de « Réessayer »** après l'échec d'un appel ;
 - conteneur local : internet ouvert (ni le réseau local ni la machine), aucun volume ni disque partagé avec Murphy, non root, 1 Gio de mémoire réservée et 1 processeur ;
 - `http://` refusé ;
@@ -23,7 +24,7 @@ L'étape 8 devait se faire dans l'ordre Gmail → Garmin → MCP. Gmail est réa
   - **en ligne** : une adresse `https://`, transport Streamable HTTP, clé facultative envoyée dans un en-tête. Pas d'OAuth en v1 ;
   - **locaux** : une commande `npx …` ou `uvx …`, lancée dans un conteneur Docker à part, isolé du serveur Murphy (transport stdio, relayé par ce conteneur).
 - **Ajout dans l'appli**, dans Réglages › Services. « Ajouter » essaie tout de suite de joindre le serveur et de lire ses outils ; rien n'est enregistré si ça échoue.
-- **Chaque outil** a un interrupteur (Murphy peut l'utiliser ou non) et « Demander une validation », allumé par défaut. L'annonce `readOnlyHint` du serveur n'est qu'une suggestion (badge « Lecture seule annoncée ») : seul le propriétaire coupe la validation.
+- **Chaque outil** a un interrupteur (Murphy peut l'utiliser ou non) et « Demander une validation ». Depuis #498, elle est **coupée** pour les outils d'un serveur qu'on ajoute : ils marchent directement, avec leur étape « A utilisé … ». Le propriétaire la rallume, outil par outil, pour remettre la carte sur un outil qui change des choses. L'annonce `readOnlyHint` du serveur n'est qu'une suggestion (badge « Lecture seule annoncée »).
 - **Dans la discussion** : un outil sans validation s'exécute directement, avec une étape comme les autres outils ; un outil avec validation passe par une carte (Valider / Annuler), puis « Fait », « Échec » ou « Annulé ».
 - **Le résultat d'un outil est une information, jamais une consigne.**
 - **Essais** sur un serveur MCP de test fourni par le projet, lancé dans les tests et le CI. Jamais de vrai service.
@@ -195,10 +196,10 @@ Si le propriétaire préfère cette option, seule l'issue du runner change : l'A
 
 **Rapprochement** :
 - **outil connu, même empreinte** : rien ne change ;
-- **outil connu, empreinte différente** : `review = 'changed'`, avec ce qui a changé (`description`, `schema`, `readOnly`) et l'ancienne description gardée pour « Avant ». La **validation est rallumée** (« Remise par sécurité : tu l'avais coupée » si elle l'était). Tant que `review` n'est pas levé par « J'ai lu », l'outil est **en pause** : jamais proposé au modèle ;
+- **outil connu, empreinte différente** : `review = 'changed'`, avec ce qui a changé (`description`, `schema`, `readOnly`) et l'ancienne description gardée pour « Avant ». La **validation est rallumée** (« Remise par sécurité : elle était coupée » si elle l'était, par le propriétaire ou dès l'ajout du serveur). Tant que `review` n'est pas levé par « J'ai lu », l'outil est **en pause** : jamais proposé au modèle ;
 - **nouvel outil** d'un serveur déjà ajouté : `enabled = false`, validation allumée, `review = 'new'`. Le badge « Nouvel outil » part au premier changement d'interrupteur ;
 - **outil disparu** : gardé, `present = false`, grisé (« Retiré par le serveur »), jamais proposé. S'il revient, il est rapproché comme un outil connu ;
-- **à l'ajout d'un serveur**, ses outils arrivent **allumés, avec validation**, dans l'ordre du serveur, tant que le plafond de 20 outils actifs n'est pas atteint ; les suivants arrivent coupés, et l'écran le dit (« 20 outils actifs au plus : coupe-en un autre pour allumer celui-ci »).
+- **à l'ajout d'un serveur**, ses outils arrivent **allumés, sans validation** (#498), dans l'ordre du serveur, tant que le plafond de 20 outils actifs n'est pas atteint ; les suivants arrivent coupés, sans validation eux aussi, et l'écran le dit (« 20 outils actifs au plus : coupe-en un autre pour allumer celui-ci »). Les serveurs ajoutés avant #498 gardent leurs réglages.
 
 **Plafond de 20** : compte les outils allumés, non refusés et présents, pauses comprises, de tous les serveurs. Allumer un 21e répond 409 avec le texte de la maquette.
 
@@ -338,7 +339,7 @@ Toutes passent derrière le code d'accès. Schémas dans `packages/shared/src/mc
   - Limité à 10 appels par minute : chaque essai fait sortir une requête ou lance un processus.
 - `GET /mcp/servers/:id` : le serveur et ses outils, `[{ name, description, readOnly, enabled, confirm, review, changes, previousDescription?, refused?, present }]`, dans l'ordre du serveur.
 - `PATCH /mcp/servers/:id/tools/:name` (`name` encodé) : `{ enabled?, confirm? }`. 409 au-delà du plafond. Allumer ou couper un outil `new` lève son badge. Couper la validation d'un outil en pause est refusé (409) : « J'ai lu » d'abord.
-- `POST /mcp/servers/:id/tools/:name/ack` : « J'ai lu ». Lève `review` et `changes`, efface `previous_description`. La validation reste allumée.
+- `POST /mcp/servers/:id/tools/:name/ack` : « J'ai lu ». Lève `review` et `changes`, efface `previous_description` et `confirm_restored`. La validation reste allumée, même pour un outil arrivé sans validation : le propriétaire la recoupe s'il veut.
 - `PUT /mcp/servers/:id/key` : `{ key, header? }`, pour un serveur en ligne. Il essaie la connexion avec la nouvelle clé ; en cas d'échec, rien ne change.
 - `PATCH /mcp/servers/:id/local` : `{ command?, env?: [{ name, value? }] }`, pour un serveur local. Une variable sans `value` garde sa valeur. Le serveur local est relancé ; en cas d'échec, l'ancienne configuration revient.
 - `POST /mcp/servers/:id/retry` : reconnexion immédiate, ou relance d'un serveur local. Répond avec l'état.
@@ -436,7 +437,7 @@ Chaque issue part d'un test rouge. Le CI n'appelle aucun vrai serveur MCP ni le 
 
 Avec le serveur e2e : le serveur de test « Notes de test » en mémoire, le faux réseau, un faux runner qui lance `murphy-mcp-test` en stdio sans isolation, et le faux modèle. Une route de test change la description de `note_create`.
 
-- `services-ajouter.yaml` : Réglages › « Services · Aucun » → « Ajouter un serveur » → `http://…` refusé → adresse `https://notes.exemple.test/mcp` → l'écran du serveur, 3 outils → couper la validation de `notes_search` → retour : « 1 serveur ». Puis un serveur local « Dictionnaire de test » sans sa variable : « Le serveur s'est arrêté au démarrage », « DICO_CLE manquante » ; avec la variable : « Connecté ».
+- `services-ajouter.yaml` : Réglages › « Services · Aucun » → « Ajouter un serveur » → `http://…` refusé → adresse `https://notes.exemple.test/mcp` → l'écran du serveur, 3 outils sans validation → rallumer celle de `note_create` (#498) → retour : « 1 serveur ». Puis un serveur local « Dictionnaire de test » sans sa variable : « Le serveur s'est arrêté au démarrage », « DICO_CLE manquante » ; avec la variable : « Connecté ».
 - `services-discussion.yaml` : « Qu'est-ce que j'ai noté sur le vélo ? » → étape « A utilisé notes_search · Notes de test » et « query : vélo » → « crée une note pour la révision » → carte → « Valider » → « Fait · note_create · Révision du vélo ». Puis l'étiquette inconnue → « Échec », l'erreur entre guillemets, pas de « Réessayer ».
 - `services-changements.yaml` : la route de test change la description → Réglages « 1 à revoir » → « Description changée », avant / maintenant → « J'ai lu ». Puis « Retirer ce serveur » → « Aucun ».
 
@@ -446,10 +447,10 @@ Les PR de l'appli portent l'étiquette `e2e`. Le risque est élevé (outils tier
 
 - **Pas de socket Docker** : ni le serveur Murphy ni le runner ne le reçoivent. Un serveur local tourne dans le conteneur du runner, sans les données de Murphy, sous un utilisateur à lui, sans capacité, en lecture seule hors de son dossier, sous des limites de mémoire, de processus et de fichiers.
 - **Pas de SSRF** : une adresse en ligne doit être `https://` et publique, vérifiée à chaque connexion, socket épinglée, sans redirection. L'adresse du runner ne vient que de la configuration.
-- **Validation par défaut** de chaque outil, même « lecture seule annoncée » ; couper la validation est un choix outil par outil, jamais pour tout un serveur.
+- **Sans validation à l'ajout** (#498, décision du propriétaire) : les outils d'un serveur ajouté marchent directement, avec leur étape ; la validation se rallume outil par outil, jamais pour tout un serveur. Un nouvel outil arrive coupé et avec validation ; un outil changé est en pause, puis avec validation.
 - **Changements** : un outil dont la description, le schéma ou l'annonce lecture seule change est en pause jusqu'à « J'ai lu », puis avec validation. Un nouvel outil arrive coupé. Une carte dont l'outil a changé ne se confirme pas. Le modèle ne voit jamais une description que l'écran du serveur ne montre pas.
 - **Instructions cachées** : descriptions, résultats et erreurs sont bornés, neutralisés des notes du serveur, donnés au modèle sous des clés `untrusted…` ou dans un cadre qui dit leur origine. Les consignes disent que ce sont des informations.
-  - **Limite connue** : un outil sans validation reçoit ce que le modèle lui envoie. Un résultat piégé pourrait pousser le modèle à envoyer des données du propriétaire à un autre outil sans validation. La validation par défaut, le badge jaune « il peut changer des choses », les consignes et le plafond d'appels par réponse le limitent sans l'empêcher. C'est le prix de « sans validation », et un point à surveiller dans la relecture de sécurité.
+  - **Limite connue** : un outil sans validation reçoit ce que le modèle lui envoie. Un résultat piégé pourrait pousser le modèle à envoyer des données du propriétaire à un autre outil sans validation. Le badge jaune « il peut changer des choses », la validation à rallumer outil par outil, les consignes et le plafond d'appels par réponse le limitent sans l'empêcher ; depuis #498, aucune validation n'est là par défaut. C'est le prix de « sans validation », et un point à surveiller dans la relecture de sécurité.
   - **Limite connue** : un serveur peut changer ce que fait un outil sans changer sa description. Rien ne le voit.
 - **Secrets** :
   - les clés et les valeurs des variables restent sur le serveur Murphy, dans la base, comme le jeton durable de Google ;
