@@ -16,7 +16,7 @@ const READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
 const APK_NAME = /^murphy-\d+\.\d+\.\d+\.apk$/;
 
 /** Why a `latest.json` that is there is not read: for the log, never its content. */
-export type UnreadableReason = 'not_a_file' | 'too_large' | 'invalid';
+type UnreadableReason = 'not_a_file' | 'too_large' | 'invalid';
 
 export interface ReleaseLog {
   warn(details: { reason: UnreadableReason }, message: string): void;
