@@ -1,25 +1,15 @@
-import type {
-  TrainingExerciseProgressResponse,
-  TrainingHistoryResponse,
-  TrainingPain,
-  TrainingSessionDetail,
-} from '@murphy/shared';
+import type { TrainingHistoryResponse, TrainingPain, TrainingSessionDetail } from '@murphy/shared';
 import { router } from 'expo-router';
 import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { trainingApi } from '../api';
-import {
-  formatKg,
-  historySessionMeta,
-  historySessionTitle,
-  progressExerciseOf,
-  sessionsDoneLabel,
-} from '../format/training';
+import { historySessionMeta, historySessionTitle, sessionsDoneLabel } from '../format/training';
+import { NO_PROGRESS, progressLines, type ProgressLine } from '../format/trainingProgress';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Icon } from './Icon';
 import { ChevronRight } from './icons';
-import { LineChart } from './LineChart';
+import { ProgressRow } from './TrainingProgressRows';
 import { SectionHeader, SessionTypeIcon, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
 import { RefreshFailed } from './RefreshFailed';
@@ -66,33 +56,35 @@ function SessionExercises({ exercises }: { exercises: TrainingSessionDetail['exe
   );
 }
 
-/** What the tab shows: the history, the pains by id (to name them), and the progress. */
+/** What the tab shows: the history, the pains by id (to name them), and the lines of progress. */
 interface HistoryData {
   history: TrainingHistoryResponse;
   pains: ReadonlyMap<string, TrainingPain>;
-  progress: TrainingExerciseProgressResponse | null;
+  /** `null` when their read failed. */
+  progress: ProgressLine[] | null;
 }
 
 /**
- * The history, then the progress of the exercise of the moment. The pains only name those noted
- * during a session, and the progress is a curve under the history: when their read fails, they
- * are left out and the history stays.
+ * The history, the pains and the progress, read together. The pains only name those noted during
+ * a session, and the progress is a section under the history: when their read fails, they are
+ * left out and the history stays.
  */
 async function readHistory(): Promise<HistoryData> {
-  const [history, pains] = await Promise.all([
+  const [history, pains, progress] = await Promise.all([
     trainingApi.getHistory(),
     trainingApi.getPains().catch(() => []),
+    trainingApi.getProgress().then(progressLines, () => null),
   ]);
-  const exerciseId = progressExerciseOf(history);
-  const progress =
-    exerciseId === null ? null : await trainingApi.getProgress(exerciseId).catch(() => null);
   return { history, pains: new Map(pains.map((pain) => [pain.id, pain])), progress };
 }
 
+/** How many lines of progress the tab shows before « Voir tous les progrès » (design, « Appli »). */
+const PREVIEW_LINES = 3;
+
 /**
  * The tab « Historique » (#328, mockup section 1): the sessions done of the active program, by
- * week, the most recent first, each week with how many it planned; then the curve of the progress
- * of the exercise most recently done with a load. The server sends the weeks the most recent first
+ * week, the most recent first, each week with how many it planned; then the section « Progrès »
+ * (#529). The server sends the weeks the most recent first
  * but the sessions of a week the oldest first: they are turned round here.
  */
 export function TrainingHistory({
@@ -172,60 +164,63 @@ export function TrainingHistory({
           )}
         </View>
       ))}
-      {progress !== null && <Progress progress={progress} />}
+      {progress !== null && <ProgressPreview lines={progress} />}
     </View>
   );
 }
 
-/** The curve of the heaviest load of an exercise, session by session. */
-function Progress({ progress }: { progress: TrainingExerciseProgressResponse }) {
-  const loads = progress.points.flatMap((point) =>
-    point.maxLoadKg === null ? [] : [point.maxLoadKg],
-  );
-  const first = loads[0];
-  const last = loads[loads.length - 1];
-  if (first === undefined || last === undefined) return null;
-  const sessions = `${String(loads.length)} ${loads.length > 1 ? 'séances' : 'séance'}`;
+/**
+ * The section « Progrès » of the tab (mockup, parts 1 and 5): the 3 lines done the most recently,
+ * then « Voir tous les progrès (N) », which opens the Progrès screen; before any set noted, what
+ * will come there.
+ */
+function ProgressPreview({ lines }: { lines: readonly ProgressLine[] }) {
   return (
     <View>
       <SectionHeader title="Progrès" />
-      <View style={[trainingStyles.card, styles.chartCard]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${progress.name}, charge max`}
-          accessibilityHint="Ouvre la fiche de l’exercice"
-          style={styles.progressTitle}
-          onPress={() => {
-            openExercise(progress.exerciseId);
-          }}
-        >
-          <Text style={trainingStyles.hint}>{`${progress.name}, charge max`}</Text>
-          <Icon icon={ChevronRight} size={iconSize.small} color={colors.textSecondary} />
-        </Pressable>
-        <LineChart
-          values={loads}
-          min={Math.min(...loads)}
-          max={Math.max(...loads)}
-          color={colors.accent}
-          label={`De ${formatKg(first)} à ${formatKg(last)} en ${sessions}`}
-          startLabel={formatKg(first)}
-          endLabel={formatKg(last)}
-          height={70}
-          dots
-        />
+      <View style={trainingStyles.card}>
+        {lines.length === 0 ? (
+          <Text style={styles.noProgress}>{NO_PROGRESS}</Text>
+        ) : (
+          <>
+            {lines.slice(0, PREVIEW_LINES).map((line) => (
+              <ProgressRow key={line.key} line={line} withCount={false} />
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Voir tous les progrès (${String(lines.length)})`}
+              style={styles.more}
+              onPress={() => {
+                router.push('/progress');
+              }}
+            >
+              <Text
+                style={styles.moreText}
+              >{`Voir tous les progrès (${String(lines.length)})`}</Text>
+              <Icon icon={ChevronRight} size={iconSize.small} color={colors.accent} />
+            </Pressable>
+          </>
+        )}
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  chartCard: { padding: spacing[3], gap: spacing[1] },
-  progressTitle: {
-    minHeight: MIN_TOUCH,
+  noProgress: {
+    color: colors.textSecondary,
+    fontFamily: fontFamily.regular,
+    fontSize: fontSize.caption,
+    padding: spacing[4],
+  },
+  more: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: spacing[1],
   },
+  moreText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
   exercises: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing[2], marginTop: spacing[2] },
   chip: {
     minHeight: CHIP_HEIGHT,

@@ -1,4 +1,5 @@
 import type { TrainingSessionType } from '@murphy/shared';
+import type { LucideIcon } from 'lucide-react-native';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -24,17 +25,36 @@ const TYPE_ICONS = {
   rest: Moon,
 } as const;
 
-/** The tile of a session's kind: its Lucide icon, violet, or grey for a day of rest. */
-export function SessionTypeIcon({ type }: { type: TrainingSessionType | 'rest' }) {
+/** A tile of the training: a Lucide icon on its dark square, violet unless told otherwise. */
+export function IconTile({
+  icon,
+  color = colors.accent,
+  testID,
+}: {
+  icon: LucideIcon;
+  color?: string;
+  testID?: string;
+}) {
   return (
     <View style={styles.typeTile}>
       <Icon
-        icon={TYPE_ICONS[type]}
+        icon={icon}
         size={iconSize.menu}
-        color={type === 'rest' ? colors.textSecondary : colors.accent}
-        testID={`training-type-${type}`}
+        color={color}
+        {...(testID !== undefined && { testID })}
       />
     </View>
+  );
+}
+
+/** The tile of a session's kind: its Lucide icon, violet, or grey for a day of rest. */
+export function SessionTypeIcon({ type }: { type: TrainingSessionType | 'rest' }) {
+  return (
+    <IconTile
+      icon={TYPE_ICONS[type]}
+      color={type === 'rest' ? colors.textSecondary : colors.accent}
+      testID={`training-type-${type}`}
+    />
   );
 }
 

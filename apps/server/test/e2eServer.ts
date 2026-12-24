@@ -67,6 +67,7 @@ import { type FakeRunner, startFakeRunner } from './fakeRunner.js';
 import { e2eAppUpdateRoutes } from './e2eAppUpdates.js';
 import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
 import { E2E_MCP_HOST, e2eMcpRoutes, mcpScenario } from './e2eMcp.js';
+import { e2eTrainingRoutes } from './e2eTraining.js';
 import { mcpLocalNetwork } from './mcpLocalNetwork.js';
 import {
   e2eMailRoutes,
@@ -1541,6 +1542,8 @@ export async function startE2eServer({
     // The versions of the app: none at first, the test route announces one.
     const appUpdatesDir = join(dataDir, 'apk');
     const appUpdateRoutes = e2eAppUpdateRoutes(appUpdatesDir);
+    // A month of training done, noted on demand by the flows of the progress.
+    const trainingRoutes = e2eTrainingRoutes(join(dataDir, 'murphy.sqlite'));
     // The event dedicated to the modification scenario, on its own day: no other scenario reads
     // it, and it alone is moved.
     const primaryId = google.calendars.find((one) => one.primary === true)?.id ?? '';
@@ -1615,12 +1618,14 @@ export async function startE2eServer({
         },
         extraTools: [createTestWriteTool()],
         // The test routes that drop an important mail, then read the inbox at once, that give
-        // the batch last claimed, that play a scenario of « Notes de test », and that announce a
-        // version of the app (`E2E_APP_UPDATE_ROUTE`).
+        // the batch last claimed, that play a scenario of « Notes de test », that announce a
+        // version of the app (`E2E_APP_UPDATE_ROUTE`), and that note a month of training
+        // (`E2E_TRAINING_PROGRESS_ROUTE`).
         extraRoutes: (app, options, done) => {
           void app.register(mailRoutes, options);
           void app.register(notesRoutes);
           void app.register(appUpdateRoutes);
+          void app.register(trainingRoutes);
           done();
         },
         // The online MCP servers: only the address of « Notes de test » leads anywhere.

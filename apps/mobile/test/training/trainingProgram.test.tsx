@@ -70,8 +70,7 @@ async function openScreen(state: Server = { program: running, profile }): Promis
     if (request.path === '/training/profile') return json({ profile: state.profile });
     if (request.path === '/training/history') return json(history);
     if (request.path === '/training/pains') return json({ pains: [] });
-    if (request.path.startsWith('/training/progress/'))
-      return json({ exerciseId: '', name: '', points: [] });
+    if (request.path === '/training/progress') return json({ exercises: [], runs: [] });
     if (request.path === '/conversations') return json({ conversations: [] });
     if (request.path.endsWith('/messages')) return json({ messages: [] });
     throw new Error(`Requête inattendue : ${request.path}`);

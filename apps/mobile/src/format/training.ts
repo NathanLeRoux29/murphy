@@ -9,7 +9,6 @@ import {
   programWeekOf,
   type TrainingActiveProgramResponse,
   type TrainingAvailability,
-  type TrainingHistoryResponse,
   type TrainingPain,
   type TrainingPainLog,
   type TrainingPhase,
@@ -267,26 +266,6 @@ export function historySessionMeta(
 /** « 2 séances sur 5 », « 1 séance sur 4 ». */
 export function sessionsDoneLabel(done: number, planned: number): string {
   return `${String(done)} ${done > 1 ? 'séances' : 'séance'} sur ${String(planned)}`;
-}
-
-/**
- * The exercise whose progress the history shows: the most recent one of the catalog done with a
- * load. `null` when none.
- */
-export function progressExerciseOf(history: TrainingHistoryResponse): string | null {
-  // The weeks come the most recent first, and the sessions of a week the oldest first.
-  for (const week of history.weeks) {
-    for (const session of [...week.sessions].reverse()) {
-      for (const exercise of session.exercises) {
-        if (exercise.exerciseId === null) continue;
-        const loaded = session.setLogs.some(
-          (set) => set.sessionExerciseId === exercise.id && set.loadKg !== null,
-        );
-        if (loaded) return exercise.exerciseId;
-      }
-    }
-  }
-  return null;
 }
 
 /** Where the cycle stands: « Semaine 3 sur 12 · phase « reprise » ». */
