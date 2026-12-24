@@ -1,4 +1,4 @@
-import { answerOf, isPhantom } from '../../src/voice/answers';
+import { answerOf, isPhantom, isShortAnswer } from '../../src/voice/answers';
 
 describe('réponse à voix haute à une carte (#415)', () => {
   it.each(['oui', 'oui vas-y', 'vas-y', 'confirme', 'd’accord', 'c’est bon'])(
@@ -136,6 +136,22 @@ describe('phrases fantômes de la reconnaissance (#415)', () => {
     '« %s » est une vraie phrase',
     (heard) => {
       expect(isPhantom(heard)).toBe(false);
+    },
+  );
+});
+
+describe('réponse courte à une carte (#522)', () => {
+  it.each(['', 'Hein ?', 'Peut-être.', 'Euh, attends voir.', 'Oui, annule.'])(
+    '« %s » est courte : la carte redemande « oui ou non ? »',
+    (heard) => {
+      expect(isShortAnswer(heard)).toBe(true);
+    },
+  );
+
+  it.each(['Non, mets-le plutôt à onze heures.', 'Attends, ajoute aussi du pain.'])(
+    '« %s » est une demande à part entière',
+    (heard) => {
+      expect(isShortAnswer(heard)).toBe(false);
     },
   );
 });

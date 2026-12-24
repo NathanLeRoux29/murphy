@@ -138,6 +138,8 @@ export interface LlmClient {
     messages: ChatMessage[];
     signal: AbortSignal;
     tools?: ChatTools;
+    /** Added to every request of the reply, as for `complete` (`NO_THINKING`). */
+    extraBody?: Record<string, JSONValue> | undefined;
   }): AsyncIterable<LlmChunk>;
   /**
    * Complete, non-streamed response, for the title. `extraBody` adds its fields to the request
@@ -183,6 +185,21 @@ const fetchWithoutRedirect: typeof fetch = (input, init) =>
 /** The provider's name: its key in `providerOptions` passes extra fields into the request body. */
 const PROVIDER_NAME = 'llm';
 
+/**
+ * The request field that turns the reasoning of the model off (#523), as vLLM and SGLang read it
+ * for the chat template of GLM and Qwen3 (`pnpm smoke --no-thinking=chat_template_kwargs`): for
+ * the replies said aloud, where a silent reasoning only delays the voice, and for the small calls
+ * (titles, greetings, the sorting of the mails).
+ */
+export const NO_THINKING: Record<string, JSONValue> = Object.freeze({
+  chat_template_kwargs: Object.freeze({ enable_thinking: false }),
+});
+
+/** The provider options that carry `extraBody` into the request body, if any. */
+function bodyOptions(extraBody: Record<string, JSONValue> | undefined) {
+  return extraBody === undefined ? {} : { providerOptions: { [PROVIDER_NAME]: extraBody } };
+}
+
 export function createChatModel(config: Config['llm']) {
   const provider = createOpenAICompatible({
     name: PROVIDER_NAME,
@@ -206,7 +223,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
   const random = options.random ?? (() => Math.random());
 
   return {
-    async *streamChat({ instructions, messages, signal, tools }) {
+    async *streamChat({ instructions, messages, signal, tools, extraBody }) {
       // A consumer that stops iterating (break, throw) does not make the SDK cancel
       // the request: this controller does, whatever way the iteration ends.
       const upstream = new AbortController();
@@ -224,6 +241,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
           messages,
           abortSignal,
           onError: ignore,
+          ...bodyOptions(extraBody),
           ...loop,
         });
         // The text-only stream ends normally on every failure: only the full stream reports them.
@@ -273,7 +291,7 @@ export function createLlmClient(config: Config['llm'], options: LlmClientOptions
           instructions,
           prompt,
           abortSignal: signal,
-          ...(extraBody === undefined ? {} : { providerOptions: { [PROVIDER_NAME]: extraBody } }),
+          ...bodyOptions(extraBody),
         });
         return result.text;
       } catch (error) {

@@ -1399,6 +1399,14 @@ describe('SPOKEN_INSTRUCTIONS', () => {
     }
   });
 
+  it('write the version asked for in full, after one sentence for the ear alone (#523)', () => {
+    const rule = SPOKEN_INSTRUCTIONS.split('\n').find((line) => line.includes('version écrite'));
+    expect(rule).toContain('en entier');
+    expect(rule).toContain('« Je l’ai écrite dans la discussion. »');
+    expect(rule).toContain('ligne vide');
+    expect(rule).toContain('lue à voix haute');
+  });
+
   it('end a reply that proposes a card with a sentence that sums it up and « Je confirme ? »', () => {
     const rule = SPOKEN_INSTRUCTIONS.split('\n').find((line) => line.includes('carte'));
     expect(rule).toContain('résume');

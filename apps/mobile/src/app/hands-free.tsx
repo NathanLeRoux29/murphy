@@ -45,7 +45,10 @@ const SUBS: Readonly<Record<Exclude<HandsFreePhase, 'thinking' | 'opening'>, str
   paused: 'Touche Reprendre pour continuer.',
 };
 
-/** Rendered while the mode is open: the screen stays on. */
+/**
+ * Rendered while the mode listens, thinks or speaks: the screen stays on. Paused, it may go off
+ * as usual (#523).
+ */
 function KeepAwake() {
   useKeepAwake(undefined, { suppressDeactivateWarnings: true });
   return null;
@@ -177,7 +180,7 @@ export default function HandsFreeScreen() {
       style={[styles.screen, { paddingTop: insets.top + spacing[3] }]}
       onPress={cuttable ? interrupt : undefined}
     >
-      <KeepAwake />
+      {phase === 'paused' ? null : <KeepAwake />}
       <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
         {`Mains libres · ${title}`}
       </Text>

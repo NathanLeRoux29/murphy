@@ -22,6 +22,9 @@ import { LEVEL_POLL_MS, useVoiceRecorder, type VoiceRecorder } from './useVoiceR
 /** A reply that ended without text nor a message of the store: it is said all the same. */
 const REPLY_FAILED = 'Murphy n’a pas pu répondre. Réessaie.';
 
+/** The conversation of the mode could not be opened again: nothing is sent elsewhere (#522). */
+const CONVERSATION_LOST = 'Je n’arrive pas à rouvrir la discussion. Réessaie.';
+
 /** The cards of a reply still waiting for the owner, said aloud: a deletion asks for a plain « oui ». */
 function askingCards(actions: readonly Action[] | undefined): AskingCard[] {
   return (actions ?? [])
@@ -49,6 +52,35 @@ function outcomeOf(key: string | undefined): ReplyOutcome {
     return { kind: 'reply', text: reply.content, pending: askingCards(reply.actions) };
   }
   return { kind: 'failed', notice: state.error ?? REPLY_FAILED };
+}
+
+/**
+ * Right after a decision: the reply of the turn of Murphy it started, if any (a card of a service,
+ * a week validated: `actionCard.ts`), once no turn is asked nor streams any more; `null` when
+ * none goes on (#522). The turn is asked synchronously by the decision, its reply streams once its
+ * conversation is read: the store counts it in between (`turnsStarting`).
+ */
+function followUp(): Promise<ReplyOutcome> | null {
+  const initial = useMessageStore.getState();
+  if (!initial.replying && initial.turnsStarting === 0) return null;
+  return new Promise((resolve) => {
+    /** The bubble of the reply, once it streams. */
+    let key: string | undefined;
+    const settled = (state: typeof initial): boolean => {
+      if (state.replying) {
+        key ??= state.keys.at(-1);
+        return false;
+      }
+      if (state.turnsStarting > 0) return false;
+      // Refused before any reply (another one under way, a conversation left): nothing to read.
+      resolve(key === undefined ? { kind: 'stopped' } : outcomeOf(key));
+      return true;
+    };
+    if (settled(initial)) return;
+    const unsubscribe = useMessageStore.subscribe((state) => {
+      if (settled(state)) unsubscribe();
+    });
+  });
 }
 
 /** How long the phone vibrates when the voice cannot say what went wrong (#515). */
@@ -149,6 +181,13 @@ function createAppHandsFree(
     async send(text) {
       // A reply already under way in the conversation opened over: its end first.
       await whenIdle();
+      // Another conversation opened meanwhile (a notification touched): the mode's, first (#522).
+      if (conversation !== null && useMessageStore.getState().conversationId !== conversation) {
+        await useMessageStore.getState().open(conversation);
+        if (useMessageStore.getState().conversationId !== conversation) {
+          return { kind: 'failed', notice: CONVERSATION_LOST };
+        }
+      }
       if (conversation === null) {
         const created = await useConversationStore.getState().create();
         if (!created.ok) return { kind: 'failed', notice: created.message };
@@ -172,6 +211,7 @@ function createAppHandsFree(
     },
     decide,
     stillPending,
+    followUp,
     buzz: () => {
       Vibration.vibrate(BUZZ_MS);
     },
