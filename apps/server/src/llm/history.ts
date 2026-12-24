@@ -369,6 +369,13 @@ const SHOWN_PHOTO_MESSAGES = 2;
 const HISTORY_LIMIT = 50;
 
 /**
+ * How many characters the messages before the last one weigh together, at most, as the model
+ * receives them (#524): long replies of the training or of a search, the results of the services,
+ * would otherwise make every turn heavier. The oldest go first.
+ */
+const HISTORY_CHAR_BUDGET = 60_000;
+
+/**
  * How many of the last messages of the window still carry what a service answered to their cards
  * done (`serviceResult`, up to 20 000 characters each): the card, Murphy's follow-up, and one
  * exchange after. Older, a card keeps its title and label only: the text of a service neither
@@ -460,12 +467,39 @@ export interface HistoryOptions {
    * each told in the note of its action (`toldAction`, #499). None by default.
    */
   actionResults?: ReadonlyMap<string, JSONValue>;
+  /** The budget of characters of the messages before the last one (`HISTORY_CHAR_BUDGET`). */
+  budget?: number;
+}
+
+/** What a message weighs, in characters of its text: an image counts for nothing. */
+function weightOf({ content }: ChatMessage): number {
+  if (typeof content === 'string') return content.length;
+  return content.reduce((sum, part) => sum + (part.type === 'text' ? part.text.length : 0), 0);
+}
+
+/**
+ * The last messages within the budget: the last one always, then those before it, from the most
+ * recent, as long as they fit together; then from a message of the owner, as the window starts.
+ */
+function withinBudget(messages: readonly ChatMessage[], budget: number): ChatMessage[] {
+  const last = messages.length - 1;
+  let from = last;
+  let weight = 0;
+  for (const message of messages.slice(0, Math.max(last, 0)).reverse()) {
+    weight += weightOf(message);
+    if (weight > budget) break;
+    from -= 1;
+  }
+  const kept = messages.slice(Math.max(from, 0));
+  const firstUser = kept.findIndex(({ role }) => role === 'user');
+  return firstUser === -1 ? [] : kept.slice(firstUser);
 }
 
 /**
  * Picks what the model receives from a conversation: the last `limit` non-empty messages (a
  * reply without text that proposed an action is not empty, nor a message of the owner made of
- * photos or documents alone), without `excludeId` (the reply being generated), starting with a user message.
+ * photos or documents alone), without `excludeId` (the reply being generated), those before the
+ * last one within the budget of characters (`HISTORY_CHAR_BUDGET`), starting with a user message.
  */
 export function selectHistory(
   messages: readonly Message[],
@@ -478,11 +512,13 @@ export function selectHistory(
     documents = new Map(),
     prompts,
     actionResults = new Map(),
+    budget = HISTORY_CHAR_BUDGET,
   }: HistoryOptions = {},
 ): ChatMessage[] {
   const window = historyWindow(messages, limit, excludeId, prompts);
+  // Counted on the window before the budget: the same last messages keep their results.
   const recentFrom = window.length - SERVICE_RESULT_MESSAGES;
-  return window.map((message, index): ChatMessage => {
+  const told = window.map((message, index): ChatMessage => {
     if (message.role === 'user') {
       return { role: 'user', content: userContentOf(message, photos, documents) };
     }
@@ -492,4 +528,5 @@ export function selectHistory(
       content: replyContentOf(message, { timeZone, conversationExists }, results),
     };
   });
+  return withinBudget(told, budget);
 }

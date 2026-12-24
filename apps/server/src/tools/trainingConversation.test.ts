@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { readSse, startTestServer, type TestServer } from '../../test/helpers.js';
 import { toolContext } from '../../test/toolContext.js';
 import { gym, PROFILE, run, seedCatalog } from '../../test/trainingTools.js';
-import { trainingInstructions } from '../llm/chatInstructions.js';
+import { TRAINING_READ_INSTRUCTIONS, trainingInstructions } from '../llm/chatInstructions.js';
 import { createTrainingProgramTool, TRAINING_PROGRAM_TOOL_NAME } from './trainingPlan.js';
 import { TRAINING_READ_TOOL_NAME } from './trainingRead.js';
 import { TRAINING_SESSION_CHANGE_TOOL_NAME } from './trainingSession.js';
@@ -88,8 +88,9 @@ describe('the training tools in a conversation with the fake model', () => {
 
     const events = await ask(server, 'Prépare-moi un programme pour un trail.');
 
-    const system = streamedBody(server, 0).messages[0];
-    expect(system?.content).toContain(trainingInstructions(false));
+    // The writes of the training, and their rules, come once the reply has read it (#524).
+    expect(streamedBody(server, 0).messages[0]?.content).toContain(TRAINING_READ_INSTRUCTIONS);
+    expect(streamedBody(server, 1).messages[0]?.content).toContain(trainingInstructions(false));
     const read = streamedBody(server, 1).messages.find((message) => message.role === 'tool');
     expect(JSON.parse(read?.content as string)).toMatchObject({
       ok: true,
@@ -115,6 +116,11 @@ describe('the training tools in a conversation with the fake model', () => {
   it('never creates the program twice when the server stopped after its write', async () => {
     const server = await trainingServer();
     server.fake.enqueueStream(
+      // The writes of the training come once the reply has read it (#524).
+      {
+        kind: 'toolCalls',
+        calls: [{ name: TRAINING_READ_TOOL_NAME, arguments: '{"part":"overview"}' }],
+      },
       {
         kind: 'toolCalls',
         calls: [{ name: TRAINING_PROGRAM_TOOL_NAME, arguments: JSON.stringify(PROGRAM) }],
@@ -181,6 +187,11 @@ describe('the training tools in a conversation with the fake model', () => {
     const session = server.db.training.week(program.id, 1)[0];
     if (session === undefined) throw new Error('No session.');
     server.fake.enqueueStream(
+      // The writes of the training come once the reply has read it (#524).
+      {
+        kind: 'toolCalls',
+        calls: [{ name: TRAINING_READ_TOOL_NAME, arguments: '{"part":"overview"}' }],
+      },
       {
         kind: 'toolCalls',
         calls: [

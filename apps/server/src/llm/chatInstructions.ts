@@ -185,6 +185,17 @@ export function trainingInstructions(webSearch: boolean): string {
 }
 
 /**
+ * The one block of the training while only `training_read` is offered (#524): the tools that write
+ * the training, and the whole rules (`trainingInstructions`), come in the reply once it has read,
+ * or from the start in a conversation of the training. A request without anything of the training
+ * (« ajoute du lait ») stays light.
+ */
+export const TRAINING_READ_INSTRUCTIONS = [
+  "Consignes pour l'entraînement (muscu, renfo, course, trail) :",
+  `- Pour toute question ou demande sur l'entraînement (programme, séance, douleur, exercices), lis-le d'abord avec ${TRAINING_READ_TOOL_NAME} (part overview d'abord) : ne devine jamais une séance, une charge ni un relevé. Les outils pour le modifier, avec leurs consignes, te sont donnés juste après cette lecture.`,
+].join('\n');
+
+/**
  * The server's fixed rules for the memory card, sent right after the personality, then the card
  * itself (`memoryCardSection`), whenever `memory` is offered. Not part of the personality: the
  * owner can rewrite it without losing them, nor the card.
@@ -432,8 +443,11 @@ export interface InstructionBlocks {
    * rules then. Not when not given.
    */
   documents?: boolean | undefined;
-  /** Whether the model is offered the training tools: their rules then. Not when not given. */
-  training?: boolean | undefined;
+  /**
+   * Whether the model is offered the training tools: their rules then; `read` while it is offered
+   * `training_read` alone, the others held back (#524): the short block then. Not when not given.
+   */
+  training?: boolean | 'read' | undefined;
   /**
    * The services plugged in (MCP), when one of their tools is offered or one cannot be reached:
    * their rules then, with each service and its state. Not when not given.
@@ -488,7 +502,11 @@ export function chatInstructions(
     CALCULATE_INSTRUCTIONS,
     LISTS_INSTRUCTIONS,
     REMINDERS_INSTRUCTIONS,
-    ...(training === true ? [trainingInstructions(webSearch)] : []),
+    ...(training === true
+      ? [trainingInstructions(webSearch)]
+      : training === 'read'
+        ? [TRAINING_READ_INSTRUCTIONS]
+        : []),
     ...(memoryCard === undefined ? [] : [MEMORY_INSTRUCTIONS, memoryCardSection(memoryCard)]),
     ...(photos === true ? [PHOTO_INSTRUCTIONS] : []),
     ...(documents === true ? [DOCUMENT_INSTRUCTIONS] : []),
