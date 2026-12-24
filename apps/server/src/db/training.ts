@@ -27,6 +27,8 @@ import {
   type TrainingFeedback,
   type TrainingHistoryResponse,
   type TrainingPainLog,
+  type TrainingProgressKind,
+  type TrainingProgressResponse,
   trainingPhaseSchema,
   trainingPhaseDescriptionSchema,
   MAX_TRAINING_PHASES,
@@ -39,6 +41,7 @@ import {
 import { and, asc, count, desc, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import type { DrizzleDb } from './client';
+import { exerciseSearchKey } from './exercises';
 import { readJson } from './json';
 import {
   trainingFeedback,
@@ -107,6 +110,93 @@ const kgOf = (grams: number | null) => (grams === null ? null : grams / 1_000);
 /** An instant the app sent (a set or an answer queued offline), or now. */
 const instantOr = (at: string | undefined, now: () => number) =>
   at === undefined ? now() : Date.parse(at);
+
+/** A set noted of an exercise, with its session done, as the progress reads it. */
+interface ProgressSetRow {
+  sessionId: string;
+  day: string;
+  exerciseId: string | null;
+  name: string;
+  reps: number | null;
+  loadGrams: number | null;
+  durationSeconds: number | null;
+}
+
+/**
+ * Who an exercise is across sessions: an entry of the catalog by its id; one outside it by its
+ * name, as the search compares names (case and accents aside).
+ */
+function progressKey(row: { exerciseId: string | null; name: string }): string {
+  if (row.exerciseId !== null) return `exercise:${row.exerciseId}`;
+  return `name:${exerciseSearchKey(row.name) || row.name}`;
+}
+
+/**
+ * The kind of an exercise, on all its sets: a load once a set weighed more than 0 kg (a set at
+ * 0 kg is at body weight), else timed once a set had a duration, else at body weight.
+ */
+function progressKind(sets: readonly ProgressSetRow[]): TrainingProgressKind {
+  if (sets.some((set) => (set.loadGrams ?? 0) > 0)) return 'load';
+  if (sets.some((set) => set.durationSeconds !== null)) return 'duration';
+  return 'reps';
+}
+
+/** The measure of a kind in one session: the heaviest load (kg), the most reps, the longest set. */
+function progressValue(kind: TrainingProgressKind, sets: readonly ProgressSetRow[]): number {
+  const measure = (set: ProgressSetRow) => {
+    if (kind === 'load') return (set.loadGrams ?? 0) / 1_000;
+    if (kind === 'duration') return set.durationSeconds ?? 0;
+    return set.reps ?? 0;
+  };
+  return Math.max(0, ...sets.map(measure));
+}
+
+/**
+ * The curves of the exercises from their sets noted, read in the order of the sessions: the
+ * exercise done the latest first, then the one with the most sessions, then by name.
+ */
+function progressExercises(sets: readonly ProgressSetRow[]): TrainingProgressResponse['exercises'] {
+  const byExercise = new Map<string, ProgressSetRow[]>();
+  for (const set of sets) {
+    const key = progressKey(set);
+    const exerciseSets = byExercise.get(key) ?? [];
+    exerciseSets.push(set);
+    byExercise.set(key, exerciseSets);
+  }
+  const exercises = [...byExercise].map(([key, exerciseSets]) => {
+    const kind = progressKind(exerciseSets);
+    const bySession = new Map<string, ProgressSetRow[]>();
+    for (const set of exerciseSets) {
+      const sessionSets = bySession.get(set.sessionId) ?? [];
+      sessionSets.push(set);
+      bySession.set(set.sessionId, sessionSets);
+    }
+    const latest = exerciseSets[exerciseSets.length - 1];
+    return {
+      key,
+      exerciseId: latest?.exerciseId ?? null,
+      name: latest?.name ?? '',
+      kind,
+      points: [...bySession].map(([sessionId, sessionSets]) => ({
+        sessionId,
+        day: sessionSets[0]?.day ?? '',
+        value: progressValue(kind, sessionSets),
+        sets: sessionSets.map((set) => ({
+          reps: set.reps,
+          loadKg: kgOf(set.loadGrams),
+          durationSeconds: set.durationSeconds,
+        })),
+      })),
+    };
+  });
+  const lastDay = (exercise: (typeof exercises)[number]) => exercise.points.at(-1)?.day ?? '';
+  return exercises.sort(
+    (a, b) =>
+      lastDay(b).localeCompare(lastDay(a)) ||
+      b.points.length - a.points.length ||
+      a.name.localeCompare(b.name, 'fr'),
+  );
+}
 
 const plannedSessionsSchema = z.array(trainingPlannedSessionSchema);
 
@@ -410,6 +500,13 @@ export interface TrainingProgramStore {
    * `undefined` when no session holds it.
    */
   exerciseProgress(exerciseId: string): TrainingExerciseProgressResponse | undefined;
+  /**
+   * The progress of every exercise done and of the runs (#529), the sessions done alone, every
+   * program together: an exercise of the catalog by its id, one outside it by its name; a point
+   * by session done where a set of it was noted, the oldest first; the exercise done the latest
+   * first, then the one with the most sessions. The runs noted, the oldest first.
+   */
+  progress(): TrainingProgressResponse;
   /**
    * The answer of the morning after a session done, for a pain noted during it; answered again,
    * it is replaced.
@@ -1121,6 +1218,52 @@ export function createTrainingProgramStore(
           maxLoadKg: kgOf(point.maxGrams),
         })),
       };
+    },
+    progress() {
+      const sessionOrder = [
+        asc(trainingSessions.day),
+        asc(trainingSessions.time),
+        asc(sql`${trainingSessions}.rowid`),
+      ];
+      const sets = db
+        .select({
+          sessionId: trainingSessions.id,
+          day: trainingSessions.day,
+          exerciseId: trainingSessionExercises.exerciseId,
+          name: trainingSessionExercises.name,
+          reps: trainingSetLogs.reps,
+          loadGrams: trainingSetLogs.loadGrams,
+          durationSeconds: trainingSetLogs.durationSeconds,
+        })
+        .from(trainingSetLogs)
+        .innerJoin(
+          trainingSessionExercises,
+          eq(trainingSessionExercises.id, trainingSetLogs.sessionExerciseId),
+        )
+        .innerJoin(trainingSessions, eq(trainingSessions.id, trainingSessionExercises.sessionId))
+        .where(eq(trainingSessions.status, 'done'))
+        .orderBy(
+          ...sessionOrder,
+          asc(trainingSessionExercises.position),
+          asc(trainingSetLogs.setNumber),
+        )
+        .all();
+      const runs = db
+        .select({
+          sessionId: trainingSessions.id,
+          day: trainingSessions.day,
+          type: trainingSessions.type,
+          title: trainingSessions.title,
+          distanceMeters: trainingRunLogs.distanceMeters,
+          durationSeconds: trainingRunLogs.durationSeconds,
+          elevationGainMeters: trainingRunLogs.elevationGainMeters,
+        })
+        .from(trainingRunLogs)
+        .innerJoin(trainingSessions, eq(trainingSessions.id, trainingRunLogs.sessionId))
+        .where(eq(trainingSessions.status, 'done'))
+        .orderBy(...sessionOrder)
+        .all();
+      return { exercises: progressExercises(sets), runs };
     },
     answerNextMorning(input) {
       const answer = checked(trainingNextMorningRequestSchema, input, INVALID_NEXT_MORNING);

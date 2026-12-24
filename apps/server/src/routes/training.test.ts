@@ -10,6 +10,7 @@ import {
   trainingPainsResponseSchema,
   trainingProfileResponseSchema,
   trainingProfileSchema,
+  trainingProgressResponseSchema,
   trainingSessionDetailSchema,
   trainingSetLogSchema,
   trainingWeekResponseSchema,
@@ -139,6 +140,7 @@ describe('training routes', () => {
       ['POST', `/training/sessions/${UNKNOWN_ID}/feedback`],
       ['POST', `/training/sessions/${UNKNOWN_ID}/reschedule`],
       ['GET', '/training/history'],
+      ['GET', '/training/progress'],
       ['GET', `/training/progress/${UNKNOWN_ID}`],
       ['POST', '/training/next-morning'],
     ] as const;
@@ -536,6 +538,45 @@ describe('training routes', () => {
       ]);
       const unknown = await inject(test, 'GET', `/training/progress/${UNKNOWN_ID}`);
       expect(unknown.statusCode).toBe(404);
+    });
+
+    it('reads the progress of every exercise and of the runs, the sessions done alone', async () => {
+      const test = await withProgram();
+      const empty = await inject(test, 'GET', '/training/progress');
+      expect(empty.statusCode).toBe(200);
+      expect(trainingProgressResponseSchema.parse(empty.json())).toEqual({
+        exercises: [],
+        runs: [],
+      });
+      test.db.training.logSet(test.first.id, {
+        sessionExerciseId: test.first.exercises[0]?.id ?? '',
+        setNumber: 1,
+        reps: 10,
+        loadKg: 16,
+      });
+      test.db.training.giveFeedback(test.first.id, { difficulty: 6, form: 'fresh' });
+      test.db.training.logRun(test.firstRun.id, { durationSeconds: 1_800, distanceMeters: 5_000 });
+      const response = await inject(test, 'GET', '/training/progress');
+      const progress = trainingProgressResponseSchema.parse(response.json());
+      expect(progress.exercises).toEqual([
+        {
+          key: `exercise:${CATALOG_ID}`,
+          exerciseId: CATALOG_ID,
+          name: 'Squat avec haltères',
+          kind: 'load',
+          points: [
+            {
+              sessionId: test.first.id,
+              day: '2026-12-14',
+              value: 16,
+              sets: [{ reps: 10, loadKg: 16, durationSeconds: null }],
+            },
+          ],
+        },
+      ]);
+      expect(progress.runs.map((done) => [done.sessionId, done.distanceMeters])).toEqual([
+        [test.firstRun.id, 5_000],
+      ]);
     });
 
     it('takes the answer of the next morning', async () => {

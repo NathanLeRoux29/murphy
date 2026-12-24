@@ -60,7 +60,7 @@ export interface ExerciseStore {
  * not a letter nor a digit made one space. `%` and `_` never survive it: the patterns of LIKE
  * built from it hold no wildcard of their own.
  */
-function exerciseSearchKey(text: string): string {
+export function exerciseSearchKey(text: string): string {
   return text
     .normalize('NFD')
     .replace(/\p{M}/gu, '')

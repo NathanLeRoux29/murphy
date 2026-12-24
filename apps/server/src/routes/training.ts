@@ -19,6 +19,7 @@ import {
   type TrainingPainsResponse,
   type TrainingProfile,
   type TrainingProfileResponse,
+  type TrainingProgressResponse,
   type TrainingSessionDetail,
   type TrainingSetLog,
   type TrainingTurnConversationResponse,
@@ -181,6 +182,8 @@ export const trainingRoutes: FastifyPluginCallback<TrainingRoutesOptions> = (app
   app.get('/training/history', (): TrainingHistoryResponse =>
     guarded(() => ({ weeks: training.history() })),
   );
+
+  app.get('/training/progress', (): TrainingProgressResponse => guarded(() => training.progress()));
 
   app.get('/training/progress/:id', (request): TrainingExerciseProgressResponse => {
     const id = parseId(request.params, INVALID_EXERCISE_ID);
