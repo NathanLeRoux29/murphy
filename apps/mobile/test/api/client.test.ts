@@ -199,6 +199,16 @@ const methods: MethodCase[] = [
     nonConforming: () => json({ messages: [{ ...message, role: 'system' }] }),
   },
   {
+    name: 'stopReply',
+    call: (client) => client.stopReply(ID),
+    method: 'POST',
+    path: `/conversations/${ID}/stop`,
+    conversationRoute: true,
+    success: () => new Response(null, { status: 204 }),
+    expected: undefined,
+    nonConforming: () => json({ stopped: true }, 200),
+  },
+  {
     name: 'getPersonality',
     call: (client) => client.getPersonality(),
     method: 'GET',
@@ -220,6 +230,12 @@ const methods: MethodCase[] = [
     nonConforming: () => json({ text: '' }),
   },
 ];
+
+it('listMessages garde la marque de la réponse que le serveur écrit encore (#526)', async () => {
+  const { client } = setup(() => json({ messages: [{ ...message, replying: true }] }));
+
+  await expect(client.listMessages(ID)).resolves.toEqual([{ ...message, replying: true }]);
+});
 
 describe.each(methods)('$name', (m) => {
   it('renvoie la réponse validée en cas de succès', async () => {

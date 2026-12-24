@@ -323,7 +323,8 @@ describe('a turn the app launches', () => {
 
     // A second press while the first turn runs.
     await expectError(await launch(server, conversationId), 409, 'Une réponse est déjà en cours.');
-    client.abort();
+    // The owner stops it (#526): a client that leaves no longer would.
+    expect((await post(server, `/conversations/${conversationId}/stop`, {})).status).toBe(204);
     await expect
       .poll(() => server.db.messages.list(conversationId).at(-1)?.status)
       .toBe('interrupted');

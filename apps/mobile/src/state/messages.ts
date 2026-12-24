@@ -203,7 +203,7 @@ interface MessagesState {
    * launched one after the other, never two at once, and forgotten with the conversation left.
    */
   startTurnAfterReply(conversationId: string, turn: AppTurn): void;
-  /** Stops the reply in progress: the partial text stays. */
+  /** Stops the reply in progress, on the server too (#526): the partial text stays. */
   stop(): void;
   /**
    * Leaves the open conversation, deleted: stops the reply in progress, ignores what its stream
@@ -293,7 +293,7 @@ interface PhotoFiles {
 const devicePhotoFiles: PhotoFiles = { read: readPhotoBytes, remove: deletePhotoFile };
 
 export interface MessageStoreDeps {
-  api: Pick<ApiClient, 'listMessages' | 'uploadPhoto'>;
+  api: Pick<ApiClient, 'listMessages' | 'uploadPhoto' | 'stopReply'>;
   /** The phone's files by default. */
   photoFiles?: PhotoFiles;
   stream: StreamDeps;
@@ -342,6 +342,13 @@ export const ACTION_POLL_MS = 2_500;
  * the app comes back to the foreground, or when the conversation opens again.
  */
 export const MAX_ACTION_POLLS = 24;
+
+/**
+ * While the server still writes a reply this app no longer follows (#526: the network changed,
+ * the conversation was left then opened again), the conversation is read again this often, in ms,
+ * until the reply is over.
+ */
+export const REPLY_POLL_MS = 2_000;
 
 /** Like the server, a reply counts as written from its first visible character on. */
 const VISIBLE = /\S/;
@@ -461,7 +468,8 @@ function fromServer(message: ServerMessage): ChatMessage {
             id: message.id,
             role: message.role,
             content: message.content,
-            status: message.status,
+            // The reply the server still writes: under way, not interrupted (#526).
+            status: message.replying === true ? 'streaming' : message.status,
           },
           message.content,
           message.sources ?? [],
@@ -662,6 +670,13 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * read leaves it as it is, and shows the others.
    */
   const actionSeen = new Map<string, number>();
+  /**
+   * The server still writes the last reply, which no stream of this app follows (#526): the
+   * conversation is read again every `REPLY_POLL_MS` until it is over.
+   */
+  let replyWatched = false;
+  /** The next read of that reply, `null` when none is planned. */
+  let replyTimer: unknown = null;
   /** Actions read again during a reply: the read is done at its end. */
   let readAfterReply = false;
   /** What waits for that read, called once it is done; gone with the conversation left. */
@@ -704,6 +719,61 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         polls += 1;
         void get().refreshActions();
       }, ACTION_POLL_MS);
+    }
+
+    /**
+     * After each read shown: the reply the server still writes (`streaming` once read) is followed
+     * by reading the conversation again until it is over; the send button is a stop button
+     * meanwhile. Once over, the reply is over for the screen too (`replyOver`).
+     */
+    function watchServerReply(): void {
+      const writing = Object.values(get().messages).some((item) => item.status === 'streaming');
+      if (!writing) {
+        if (!replyWatched) return;
+        endReplyWatch();
+        replyOver();
+        return;
+      }
+      // A stream of this app follows it already.
+      if (active !== null) return;
+      if (!replyWatched) {
+        replyWatched = true;
+        stopPolling();
+        set({ replying: true });
+      }
+      planReplyRead();
+    }
+
+    /** Plans the next read of the reply the server writes, unless one is planned or paused. */
+    function planReplyRead(): void {
+      if (!replyWatched || replyTimer !== null || watchPauses.size > 0) return;
+      replyTimer = deps.timers.setTimeout(() => {
+        replyTimer = null;
+        void read();
+      }, REPLY_POLL_MS);
+    }
+
+    function endReplyWatch(): void {
+      replyWatched = false;
+      deps.timers.clearTimeout(replyTimer);
+      replyTimer = null;
+    }
+
+    /**
+     * Asks the server to stop the reply of `conversationId` (#526): leaving no longer does. The
+     * reply it no longer follows is then read again at once. A request that fails changes
+     * nothing: the reply goes on, and a read shows it.
+     */
+    async function stopOnServer(conversationId: string): Promise<void> {
+      try {
+        await deps.api.stopReply(conversationId);
+      } catch {
+        // The reply goes on: the next read shows it.
+      }
+      if (!replyWatched || get().conversationId !== conversationId) return;
+      deps.timers.clearTimeout(replyTimer);
+      replyTimer = null;
+      void read();
     }
 
     function patch(key: string, change: Partial<ChatMessage>): void {
@@ -885,6 +955,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         errorKind: null,
         ...extra,
       });
+      watchServerReply();
       watchRunning();
     }
 
@@ -901,6 +972,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       }
       if (!result.ok) {
         fail(result.failure, result.conversationId);
+        // The reply the server writes is read again all the same.
+        planReplyRead();
         return;
       }
       showMessages(
@@ -1074,7 +1147,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         replyOver();
       }
 
-      // `open` stops the reply in progress, and a stopped stream reports nothing but `onEnd`;
+      // `open` stops following the reply in progress, and a stopped stream reports nothing but `onEnd`;
       // a stream left during its title phase reports only `onTitle` and `onEnd`. These two are
       // the only handlers that can run after another conversation opened.
       const control = openStream({
@@ -1239,8 +1312,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /**
-     * Leaves the open conversation for `conversationId` (`null`: none): stops the reply in
-     * progress and empties the screen. The answers and stream events of the conversation left
+     * Leaves the open conversation for `conversationId` (`null`: none): stops following the reply
+     * in progress, which the server finishes all the same (#526), and empties the screen. The answers and stream events of the conversation left
      * are ignored from now on. `loaded` for a conversation known to be empty (just created here).
      */
     function leave(conversationId: string | null, loaded = false): void {
@@ -1250,6 +1323,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       // The actions of the conversation left are no longer read; those of the next one afresh.
       stopPolling();
       polls = 0;
+      endReplyWatch();
       readAfterReply = false;
       afterReplyRead = [];
       confirmedDuringReply.clear();
@@ -1622,6 +1696,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       },
 
       stop() {
+        const { conversationId, replying } = get();
+        // The server goes on with a reply this app leaves (#526): only this asks it to stop.
+        if (conversationId !== null && replying) void stopOnServer(conversationId);
         active?.stop();
       },
 
@@ -1729,11 +1806,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       pauseActionWatch(reason) {
         watchPauses.add(reason);
         stopPolling();
+        deps.timers.clearTimeout(replyTimer);
+        replyTimer = null;
       },
 
       resumeActionWatch(reason) {
         watchPauses.delete(reason);
         polls = 0;
+        planReplyRead();
         watchRunning();
       },
     };

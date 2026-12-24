@@ -19,6 +19,7 @@ import {
   isLive,
   MAX_ACTION_POLLS,
   photosAnswered,
+  REPLY_POLL_MS,
   SOURCES_FLUSH_MS,
   type ChatMessage,
   type MessageStore,
@@ -64,6 +65,7 @@ import { manualTimers, type ManualTimers } from '../timers';
 const BASE = TEST_SETTINGS.serverUrl;
 const OFFLINE_ERROR = () => Promise.reject(new TypeError('Network request failed'));
 const MESSAGES_PATH = `/conversations/${CONVERSATION_ID}/messages`;
+const STOP_PATH = `/conversations/${CONVERSATION_ID}/stop`;
 
 interface Harness {
   store: MessageStore;
@@ -99,6 +101,8 @@ function setup(handler?: (request: Request) => Response | Promise<Response> | un
       });
     if (request.method === 'GET' && request.path.endsWith('/messages'))
       return json({ messages: request.path === MESSAGES_PATH ? history : [] });
+    if (request.method === 'POST' && request.path.endsWith('/stop'))
+      return new Response(null, { status: 204 });
     if (
       request.method === 'POST' &&
       (request.path.endsWith('/messages') || request.path.endsWith('/messages/retry'))
@@ -1114,7 +1118,10 @@ describe('fin d’une réponse', () => {
     expect(stream.aborted()).toBe(true);
     expect(harness.store.getState().replying).toBe(false);
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Bien ', 'interrupted']);
-    expect(harness.timers.pending()).toBe(0);
+    // Once the stop asked of the server is answered (#526).
+    await waitFor(() => {
+      expect(harness.timers.pending()).toBe(0);
+    });
   });
 
   it('stop avant « start » : retire la réponse vide et relit les messages', async () => {
@@ -1135,6 +1142,34 @@ describe('fin d’une réponse', () => {
         ['assistant', 'Voici…', 'complete'],
       ]);
     });
+  });
+
+  it('stop : demande au serveur d’arrêter la réponse, qui ne s’arrête plus quand l’appli part (#526)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, delta('Bien '));
+    await waitFor(() => {
+      expect(harness.store.getState().messages[keyOfLast(harness.store)]?.id).toBe(ASSISTANT_ID);
+    });
+
+    harness.store.getState().stop();
+
+    await waitFor(() => {
+      expect(countRequests(harness, 'POST', STOP_PATH)).toBe(1);
+    });
+  });
+
+  it('ouvrir une autre discussion pendant une réponse ne l’arrête pas sur le serveur (#526)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    stream.push(start, delta('Bien '));
+
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    expect(stream.aborted()).toBe(true);
+    expect(countRequests(harness, 'POST', STOP_PATH)).toBe(0);
   });
 
   it('stop sans réponse en cours ne fait rien', async () => {
@@ -1247,6 +1282,133 @@ describe('fin d’une réponse', () => {
       expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(2);
     });
     expect(harness.store.getState().replying).toBe(false);
+  });
+
+  describe('réponse que le serveur écrit encore (#526)', () => {
+    const question = message('user', 'Et des gaufres ?');
+    const writing = { ...message('assistant', '', 'interrupted'), replying: true as const };
+    const written = { ...writing, content: 'Voici les gaufres.', status: 'complete' as const };
+    delete (written as Partial<typeof written>).replying;
+
+    /** The server holds `reads[n]` at the n-th read of the conversation, the last one after. */
+    function serverReads(reads: Message[][]) {
+      let count = 0;
+      return (request: Request) => {
+        if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+        const messages = reads[Math.min(count, reads.length - 1)] ?? [];
+        count += 1;
+        return json({ messages });
+      };
+    }
+
+    it('coupure : la réponse s’affiche en cours, sans « Réessayer », puis finie à la relecture', async () => {
+      const harness = setup(
+        serverReads([history, [...history, question, writing], [...history, question, written]]),
+      );
+      await openConversation(harness);
+      const stream = await sendAndConnect(harness);
+      stream.push(start, delta('Bien '));
+      stream.close();
+
+      await waitFor(() => {
+        expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'streaming']);
+      });
+      // Murphy écrit encore : l'envoi attend, et le bouton reste un bouton stop.
+      expect(harness.store.getState().replying).toBe(true);
+      expect(harness.store.getState().send('Encore ?')).toBe(false);
+
+      harness.timers.advance(REPLY_POLL_MS);
+
+      await waitFor(() => {
+        expect(shown(harness.store).at(-1)).toEqual([
+          'assistant',
+          'Voici les gaufres.',
+          'complete',
+        ]);
+      });
+      expect(harness.store.getState().replying).toBe(false);
+      expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(3);
+      expect(harness.timers.pending()).toBe(0);
+    });
+
+    it('rouvrir la discussion montre la réponse en cours, puis sa suite', async () => {
+      const harness = setup(
+        serverReads([
+          [...history, question, writing],
+          [...history, question, written],
+        ]),
+      );
+
+      await openConversation(harness);
+
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'streaming']);
+      expect(harness.store.getState().replying).toBe(true);
+      harness.timers.advance(REPLY_POLL_MS);
+      await waitFor(() => {
+        expect(harness.store.getState().replying).toBe(false);
+      });
+      expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Voici les gaufres.', 'complete']);
+    });
+
+    it('relit encore après une relecture qui échoue', async () => {
+      let count = 0;
+      const harness = setup((request) => {
+        if (request.method !== 'GET' || request.path !== MESSAGES_PATH) return undefined;
+        count += 1;
+        if (count === 2) return OFFLINE_ERROR();
+        return json({
+          messages: count === 1 ? [...history, question, writing] : [...history, question, written],
+        });
+      });
+      await openConversation(harness);
+
+      harness.timers.advance(REPLY_POLL_MS);
+      await waitFor(() => {
+        expect(harness.store.getState().errorKind).toBe('offline');
+      });
+      harness.timers.advance(REPLY_POLL_MS);
+
+      await waitFor(() => {
+        expect(shown(harness.store).at(-1)).toEqual([
+          'assistant',
+          'Voici les gaufres.',
+          'complete',
+        ]);
+      });
+      expect(harness.store.getState().replying).toBe(false);
+      expect(harness.store.getState().error).toBeNull();
+    });
+
+    it('stop : demande l’arrêt au serveur, puis relit aussitôt', async () => {
+      const stopped = { ...written, content: '', status: 'interrupted' as const };
+      const harness = setup(
+        serverReads([
+          [...history, question, writing],
+          [...history, question, stopped],
+        ]),
+      );
+      await openConversation(harness);
+
+      harness.store.getState().stop();
+
+      await waitFor(() => {
+        expect(shown(harness.store).at(-1)).toEqual(['assistant', '', 'interrupted']);
+      });
+      expect(countRequests(harness, 'POST', STOP_PATH)).toBe(1);
+      expect(harness.store.getState().replying).toBe(false);
+      expect(harness.timers.pending()).toBe(0);
+    });
+
+    it('quitter la discussion arrête de la relire', async () => {
+      const harness = setup(serverReads([[...history, question, writing]]));
+      await openConversation(harness);
+
+      await harness.store.getState().open(OTHER_CONVERSATION_ID);
+      harness.timers.advance(REPLY_POLL_MS);
+
+      expect(countRequests(harness, 'GET', MESSAGES_PATH)).toBe(1);
+      expect(harness.store.getState().replying).toBe(false);
+    });
   });
 
   it('coupure après « done » : ce n’est pas une erreur, rien n’est relu', async () => {
@@ -2231,7 +2393,10 @@ describe('reprise de la dernière réponse', () => {
     expect(stream.aborted()).toBe(true);
     expect(shown(harness.store).at(-1)).toEqual(['assistant', 'Ancien texte', 'interrupted']);
     expect(harness.store.getState().replying).toBe(false);
-    expect(harness.timers.pending()).toBe(0);
+    // Once the stop asked of the server is answered (#526).
+    await waitFor(() => {
+      expect(harness.timers.pending()).toBe(0);
+    });
   });
 
   it('stop avant « start » : l’ancien texte reste, et l’appli relit les messages', async () => {

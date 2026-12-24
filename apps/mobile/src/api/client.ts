@@ -108,6 +108,11 @@ export interface ApiClient {
   renameConversation(id: string, title: string): Promise<Conversation>;
   deleteConversation(id: string): Promise<void>;
   listMessages(id: string): Promise<ServerMessage[]>;
+  /**
+   * Stops the reply in progress of the conversation (#526): leaving it, or losing the network, no
+   * longer does. Without a reply in progress, nothing changes.
+   */
+  stopReply(id: string): Promise<void>;
   getPersonality(): Promise<PersonalityResponse>;
   putPersonality(text: string): Promise<PersonalityResponse>;
   /**
@@ -362,6 +367,14 @@ export function createApiClient(deps: ApiClientDeps): ApiClient {
         conversationRoute: true,
       });
       return validate(serverMessageListSchema, data).messages;
+    },
+    async stopReply(id) {
+      await request({
+        method: 'POST',
+        path: `${conversationPath(id)}/stop`,
+        status: 204,
+        conversationRoute: true,
+      });
     },
     async getPersonality() {
       const data = await request({
