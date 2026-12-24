@@ -42,6 +42,10 @@ describe('createDateTimeTool', () => {
     for (const part of ['`day`', '`time`', '`weekday`', 'UTC']) {
       expect(description).toContain(part);
     }
+    // The date of the day is in the instructions: the tool reads the exact time again.
+    expect(description).not.toContain('any question about today');
+    expect(description).toContain('in the instructions');
+    expect(description).toContain('exact time');
   });
 
   it('words the bubble in French, without arguments', () => {

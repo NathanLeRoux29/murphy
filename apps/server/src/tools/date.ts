@@ -93,9 +93,10 @@ export function createDateTimeTool(options: DateTimeOptions = {}): ToolDefinitio
   return {
     name: DATETIME_TOOL_NAME,
     description:
-      "Get the current date and time, in the server's time zone (see `timeZone`). Use it for " +
-      'any question about today, the day of the week or the time. `day` (YYYY-MM-DD), `time` ' +
-      '(HH:mm) and `weekday` are local, in that zone: the ones for a reminder; `iso` is in UTC.',
+      "Get the current date and time, in the server's time zone (see `timeZone`). The date of " +
+      'the day is in the instructions already: use this tool only to read the exact time ' +
+      'again. `day` (YYYY-MM-DD), `time` (HH:mm) and `weekday` are local, in that zone; `iso` ' +
+      'is in UTC.',
     parameters: object({}),
     kind: 'read',
     labels: WORDINGS,
