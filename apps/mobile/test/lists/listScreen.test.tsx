@@ -396,7 +396,66 @@ describe('écran d’une liste', () => {
     ).toHaveLength(1);
   });
 
-  it('un ajout refusé garde le texte dans le champ, avec le message du serveur', async () => {
+  it('montre tout de suite un élément ajouté, « en cours d’envoi », puis l’élément enregistré (#538)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await openScreen(initialState(), (request) =>
+      request.method === 'POST'
+        ? gate.then(() => json({ items: [item(99, COURSES.id, 'Sucre')] }, 201))
+        : undefined,
+    );
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+
+    // Avant la réponse : le champ est vidé, l'élément est là, marqué en cours d'envoi, sans case.
+    expect(screen.getByTestId('list-add-field').props['value']).toBe('');
+    const sending = screen.getByLabelText('Sucre, en cours d’envoi');
+    expect(within(sending).getByText('Envoi…')).toBeOnTheScreen();
+    expect(screen.queryByRole('checkbox', { name: 'Sucre' })).toBeNull();
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    expect(await screen.findByTestId(rowId(99))).toBeOnTheScreen();
+    expect(screen.queryByLabelText('Sucre, en cours d’envoi')).toBeNull();
+  });
+
+  it('enchaîne deux ajouts sans attendre la réponse du premier (#538)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requests = await openScreen(initialState(), (request) => {
+      if (request.method !== 'POST') return undefined;
+      const [text] = (request.body as { items: string[] }).items;
+      return gate.then(() =>
+        json({ items: [item(text === 'Sucre' ? 98 : 99, COURSES.id, text ?? '')] }, 201),
+      );
+    });
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Farine');
+    await press('Ajouter');
+
+    expect(screen.getByLabelText('Sucre, en cours d’envoi')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Farine, en cours d’envoi')).toBeOnTheScreen();
+    expect(calls(requests, 'POST', /\/items$/)).toBe(2);
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await screen.findByTestId(rowId(99));
+    expect(screen.getByTestId(rowId(98))).toBeOnTheScreen();
+  });
+
+  it('un ajout refusé reste à l’écran, marqué « Pas ajouté », avec le message du serveur (#538)', async () => {
     await openScreen(initialState(), (request) =>
       request.method === 'POST' && request.path.endsWith('/items')
         ? json(
@@ -417,8 +476,146 @@ describe('écran d’une liste', () => {
     expect(await screen.findByTestId('list-error')).toHaveTextContent(
       'Cette liste est pleine (300 éléments) : supprime d’abord des éléments.',
     );
-    expect(screen.getByTestId('list-add-field').props['value']).toBe('Sucre');
-    expect(screen.queryByTestId(rowId(99))).toBeNull();
+    const refused = screen.getByRole('button', { name: 'Sucre, pas ajouté' });
+    expect(within(refused).getByText('Pas ajouté · toucher pour réessayer')).toBeOnTheScreen();
+    expect(screen.queryByRole('checkbox', { name: 'Sucre' })).toBeNull();
+  });
+
+  it('deux appuis rapides sur un ajout refusé ne le renvoient qu’une fois (#538)', async () => {
+    let fail = true;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const requests = await openScreen(initialState(), (request) => {
+      if (request.method !== 'POST' || !request.path.endsWith('/items')) return undefined;
+      if (fail) return json({ error: { code: 'conflict', message: 'Pleine.' } }, 409);
+      return gate.then(() => json({ items: [item(99, COURSES.id, 'Sucre')] }, 201));
+    });
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    const refused = await screen.findByRole('button', { name: 'Sucre, pas ajouté' });
+    fail = false;
+    // Les deux appuis tombent avant que l'écran ne se redessine.
+    await act(async () => {
+      void fireEvent.press(refused);
+      void fireEvent.press(refused);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await screen.findByTestId(rowId(99));
+    expect(calls(requests, 'POST', /\/items$/)).toBe(2);
+  });
+
+  it('un ajout qu’une relecture a déjà ramené pendant l’envoi n’apparaît qu’une fois (#538)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const state = initialState();
+    const sucre = item(99, COURSES.id, 'Sucre');
+    await openScreen(state, (request) => {
+      if (request.method === 'POST' && request.path.endsWith('/items')) {
+        // Enregistré sur le serveur aussitôt, la réponse traîne.
+        state.items.push(sucre);
+        return gate.then(() => json({ items: [sucre] }, 201));
+      }
+      // « Lait » a disparu ailleurs : son cochage relit la liste au premier plan.
+      return request.method === 'PATCH' && request.path.includes(itemId(10))
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined;
+    });
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await toggle('Lait');
+    await screen.findByTestId(rowId(99));
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByLabelText('Sucre, en cours d’envoi')).toBeNull();
+    });
+    expect(screen.getAllByTestId(rowId(99))).toHaveLength(1);
+  });
+
+  it('un ajout réussi pendant une relecture échouée revient une fois à la relecture suivante (#538)', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let readFails = false;
+    const state = initialState();
+    const sucre = item(99, COURSES.id, 'Sucre');
+    await openScreen(state, (request) => {
+      if (request.method === 'POST' && request.path.endsWith('/items')) {
+        state.items.push(sucre);
+        return gate.then(() => json({ items: [sucre] }, 201));
+      }
+      if (readFails && request.method === 'GET' && request.path === `/lists/${COURSES.id}`) {
+        return new Response(null, { status: 500 });
+      }
+      return request.method === 'PATCH' && request.path.includes(itemId(10))
+        ? json({ error: { code: 'not_found', message: 'Élément introuvable.' } }, 404)
+        : undefined;
+    });
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    readFails = true;
+    await toggle('Lait');
+    await screen.findByTestId('list-failed');
+    await act(async () => {
+      release();
+      await gate;
+    });
+
+    readFails = false;
+    await press('Réessayer');
+
+    await screen.findByTestId(rowId(99));
+    expect(screen.getAllByTestId(rowId(99))).toHaveLength(1);
+    expect(screen.queryByLabelText(/^Sucre, /)).toBeNull();
+  });
+
+  it('« Retirer » efface un ajout refusé, sans requête (#538)', async () => {
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'POST' && request.path.endsWith('/items')
+        ? json({ error: { code: 'conflict', message: 'Pleine.' } }, 409)
+        : undefined,
+    );
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+    await screen.findByRole('button', { name: 'Sucre, pas ajouté' });
+    await press('Retirer Sucre');
+
+    expect(screen.queryByRole('button', { name: 'Sucre, pas ajouté' })).toBeNull();
+    expect(calls(requests, 'POST', /\/items$/)).toBe(1);
+  });
+
+  it('un ajout dont la liste a disparu s’efface, et la liste est relue (#538)', async () => {
+    const requests = await openScreen(initialState(), (request) =>
+      request.method === 'POST' && request.path.endsWith('/items')
+        ? json({ error: { code: 'not_found', message: 'Liste introuvable.' } }, 404)
+        : undefined,
+    );
+
+    await fireEvent.changeText(screen.getByTestId('list-add-field'), 'Sucre');
+    await press('Ajouter');
+
+    await waitFor(() => {
+      expect(calls(requests, 'GET', new RegExp(`^/lists/${COURSES.id}$`))).toBe(2);
+    });
+    expect(screen.queryByLabelText(/^Sucre, /)).toBeNull();
+    expect(screen.queryByTestId('list-error')).toBeNull();
   });
 
   it('cocher fait descendre l’élément parmi les cochés, barré, et l’annonce', async () => {
@@ -832,7 +1029,7 @@ describe('écran d’une liste', () => {
     expect(content).toMatchObject({ paddingBottom: INSETS.bottom });
   });
 
-  it('un ajout réussi après un échec efface le message (sonde P1)', async () => {
+  it('toucher un ajout refusé le renvoie ; réussi, il efface le message (sonde P1, #538)', async () => {
     let fail = true;
     await openScreen(initialState(), (request) =>
       fail && request.method === 'POST' && request.path.endsWith('/items')
@@ -845,7 +1042,7 @@ describe('écran d’une liste', () => {
     await screen.findByTestId('list-error');
 
     fail = false;
-    await press('Ajouter');
+    await press('Sucre, pas ajouté');
 
     await screen.findByRole('checkbox', { name: 'Sucre' });
     expect(screen.queryByTestId('list-error')).toBeNull();

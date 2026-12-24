@@ -1512,6 +1512,52 @@ describe('streamChat with tools: the card a result carries for the app', () => {
     });
   });
 
+  it('ends done, with its own wording, a card refused because all it asked already stands (#538)', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'Already there.', unchanged: true }),
+        {
+          resultCard: 'list',
+          labels: [
+            (args) => ({
+              ...lookupLabels((args as { key: string }).key),
+              unchanged: 'avait déjà cle',
+            }),
+          ],
+        },
+      ),
+    ]);
+
+    expect(chunks[1]).toEqual({
+      type: 'tool-result',
+      toolCallId: (chunks[0] as { toolCallId: string }).toolCallId,
+      tool: 'lookup',
+      label: 'avait déjà cle',
+      state: 'done',
+    });
+  });
+
+  it('fails a card refused as unchanged when its wording says nothing of it', async () => {
+    fake.enqueueStream(
+      { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },
+      { kind: 'stream', chunks: ['Fini.'] },
+    );
+
+    const { chunks } = await streamWithTools([
+      lookupTool(
+        vi.fn<Execute>().mockResolvedValue({ ok: false, error: 'Already there.', unchanged: true }),
+        { resultCard: 'list' },
+      ),
+    ]);
+
+    expect(chunks[1]).toMatchObject({ label: "n'a pas pu chercher cle", state: 'failed' });
+  });
+
   it('rides nothing when the value does not hold together, the bubble staying whole', async () => {
     fake.enqueueStream(
       { kind: 'toolCalls', calls: [{ id: 'call_a', name: 'lookup', arguments: '{"key":"cle"}' }] },

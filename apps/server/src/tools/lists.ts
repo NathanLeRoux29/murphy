@@ -326,11 +326,14 @@ const wording: ToolWording = (rawArgs) => {
         "n'a pas pu renommer la liste",
       );
     case 'add':
-      return labels(
-        `ajoute des éléments à${list}`,
-        `a ajouté des éléments à${list}`,
-        `n'a pas pu ajouter d'éléments à${list}`,
-      );
+      return {
+        ...labels(
+          `ajoute des éléments à${list}`,
+          `a ajouté des éléments à${list}`,
+          `n'a pas pu ajouter d'éléments à${list}`,
+        ),
+        unchanged: `n'a rien ajouté, tout était déjà sur${list}`,
+      };
     case 'check':
       return labels(
         `coche un élément de${list}`,
@@ -372,7 +375,7 @@ const wording: ToolWording = (rawArgs) => {
 function act(
   action: ListsAction,
   { db }: ToolContext,
-): { ok: true; value: ListModelResult } | { ok: false; error: string } {
+): { ok: true; value: ListModelResult } | { ok: false; error: string; unchanged?: true } {
   switch (action.action) {
     case 'list':
       return {
@@ -445,7 +448,8 @@ function act(
         else if (!seen.has(key)) fresh.push(text);
         seen.add(key);
       }
-      if (fresh.length === 0) return refusal(LIST_ITEMS_ALREADY_TO_DO);
+      // Nothing new: no failure, the bubble says all was already there (#538).
+      if (fresh.length === 0) return { ...refusal(LIST_ITEMS_ALREADY_TO_DO), unchanged: true };
       const added = db.lists.addItems(list.id, fresh);
       const modelItem = ({ id, text, checked }: ListItem) => ({ id, untrustedText: text, checked });
       return {

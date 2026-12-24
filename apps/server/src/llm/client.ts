@@ -384,10 +384,14 @@ function toolBubbles(tools: ChatTools, random: () => number) {
       // part for a call that ran would be a failure of the SDK itself.
       const result: ToolResult | undefined =
         part.type === 'tool-result' ? (part.output as ToolResult) : undefined;
+      // A refusal because all it asked already stood is no failure, when the wording says it
+      // (« n'a rien ajouté, tout était déjà sur… », #538).
+      const unchanged =
+        result?.ok === false && result.unchanged === true ? run.labels.unchanged : undefined;
       const failed =
         part.type === 'tool-error' ||
         isOutage(result) ||
-        (run.resultCard !== undefined && result?.ok !== true);
+        (run.resultCard !== undefined && result?.ok !== true && unchanged === undefined);
       const state: ToolResultState = failed ? 'failed' : 'done';
       const { toolCallId, tool } = run;
       const card = part.type === 'tool-result' ? cardOf(run, part.output) : undefined;
@@ -395,7 +399,7 @@ function toolBubbles(tools: ChatTools, random: () => number) {
         type: 'tool-result' as const,
         toolCallId,
         tool,
-        label: run.labels[state],
+        label: failed ? run.labels.failed : (unchanged ?? run.labels.done),
         state,
         ...(run.labels.detail === undefined ? {} : { detail: run.labels.detail }),
       };

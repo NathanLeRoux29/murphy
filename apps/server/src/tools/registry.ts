@@ -99,6 +99,11 @@ export type ToolResult =
       refusal?: ActionRefusalReason;
       serviceError?: string;
       untrustedError?: string;
+      /**
+       * The tool refused because all it was asked already stands (#538): nothing to change, no
+       * failure. The bubble of a card tool then ends done, under its `unchanged` wording.
+       */
+      unchanged?: true;
     };
 
 /**
@@ -113,6 +118,12 @@ export interface ToolLabels {
   done: string;
   /** When its service broke down, e.g. « n'a pas pu feuilleter le web pour “crêpes” ». */
   failed: string;
+  /**
+   * When the tool changed nothing because all it was asked already stood (a refusal marked
+   * `unchanged`), e.g. « n'a rien ajouté, tout était déjà sur « Courses » » (#538). Without it,
+   * such a refusal reads as any other.
+   */
+  unchanged?: string;
   /**
    * A short line under the bubble, the same from start to result: the arguments of a tool of a
    * service in one line (« query : vélo »). None for the others.

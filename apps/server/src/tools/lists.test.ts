@@ -235,7 +235,14 @@ describe('createListsTool: the definition', () => {
   ])(
     'words the %s bubble in French, in the three states',
     (action, args, running, done, failed) => {
-      expect(tool.labels[0]?.(args)).toEqual({ running, done, failed });
+      // `unchanged` (#538), the add's own, is tried on its own.
+      const labels = tool.labels[0]?.(args);
+      expect({ ...labels, unchanged: undefined }).toEqual({
+        running,
+        done,
+        failed,
+        unchanged: undefined,
+      });
     },
   );
 
@@ -503,6 +510,18 @@ describe('createListsTool: adding items', () => {
       LIST_ITEMS_ALREADY_TO_DO,
     );
     expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toHaveLength(1);
+  });
+
+  it('marks that refusal unchanged, for a bubble that says all was already there (#538)', async () => {
+    seedList('Courses', ['Lait']);
+    expect(await run({ action: 'add', list: 'Courses', items: ['Lait'] })).toEqual({
+      ok: false,
+      error: LIST_ITEMS_ALREADY_TO_DO,
+      unchanged: true,
+    });
+    expect(tool.labels[0]?.({ action: 'add', list: 'Courses', items: ['Lait'] }).unchanged).toBe(
+      "n'a rien ajouté, tout était déjà sur « Courses »",
+    );
   });
 
   it('adds again an item only checked, as a new one to do (#518)', async () => {
