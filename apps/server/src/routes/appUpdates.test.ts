@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -178,6 +179,20 @@ describe('GET /app/apk/:versionCode', () => {
     fs.mkdirSync(path.join(dir, 'murphy-0.1.512.apk'));
     await expectNoVersion(await appWith(dir), '/app/apk/512');
   });
+
+  it(
+    'never waits on a pipe put in the place of latest.json or of the APK',
+    { timeout: 3000 },
+    async () => {
+      const piped = temporaryDir();
+      execFileSync('mkfifo', [path.join(piped, 'latest.json')]);
+      await expectNoVersion(await appWith(piped), '/app/latest');
+      const dir = releaseDir();
+      fs.rmSync(path.join(dir, 'murphy-0.1.512.apk'));
+      execFileSync('mkfifo', [path.join(dir, 'murphy-0.1.512.apk')]);
+      await expectNoVersion(await appWith(dir), '/app/apk/512');
+    },
+  );
 
   it('never serves another file of the folder, whatever the address asks', async () => {
     const dir = releaseDir();

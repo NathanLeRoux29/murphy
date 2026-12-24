@@ -9,8 +9,12 @@ export const LATEST_FILE = 'latest.json';
 /** A `latest.json` is a few lines: anything larger is not one, and is never read whole. */
 const MAX_LATEST_BYTES = 4 * 1024;
 
-/** Read only, and never through a link put in the place of the file. */
-const READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
+/**
+ * Read only, never through a link put in the place of the file, and without waiting: a pipe put
+ * there would hold the opening, and a thread of the server, until something writes to it. On a
+ * plain file `O_NONBLOCK` changes nothing; anything else is refused once opened (`isFile`).
+ */
+const READ_FLAGS = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK;
 
 /** The name of the APK of a version: `murphy-0.1.N.apk`, digits only, never a path. */
 const APK_NAME = /^murphy-\d+\.\d+\.\d+\.apk$/;
