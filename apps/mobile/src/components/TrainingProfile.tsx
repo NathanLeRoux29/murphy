@@ -17,6 +17,7 @@ import { LineChart } from './LineChart';
 import { TrainingPainPanel, type NewPain } from './TrainingPainPanel';
 import { SectionHeader, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
+import { RefreshFailed } from './RefreshFailed';
 import type { SendOutcome } from './useSender';
 
 /** The profile as the page read it: `ok: false` when it could not be read. */
@@ -78,6 +79,7 @@ export function TrainingProfile({ profile, today, onRetryProfile }: TrainingProf
   if (load.stage === 'failed') return <TabFailure message={load.message} onRetry={retry} />;
   return (
     <View testID="training-profile" style={trainingStyles.tab}>
+      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
       <SectionHeader title="Mes douleurs">
         <Pressable
           accessibilityRole="button"

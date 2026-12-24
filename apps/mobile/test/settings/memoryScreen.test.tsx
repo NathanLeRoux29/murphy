@@ -344,6 +344,19 @@ describe('écran Mémoire', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Ajouter un fait' })).toBeNull();
   });
+
+  it('« Réessayer » relit la fiche après un échec, sans quitter l’écran (#520)', async () => {
+    fetchMock.mockImplementation(() => Promise.reject(new TypeError('Network request failed')));
+    await openScreen();
+    await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.');
+
+    memoryServer([]);
+    await press('Réessayer');
+
+    await awaitCard();
+    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+    expect(button('Ajouter un fait')).toBeEnabled();
+  });
 });
 
 describe('fiche presque pleine ou pleine', () => {

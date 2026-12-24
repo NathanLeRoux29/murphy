@@ -559,6 +559,31 @@ describe('onglet Semaine', () => {
     });
   });
 
+  it('une relecture qui échoue garde la semaine, avec « Pas pu actualiser · Réessayer » (#520)', async () => {
+    const state = defaultServer();
+    await openScreen(state);
+
+    state.program = OFFLINE;
+    await act(() => {
+      router.push('/settings');
+    });
+    await act(() => {
+      router.back();
+    });
+
+    const banner = await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
+    expect(screen.getByTestId('training-content')).toBeOnTheScreen();
+    expect(screen.queryByTestId('training-failed')).toBeNull();
+
+    state.program = activeProgram;
+    await fireEvent.press(banner);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toBeNull();
+    });
+    expect(screen.getByTestId('training-content')).toBeOnTheScreen();
+  });
+
   it('« Commencer la séance du jour » ouvre la séance prévue aujourd’hui', async () => {
     await openScreen();
 

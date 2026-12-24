@@ -13,7 +13,7 @@ import { failureMessage } from '../api/errors';
 import { useOpeningScreenStore } from '../state/openingScreen';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Murphy } from './Murphy';
-import { useServerCheck } from './useServerCheck';
+import { useAutoReconnect, useServerCheck } from './useServerCheck';
 
 const MASCOT_SIZE = 32;
 
@@ -45,6 +45,8 @@ function useAnnounceWhenOffline(offline: boolean): void {
 export function OfflineBanner({ children }: { children: ReactNode }): ReactElement {
   const insets = useSafeAreaInsets();
   const { offline, checking, retry } = useServerCheck();
+  // Mounted whatever the screen: the one place that asks the server again by itself.
+  useAutoReconnect();
   const openingInView = useOpeningScreenStore((state) => state.inView);
   useAnnounceWhenOffline(offline);
   const shown = offline && !openingInView;

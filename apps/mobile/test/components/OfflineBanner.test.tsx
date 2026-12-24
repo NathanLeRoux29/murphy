@@ -1,7 +1,15 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { renderRouter, screen as routerScreen, within } from 'expo-router/testing-library';
 import { useState } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, type ViewStyle } from 'react-native';
+import {
+  AccessibilityInfo,
+  AppState,
+  type AppStateStatus,
+  Pressable,
+  StyleSheet,
+  Text,
+  type ViewStyle,
+} from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fetch as appFetch } from '../../src/api/fetch';
@@ -410,6 +418,91 @@ describe('bandeau dans l’appli', () => {
 
     await goOnline();
     expect(nativeHeaderProps()['consumeTopInset']).toBe(true);
+  });
+});
+
+describe('reconnexion automatique (#520)', () => {
+  let appStateHandlers: ((state: AppStateStatus) => void)[] = [];
+
+  /** The app goes to this state: each listener learns it, as on the phone. */
+  async function appStateBecomes(state: AppStateStatus): Promise<void> {
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: state });
+    await act(() => {
+      for (const handler of appStateHandlers) handler(state);
+    });
+  }
+
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    appStateHandlers = [];
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
+      appStateHandlers.push(handler);
+      return {
+        remove: () => {
+          appStateHandlers = appStateHandlers.filter((one) => one !== handler);
+        },
+      };
+    });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('hors ligne, redemande /health toutes les 15 s ; à la réponse, le bandeau part et la liste est relue', async () => {
+    let reachable = false;
+    const requests = startServer(() => (reachable ? json(HEALTHY) : unreachable()));
+    await renderBanner();
+    await goOffline();
+
+    await wait(14_999);
+    expect(paths(requests)).toEqual([]);
+    await wait(1);
+    expect(paths(requests)).toEqual(['/health']);
+    expect(screen.getByText('Murphy fait dodo')).toBeOnTheScreen();
+
+    reachable = true;
+    await wait(15_000);
+    const healthChecks = () => paths(requests).filter((path) => path === '/health');
+    expect(healthChecks()).toHaveLength(2);
+    expect(paths(requests)).toContain('/conversations');
+    expect(screen.queryByText('Murphy fait dodo')).toBeNull();
+    expect(useConversationStore.getState().connectivity).toBe('online');
+
+    // De nouveau joignable : plus de vérification.
+    await wait(60_000);
+    expect(healthChecks()).toHaveLength(2);
+  });
+
+  it('ne vérifie rien tant que le serveur répond', async () => {
+    const requests = startServer(() => json(HEALTHY));
+    await renderBanner();
+
+    await wait(60_000);
+
+    expect(paths(requests)).toEqual([]);
+  });
+
+  it('s’arrête en arrière-plan, et reprend au retour au premier plan', async () => {
+    const requests = startServer(unreachable);
+    await renderBanner();
+    await goOffline();
+
+    await appStateBecomes('background');
+    await wait(60_000);
+    expect(paths(requests)).toEqual([]);
+
+    await appStateBecomes('active');
+    await wait(15_000);
+    expect(paths(requests)).toEqual(['/health']);
   });
 });
 

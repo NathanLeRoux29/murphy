@@ -255,7 +255,7 @@ describe('menu de côté', () => {
     expect(await within(menu()).findByRole('header', { name: 'Hier' })).toBeOnTheScreen();
   });
 
-  it('relit la liste et la conversation ouverte à chaque ouverture', async () => {
+  it('relit seulement la liste à chaque ouverture, pas la conversation ouverte (#520)', async () => {
     const requests = startServer();
     await openChat();
     const lists = countRequests(requests, 'GET', '/conversations');
@@ -266,8 +266,9 @@ describe('menu de côté', () => {
 
     await waitFor(() => {
       expect(countRequests(requests, 'GET', '/conversations')).toBe(lists + 1);
-      expect(countRequests(requests, 'GET', messagesPath)).toBe(reads + 1);
     });
+    // La discussion se relit au retour au premier plan : l'ouverture du menu ne la redessine pas.
+    expect(countRequests(requests, 'GET', messagesPath)).toBe(reads);
   });
 
   it('montre la liste relue à l’ouverture', async () => {

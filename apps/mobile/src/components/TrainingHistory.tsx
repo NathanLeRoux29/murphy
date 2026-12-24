@@ -22,6 +22,7 @@ import { ChevronRight } from './icons';
 import { LineChart } from './LineChart';
 import { SectionHeader, SessionTypeIcon, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
+import { RefreshFailed } from './RefreshFailed';
 
 /** Opens the sheet of an exercise of the catalog (#329). */
 function openExercise(exerciseId: string): void {
@@ -124,6 +125,7 @@ export function TrainingHistory({
         reveal();
       }}
     >
+      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
       {history.weeks.length === 0 && (
         <Text style={trainingStyles.hint}>Aucune séance faite pour l’instant.</Text>
       )}

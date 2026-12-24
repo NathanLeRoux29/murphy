@@ -1,8 +1,9 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { checkApi } from '../api';
 import { failureOf } from '../api/errors';
-import { useConversationStore } from '../state/conversations';
+import { listenForeground, useConversationStore } from '../state/conversations';
 import { refresh } from '../state/refresh';
 
 export interface ServerCheck {
@@ -47,4 +48,52 @@ export function useServerCheck(): ServerCheck {
   }, []);
 
   return { offline, checking, retry };
+}
+
+/** How often the server is asked again while it is unreachable and the app on show (#520). */
+export const RECONNECT_INTERVAL_MS = 15_000;
+
+/**
+ * Asks `/health` again every 15 s while the server is unreachable and the app is on show (#520):
+ * the network back, the banner goes and the list and the open conversation are read again,
+ * without a press on « Réessayer ». Stops once the server is reachable, or in the background. A
+ * failure changes nothing and says nothing: the banner already says it. Mounted once, by the
+ * banner, which stays whatever the screen.
+ */
+export function useAutoReconnect(): void {
+  const offline = useConversationStore((state) => state.connectivity === 'offline');
+  const [active, setActive] = useState(() => AppState.currentState !== 'background');
+
+  useEffect(
+    () =>
+      listenForeground(
+        AppState,
+        () => {
+          setActive(true);
+        },
+        () => {
+          setActive(false);
+        },
+      ),
+    [],
+  );
+
+  useEffect(() => {
+    if (!offline || !active) return undefined;
+    const timer = setInterval(() => {
+      checkApi.health().then(
+        () => {
+          const store = useConversationStore.getState();
+          // Another call already found the server: it read what it needed.
+          if (store.connectivity !== 'offline') return;
+          store.reportSuccess();
+          void refresh();
+        },
+        () => undefined,
+      );
+    }, RECONNECT_INTERVAL_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [offline, active]);
 }

@@ -24,6 +24,7 @@ import {
 } from '../../components/McpParts';
 import { McpToolRow } from '../../components/McpToolRow';
 import { useFocusLoad } from '../../components/useFocusLoad';
+import { RefreshFailed } from '../../components/RefreshFailed';
 import { serverStateLabel, sinceLabel } from '../../format/mcp';
 import { listenForeground } from '../../state/conversations';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
@@ -344,6 +345,7 @@ export default function ServiceScreen() {
       contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[4] }]}
     >
       <Stack.Screen options={{ title: server.name }} />
+      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
       <View style={styles.card}>
         <View testID="service-state" accessible style={styles.state}>
           <View style={[styles.dot, { backgroundColor: MCP_STATE_COLORS[server.state] }]} />
