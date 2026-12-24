@@ -14,6 +14,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { OfflineBanner } from '../../src/components/OfflineBanner';
+import * as serverSync from '../../src/state/serverSync';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOpeningScreenStore } from '../../src/state/openingScreen';
@@ -240,7 +241,8 @@ describe('bandeau « Murphy fait dodo »', () => {
   });
 
   describe('« Réessayer »', () => {
-    it('relance /health ; s’il répond, le bandeau disparaît et la liste est relue', async () => {
+    it('relance /health ; s’il répond, le bandeau disparaît, la liste est relue et les files repartent', async () => {
+      const sync = jest.spyOn(serverSync, 'syncWithServer').mockImplementation(() => undefined);
       const requests = startServer(() => json(HEALTHY));
       await renderBanner();
       await goOffline();
@@ -253,6 +255,8 @@ describe('bandeau « Murphy fait dodo »', () => {
       expect(screen.queryByText('Murphy fait dodo')).toBeNull();
       expect(useConversationStore.getState().connectivity).toBe('online');
       expect(useConversationStore.getState().conversations).toHaveLength(1);
+      expect(sync).toHaveBeenCalledTimes(1);
+      sync.mockRestore();
     });
 
     it('fait disparaître le bandeau dès la réponse de /health, même si la liste est refusée', async () => {
@@ -440,6 +444,7 @@ describe('reconnexion automatique (#520)', () => {
 
   beforeEach(() => {
     jest.useFakeTimers();
+    jest.spyOn(serverSync, 'syncWithServer').mockImplementation(() => undefined);
     appStateHandlers = [];
     Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
     jest.spyOn(AppState, 'addEventListener').mockImplementation((_type, handler) => {
@@ -480,6 +485,19 @@ describe('reconnexion automatique (#520)', () => {
     // De nouveau joignable : plus de vérification.
     await wait(60_000);
     expect(healthChecks()).toHaveLength(2);
+  });
+
+  it('à la reconnexion, relance une fois les synchronisations du retour au premier plan : les files hors ligne partent', async () => {
+    const sync = jest.spyOn(serverSync, 'syncWithServer').mockImplementation(() => undefined);
+    startServer(() => json(HEALTHY));
+    await renderBanner();
+    await goOffline();
+
+    await wait(15_000);
+    expect(sync).toHaveBeenCalledTimes(1);
+
+    await wait(60_000);
+    expect(sync).toHaveBeenCalledTimes(1);
   });
 
   it('ne vérifie rien tant que le serveur répond', async () => {

@@ -84,8 +84,8 @@ export default function RemindersScreen() {
   const [pastOpen, setPastOpen] = useState(false);
   // Les minuteurs arrêtés ici quittent la page tout de suite, même hors ligne.
   const [stopped, setStopped] = useState<ReadonlySet<string>>(() => new Set());
-  // The page read the notice was said on: a new successful read takes it away.
-  const [notice, setNotice] = useState<{ text: string; readWith: unknown } | null>(null);
+  // The timer the notice speaks of: a successful read that no longer shows it running takes it away.
+  const [notice, setNotice] = useState<{ text: string; timerId: string } | null>(null);
 
   const ready = load.stage === 'ready' ? load.value : null;
   // L'horloge de la page : celle de la dernière lecture, avancée chaque minute.
@@ -123,9 +123,15 @@ export default function RemindersScreen() {
     };
   }, [nextTimerEnd]);
 
-  // Le message d'un arrêt en attente vaut jusqu'à la relecture suivante qui réussit (#520) : le
-  // serveur, joignable, a repris la file. Une relecture échouée garde la même valeur, et lui.
-  const shownNotice = notice !== null && notice.readWith === ready ? notice.text : null;
+  // Le message d'un arrêt en attente reste tant que la page lue montre ce minuteur en marche
+  // (#520) : une relecture réussie sans lui dit que l'arrêt est arrivé. Une relecture échouée
+  // garde la page lue, et le message.
+  const shownNotice =
+    notice !== null &&
+    ready !== null &&
+    runningTimers(ready.timers, now).some((one) => one.id === notice.timerId)
+      ? notice.text
+      : null;
 
   // Une réponse de Murphy a touché aux rappels pendant que la page reste ouverte (#283).
   useEffect(() => onRemindersChanged(reread), [reread]);
@@ -154,7 +160,7 @@ export default function RemindersScreen() {
     setStopped((current) => new Set(current).add(timer.id));
     const outcome = await stopTimer(timer.id);
     if (outcome === 'queued') {
-      setNotice({ text: QUEUED_TIMER_STOP, readWith: ready });
+      setNotice({ text: QUEUED_TIMER_STOP, timerId: timer.id });
     } else {
       reread();
     }

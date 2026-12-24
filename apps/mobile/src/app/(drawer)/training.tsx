@@ -149,6 +149,7 @@ export default function TrainingScreen() {
                 <TrainingHistory
                   currentWeek={load.value.active.currentWeek}
                   shownWeek={historyWeek}
+                  pageRefreshFailed={load.refreshFailed === true}
                   onShowWeek={(y) => {
                     scroll.current?.scrollTo({ y: contentY.current + y, animated: true });
                   }}
@@ -159,6 +160,7 @@ export default function TrainingScreen() {
                   profile={load.value.profile}
                   today={load.value.active.today}
                   onRetryProfile={reread}
+                  pageRefreshFailed={load.refreshFailed === true}
                 />
               )}
             </View>

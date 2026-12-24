@@ -5,6 +5,7 @@ import { checkApi } from '../api';
 import { failureOf } from '../api/errors';
 import { listenForeground, useConversationStore } from '../state/conversations';
 import { refresh } from '../state/refresh';
+import { syncWithServer } from '../state/serverSync';
 
 export interface ServerCheck {
   offline: boolean;
@@ -17,11 +18,21 @@ export interface ServerCheck {
  * Whether the server is unreachable, from the calls of the whole app, and « Réessayer »: asks
  * `/health` (the button is disabled meanwhile), on the short delay of the server check
  * (`checkApi`): a check must not hang the screen for 15 s. An answer makes the server reachable
- * and reads the list and the open conversation again; a failure is reported like that of any call
+ * and reads the list and the open conversation again, with the synchronisations of the return to
+ * the foreground (`reconnected`); a failure is reported like that of any call
  * (a refused code opens Réglages), except an `offline` one that comes once another call has
  * succeeded meanwhile: it is out of date. Shared by the offline banner and the opening screen's
  * own « Réessayer » (#298): the same check, said once.
  */
+/**
+ * The server found again: the list and the open conversation are read again, and what the return
+ * to the foreground synchronises follows (#520) — the queues kept offline leave now.
+ */
+function reconnected(): void {
+  void refresh();
+  syncWithServer();
+}
+
 export function useServerCheck(): ServerCheck {
   const offline = useConversationStore((state) => state.connectivity === 'offline');
   const [checking, setChecking] = useState(false);
@@ -33,7 +44,7 @@ export function useServerCheck(): ServerCheck {
       .then(
         () => {
           useConversationStore.getState().reportSuccess();
-          void refresh();
+          reconnected();
         },
         (error: unknown) => {
           const failure = failureOf(error);
@@ -87,7 +98,7 @@ export function useAutoReconnect(): void {
           // Another call already found the server: it read what it needed.
           if (store.connectivity !== 'offline') return;
           store.reportSuccess();
-          void refresh();
+          reconnected();
         },
         () => undefined,
       );

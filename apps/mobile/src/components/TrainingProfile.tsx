@@ -52,6 +52,8 @@ export interface TrainingProfileProps {
   today: string;
   /** « Réessayer » under a profile that could not be read. */
   onRetryProfile: () => void;
+  /** The page already shows « Pas pu actualiser » (#520): the tab does not show a second one. */
+  pageRefreshFailed?: boolean;
 }
 
 /**
@@ -59,7 +61,12 @@ export interface TrainingProfileProps {
  * it, and the curve of its intensity; « Ajouter » follows a new one. Then the rest of the profile:
  * the equipment and the availability, or « Profil indisponible » when it could not be read.
  */
-export function TrainingProfile({ profile, today, onRetryProfile }: TrainingProfileProps) {
+export function TrainingProfile({
+  profile,
+  today,
+  onRetryProfile,
+  pageRefreshFailed = false,
+}: TrainingProfileProps) {
   const { load, retry, reread } = useFocusLoad(readPains);
   const [adding, setAdding] = useState(false);
 
@@ -79,7 +86,7 @@ export function TrainingProfile({ profile, today, onRetryProfile }: TrainingProf
   if (load.stage === 'failed') return <TabFailure message={load.message} onRetry={retry} />;
   return (
     <View testID="training-profile" style={trainingStyles.tab}>
-      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
+      {load.refreshFailed === true && !pageRefreshFailed && <RefreshFailed onRetry={retry} />}
       <SectionHeader title="Mes douleurs">
         <Pressable
           accessibilityRole="button"

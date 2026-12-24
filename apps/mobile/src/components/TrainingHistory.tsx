@@ -99,12 +99,15 @@ export function TrainingHistory({
   currentWeek,
   shownWeek = null,
   onShowWeek,
+  pageRefreshFailed = false,
 }: {
   currentWeek: number;
   /** The week to bring into view, from the sheet of a week done (#472); `null` for none. */
   shownWeek?: number | null;
   /** Called with where that week stands, from the top of the tab's parent, once laid out. */
   onShowWeek?: (y: number) => void;
+  /** The page already shows « Pas pu actualiser » (#520): the tab does not show a second one. */
+  pageRefreshFailed?: boolean;
 }) {
   const { load, retry } = useFocusLoad(readHistory);
   // Where the tab and the week to show stand: the week is brought into view once both are known.
@@ -125,7 +128,7 @@ export function TrainingHistory({
         reveal();
       }}
     >
-      {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
+      {load.refreshFailed === true && !pageRefreshFailed && <RefreshFailed onRetry={retry} />}
       {history.weeks.length === 0 && (
         <Text style={trainingStyles.hint}>Aucune séance faite pour l’instant.</Text>
       )}

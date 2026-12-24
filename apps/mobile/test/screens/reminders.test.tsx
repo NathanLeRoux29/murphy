@@ -553,7 +553,7 @@ describe('l’écran Rappels', () => {
     expect(screen.queryByTestId('timer-row')).not.toBeOnTheScreen();
   });
 
-  it('le message de l’arrêt en attente s’efface à la relecture suivante qui réussit (#520)', async () => {
+  it('le message de l’arrêt en attente s’efface quand une relecture réussie ne montre plus le minuteur (#520)', async () => {
     jest.spyOn(remindersApp, 'stopTimer').mockResolvedValue('queued');
     const state = defaultState();
     await openPage(state);
@@ -571,7 +571,18 @@ describe('l’écran Rappels', () => {
     await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
     expect(screen.getByText(notice)).toBeOnTheScreen();
 
+    // Relu avec succès, le serveur montre encore le minuteur en marche : l'arrêt n'est pas
+    // arrivé, le message reste.
     state.offline = false;
+    await act(async () => {
+      notifyRemindersChanged();
+      await Promise.resolve();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Pas pu actualiser. Réessayer' })).toBeNull();
+    });
+    expect(screen.getByText(notice)).toBeOnTheScreen();
+
     state.timers = [];
     await act(async () => {
       notifyRemindersChanged();
