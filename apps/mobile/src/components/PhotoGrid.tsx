@@ -68,7 +68,7 @@ export function usePhotoImage(photo: PhotoSource, attempt = 0): PhotoImage {
   const onError = useCallback(() => {
     setFailure({ source, attempt });
   }, [source, attempt]);
-  const failed = failure !== null && failure.source === source && failure.attempt === attempt;
+  const failed = failure?.source === source && failure.attempt === attempt;
   return { source, failed, onError };
 }
 
