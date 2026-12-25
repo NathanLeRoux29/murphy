@@ -1006,7 +1006,7 @@ export function createTrainingProgramStore(
                 .where(inArray(trainingPains.id, painIds))
                 .get()?.total ?? 0);
         if (known !== painIds.length) throw new TrainingError('not_found', PAIN_NOT_FOUND);
-        const at = now();
+        const at = instantOr(feedback.at, now);
         const replaced =
           db.delete(trainingFeedback).where(eq(trainingFeedback.sessionId, sessionId)).run()
             .changes > 0;

@@ -540,3 +540,72 @@ describe('la réponse du lendemain matin dans la file (#335)', () => {
     expect(parseQueue(storage)).toEqual([morning(PAIN_ID, 'worse')]);
   });
 });
+
+describe('le ressenti dans la file (#463)', () => {
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+  const OTHER_SESSION_ID = '66666666-6666-4666-8666-666666666666';
+
+  function feeling(sessionId: string, difficulty: number): QueuedAction {
+    return {
+      kind: 'training-feedback',
+      sessionId,
+      difficulty,
+      form: 'normal',
+      note: null,
+      pains: [{ painId: '77777777-7777-4777-8777-777777777777', value: 3 }],
+      at: '2026-12-30T18:40:00.000Z',
+    };
+  }
+
+  function set(setNumber: number, reps: number): QueuedAction {
+    return {
+      kind: 'training-set',
+      sessionId: SESSION_ID,
+      sessionExerciseId: '55555555-5555-4555-8555-555555555555',
+      setNumber,
+      reps,
+      loadKg: 16,
+      durationSeconds: null,
+      at: '2026-12-30T17:40:00.000Z',
+    };
+  }
+
+  function reminder(index: number): QueuedAction {
+    return snooze(10, new Date(Date.UTC(2026, 11, 1, 8) + index * 3_600_000).toISOString());
+  }
+
+  function pressAll(actions: readonly QueuedAction[]): QueuedAction[] {
+    return actions.reduce<QueuedAction[]>(
+      (queue, action) => capQueue(mergeAction(queue, action)),
+      [],
+    );
+  }
+
+  it('un ressenti renvoyé remplace le précédent de la même séance ; les autres restent', () => {
+    const queue = mergeAction(
+      mergeAction([feeling(SESSION_ID, 7), feeling(OTHER_SESSION_ID, 5)], set(1, 10)),
+      feeling(SESSION_ID, 6),
+    );
+    expect(queue).toEqual([feeling(OTHER_SESSION_ID, 5), set(1, 10), feeling(SESSION_ID, 6)]);
+  });
+
+  it('compte avec l’entraînement, et fait le tour du stockage', async () => {
+    const reminders = Array.from({ length: 50 }, (_, index) => reminder(index));
+    expect(pressAll([feeling(SESSION_ID, 7), ...reminders])).toEqual([
+      feeling(SESSION_ID, 7),
+      ...reminders,
+    ]);
+    const storage = memoryStorage();
+    await stringifyQueue(storage, [set(1, 10), feeling(SESSION_ID, 7)]);
+    expect(parseQueue(storage)).toEqual([set(1, 10), feeling(SESSION_ID, 7)]);
+  });
+
+  it('un « Fait » de rappel ne retire aucun ressenti', () => {
+    const done: QueuedAction = {
+      kind: 'reminder-done',
+      reminderId: REMINDER_ID,
+      dueAt: OCCURRENCE,
+    };
+    expect(mergeAction([feeling(SESSION_ID, 7)], done)).toEqual([feeling(SESSION_ID, 7), done]);
+  });
+});

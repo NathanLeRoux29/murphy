@@ -1,14 +1,18 @@
 import type { TrainingSessionDetail } from '@murphy/shared';
+import { File, Paths } from 'expo-file-system';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
 import {
   AccessibilityInfo,
+  AppState,
   DeviceEventEmitter,
   ScrollView,
   type ScrollViewInstance,
 } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
+import { queuedTrainingFeedback } from '../../src/reminders/app';
+import { weekCopy } from '../../src/training/weekCopy';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
@@ -61,6 +65,8 @@ interface FeelingServer {
   feedback?: Answer;
   /** The answer to the conversation of the turn; by default, the week's. */
   turnConversation?: Answer;
+  /** No network (#463): every request of the training, and /health, fails before the server. */
+  down?: boolean;
 }
 
 function keptFeeling(state: FeelingServer): Answer {
@@ -89,6 +95,11 @@ function keptFeeling(state: FeelingServer): Answer {
 
 function answer(state: FeelingServer, request: Request): Response | Promise<Response> {
   const { method, path } = request;
+  if (state.down === true && (path.startsWith('/training/') || path === '/health')) {
+    throw new Error('coupé');
+  }
+  if (path === '/health') return json({ status: 'ok', model: 'glm-5' });
+  if (path === '/training/profile') return json({ profile: null });
   if (path === '/training/program') return json(activeProgram);
   if (path === '/training/pains') return json({ pains: [knee, back, resolvedPain] });
   if (path === SESSION_PATH && method === 'GET') {
@@ -249,6 +260,8 @@ describe('écran « C’était comment ? »', () => {
         note: 'squats faciles',
         // The back, left alone, is not noted.
         pains: [{ painId: KNEE_ID, value: 2 }],
+        // When it was given: a feeling queued offline keeps its hour (#463).
+        at: expect.any(String) as unknown,
       },
     ]);
     const turn = { reason: 'session-done', sessionId: wednesdayGym.id };
@@ -282,7 +295,7 @@ describe('écran « C’était comment ? »', () => {
     expect(mornings()).toEqual([]);
   });
 
-  it('un ressenti refusé ou resté sans réponse ne programme rien pour le lendemain', async () => {
+  it('un ressenti refusé, ou resté sans réponse et mis en file (#463), ne programme rien pour le lendemain', async () => {
     await openFeeling({
       session: wednesdayGym,
       feedback: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
@@ -302,7 +315,10 @@ describe('écran « C’était comment ? »', () => {
     await choose('Difficulté 5 sur 10');
     await choose(`${KNEE} : 3 sur 10`);
     await press('Enregistrer');
-    expect(await screen.findByText(/^Ressenti non enregistré : /)).toBeOnTheScreen();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(queuedTrainingFeedback(wednesdayGym.id)).not.toBeNull();
     expect(mornings()).toEqual([]);
   });
 
@@ -423,7 +439,7 @@ describe('écran « C’était comment ? »', () => {
         session: wednesdayGym,
         readSession: () => {
           reads += 1;
-          if (reads === 1) throw new Error('coupé');
+          if (reads === 1) return envelope(500, 'internal', 'Le serveur a eu un problème.');
           return json(wednesdayGym);
         },
       };
@@ -431,9 +447,7 @@ describe('écran « C’était comment ? »', () => {
       await renderRouter('./src/app', { initialUrl: `/feeling/${wednesdayGym.id}` });
     })();
 
-    expect(
-      await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
-    ).toBeOnTheScreen();
+    expect(await screen.findByText('Le serveur a eu un problème.')).toBeOnTheScreen();
     await press('Réessayer');
     await settle();
     expect(await screen.findByTestId('feeling-content')).toBeOnTheScreen();
@@ -492,5 +506,104 @@ describe('écran « C’était comment ? »', () => {
     await layOut('feeling-content', 0, 400);
 
     expect(scrollTo).not.toHaveBeenCalled();
+  });
+});
+
+describe('sans réseau (#463)', () => {
+  const ABSENT = 'Cette séance n’est pas sur le téléphone. Elle s’ouvrira avec le réseau.';
+
+  /** Keeps the week and the pains as the copy of the server of the tests' Réglages. */
+  async function keepWeek(): Promise<void> {
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    await weekCopy.keepWeek(weekCopy.startRead(), activeProgram, null, [knee, back, resolvedPain]);
+    useSettingsStore.setState({ settings });
+  }
+
+  /** From the session read from the copy, « Terminer la séance », then the feeling given. */
+  async function finishOffline(state: FeelingServer): Promise<Request[]> {
+    const requests = serve(fetchMock, BASE, (request) => answer(state, request));
+    await renderRouter('./src/app', { initialUrl: `/sessions/${wednesdayGym.id}` });
+    await screen.findByTestId('session-content');
+    await press('Terminer la séance');
+    await screen.findByTestId('feeling-content');
+    await choose('Difficulté 7 sur 10');
+    await choose(`${KNEE} : 3 sur 10`);
+    await press('Enregistrer');
+    return requests;
+  }
+
+  beforeEach(() => {
+    const copy = new File(Paths.document, 'training-week.json');
+    if (copy.exists) copy.delete();
+  });
+
+  it('le ressenti se donne depuis la copie, attend dans la file, et la séance passe à « Séance faite. »', async () => {
+    await keepWeek();
+    const state: FeelingServer = { session: wednesdayGym, down: true };
+    const requests = serve(fetchMock, BASE, (request) => answer(state, request));
+    await renderRouter('./src/app', { initialUrl: `/sessions/${wednesdayGym.id}` });
+    await screen.findByTestId('session-content');
+    await press('Terminer la séance');
+    await screen.findByTestId('feeling-content');
+
+    // Les douleurs suivies viennent de la copie ; le bandeau le dit.
+    expect(screen.getByText(`${KNEE}, pendant la séance`)).toBeOnTheScreen();
+    expect(screen.getByTestId('offline-band')).toHaveTextContent(/^Hors connexion$/);
+    await choose('Difficulté 7 sur 10');
+    await choose(`${KNEE} : 3 sur 10`);
+    await press('Enregistrer');
+
+    expect(await screen.findByText('Séance faite.')).toBeOnTheScreen();
+    expect(screen).toHavePathname(`/sessions/${wednesdayGym.id}`);
+    expect(screen.getByTestId('offline-band')).toHaveTextContent(
+      'Hors connexion · séance et ressenti en attente',
+    );
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toMatchObject({
+      difficulty: 7,
+      form: 'normal',
+      pains: [{ painId: KNEE_ID, value: 3 }],
+      at: expect.any(String) as unknown,
+    });
+    expect(posts(requests, '/training/conversation')).toEqual([]);
+    expect(startTurn).not.toHaveBeenCalled();
+    expect(mornings()).toEqual([]);
+  });
+
+  it('au retour du réseau, le ressenti part avec son heure, puis la note du lendemain et Murphy suivent', async () => {
+    // L'appli au premier plan : Murphy peut ouvrir la discussion.
+    Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
+    await keepWeek();
+    const state: FeelingServer = { session: wednesdayGym, down: true };
+    const requests = await finishOffline(state);
+    await screen.findByText('Séance faite.');
+    const given = queuedTrainingFeedback(wednesdayGym.id)?.at;
+
+    state.down = false;
+    // La vérification de /health toutes les 15 s voit le serveur revenu : la file part.
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
+    });
+
+    expect(await screen.findByTestId('chat-screen')).toBeOnTheScreen();
+    // Le premier essai, sans réseau, n'a pas atteint le serveur ; le second part avec l'heure
+    // où le ressenti a été donné.
+    expect(posts(requests, `${SESSION_PATH}/feedback`).at(-1)).toMatchObject({
+      difficulty: 7,
+      at: given,
+    });
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+    expect(mornings()).toHaveLength(1);
+    const turn = { reason: 'session-done', sessionId: wednesdayGym.id };
+    expect(startTurn).toHaveBeenCalledWith(CONVERSATION_ID, turn);
+  });
+
+  it('une séance absente de la copie le dit', async () => {
+    const state: FeelingServer = { session: wednesdayGym, down: true };
+    serve(fetchMock, BASE, (request) => answer(state, request));
+    await renderRouter('./src/app', { initialUrl: `/feeling/${wednesdayGym.id}` });
+
+    expect(await screen.findByText(ABSENT)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
   });
 });

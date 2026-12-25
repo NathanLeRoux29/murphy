@@ -170,6 +170,12 @@ export function pendingSetsLabel(count: number): string {
   return `${String(count)} ${count === 1 ? 'série' : 'séries'} en attente`;
 }
 
+/** What leaves when the network is back (#463): « Envoi de 3 séries… », « Envoi… » alone. */
+export function sendingLabel(sets: number): string {
+  if (sets === 0) return 'Envoi…';
+  return `Envoi de ${String(sets)} ${sets === 1 ? 'série' : 'séries'}…`;
+}
+
 /** A length of time planned: « 35 min », « 1 h », « 1 h 10 ». */
 export function formatMinutes(minutes: number): string {
   if (minutes < 60) return `${String(minutes)} min`;

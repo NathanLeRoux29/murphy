@@ -12,6 +12,7 @@ import {
   historySessionTitle,
   keptWeekLabel,
   pendingSetsLabel,
+  sendingLabel,
   phoneClock,
   longDate,
   painDetails,
@@ -661,6 +662,13 @@ describe('hors connexion (#463)', () => {
   it('compte les séries en attente', () => {
     expect(pendingSetsLabel(1)).toBe('1 série en attente');
     expect(pendingSetsLabel(3)).toBe('3 séries en attente');
+  });
+
+  it('dit ce qui part au retour du réseau (#463 C)', () => {
+    expect(sendingLabel(1)).toBe('Envoi de 1 série…');
+    expect(sendingLabel(3)).toBe('Envoi de 3 séries…');
+    // Seulement le ressenti : rien à compter.
+    expect(sendingLabel(0)).toBe('Envoi…');
   });
 
   it('donne le jour et l’heure du téléphone, comme le serveur les écrit', () => {

@@ -1,7 +1,15 @@
 import { File, Paths } from 'expo-file-system';
 
 import { createWeekCopy, weekCopyFile, type WeekCopyStore } from '../../src/training/weekCopy';
-import { activeProgram, noProgram, profile, squatSetDone, wednesdayGym } from '../trainingFixtures';
+import {
+  activeProgram,
+  back,
+  knee,
+  noProgram,
+  profile,
+  squatSetDone,
+  wednesdayGym,
+} from '../trainingFixtures';
 
 /** Wednesday 30 December 2026, 18:02 UTC: when the copy is kept. */
 const SAVED = new Date('2026-12-30T18:02:00.000Z');
@@ -62,6 +70,7 @@ describe('copie de la semaine (#463)', () => {
       savedAt: SAVED.toISOString(),
       active: activeProgram,
       profile,
+      pains: null,
     });
     // Un fichier JSON lisible, dans le dossier de l'appli, avec l'adresse du serveur.
     expect(JSON.parse(await testFile().text())).toMatchObject({ version: 1, server: SERVER });
@@ -77,6 +86,7 @@ describe('copie de la semaine (#463)', () => {
       savedAt: later.toISOString(),
       active: noProgram,
       profile: null,
+      pains: null,
     });
   });
 
@@ -151,7 +161,7 @@ describe('copie liée au serveur', () => {
 
     const content = await testFile().text();
     expect(Object.keys(JSON.parse(content) as object).sort()).toEqual(
-      ['active', 'profile', 'savedAt', 'server', 'version'].sort(),
+      ['active', 'pains', 'profile', 'savedAt', 'server', 'version'].sort(),
     );
   });
 
@@ -228,5 +238,80 @@ describe('fraîcheur', () => {
     await copy.keepWeek(second, noProgram, null);
 
     expect(await copy.read()).toMatchObject({ active: noProgram });
+  });
+});
+
+describe('les douleurs suivies, pour le ressenti et le Profil sans réseau (#463)', () => {
+  it('garde les douleurs lues ; sans douleurs lues, garde celles de la copie précédente', async () => {
+    await keep(copyAt(), activeProgram, profile, [knee, back]);
+    expect(await copyAt().read()).toMatchObject({ pains: [knee, back] });
+
+    await keep(copyAt(), activeProgram, profile);
+
+    expect(await copyAt().read()).toMatchObject({ pains: [knee, back] });
+  });
+
+  it('une copie d’avant les douleurs se lit, sans douleurs lues', async () => {
+    await testFile().write(fileContent(activeProgram));
+
+    expect(await copyAt().read()).toMatchObject({ active: activeProgram, pains: null });
+  });
+});
+
+describe('ce que le serveur a pris, reporté dans la copie (#463)', () => {
+  it('une série prise entre dans sa séance, à la place de la même série ; l’heure de la copie reste', async () => {
+    const withOne = {
+      ...activeProgram,
+      sessions: activeProgram.sessions.map((one) =>
+        one.id === wednesdayGym.id ? { ...one, setLogs: [squatSetDone(1, 8, 14)] } : one,
+      ),
+    };
+    await keep(copyAt(), withOne, profile);
+    const later = copyAt(new Date('2026-12-30T19:00:00.000Z'));
+
+    await later.keepSet(wednesdayGym.id, squatSetDone(1, 10, 16));
+    await later.keepSet(wednesdayGym.id, squatSetDone(2, 9, 16));
+
+    const kept = await copyAt().read();
+    expect(kept?.savedAt).toBe(SAVED.toISOString());
+    expect(kept?.active.sessions.find((one) => one.id === wednesdayGym.id)?.setLogs).toEqual([
+      squatSetDone(1, 10, 16),
+      squatSetDone(2, 9, 16),
+    ]);
+  });
+
+  it('une séance répondue remplace la sienne ; les autres restent', async () => {
+    await keep(copyAt(), activeProgram, profile);
+    const done = { ...wednesdayGym, status: 'done' as const };
+
+    await copyAt().keepSession(done);
+
+    const kept = await copyAt().read();
+    expect(kept?.active.sessions).toEqual(
+      activeProgram.sessions.map((one) => (one.id === done.id ? done : one)),
+    );
+  });
+
+  it('sans copie, ou pour une séance qu’elle ne tient pas, rien n’est écrit', async () => {
+    await copyAt().keepSet(wednesdayGym.id, squatSetDone(1, 10, 16));
+    expect(testFile().exists).toBe(false);
+
+    await keep(copyAt(), noProgram, null);
+    await copyAt().keepSession({ ...wednesdayGym, status: 'done' });
+    expect(await copyAt().read()).toMatchObject({ active: noProgram });
+  });
+
+  it('une lecture commencée avant le report ne l’efface pas', async () => {
+    const copy = copyAt();
+    await keep(copy, activeProgram, profile);
+    const slow = copy.startRead();
+
+    await copy.keepSet(wednesdayGym.id, squatSetDone(1, 10, 16));
+    await copy.keepWeek(slow, activeProgram, profile);
+
+    const kept = await copy.read();
+    expect(kept?.active.sessions.find((one) => one.id === wednesdayGym.id)?.setLogs).toEqual([
+      squatSetDone(1, 10, 16),
+    ]);
   });
 });

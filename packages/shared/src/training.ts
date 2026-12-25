@@ -990,6 +990,8 @@ export const trainingFeedbackRequestSchema = z.object({
   form: trainingFormSchema,
   note: optionalNoteSchema.default(null),
   pains: painsDuringSchema.default([]),
+  /** When it was given, for a feeling queued offline (#463); now otherwise. */
+  at: z.iso.datetime().optional(),
 });
 
 /**

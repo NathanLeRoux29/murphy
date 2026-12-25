@@ -6,14 +6,23 @@ import { Alert, AppState, Platform } from 'react-native';
 import type { BriefingSettings, TrainingPain, TrainingSessionDetail } from '@murphy/shared';
 
 import { reminderCardsStore } from '../state/reminderCards';
+import { setTrainingQueueSending, trainingQueueChanged } from '../state/trainingQueue';
 import type { TrainingTurnResult } from '../state/trainingTurn';
+import { weekCopy } from '../training/weekCopy';
 import { briefingApi, remindersApi, trainingApi } from '../api';
+import { createFeedbackFollowUp } from './feedbackFollowUp';
 import { alignBriefing } from './briefing';
 import { scheduleNextMorning } from './nextMorning';
 import { cancelWorkRing, scheduleWorkRing } from './trainingWork';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
 import { REMINDERS_CHANNEL, reminderKey } from './plan';
-import { parseQueue, type TrainingRunAction, type TrainingSetAction } from './queue';
+import {
+  isTraining,
+  parseQueue,
+  type TrainingFeedbackAction,
+  type TrainingRunAction,
+  type TrainingSetAction,
+} from './queue';
 import {
   act,
   enqueue,
@@ -43,6 +52,8 @@ import { alignWeekReview, weekReviewOf } from './weekReview';
 const QUEUE_KEY = 'murphy.reminders.queue';
 const ASKED_KEY = 'murphy.reminders.asked';
 const SEEN_KEY = 'murphy.reminders.seen';
+/** The sessions whose turn « séance faite » waits for the app on screen (#463). */
+const FEEDBACK_TURNS_KEY = 'murphy.training.feedback-turns';
 
 /** Same storage options as the settings (`settings/storage.ts`): this phone only. */
 const OPTIONS: SecureStore.SecureStoreOptions = {
@@ -93,6 +104,9 @@ const trainingSetDrops: { action: TrainingSetAction; message: string }[] = [];
 /** Likewise, the runs noted the server refused for good during a replay (#332). */
 const trainingRunDrops: { action: TrainingRunAction; message: string }[] = [];
 
+/** Likewise, the feelings the server refused for good during a replay (#463). */
+const trainingFeedbackDrops: { action: TrainingFeedbackAction; message: string }[] = [];
+
 /** Everything one synchronisation needs, wired to the real app. */
 const baseDeps: SyncDeps = {
   reminders: remindersApi,
@@ -133,6 +147,22 @@ const baseDeps: SyncDeps = {
   },
   onTrainingRunGone: (action, message) => {
     trainingRunDrops.push({ action, message });
+  },
+  // Ce que le serveur a pris entre dans la copie de la semaine (#463) : hors réseau, une série
+  // envoyée ne revient pas décochée, une séance répondue reste faite.
+  onTrainingSetDone: (action, log) => {
+    void weekCopy.keepSet(action.sessionId, log);
+  },
+  onTrainingRunDone: (_action, session) => {
+    void weekCopy.keepSession(session);
+  },
+  onTrainingFeedbackDone: (_action, session) => {
+    void weekCopy.keepSession(session);
+    // Comme après la réponse de l'écran du ressenti : la note du lendemain, puis Murphy.
+    void feedbackFollowUp.taken(session).catch(() => undefined);
+  },
+  onTrainingFeedbackGone: (action, message) => {
+    trainingFeedbackDrops.push({ action, message });
   },
 };
 
@@ -275,6 +305,40 @@ async function openPainsMorning(turn: PainsMorningTurn): Promise<void> {
   }
   if (!result.ok) Alert.alert('Douleurs du matin', result.message);
 }
+
+/**
+ * How Murphy's turn after a session opens (#463): `openTrainingTurn`, given by the root layout, for
+ * a feeling sent from the queue. Not imported here, as for the review.
+ */
+let sessionDoneOpener: ((sessionId: string) => Promise<TrainingTurnResult>) | undefined;
+
+export function setSessionDoneOpener(
+  open: ((sessionId: string) => Promise<TrainingTurnResult>) | undefined,
+): void {
+  sessionDoneOpener = open;
+}
+
+/**
+ * What follows a feeling sent from the queue (#463): the note of the next morning, with the pains
+ * of the server (or of the copy, out of reach), then Murphy's turn, once the app is on screen.
+ */
+const feedbackFollowUp = createFeedbackFollowUp<TrainingSessionDetail>({
+  storage: secureStorage(FEEDBACK_TURNS_KEY),
+  scheduleNextMorning: async (session) => {
+    const pains = await trainingApi
+      .getPains()
+      .catch(async () => (await weekCopy.read())?.pains ?? []);
+    await scheduleTrainingNextMorning(session, pains);
+  },
+  open: (sessionId) =>
+    sessionDoneOpener?.(sessionId) ??
+    Promise.resolve({ ok: false, message: 'Murphy n’est pas prêt.' }),
+  canOpen: () =>
+    sessionDoneOpener !== undefined && screensReady && AppState.currentState === 'active',
+  say: (message) => {
+    Alert.alert('Séance faite', message);
+  },
+});
 
 /**
  * How the briefing of the day opens (#386): `openBriefing`, given by the root layout, which tells
@@ -431,7 +495,11 @@ export function startReminders(): void {
   // n'a pris (pressé juste en quittant l'appli) agit alors, en retard plutôt que jamais. La
   // déduplication l'empêche d'agir deux fois.
   AppState.addEventListener('change', (state) => {
-    if (state === 'active' && screensReady) answerLastResponse();
+    if (state === 'active' && screensReady) {
+      answerLastResponse();
+      // Les tours « séance faite » des ressentis partis en arrière-plan (#463).
+      void feedbackFollowUp.flush().catch(() => undefined);
+    }
   });
 }
 
@@ -440,12 +508,32 @@ export function startReminders(): void {
  * reminders in the conversation read where they stand (#283): a synchronisation follows every
  * change — a reply of Murphy's, the Rappels page, a notification, the return to the foreground. */
 export async function syncAppReminders(): Promise<void> {
+  // Ce qui attend de l'entraînement part : les écrans disent « Envoi… » (#463).
+  const sending = trainingActionsWaiting() > 0;
+  if (sending) {
+    replaysSending += 1;
+    setTrainingQueueSending(true);
+  }
   try {
     await runner.sync();
   } catch {
     // Jamais au propriétaire : la synchronisation suivante refera l'essai.
+  } finally {
+    if (sending) {
+      replaysSending -= 1;
+      if (replaysSending === 0) setTrainingQueueSending(false);
+    }
+    trainingQueueChanged();
   }
   reminderCardsStore.getState().refresh();
+}
+
+/** The replays under way that send actions of the training. */
+let replaysSending = 0;
+
+/** How many actions of the training wait in the queue (#463): the app replays it while any do. */
+export function trainingActionsWaiting(): number {
+  return parseQueue(syncDeps.queueStorage).filter(isTraining).length;
 }
 
 /**
@@ -498,6 +586,7 @@ export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
 export function handleInitialResponse(): () => void {
   screensReady = true;
   answerLastResponse();
+  void feedbackFollowUp.flush().catch(() => undefined);
   return () => {
     screensReady = false;
   };
@@ -530,8 +619,8 @@ export type TrainingSetSend =
  * same number: a replay never counts it twice.
  * Behind the synchronisation's lock, so the sends of the screen and the replays never cross.
  */
-export function sendTrainingSet(set: TrainingSetAction): Promise<TrainingSetSend> {
-  return runner.locked(async () => {
+export async function sendTrainingSet(set: TrainingSetAction): Promise<TrainingSetSend> {
+  const sent = await runner.locked(async (): Promise<TrainingSetSend> => {
     // The server's word, when it refuses the set for good.
     const refusal = { message: '' };
     const send = senderOf({
@@ -545,6 +634,8 @@ export function sendTrainingSet(set: TrainingSetAction): Promise<TrainingSetSend
     if (outcome === 'gone') return { outcome: 'refused', message: refusal.message };
     return { outcome: 'queued' };
   });
+  trainingQueueChanged();
+  return sent;
 }
 
 /**
@@ -611,8 +702,8 @@ export function takeTrainingSetDrops(
  * reach. The server replaces the run of a session, and a run sent again replaces the one queued:
  * a replay never notes it twice. Behind the synchronisation's lock, like the sets.
  */
-export function sendTrainingRun(run: TrainingRunAction): Promise<TrainingSetSend> {
-  return runner.locked(async () => {
+export async function sendTrainingRun(run: TrainingRunAction): Promise<TrainingSetSend> {
+  const sent = await runner.locked(async (): Promise<TrainingSetSend> => {
     const refusal = { message: '' };
     const send = senderOf({
       ...syncDeps,
@@ -625,6 +716,8 @@ export function sendTrainingRun(run: TrainingRunAction): Promise<TrainingSetSend
     if (outcome === 'gone') return { outcome: 'refused', message: refusal.message };
     return { outcome: 'queued' };
   });
+  trainingQueueChanged();
+  return sent;
 }
 
 /** The run of a session still waiting in the queue, `null` when none. */
@@ -642,6 +735,66 @@ export function takeTrainingRunDrop(
 ): { action: TrainingRunAction; message: string } | null {
   const taken = trainingRunDrops.filter((drop) => drop.action.sessionId === sessionId);
   for (const drop of taken) trainingRunDrops.splice(trainingRunDrops.indexOf(drop), 1);
+  return taken.at(-1) ?? null;
+}
+
+/** What became of a feeling sent from its screen (#463): `sent` with the session it answered. */
+export type TrainingFeedbackSend =
+  | { outcome: 'sent'; session: TrainingSessionDetail }
+  | { outcome: 'queued' }
+  | { outcome: 'refused'; message: string };
+
+/**
+ * Sends the feeling of a session (#334) through the same offline queue as the sets (#463): written
+ * to the queue first, with the moment it was given, then sent; it waits for the next
+ * synchronisation when the server is out of reach. The server replaces the feeling of a session:
+ * a replay never notes it twice. Sent from the screen, what follows the answer (the note of the
+ * next morning, Murphy's turn) is the screen's; sent from the queue, `feedbackFollowUp`'s.
+ */
+export async function sendTrainingFeedback(
+  feedback: TrainingFeedbackAction,
+): Promise<TrainingFeedbackSend> {
+  const sent = await runner.locked(async (): Promise<TrainingFeedbackSend> => {
+    const answer: { session: TrainingSessionDetail | null; refusal: string } = {
+      session: null,
+      refusal: '',
+    };
+    const send = senderOf({
+      ...syncDeps,
+      onTrainingFeedbackDone: (_action, session) => {
+        answer.session = session;
+        void weekCopy.keepSession(session);
+      },
+      onTrainingFeedbackGone: (_action, message) => {
+        answer.refusal = message;
+      },
+    });
+    const outcome = await act(feedback, { queueStorage: syncDeps.queueStorage, send });
+    if (outcome === 'done' && answer.session !== null) {
+      return { outcome: 'sent', session: answer.session };
+    }
+    if (outcome === 'gone') return { outcome: 'refused', message: answer.refusal };
+    return { outcome: 'queued' };
+  });
+  trainingQueueChanged();
+  return sent;
+}
+
+/** The feeling of a session still waiting in the queue, `null` when none (#463). */
+export function queuedTrainingFeedback(sessionId: string): TrainingFeedbackAction | null {
+  const found = parseQueue(syncDeps.queueStorage).findLast(
+    (action): action is TrainingFeedbackAction =>
+      action.kind === 'training-feedback' && action.sessionId === sessionId,
+  );
+  return found ?? null;
+}
+
+/** Takes the last feeling of a session the server refused for good during a replay, if any. */
+export function takeTrainingFeedbackDrop(
+  sessionId: string,
+): { action: TrainingFeedbackAction; message: string } | null {
+  const taken = trainingFeedbackDrops.filter((drop) => drop.action.sessionId === sessionId);
+  for (const drop of taken) trainingFeedbackDrops.splice(trainingFeedbackDrops.indexOf(drop), 1);
   return taken.at(-1) ?? null;
 }
 

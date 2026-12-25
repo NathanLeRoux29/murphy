@@ -67,20 +67,23 @@ async function pageFromCopy(): Promise<PageData | null> {
 }
 
 /**
- * Reads the page from the server, and keeps it on the phone (#463); out of reach, the page is
+ * Reads the page from the server, and keeps it on the phone with the pains followed (#463); out
+ * of reach, the page is
  * read from that copy, and without one the failure stays.
  */
 async function readPage(): Promise<PageData> {
   const started = weekCopy.startRead();
   try {
-    const [active, profile] = await Promise.all([
+    const [active, profile, pains] = await Promise.all([
       readTraining((api) => api.getProgram()),
       trainingApi.getProfile().then(
         (value): ProfileRead => ({ ok: true, profile: value }),
         (): ProfileRead => ({ ok: false }),
       ),
+      // Kept for the feeling and the tab Profil without the network (#463); not shown from here.
+      trainingApi.getPains().catch(() => undefined),
     ]);
-    void weekCopy.keepWeek(started, active, profile.ok ? profile.profile : undefined);
+    void weekCopy.keepWeek(started, active, profile.ok ? profile.profile : undefined, pains);
     return { active, profile, keptAt: null };
   } catch (error) {
     const kept = isOffline(error) ? await pageFromCopy() : null;
