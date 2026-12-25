@@ -41,9 +41,8 @@ function useAnnounceWhenOffline(offline: boolean): void {
  * full when the server is unreachable (#298), and the banner would say it twice. The screen
  * declares when it is in view (`useOpeningScreenStore`). The screens of the training do the same
  * (`useOfflineBandStore`, #463): they show their own band « Hors connexion ». The others keep the
- * banner. The
- * announcement of the state stays here though: this component is mounted whatever the screen, and
- * says it once, each time the server becomes unreachable.
+ * banner. The announcement of the state stays here though: this component is mounted whatever the
+ * screen, and says it once, each time the server becomes unreachable.
  */
 export function OfflineBanner({ children }: { children: ReactNode }): ReactElement {
   const insets = useSafeAreaInsets();

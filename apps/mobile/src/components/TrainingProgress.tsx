@@ -3,9 +3,8 @@ import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { trainingApi } from '../api';
 import { NO_PROGRESS, progressLines, type ProgressLine } from '../format/trainingProgress';
-import { reported } from '../training/offline';
+import { readTraining } from '../training/offline';
 import { colors, fontFamily, fontSize, spacing } from '../theme';
 import { BackButton } from './BackButton';
 import { OfflineBand, useOffline, useOwnOfflineBand, useRereadOnReconnect } from './OfflineBand';
@@ -82,7 +81,8 @@ export function ProgressFrame<T>({
         )}
         {load.stage === 'ready' && (
           <>
-            {load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
+            {/* Offline, the band says it already (#463). */}
+            {load.refreshFailed === true && !offline && <RefreshFailed onRetry={retry} />}
             {children(load.value)}
           </>
         )}
@@ -92,7 +92,7 @@ export function ProgressFrame<T>({
 }
 
 async function readLines(): Promise<ProgressLine[]> {
-  return progressLines(await reported(trainingApi.getProgress()));
+  return progressLines(await readTraining((api) => api.getProgress()));
 }
 
 /**

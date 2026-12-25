@@ -69,6 +69,8 @@ interface TrainingServer {
   history: typeof history | Response;
   progress: typeof progress | Response;
   createPain?: Response;
+  /** The answer to `/health`, the check of the return of the network; by default, none. */
+  health?: Response;
 }
 
 function defaultServer(): TrainingServer {
@@ -90,6 +92,7 @@ const SERVER_ERROR = envelope(500, 'internal', 'Le serveur a eu un souci.');
 /** The answer of the fake server to a request, `undefined` for one it does not know. */
 function answer(state: TrainingServer, method: string, path: string): Response | undefined {
   const asResponse = (value: unknown) => (value instanceof Response ? value : json(value));
+  if (path === '/health') return state.health;
   if (path === '/training/program') return asResponse(state.program);
   if (path === '/training/profile') {
     return state.profile instanceof Response ? state.profile : json({ profile: state.profile });
@@ -1164,7 +1167,11 @@ describe('sans réseau (#463)', () => {
 
   async function keepWeek(): Promise<void> {
     jest.setSystemTime(KEPT_AT);
-    await weekCopy.keepWeek(activeProgram, profile);
+    // The copy is tied to the server of the Réglages: those of the tests.
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    await weekCopy.keepWeek(weekCopy.startRead(), activeProgram, profile);
+    useSettingsStore.setState({ settings });
   }
 
   function offlineServer(): TrainingServer {
@@ -1244,13 +1251,67 @@ describe('sans réseau (#463)', () => {
     const reads = (path: string) => requests.filter((request) => request.path === path).length;
     const before = reads('/training/program');
 
-    Object.assign(state, defaultServer());
-    await act(() => {
-      useConversationStore.getState().reportSuccess();
+    // Le réseau revient : la vérification de /health toutes les 15 s le voit.
+    Object.assign(state, defaultServer(), { health: json({ status: 'ok', model: 'glm-5' }) });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
     });
 
     expect(await screen.findByTestId('training-history')).toBeOnTheScreen();
+    expect(requests.some((request) => request.path === '/health')).toBe(true);
     expect(reads('/training/program')).toBeGreaterThan(before);
     expect(screen.queryByTestId('offline-band')).toBeNull();
+  });
+
+  it('déjà hors connexion, la copie s’affiche tout de suite, puis la lecture du serveur la remplace', async () => {
+    await keepWeek();
+    useConversationStore.setState({ connectivity: 'offline' });
+    let give: (response: Response) => void = () => undefined;
+    const programRead = new Promise<Response>((resolve) => {
+      give = resolve;
+    });
+    serve(fetchMock, BASE, (request) => {
+      // Un Wi-Fi sans Internet : la lecture du programme traîne.
+      if (request.path === '/training/program') return programRead.then((one) => one.clone());
+      const response = answer(defaultServer(), request.method, request.path);
+      if (response === undefined) throw new Error(`Requête inattendue : ${request.path}`);
+      return response.clone();
+    });
+    jest.setSystemTime(PHONE_NOW);
+    await renderRouter('./src/app', { initialUrl: '/training' });
+
+    expect(await screen.findByTestId('training-content')).toBeOnTheScreen();
+    expect(band()).toHaveTextContent('Hors connexion · semaine gardée mer. 30 à 18:02');
+
+    give(json(activeProgram));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('offline-band')).toBeNull();
+    });
+    expect(screen.getByTestId('training-content')).toBeOnTheScreen();
+  });
+
+  it('hors connexion, pas de « Pas pu actualiser » par-dessus le bandeau', async () => {
+    const state = defaultServer();
+    await openScreen(state);
+    await openTab('Historique');
+    await screen.findByTestId('training-history');
+
+    Object.assign(state, offlineServer());
+    await act(() => {
+      router.push('/settings');
+    });
+    await act(() => {
+      router.back();
+    });
+
+    await waitFor(() => {
+      expect(band()).toBeOnTheScreen();
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByTestId('training-history')).toBeOnTheScreen();
+    expect(screen.queryByTestId('refresh-failed')).toBeNull();
   });
 });

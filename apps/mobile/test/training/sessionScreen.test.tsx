@@ -73,6 +73,8 @@ interface SessionServer {
   reschedule?: Answer;
   /** No network for the training (#463): its every request fails before the server. */
   down?: boolean;
+  /** A Wi-Fi without Internet (#463): the requests of the training never end. */
+  stalled?: boolean;
 }
 
 function defaultServer(): SessionServer {
@@ -104,7 +106,13 @@ const offline: Answer = () => {
 
 function answer(state: SessionServer, request: Request): Response | Promise<Response> {
   const { method, path } = request;
-  if (state.down === true && path.startsWith('/training/')) throw new Error('coupé');
+  if (state.down === true && (path.startsWith('/training/') || path === '/health')) {
+    throw new Error('coupé');
+  }
+  if (state.stalled === true && path.startsWith('/training/')) {
+    return new Promise<Response>(() => undefined);
+  }
+  if (path === '/health') return json({ status: 'ok', model: 'glm-5' });
   if (path === '/training/program') return json(state.program);
   if (path === '/training/profile') return json({ profile: null });
   if (path === '/training/pains') return json({ pains: [] });
@@ -1415,6 +1423,14 @@ describe('minuteur d’un exercice en temps (#407)', () => {
 describe('sans réseau (#463)', () => {
   const ABSENT = 'Cette séance n’est pas sur le téléphone. Elle s’ouvrira avec le réseau.';
 
+  /** Keeps `active` as the copy of the server of the tests' Réglages. */
+  async function keepWeek(active: TrainingActiveProgramResponse): Promise<void> {
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    await weekCopy.keepWeek(weekCopy.startRead(), active);
+    useSettingsStore.setState({ settings });
+  }
+
   function band() {
     return screen.getByTestId('offline-band');
   }
@@ -1428,7 +1444,7 @@ describe('sans réseau (#463)', () => {
   });
 
   it('la séance s’affiche depuis la copie ; le bandeau compte les séries en attente', async () => {
-    await weekCopy.keepWeek({
+    await keepWeek({
       ...activeProgram,
       sessions: activeProgram.sessions.map((one) =>
         one.id === wednesdayGym.id ? { ...one, setLogs: [squatSetDone(1, 8, 14)] } : one,
@@ -1455,7 +1471,7 @@ describe('sans réseau (#463)', () => {
   });
 
   it('le bandeau est fixé sous l’en-tête, hors de la liste qui défile', async () => {
-    await weekCopy.keepWeek(activeProgram);
+    await keepWeek(activeProgram);
     await openSession({ ...defaultServer(), down: true });
 
     expect(band()).toBeOnTheScreen();
@@ -1472,9 +1488,10 @@ describe('sans réseau (#463)', () => {
     expect(band()).toHaveTextContent(/^Hors connexion$/);
     expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
 
+    // Le réseau revient : la vérification de /health toutes les 15 s le voit.
     state.down = false;
-    await act(() => {
-      useConversationStore.getState().reportSuccess();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(15_000);
     });
 
     expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
@@ -1483,7 +1500,7 @@ describe('sans réseau (#463)', () => {
   });
 
   it('une séance d’une autre semaine que celle de la copie n’est pas sur le téléphone', async () => {
-    await weekCopy.keepWeek({ ...activeProgram, sessions: [mondayHomeOnly()] });
+    await keepWeek({ ...activeProgram, sessions: [mondayHomeOnly()] });
 
     serve(fetchMock, BASE, (request) => answer({ ...defaultServer(), down: true }, request));
     jest.setSystemTime(NOW);
@@ -1496,7 +1513,7 @@ describe('sans réseau (#463)', () => {
     const state = defaultServer();
     await openSession(state);
     // La copie ne la connaît pas (une semaine relue sans elle) : l'écran garde ce qu'il montre.
-    await weekCopy.keepWeek({ ...activeProgram, sessions: [mondayHomeOnly()] });
+    await keepWeek({ ...activeProgram, sessions: [mondayHomeOnly()] });
 
     state.down = true;
     await press(`${SQUAT}, ouvrir la fiche`);
@@ -1511,6 +1528,18 @@ describe('sans réseau (#463)', () => {
     expect(screen.getByTestId('session-content')).toBeOnTheScreen();
     expect(screen.queryByText(ABSENT)).toBeNull();
     expect(screen.queryByText(/n’a pas pu être relue/)).toBeNull();
+  });
+
+  it('déjà hors connexion, la séance de la copie s’affiche tout de suite, sans attendre le serveur', async () => {
+    await keepWeek(activeProgram);
+    useConversationStore.setState({ connectivity: 'offline' });
+    serve(fetchMock, BASE, (request) => answer({ ...defaultServer(), stalled: true }, request));
+    jest.setSystemTime(NOW);
+    await renderRouter('./src/app', { initialUrl: SESSION_ROUTE });
+
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+    expect(screen.getByText(SQUAT)).toBeOnTheScreen();
+    expect(band()).toHaveTextContent(/^Hors connexion$/);
   });
 });
 

@@ -4,7 +4,7 @@ import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { trainingApi } from '../api';
-import { reported } from '../training/offline';
+import { readTraining } from '../training/offline';
 import { historySessionMeta, historySessionTitle, sessionsDoneLabel } from '../format/training';
 import { NO_PROGRESS, progressLines, type ProgressLine } from '../format/trainingProgress';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -73,7 +73,7 @@ interface HistoryData {
  */
 async function readHistory(): Promise<HistoryData> {
   const [history, pains, progress] = await Promise.all([
-    reported(trainingApi.getHistory()),
+    readTraining((api) => api.getHistory()),
     trainingApi.getPains().catch(() => []),
     trainingApi.getProgress().then(progressLines, () => null),
   ]);
@@ -100,7 +100,10 @@ export function TrainingHistory({
   shownWeek?: number | null;
   /** Called with where that week stands, from the top of the tab's parent, once laid out. */
   onShowWeek?: (y: number) => void;
-  /** The page already shows « Pas pu actualiser » (#520): the tab does not show a second one. */
+  /**
+   * The page already shows « Pas pu actualiser » (#520), or the band « Hors connexion » (#463):
+   * the tab does not say it a second time.
+   */
   pageRefreshFailed?: boolean;
 }) {
   const { load, retry, reread } = useFocusLoad(readHistory);

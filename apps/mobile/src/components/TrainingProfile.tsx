@@ -52,7 +52,10 @@ export interface TrainingProfileProps {
   today: string;
   /** « Réessayer » under a profile that could not be read. */
   onRetryProfile: () => void;
-  /** The page already shows « Pas pu actualiser » (#520): the tab does not show a second one. */
+  /**
+   * The page already shows « Pas pu actualiser » (#520), or the band « Hors connexion » (#463):
+   * the tab does not say it a second time.
+   */
   pageRefreshFailed?: boolean;
 }
 

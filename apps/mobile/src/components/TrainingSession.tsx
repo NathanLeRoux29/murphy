@@ -29,7 +29,8 @@ import {
   takeTrainingSetDrops,
 } from '../reminders/app';
 import type { TrainingSetAction } from '../reminders/queue';
-import { isOffline, keptWeek, reported } from '../training/offline';
+import { isOffline, keptWeek, readTraining } from '../training/offline';
+import { useConversationStore } from '../state/conversations';
 import { weekCopy } from '../training/weekCopy';
 import {
   colors,
@@ -80,28 +81,35 @@ interface SessionRead {
  * when the copy does not hold it (« Cette séance n'est pas sur le téléphone »).
  */
 async function readSession(id: string): Promise<SessionRead | null> {
+  const started = weekCopy.startRead();
   try {
-    const [session, active] = await reported(
-      Promise.all([trainingApi.getSession(id), trainingApi.getProgram()]),
-    );
-    void weekCopy.keepWeek(active);
+    const [session, active] = await Promise.all([
+      readTraining((api) => api.getSession(id)),
+      readTraining((api) => api.getProgram()),
+    ]);
+    void weekCopy.keepWeek(started, active);
     const { program, today } = active;
     if (program?.id !== session.programId) return { session, today, days: [], week: [] };
     const week =
       active.currentWeek === session.weekNumber
         ? active.sessions
-        : (await reported(trainingApi.getWeek(session.weekNumber))).sessions;
+        : (await readTraining((api) => api.getWeek(session.weekNumber))).sessions;
     return { session, today, days: weekDays(program, session.weekNumber), week };
   } catch (error) {
     if (!isOffline(error)) throw error;
-    const kept = await keptWeek();
-    const session = kept?.active.sessions.find((one) => one.id === id);
-    if (kept === null || session === undefined) return null;
-    const { program, today, sessions } = kept.active;
-    // The copy holds the current week of the active program: the session's.
-    const days = program === null ? [] : weekDays(program, session.weekNumber);
-    return { session, today, days, week: sessions };
+    return sessionFromCopy(id);
   }
+}
+
+/** The session as the copy of the week gives it (#463); `null` when the copy does not hold it. */
+async function sessionFromCopy(id: string): Promise<SessionRead | null> {
+  const kept = await keptWeek();
+  const session = kept?.active.sessions.find((one) => one.id === id);
+  if (kept === null || session === undefined) return null;
+  const { program, today, sessions } = kept.active;
+  // The copy holds the current week of the active program: the session's.
+  const days = program === null ? [] : weekDays(program, session.weekNumber);
+  return { session, today, days, week: sessions };
 }
 
 /** Said in place of a session out of reach that the copy of the week does not hold (#463). */
@@ -253,6 +261,14 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
     if (sessionId === undefined) return;
     readCount.current += 1;
     const mine = readCount.current;
+    // Already out of reach (#463): the copy is shown at once while the server is tried (a Wi-Fi
+    // without Internet may take its 15 s to fail), unless something is shown already.
+    if (useConversationStore.getState().connectivity === 'offline') {
+      void sessionFromCopy(sessionId).then((kept) => {
+        if (kept === null || !alive.current || mine !== readCount.current) return;
+        setData((shown) => shown ?? kept);
+      });
+    }
     try {
       const value = await readSession(sessionId);
       if (!alive.current || mine !== readCount.current) return;
