@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Murphy · maquette · entraînement hors connexion</title>
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--danger:#F87171;--ok:#86EFAC;--warn:#FCD34D;--warn-dim:#2A2410}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.opt>p{margin:0 0 14px;color:var(--muted);font-size:15px;max-width:400px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:20px;font-weight:800;color:var(--strong);flex:1}
+.top .ic{width:44px;height:44px;display:grid;place-items:center}
+.tabs{display:flex;gap:6px}
+.tabs span{flex:1;text-align:center;padding:9px 0;border-radius:10px;font-size:14px;font-weight:600;color:var(--muted);background:var(--surface)}
+.tabs span.on{background:var(--accent-dim);color:var(--strong)}
+.off{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px;background:var(--warn-dim);color:var(--warn);font-size:13px;font-weight:600;min-height:36px}
+.off.send{background:var(--accent-dim);color:var(--accent)}
+.off small{color:var(--muted);font-weight:500}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.li{display:flex;align-items:center;gap:12px;padding:10px 14px;min-height:60px;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li .w{flex:1;min-width:0}
+.li .n{color:var(--strong);font-weight:600;font-size:15px}
+.li .m{color:var(--muted);font-size:13px}
+.sic{width:34px;height:34px;border-radius:10px;background:var(--bubble);display:grid;place-items:center;color:var(--accent);flex:none}
+.meta{color:var(--muted);font-size:13px}
+.ex{padding:12px 14px}
+.ex .n{color:var(--strong);font-weight:700;font-size:16px}
+.ex .plan{color:var(--muted);font-size:13px;margin-bottom:6px}
+.set{display:flex;align-items:center;gap:10px;min-height:44px;border-top:1px solid var(--line)}
+.set .num{width:22px;color:var(--muted);font-size:13px}
+.set .f{background:var(--bubble);border-radius:8px;padding:4px 10px;font-size:14px;min-width:58px;text-align:center}
+.set .ck{margin-left:auto;width:26px;height:26px;border-radius:8px;border:2px solid var(--line2);display:grid;place-items:center}
+.set .ck.on{background:var(--accent);border-color:var(--accent);color:#000}
+.pend{display:block;text-align:right;color:var(--warn);font-size:11px;font-weight:600;margin-top:-6px}
+.btn{display:flex;align-items:center;justify-content:center;min-height:48px;border-radius:12px;background:var(--accent);color:#000;font-weight:700}
+.status{color:var(--strong);font-weight:600}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line2);border-radius:18px 18px 0 0;padding:14px 16px 20px;display:flex;flex-direction:column;gap:2px}
+.sheet .o{display:flex;align-items:center;gap:10px;min-height:48px;font-size:15px;color:var(--strong)}
+.sheet .o small{display:block;color:var(--muted);font-size:12px}
+.sheet .o.dis{color:var(--muted);opacity:.55}
+.scrim{position:absolute;inset:0;background:#0009}
+.msg{max-width:82%;padding:9px 13px;border-radius:16px;font-size:15px}
+.msg.me{align-self:flex-end;background:var(--accent-dim);color:var(--strong);border-bottom-right-radius:4px}
+.msg.bot{align-self:flex-start;background:var(--bubble);border-bottom-left-radius:4px}
+.wait{align-self:flex-end;color:var(--warn);font-size:12px;font-weight:600;display:flex;gap:6px;align-items:center}
+.input{margin-top:auto;display:flex;align-items:center;gap:8px;background:var(--surface);border:1px solid var(--line2);border-radius:22px;padding:8px 14px;color:var(--muted);font-size:15px}
+.dim{opacity:.35}
+.empty{color:var(--muted);font-size:14px;padding:16px 14px}
+table{border-collapse:collapse;margin-top:16px;font-size:14px}
+td,th{border-bottom:1px solid var(--line2);padding:8px 12px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600}
+ul.plain{margin:8px 0 0;padding-left:20px;color:var(--ink);max-width:80ch}
+ul.plain li{margin:4px 0}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="dots" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+  <symbol id="wifioff" viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.3-1.6M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5M12 20h.01"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="dumbbell" viewBox="0 0 24 24"><path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/></symbol>
+  <symbol id="run" viewBox="0 0 24 24"><circle cx="14" cy="4" r="2"/><path d="M8 21l3-6 3 2v5M6 12l3-3 4 1 3 4 3 1"/></symbol>
+  <symbol id="cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+  <symbol id="skip" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8zM19 5v14"/></symbol>
+  <symbol id="swap" viewBox="0 0 24 24"><path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/></symbol>
+</svg>
+<div class="band">
+  <h1>Entraînement hors connexion</h1>
+  <p class="lead">Issue #463. <b>Ce que tu as choisi</b> : sans réseau, la <b>séance du jour</b> marche (la voir, cocher les séries, le minuteur, le ressenti et les douleurs) ; l'appli garde <b>la semaine en cours</b> sur le téléphone ; un <b>bandeau discret</b> le dit ; un <b>message à Murphy</b> attend et part seul au retour du réseau. L'Historique et les Progrès restent en ligne.</p>
+  <ul class="toc">
+    <li><a href="#p1">1. La semaine</a></li>
+    <li><a href="#p2">2. La séance</a></li>
+    <li><a href="#p3">3. Terminer et le menu</a></li>
+    <li><a href="#p4">4. Écrire à Murphy</a></li>
+    <li><a href="#p5">5. Le retour du réseau</a></li>
+    <li><a href="#p6">6. Cas particuliers</a></li>
+    <li><a href="#p7">7. Les règles</a></li>
+  </ul>
+
+  <h2 id="p1">1. La semaine</h2>
+  <p class="lead">À chaque ouverture avec réseau, l'appli garde la semaine en cours : ses séances, leurs exercices et leurs dessins. Sans réseau, l'onglet Semaine s'affiche depuis cette copie, avec le bandeau.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Onglet Semaine, sans réseau</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+        <div class="tabs"><span class="on">Semaine</span><span>Historique</span><span>Profil</span></div>
+        <div class="off"><svg class="i"><use href="#wifioff"/></svg>Hors connexion <small>· semaine gardée mer. 24 à 18:02</small></div>
+        <div class="card">
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Haut du corps</div><div class="m">lun. 22 · faite</div></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Footing 40 min</div><div class="m">mer. 24 · faite</div></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#dumbbell"/></svg></span><div class="w"><div class="n">Bas du corps</div><div class="m">jeu. 25 · aujourd'hui</div></div></div>
+          <div class="li"><span class="sic"><svg class="i"><use href="#run"/></svg></span><div class="w"><div class="n">Fractionné</div><div class="m">sam. 27</div></div></div>
+        </div>
+      </div>
+      <p class="note">La date de la copie dit si elle est fraîche. Toucher une séance l'ouvre comme d'habitude.</p>
+    </div>
+  </div>
+
+  <h2 id="p2">2. La séance</h2>
+  <p class="lead">Rien ne change pour cocher : une série cochée sans réseau garde déjà « en attente d'envoi » (cela existe depuis #311). Le bandeau, en haut, compte ce qui attend.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Séance en cours, sans réseau</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Bas du corps</span><span class="ic"><svg class="i"><use href="#dots"/></svg></span></div>
+        <div class="off"><svg class="i"><use href="#wifioff"/></svg>Hors connexion <small>· 3 séries en attente</small></div>
+        <div class="meta">jeu. 25 déc. · 50 min</div>
+        <div class="card ex">
+          <div class="n">Presse à cuisses</div><div class="plan">4 × 10 · 40 kg</div>
+          <div class="set"><span class="num">1</span><span class="f">10 rép.</span><span class="f">40 kg</span><span class="ck on"><svg class="i"><use href="#check"/></svg></span></div><span class="pend">en attente d'envoi</span>
+          <div class="set"><span class="num">2</span><span class="f">10 rép.</span><span class="f">40 kg</span><span class="ck on"><svg class="i"><use href="#check"/></svg></span></div><span class="pend">en attente d'envoi</span>
+          <div class="set"><span class="num">3</span><span class="f">9 rép.</span><span class="f">40 kg</span><span class="ck on"><svg class="i"><use href="#check"/></svg></span></div><span class="pend">en attente d'envoi</span>
+          <div class="set"><span class="num">4</span><span class="f">10 rép.</span><span class="f">40 kg</span><span class="ck"></span></div>
+        </div>
+        <div class="card ex dim"><div class="n">Fentes</div><div class="plan">3 × 12</div></div>
+      </div>
+      <p class="note">Le minuteur de repos marche comme aujourd'hui : il ne demande rien au serveur.</p>
+    </div>
+  </div>
+
+  <h2 id="p3">3. Terminer et le menu</h2>
+  <p class="lead">« Terminer la séance » ouvre le ressenti comme d'habitude ; sans réseau, il est gardé et la séance passe à « faite » sur le téléphone. Dans le menu, ce qui change le programme attend le réseau.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Après le ressenti</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Bas du corps</span></div>
+        <div class="off"><svg class="i"><use href="#wifioff"/></svg>Hors connexion <small>· séance et ressenti en attente</small></div>
+        <div class="meta">jeu. 25 déc. · 50 min</div>
+        <div class="status">Séance faite.</div>
+        <div class="card ex"><div class="n">Presse à cuisses</div><div class="plan">4 séries faites</div></div>
+        <div class="card ex"><div class="n">Fentes</div><div class="plan">3 séries faites</div></div>
+      </div>
+      <p class="note">Une douleur notée dans le ressenti suit le même chemin : gardée, puis envoyée.</p>
+    </div>
+    <div class="opt">
+      <h3>Menu de la séance, sans réseau</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Bas du corps</span><span class="ic"><svg class="i"><use href="#dots"/></svg></span></div>
+        <div class="card ex dim"><div class="n">Presse à cuisses</div></div>
+        <div class="scrim"></div>
+        <div class="sheet">
+          <div class="o dis"><svg class="i"><use href="#cal"/></svg><span>Déplacer à un autre jour<small>Avec le réseau</small></span></div>
+          <div class="o dis"><svg class="i"><use href="#cal"/></svg><span>Reporter à la semaine prochaine<small>Avec le réseau</small></span></div>
+          <div class="o dis"><svg class="i"><use href="#skip"/></svg><span>Sauter cette séance<small>Avec le réseau</small></span></div>
+          <div class="o"><svg class="i"><use href="#swap"/></svg><span>Remplacer un exercice<small>Ta demande partira au retour du réseau</small></span></div>
+        </div>
+      </div>
+      <p class="note">« Remplacer un exercice » écrit à Murphy : la demande attend comme un message (section 4).</p>
+    </div>
+  </div>
+
+  <h2 id="p4">4. Écrire à Murphy</h2>
+  <p class="lead">Le message s'affiche tout de suite, avec « En attente · partira au retour du réseau ». Murphy n'est pas joignable sans réseau, donc pas de réponse pour l'instant.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Discussion, sans réseau</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Murphy</span></div>
+        <div class="off"><svg class="i"><use href="#wifioff"/></svg>Hors connexion</div>
+        <div class="msg bot dim">Bonne séance ! Pense à bien t'échauffer les genoux.</div>
+        <div class="msg me">J'ai un peu mal au genou gauche sur les fentes</div>
+        <div class="wait"><svg class="i"><use href="#clock"/></svg>En attente · partira au retour du réseau</div>
+        <div class="input">Écrire à Murphy…<span style="margin-left:auto" class="dim"><svg class="i"><use href="#up"/></svg></span></div>
+      </div>
+      <p class="note">On peut encore écrire : chaque message attend son tour, dans l'ordre. Toucher un message en attente propose « Annuler l'envoi ».</p>
+    </div>
+  </div>
+
+  <h2 id="p5">5. Le retour du réseau</h2>
+  <p class="lead">L'appli réessaie toute seule (à l'ouverture, au retour au premier plan, puis régulièrement). Le bandeau dit « Envoi… », puis disparaît quand tout est parti ; Murphy répond aux messages qui attendaient.</p>
+  <div class="row">
+    <div class="opt">
+      <h3>Pendant l'envoi</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Bas du corps</span></div>
+        <div class="off send"><svg class="i"><use href="#up"/></svg>Envoi de 3 séries…</div>
+        <div class="meta">jeu. 25 déc. · 50 min</div>
+        <div class="card ex">
+          <div class="n">Presse à cuisses</div><div class="plan">4 × 10 · 40 kg</div>
+          <div class="set"><span class="num">1</span><span class="f">10 rép.</span><span class="f">40 kg</span><span class="ck on"><svg class="i"><use href="#check"/></svg></span></div>
+          <div class="set"><span class="num">2</span><span class="f">10 rép.</span><span class="f">40 kg</span><span class="ck on"><svg class="i"><use href="#check"/></svg></span></div>
+          <div class="set"><span class="num">3</span><span class="f">9 rép.</span><span class="f">40 kg</span><span class="ck on"><svg class="i"><use href="#check"/></svg></span></div><span class="pend">en attente d'envoi</span>
+        </div>
+      </div>
+    </div>
+    <div class="opt">
+      <h3>La discussion reprend</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Murphy</span></div>
+        <div class="msg me">J'ai un peu mal au genou gauche sur les fentes</div>
+        <div class="msg bot">Je note la douleur au genou gauche. Pour les prochaines séances, je remplace les fentes par un pont fessier, plus doux pour le genou.</div>
+        <div class="input">Écrire à Murphy…</div>
+      </div>
+      <p class="note">Plus de bandeau : tout est envoyé.</p>
+    </div>
+  </div>
+
+  <h2 id="p6">6. Cas particuliers</h2>
+  <div class="row">
+    <div class="opt">
+      <h3>Séance pas gardée</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Séance</span></div>
+        <div class="off"><svg class="i"><use href="#wifioff"/></svg>Hors connexion</div>
+        <div class="empty">Cette séance n'est pas sur le téléphone. Elle s'ouvrira avec le réseau.</div>
+      </div>
+      <p class="note">Par exemple une séance de la semaine prochaine, ou l'appli jamais ouverte avec réseau cette semaine.</p>
+    </div>
+    <div class="opt">
+      <h3>Historique ou Progrès</h3>
+      <div class="phone">
+        <div class="top"><span class="ic"><svg class="i"><use href="#menu"/></svg></span><span class="t">Entraînement</span></div>
+        <div class="tabs"><span>Semaine</span><span class="on">Historique</span><span>Profil</span></div>
+        <div class="off"><svg class="i"><use href="#wifioff"/></svg>Hors connexion</div>
+        <div class="empty">L'historique s'affichera avec le réseau.</div>
+      </div>
+      <p class="note">Pas de copie : tu l'as choisi, ils restent en ligne.</p>
+    </div>
+  </div>
+
+  <h2 id="p7">7. Les règles</h2>
+  <table>
+    <tr><th>Sujet</th><th>Règle</th></tr>
+    <tr><td>Hors connexion</td><td>Une requête qui n'atteint pas le serveur (pas une réponse d'erreur). Le bandeau apparaît dès le premier échec et disparaît au premier succès.</td></tr>
+    <tr><td>Copie gardée</td><td>La semaine en cours (séances, exercices, séries déjà faites, dessins), remplacée à chaque lecture réussie. La semaine suivante n'est pas gardée.</td></tr>
+    <tr><td>Ce qui attend</td><td>Séries, course, ressenti, douleurs du ressenti, note du lendemain matin, messages à Murphy. Envoyés dans l'ordre où ils ont été faits, avec leur heure réelle.</td></tr>
+    <tr><td>Doublons</td><td>Renvoyer une série ou un ressenti remplace la même chose sur le serveur, jamais un second exemplaire. Un message a son identifiant : renvoyé deux fois, il n'est gardé qu'une fois.</td></tr>
+    <tr><td>Refus du serveur</td><td>Si le serveur refuse pour de bon (séance supprimée entre-temps), la chose est retirée de la file et l'appli le dit, comme aujourd'hui pour une série.</td></tr>
+    <tr><td>Grisé sans réseau</td><td>Déplacer, reporter, sauter une séance ; modifier le programme ; l'Historique et les Progrès.</td></tr>
+  </table>
+</div>
+</body>
+</html>
