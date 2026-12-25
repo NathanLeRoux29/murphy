@@ -519,17 +519,24 @@ export async function syncAppReminders(): Promise<void> {
   } catch {
     // Jamais au propriétaire : la synchronisation suivante refera l'essai.
   } finally {
+    // Only when the training had something waiting: otherwise nothing of it changed, and the
+    // screens are not drawn again for nothing (a synchronisation follows each reply of Murphy's).
     if (sending) {
       replaysSending -= 1;
       if (replaysSending === 0) setTrainingQueueSending(false);
+      notifyTrainingQueue();
     }
-    trainingQueueChanged();
   }
   reminderCardsStore.getState().refresh();
 }
 
 /** The replays under way that send actions of the training. */
 let replaysSending = 0;
+
+/** Tells the screens the queue of the training may have changed, and whether it holds any. */
+function notifyTrainingQueue(): void {
+  trainingQueueChanged(trainingActionsWaiting() > 0);
+}
 
 /** How many actions of the training wait in the queue (#463): the app replays it while any do. */
 export function trainingActionsWaiting(): number {
@@ -634,7 +641,7 @@ export async function sendTrainingSet(set: TrainingSetAction): Promise<TrainingS
     if (outcome === 'gone') return { outcome: 'refused', message: refusal.message };
     return { outcome: 'queued' };
   });
-  trainingQueueChanged();
+  notifyTrainingQueue();
   return sent;
 }
 
@@ -716,7 +723,7 @@ export async function sendTrainingRun(run: TrainingRunAction): Promise<TrainingS
     if (outcome === 'gone') return { outcome: 'refused', message: refusal.message };
     return { outcome: 'queued' };
   });
-  trainingQueueChanged();
+  notifyTrainingQueue();
   return sent;
 }
 
@@ -776,7 +783,7 @@ export async function sendTrainingFeedback(
     if (outcome === 'gone') return { outcome: 'refused', message: answer.refusal };
     return { outcome: 'queued' };
   });
-  trainingQueueChanged();
+  notifyTrainingQueue();
   return sent;
 }
 

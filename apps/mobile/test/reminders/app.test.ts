@@ -1728,6 +1728,19 @@ describe('le ressenti et les séries hors connexion (#463)', () => {
     }, [squatSetDone(1, 10, 16)]);
   });
 
+  it('la file dit si de l’entraînement attend ; une synchronisation sans entraînement ne la touche pas', async () => {
+    await sendTrainingFeedback(feeling);
+    expect(useTrainingQueueStore.getState().waiting).toBe(true);
+    online();
+    await syncAppReminders();
+    expect(useTrainingQueueStore.getState().waiting).toBe(false);
+
+    // Rien de l'entraînement n'attend : les écrans ne sont pas redessinés pour rien.
+    const before = useTrainingQueueStore.getState();
+    await syncAppReminders();
+    expect(useTrainingQueueStore.getState()).toBe(before);
+  });
+
   it('pendant le rejeu, la file dit qu’elle envoie ; puis plus rien', async () => {
     await sendTrainingFeedback(feeling);
     online();
