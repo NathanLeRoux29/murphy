@@ -235,12 +235,18 @@ export type Requester = (endpoint: Endpoint) => Promise<unknown>;
 /** A route whose answer is not JSON: several statuses may succeed (a `304`, say). */
 interface RawEndpoint extends Omit<Endpoint, 'status'> {
   statuses: readonly number[];
+  /** The body of a success read as bytes (a photo), not as text: `text` is then empty. */
+  binary?: boolean;
 }
 
-/** What a request answered with one of the statuses it allows: the response, its body as text. */
+/**
+ * What a request answered with one of the statuses it allows: the response, its body as text, or
+ * as bytes for a route read as such.
+ */
 interface RawAnswer {
   response: Response;
   text: string;
+  bytes?: Uint8Array;
 }
 
 /**
@@ -285,11 +291,15 @@ export function createRawRequester(deps: ApiClientDeps): RawRequester {
 
     const timer = timers.setTimeout(abort, endpoint.timeoutMs ?? timeoutMs);
     let response: Response;
-    let text: string;
+    let text = '';
+    let bytes: Uint8Array | undefined;
     try {
       // The timeout covers the body too: an abort during `text()` rejects it.
       response = await deps.fetch(url, init);
-      text = await response.text();
+      // A failure keeps its text: the server's envelope says why.
+      if (endpoint.binary === true && endpoint.statuses.includes(response.status)) {
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } else text = await response.text();
     } catch {
       // Network failure, refused redirect or timeout. The original error is dropped: no detail leaks.
       throw new ApiError({ kind: 'offline' });
@@ -306,7 +316,7 @@ export function createRawRequester(deps: ApiClientDeps): RawRequester {
         }),
       );
     }
-    return { response, text };
+    return bytes === undefined ? { response, text } : { response, text, bytes };
   };
 }
 

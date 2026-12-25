@@ -12,6 +12,12 @@ export interface ExercisesClient {
   getExercise(id: string): Promise<TrainingExercise>;
   /** The drawing of the start (`0`) or of the end (`1`) of an entry, as SVG text. */
   getDrawing(id: string, position: 0 | 1): Promise<string>;
+  /**
+   * The photo of the start (`0`) or of the end (`1`) of a stretch of free-exercise-db, as JPEG
+   * bytes: kept on the phone for the sheet without the network (#463). On screen, the image loads
+   * it itself (`exercisePhotoSource`).
+   */
+  getPhoto(id: string, position: 0 | 1): Promise<Uint8Array>;
 }
 
 /** The drawings the client keeps, the most recently used last: a session holds 20 exercises. */
@@ -19,6 +25,9 @@ export const MAX_CACHED_DRAWINGS = 40;
 
 /** The largest drawing the server serves (`MAX_DRAWING_BYTES`); a larger one is refused. */
 const MAX_DRAWING_LENGTH = 256 * 1024;
+
+/** The largest photo the server serves (`MAX_PHOTO_BYTES`); a larger one is refused. */
+const MAX_PHOTO_LENGTH = 512 * 1024;
 
 /** An SVG document: its root `<svg>`, after an XML declaration if any. */
 const SVG_ROOT = /^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/u;
@@ -34,11 +43,31 @@ function exercisePath(id: string): string {
   return `/exercises/${encodeURIComponent(id)}`;
 }
 
+/**
+ * The SVG text of a drawing the app shows, or `undefined`: too large, not an SVG document, or
+ * holding what a drawing never holds. A drawing kept on the phone (#463) is checked the same way
+ * as it is read again.
+ */
+export function safeDrawing(text: string): string | undefined {
+  if (text.length > MAX_DRAWING_LENGTH || !SVG_ROOT.test(text)) return undefined;
+  return UNSAFE_DRAWING.test(text) ? undefined : text;
+}
+
 /** The SVG text of a drawing, or `undefined` when the answer is not one the app shows. */
 function drawingOf(response: Response, text: string): string | undefined {
   if (mediaTypeOf(response) !== 'image/svg+xml') return undefined;
-  if (text.length > MAX_DRAWING_LENGTH || !SVG_ROOT.test(text)) return undefined;
-  return UNSAFE_DRAWING.test(text) ? undefined : text;
+  return safeDrawing(text);
+}
+
+/** Whether `bytes`, served as `response`, are a JPEG photo the app keeps. */
+function isPhoto(response: Response, bytes: Uint8Array): boolean {
+  return (
+    mediaTypeOf(response) === 'image/jpeg' &&
+    bytes.length <= MAX_PHOTO_LENGTH &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  );
 }
 
 export function createExercisesClient(deps: ApiClientDeps): ExercisesClient {
@@ -88,6 +117,19 @@ export function createExercisesClient(deps: ApiClientDeps): ExercisesClient {
       if (etag === null) cache.delete(path);
       else keep(path, etag, svg);
       return svg;
+    },
+    async getPhoto(id, position) {
+      const { response, bytes } = await send({
+        method: 'GET',
+        path: `${exercisePath(id)}/images/${String(position)}`,
+        statuses: [200],
+        conversationRoute: false,
+        binary: true,
+      });
+      if (bytes === undefined || !isPhoto(response, bytes)) {
+        throw new ApiError({ kind: 'invalid-response' });
+      }
+      return bytes;
     },
   };
 }

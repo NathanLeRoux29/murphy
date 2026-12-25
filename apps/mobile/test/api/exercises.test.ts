@@ -2,6 +2,7 @@ import { ApiError, type ApiFailure } from '../../src/api/errors';
 import {
   createExercisesClient,
   MAX_CACHED_DRAWINGS,
+  safeDrawing,
   type ExercisesClient,
 } from '../../src/api/exercises';
 import { drawing, EXERCISE_ID, squat, svgResponse } from '../exerciseFixtures';
@@ -171,5 +172,41 @@ describe('createExercisesClient : les dessins', () => {
     }
     await client.getDrawing(EXERCISE_ID, 0);
     expect(calls.at(-1)?.headers.has('if-none-match')).toBe(false);
+  });
+});
+
+describe('createExercisesClient : les photos gardées hors connexion (#463 B)', () => {
+  /** The first bytes of a JPEG, then some data. */
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+
+  function jpegResponse(bytes: Uint8Array<ArrayBuffer>, type = 'image/jpeg'): Response {
+    return new Response(bytes, { status: 200, headers: { 'content-type': type } });
+  }
+
+  it('lit une photo comme des octets, avec le code d’accès', async () => {
+    const { client, calls } = setup(() => jpegResponse(JPEG));
+
+    await expect(client.getPhoto(EXERCISE_ID, 1)).resolves.toEqual(JPEG);
+    expect(calls[0]?.url).toBe(`${BASE}/exercises/${EXERCISE_ID}/images/1`);
+    expect(calls[0]?.headers.get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it.each([
+    ['d’un autre type', jpegResponse(JPEG, 'text/html')],
+    ['qui n’est pas un JPEG', jpegResponse(new Uint8Array([0x3c, 0x68, 0x74, 0x6d]))],
+    ['trop grande', jpegResponse(new Uint8Array(512 * 1024 + 1).fill(0xff))],
+  ])('refuse une photo %s', async (_name, response) => {
+    const { client } = setup(() => response);
+
+    await expectFailure(client.getPhoto(EXERCISE_ID, 0), { kind: 'invalid-response' });
+  });
+});
+
+describe('safeDrawing : un dessin gardé est contrôlé comme un dessin lu (#463 B)', () => {
+  it('rend un dessin sûr, et refuse le reste', () => {
+    expect(safeDrawing(drawing(100))).toBe(drawing(100));
+    expect(safeDrawing('<html></html>')).toBeUndefined();
+    expect(safeDrawing('<svg><script>alert(1)</script></svg>')).toBeUndefined();
+    expect(safeDrawing(`<svg>${'x'.repeat(256 * 1024)}</svg>`)).toBeUndefined();
   });
 });
