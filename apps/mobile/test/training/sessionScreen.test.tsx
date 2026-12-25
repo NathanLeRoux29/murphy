@@ -9,6 +9,7 @@ import {
   queuedTrainingRun,
   queuedTrainingSets,
   sendTrainingFeedback,
+  syncAppReminders,
 } from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
@@ -1648,6 +1649,29 @@ describe('hors connexion, la suite (#463 C)', () => {
     });
 
     await wait(30_000);
+
+    expect(
+      await screen.findByText(
+        'Ressenti non enregistré : Cette séance est sautée : elle ne se note pas.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Terminer la séance' })).toBeOnTheScreen();
+  });
+
+  it('un ressenti refusé pendant que la séance est fermée est dit à sa réouverture', async () => {
+    await queueFeeling();
+    // Le rejeu se fait sans l'écran : au premier plan, depuis une autre page.
+    const state: SessionServer = {
+      ...defaultServer(),
+      feedback: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
+    };
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    serve(fetchMock, BASE, (request) => answer(state, request));
+    await syncAppReminders();
+    useSettingsStore.setState({ settings });
+
+    await openSession(defaultServer());
 
     expect(
       await screen.findByText(

@@ -1686,6 +1686,46 @@ describe('le ressenti et les séries hors connexion (#463)', () => {
     expect(opener).toHaveBeenCalledWith(wednesdayGym.id);
   });
 
+  /** The server back, but its list of the pains does not answer. */
+  function onlineWithoutPains(): void {
+    serve(({ url, init }) => {
+      const path = new URL(url).pathname;
+      if (path === '/training/pains') return Promise.resolve(json({ error: 'panne' }, 500));
+      if (path === `${SESSION_PATH}/feedback`) return Promise.resolve(json(done));
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      return Promise.reject(new Error(`route inattendue : ${url} ${String(init.method)}`));
+    });
+  }
+
+  it('sans la liste des douleurs ni la copie, la note du lendemain nomme celles du ressenti', async () => {
+    await sendTrainingFeedback({ ...feeling, zones: { [knee.id]: knee.zone } });
+
+    onlineWithoutPains();
+    await syncAppReminders();
+    await flush();
+
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+    expect(nextMornings()).toHaveLength(1);
+    expect(JSON.stringify(nextMornings()[0])).toContain(knee.zone);
+  });
+
+  it('sans aucun nom pour les douleurs notées, la note du lendemain déjà là n’est pas annulée', async () => {
+    await sendTrainingFeedback(feeling);
+    // La note programmée quand le ressenti a été donné, avant la coupure.
+    expoNotificationsMemory.scheduled.set('earlier', {
+      content: { data: { murphy: 'training-morning', sessionId: wednesdayGym.id } },
+      trigger: null,
+    });
+
+    onlineWithoutPains();
+    await syncAppReminders();
+    await flush();
+
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+    expect(nextMornings()).toHaveLength(1);
+  });
+
   it('parti pendant que l’appli est en arrière-plan, Murphy est lancé au retour au premier plan', async () => {
     startReminders();
     const opener = jest.fn(() => Promise.resolve({ ok: true as const, conversationId: 'c' }));

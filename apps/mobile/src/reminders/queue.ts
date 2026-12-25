@@ -105,6 +105,11 @@ export interface TrainingFeedbackAction {
   form: 'tired' | 'normal' | 'fresh';
   note: string | null;
   pains: { painId: string; value: number }[];
+  /**
+   * The names of the pains noted, by id, kept on the phone only: the note of the next morning
+   * names them even when the list of the pains cannot be read at the replay.
+   */
+  zones?: Record<string, string> | undefined;
   at: string;
   queuedAt?: number | undefined;
   refusedAt?: number | undefined;
@@ -178,6 +183,7 @@ const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind',
     form: z.enum(['tired', 'normal', 'fresh']),
     note: z.string().nullable(),
     pains: z.array(z.object({ painId: z.string(), value: z.number() })),
+    zones: z.record(z.string(), z.string()).optional(),
     at: z.string(),
     queuedAt: z.number().optional(),
     refusedAt: z.number().optional(),

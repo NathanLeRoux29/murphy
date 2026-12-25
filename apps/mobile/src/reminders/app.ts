@@ -156,10 +156,10 @@ const baseDeps: SyncDeps = {
   onTrainingRunDone: (_action, session) => {
     void weekCopy.keepSession(session);
   },
-  onTrainingFeedbackDone: (_action, session) => {
+  onTrainingFeedbackDone: (action, session) => {
     void weekCopy.keepSession(session);
     // Comme après la réponse de l'écran du ressenti : la note du lendemain, puis Murphy.
-    void feedbackFollowUp.taken(session).catch(() => undefined);
+    void feedbackFollowUp.taken(session, action).catch(() => undefined);
   },
   onTrainingFeedbackGone: (action, message) => {
     trainingFeedbackDrops.push({ action, message });
@@ -319,16 +319,38 @@ export function setSessionDoneOpener(
 }
 
 /**
- * What follows a feeling sent from the queue (#463): the note of the next morning, with the pains
- * of the server (or of the copy, out of reach), then Murphy's turn, once the app is on screen.
+ * The pains the note of the next morning names, for a feeling sent from the queue: the server's;
+ * out of reach, the names the feeling kept and the copy's. `null` when none of the pains noted has
+ * a name: the note scheduled with nothing would cancel the one of the session without another.
  */
-const feedbackFollowUp = createFeedbackFollowUp<TrainingSessionDetail>({
+async function painsToName(
+  session: Pick<TrainingSessionDetail, 'painsDuring'>,
+  feeling: TrainingFeedbackAction,
+): Promise<Pick<TrainingPain, 'id' | 'zone'>[] | null> {
+  try {
+    return await trainingApi.getPains();
+  } catch {
+    // Hors de portée : les noms gardés avec le ressenti, puis ceux de la copie.
+  }
+  if (session.painsDuring.length === 0) return [];
+  const kept = await weekCopy.read().catch(() => null);
+  const named = [
+    ...Object.entries(feeling.zones ?? {}).map(([id, zone]) => ({ id, zone })),
+    ...(kept?.pains ?? []),
+  ];
+  const known = session.painsDuring.some(({ painId }) => named.some((pain) => pain.id === painId));
+  return known ? named : null;
+}
+
+/**
+ * What follows a feeling sent from the queue (#463): the note of the next morning, then Murphy's
+ * turn, once the app is on screen.
+ */
+const feedbackFollowUp = createFeedbackFollowUp<TrainingSessionDetail, TrainingFeedbackAction>({
   storage: secureStorage(FEEDBACK_TURNS_KEY),
-  scheduleNextMorning: async (session) => {
-    const pains = await trainingApi
-      .getPains()
-      .catch(async () => (await weekCopy.read())?.pains ?? []);
-    await scheduleTrainingNextMorning(session, pains);
+  scheduleNextMorning: async (session, feeling) => {
+    const pains = await painsToName(session, feeling);
+    if (pains !== null) await scheduleTrainingNextMorning(session, pains);
   },
   open: (sessionId) =>
     sessionDoneOpener?.(sessionId) ??

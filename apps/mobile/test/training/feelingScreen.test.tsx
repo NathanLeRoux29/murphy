@@ -563,6 +563,8 @@ describe('sans réseau (#463)', () => {
       difficulty: 7,
       form: 'normal',
       pains: [{ painId: KNEE_ID, value: 3 }],
+      // Les noms des douleurs notées partent avec : la note du lendemain les citera (#463).
+      zones: { [KNEE_ID]: KNEE },
       at: expect.any(String) as unknown,
     });
     expect(posts(requests, '/training/conversation')).toEqual([]);

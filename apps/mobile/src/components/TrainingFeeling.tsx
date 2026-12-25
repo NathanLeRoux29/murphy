@@ -259,6 +259,11 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
           const value = painValues[pain.id];
           return value === undefined ? [] : [{ painId: pain.id, value }];
         }),
+        zones: Object.fromEntries(
+          pains.flatMap((pain) =>
+            painValues[pain.id] === undefined ? [] : [[pain.id, pain.zone] as const],
+          ),
+        ),
         at: new Date().toISOString(),
       });
       if (sent.outcome === 'refused') {
