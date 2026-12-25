@@ -353,6 +353,13 @@ export interface MessageStoreDeps {
 }
 
 /**
+ * A message sent again from those waiting, stopped before the server answered (another
+ * conversation opened), keeps its conversation held this long: the server may still save it, and
+ * the sender of the other conversations must find it there rather than send it again (#463).
+ */
+export const WAITING_HOLD_AFTER_STOP_MS = 5_000;
+
+/**
  * Deltas are gathered for this long before the text is updated: the streaming cell renders at
  * most this often, however small the chunks.
  */
@@ -685,6 +692,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
    * they end otherwise: offline again, they wait again under the same id (#463).
    */
   const waitingSent = new Map<string, Waiting>();
+  /**
+   * The conversations held (`ChatOutbox.hold`) by a message sent again from those waiting, by its
+   * key, until the server holds it or the send fails: the sender of the other conversations
+   * (`waitingSender.ts`) leaves them alone meanwhile, even once the screen left them.
+   */
+  const holding = new Map<string, string>();
+  /** The messages sent here said aloud (#415): waiting, they keep it. Gone with the conversation. */
+  const spokenKeys = new Set<string>();
+  /** The messages waiting cancelled in this run of the app, by id: never shown again. */
+  const cancelledWaiting = new Set<string>();
   /** Bumped by `open`: the answers and stream events of a conversation left since are ignored. */
   let generation = 0;
   let localCount = 0;
@@ -1065,6 +1082,23 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       return true;
     }
 
+    /**
+     * The send of the message `key`, sent again from those waiting, is over: its conversation is
+     * free for the sender of the others — `later`, a while after, for the server to save it.
+     */
+    function releaseHold(key: string, later = false): void {
+      const conversationId = holding.get(key);
+      if (conversationId === undefined) return;
+      holding.delete(key);
+      if (!later) {
+        outbox.release(conversationId);
+        return;
+      }
+      deps.timers.setTimeout(() => {
+        outbox.release(conversationId);
+      }, WAITING_HOLD_AFTER_STOP_MS);
+    }
+
     /** The keys of the messages waiting for the network, in their order. */
     function waitingKeys(): string[] {
       const { keys, messages } = get();
@@ -1089,8 +1123,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
     }
 
     /** A new message waiting: its id on the phone, its place, its hour. */
-    function newWaiting(): Waiting {
+    function newWaiting(spoken: boolean): Waiting {
       return {
+        ...(spoken && { spoken: true }),
         id: newWaitingId(),
         afterId: lastServerId(),
         at: new Date().toISOString(),
@@ -1113,18 +1148,19 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const { conversationId } = get();
       const item = get().messages[key];
       if (conversationId === null || item === undefined) return;
-      const waiting = waitingSent.get(key) ?? newWaiting();
+      const waiting = waitingSent.get(key) ?? newWaiting(spokenKeys.has(key));
       waitingSent.delete(key);
+      releaseHold(key);
       patch(key, { status: 'unsent', waiting });
       orderWaiting();
       void outbox.add(conversationId, { ...waiting, text: item.content });
     }
 
     /** Written while others wait: it waits behind them, without trying the network. */
-    function waitBehind(conversationId: string, text: string): void {
+    function waitBehind(conversationId: string, text: string, spoken: boolean): void {
       localCount += 1;
       const key = `local-user-${String(localCount)}`;
-      const waiting = newWaiting();
+      const waiting = newWaiting(spoken);
       set({
         keys: [...get().keys, key],
         messages: {
@@ -1143,6 +1179,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
      * it is « Non envoyé ». It leaves the phone.
      */
     function leftWaiting(key: string): void {
+      releaseHold(key);
       const waiting = waitingSent.get(key);
       const { conversationId } = get();
       if (waiting === undefined || conversationId === null) return;
@@ -1172,12 +1209,14 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         }),
       );
       const sending = new Set([...waitingSent.values()].map((waiting) => waiting.id));
+      // Cancelled while the phone was read: neither shown again nor sent.
+      const kept = stored.filter((one) => !cancelledWaiting.has(one.id));
       const all = [
         ...waitingKeys().flatMap((key): WaitingMessage[] => {
           const item = local[key];
           return item?.waiting === undefined ? [] : [{ ...item.waiting, text: item.content }];
         }),
-        ...stored.filter((one) => !shown.has(one.id)),
+        ...kept.filter((one) => !shown.has(one.id)),
       ].sort((a, b) => a.at.localeCompare(b.at));
       const saved = savedWaiting(messages, all, known);
       const restored: [string, ChatMessage][] = [];
@@ -1214,9 +1253,12 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       const key = waitingKeys()[0];
       const item = key === undefined ? undefined : messages[key];
       if (key === undefined || item?.waiting === undefined) return;
-      if (conversationId === null || !canSend() || outbox.busy(conversationId)) return;
+      if (conversationId === null || !canSend() || !outbox.hold(conversationId)) return;
+      // Kept before it goes: a copy the server makes of this send is no copy from elsewhere.
+      const waiting: Waiting = { ...item.waiting, triedAt: new Date().toISOString() };
+      void outbox.add(conversationId, { ...waiting, text: item.content });
       remove(key);
-      sendText(conversationId, item.content, [], [], false, item.waiting);
+      sendText(conversationId, item.content, [], [], waiting.spoken === true, waiting);
       orderWaiting();
     }
 
@@ -1502,6 +1544,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             serverHolds(userKey);
             leftWaiting(userKey);
           }
+          if (userKey !== null) releaseHold(userKey);
           patch(replyKey, { id: assistantMessageId });
         },
         onDelta(chunk) {
@@ -1602,6 +1645,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           target.onFailure(failure);
         },
         onEnd(reason) {
+          // Sent again from those waiting and not held by the server: the send is over. Stopped
+          // (another conversation opened), the server may still save it: held a while longer.
+          if (!started && userKey !== null) releaseHold(userKey, reason === 'stopped');
           if (!current()) {
             deps.timers.clearTimeout(flushTimer);
             // Another conversation opened: the reminder its tools created must still ring, and
@@ -1652,6 +1698,9 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             staleRead = false;
             void read(true);
           }
+          // The server answered, with an error: the next message waiting goes (#463). A cut is
+          // read again first, and the read that reaches the server sends it.
+          if (reason === 'error' && started) sendNextWaiting();
         },
       });
       active = control;
@@ -1667,6 +1716,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       checking.clear();
       // Still kept on the phone: read again, and checked, when the conversation opens again.
       waitingSent.clear();
+      spokenKeys.clear();
       staleRead = false;
       // The actions of the conversation left are no longer read; those of the next one afresh.
       stopPolling();
@@ -1712,7 +1762,11 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       localCount += 1;
       const userKey = `local-user-${String(localCount)}`;
       const replyKey = `local-reply-${String(localCount)}`;
-      if (waiting !== undefined) waitingSent.set(userKey, waiting);
+      if (waiting !== undefined) {
+        waitingSent.set(userKey, waiting);
+        holding.set(userKey, conversationId);
+      }
+      if (spoken) spokenKeys.add(userKey);
       const knownIds: ReadonlySet<string> = new Set(
         Object.values(get().messages).flatMap((item) => (item.id === null ? [] : [item.id])),
       );
@@ -1960,7 +2014,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         if (conversationId === null || !canSend() || text === null) return false;
         if (photos.length + documents.length === 0 && waitingKeys().length > 0) {
           // Others wait for the network: this one waits behind them, in its order (#463).
-          waitBehind(conversationId, text);
+          waitBehind(conversationId, text, options.spoken === true);
           return true;
         }
         sendText(conversationId, text, photos, documents, options.spoken === true);
@@ -1981,6 +2035,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         const { conversationId, messages } = get();
         const waiting = messages[key]?.waiting;
         if (conversationId === null || waiting === undefined) return false;
+        cancelledWaiting.add(waiting.id);
         remove(key);
         void outbox.remove(conversationId, waiting.id);
         return true;

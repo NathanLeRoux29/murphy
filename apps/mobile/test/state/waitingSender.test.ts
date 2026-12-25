@@ -19,7 +19,7 @@ function build(
 ) {
   const outbox = options.outbox ?? memoryChatOutbox();
   const answers = [...(options.answers ?? [])];
-  const sent: { conversationId: string; text: string }[] = [];
+  const sent: { conversationId: string; text: string; spoken?: true }[] = [];
   const state = { open: options.open ?? null };
   let ids = 0;
   const deps = {
@@ -34,29 +34,36 @@ function build(
           : { ok: true as const, value: conversation(OTHER_CONVERSATION_ID) },
       ),
     ),
-    send: jest.fn((conversationId: string, text: string, handlers: StreamHandlers) => {
-      sent.push({ conversationId, text });
-      const answer = answers.shift() ?? 'ok';
-      void Promise.resolve().then(() => {
-        if (answer === 'ok') {
-          ids += 1;
-          handlers.onStart({
-            userMessageId: `u${String(ids)}`,
-            assistantMessageId: `a${String(ids)}`,
-          });
-          handlers.onDone(`a${String(ids)}`);
-          handlers.onEnd('done');
-          return;
-        }
-        handlers.onFailure(
-          answer === 'offline'
-            ? { kind: 'offline' }
-            : { kind: 'server', status: 409, code: 'conflict', message: 'Occupé.' },
-        );
-        handlers.onEnd('error');
-      });
-      return { stop: jest.fn() };
-    }),
+    send: jest.fn(
+      (
+        conversationId: string,
+        text: string,
+        handlers: StreamHandlers,
+        options: { spoken?: boolean } = {},
+      ) => {
+        sent.push({ conversationId, text, ...(options.spoken === true && { spoken: true }) });
+        const answer = answers.shift() ?? 'ok';
+        void Promise.resolve().then(() => {
+          if (answer === 'ok') {
+            ids += 1;
+            handlers.onStart({
+              userMessageId: `u${String(ids)}`,
+              assistantMessageId: `a${String(ids)}`,
+            });
+            handlers.onDone(`a${String(ids)}`);
+            handlers.onEnd('done');
+            return;
+          }
+          handlers.onFailure(
+            answer === 'offline'
+              ? { kind: 'offline' }
+              : { kind: 'server', status: 409, code: 'conflict', message: 'Occupé.' },
+          );
+          handlers.onEnd('error');
+        });
+        return { stop: jest.fn() };
+      },
+    ),
     openConversation: () => state.open,
     afterSent: jest.fn(),
   };
@@ -177,5 +184,43 @@ describe('les messages en attente partent sans l’écran (#463 D)', () => {
 
     expect(sent).toEqual([]);
     await expect(outbox.list(NEW_DISCUSSIONS)).resolves.toHaveLength(1);
+  });
+
+  it('un même texte venu d’un autre appareil après la mise en attente : le message part quand même', async () => {
+    const before = message('assistant', 'Bonne séance !');
+    const elsewhere = { ...message('user', 'Ok'), createdAt: '2026-12-25T10:05:00.000Z' };
+    const { sender, outbox, sent } = build({ messages: [before, elsewhere] });
+    await outbox.add(CONVERSATION_ID, {
+      id: 'a',
+      text: 'Ok',
+      afterId: before.id,
+      at: '2026-12-25T10:00:00.000Z',
+    });
+
+    await sender();
+
+    expect(sent).toEqual([{ conversationId: CONVERSATION_ID, text: 'Ok' }]);
+  });
+
+  it('renvoyé, il garde sa marque « dit à voix haute », et l’heure du renvoi est gardée avant', async () => {
+    const { sender, deps, outbox, sent } = build();
+    await outbox.add(CONVERSATION_ID, { ...waiting('a', 'Premier'), spoken: true });
+    const tried: (string | undefined)[] = [];
+    deps.send.mockImplementationOnce((conversationId, text, handlers, options) => {
+      void outbox.list(CONVERSATION_ID).then((kept) => {
+        tried.push(kept[0]?.triedAt);
+      });
+      sent.push({ conversationId, text, ...(options?.spoken === true && { spoken: true }) });
+      void Promise.resolve().then(() => {
+        handlers.onFailure({ kind: 'offline' });
+        handlers.onEnd('error');
+      });
+      return { stop: jest.fn() };
+    });
+
+    await sender();
+
+    expect(sent).toEqual([{ conversationId: CONVERSATION_ID, text: 'Premier', spoken: true }]);
+    expect(tried).toEqual([expect.any(String)]);
   });
 });

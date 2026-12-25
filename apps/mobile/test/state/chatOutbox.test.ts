@@ -142,4 +142,28 @@ describe('pas de doublon : ce que le serveur a déjà (#463 D)', () => {
     // Sans place (une conversation vide alors), tout ce que le serveur tient compte.
     expect(savedWaiting(messages, [waiting('a', 'Premier')], new Set())).toEqual(new Set(['a']));
   });
+
+  it('une copie créée après la mise en attente, au-delà de la marge de l’horloge, vient d’ailleurs', () => {
+    const later = { ...message('user', 'Premier'), createdAt: '2026-12-25T10:00:30.000Z' };
+    const close = { ...message('user', 'Premier'), createdAt: '2026-12-25T10:00:03.000Z' };
+    const one = { ...waiting('a', 'Premier', before.id), at: '2026-12-25T10:00:00.000Z' };
+
+    expect(savedWaiting([before, later], [one], new Set())).toEqual(new Set());
+    // Un premier envoi dont la réponse s'est perdue : avant la mise en attente, ou presque.
+    expect(savedWaiting([before, close], [one], new Set())).toEqual(new Set(['a']));
+  });
+
+  it('renvoyé depuis l’attente, la copie de ce renvoi compte jusqu’à son heure', () => {
+    const resent = { ...message('user', 'Premier'), createdAt: '2026-12-25T11:00:01.000Z' };
+    const one = {
+      ...waiting('a', 'Premier', before.id),
+      at: '2026-12-25T10:00:00.000Z',
+      triedAt: '2026-12-25T11:00:00.000Z',
+    };
+
+    expect(savedWaiting([before, resent], [one], new Set())).toEqual(new Set(['a']));
+    // Le même texte écrit ailleurs entre la mise en attente et le renvoi ne compte pas.
+    const elsewhere = { ...message('user', 'Premier'), createdAt: '2026-12-25T10:30:00.000Z' };
+    expect(savedWaiting([before, elsewhere], [one], new Set())).toEqual(new Set());
+  });
 });

@@ -28,7 +28,12 @@ export interface WaitingSenderDeps {
   listMessages(conversationId: string): Promise<readonly HeldMessage[]>;
   /** Creates a conversation, the list told (`conversations.ts`). */
   createConversation(): Promise<ActionResult<Conversation>>;
-  send(conversationId: string, text: string, handlers: StreamHandlers): StreamControl;
+  send(
+    conversationId: string,
+    text: string,
+    handlers: StreamHandlers,
+    options?: { spoken?: boolean },
+  ): StreamControl;
   /** The conversation on screen, which sends its own messages; `null` for none. */
   openConversation(): string | null;
   /** Messages of this conversation left, or it opened meanwhile: the screens read it again. */
@@ -50,32 +55,39 @@ export function createWaitingSender(deps: WaitingSenderDeps): () => Promise<void
   let asked = 0;
 
   /** Sends one message, until the end of its reply: the server takes no other one meanwhile. */
-  function sendOne(conversationId: string, one: WaitingMessage): Promise<Outcome> {
+  async function sendOne(conversationId: string, one: WaitingMessage): Promise<Outcome> {
+    // Kept before it goes: a copy the server makes of this send is no copy from elsewhere.
+    await outbox.add(conversationId, { ...one, triedAt: new Date().toISOString() });
     return new Promise((resolve) => {
       let taken: Promise<void> | null = null;
       let failure: ApiFailure | null = null;
-      deps.send(conversationId, one.text, {
-        onStart() {
-          // Held by the server: it leaves the phone at once.
-          taken = outbox.remove(conversationId, one.id);
+      deps.send(
+        conversationId,
+        one.text,
+        {
+          onStart() {
+            // Held by the server: it leaves the phone at once.
+            taken = outbox.remove(conversationId, one.id);
+          },
+          onDelta: nothing,
+          onDone: nothing,
+          onTitle(title) {
+            deps.onTitle?.(conversationId, title);
+          },
+          onError: nothing,
+          onFailure(reason) {
+            failure = reason;
+          },
+          onEnd() {
+            const outcome: Outcome =
+              taken !== null ? 'sent' : failure?.kind === 'offline' ? 'offline' : 'refused';
+            void (taken ?? Promise.resolve()).then(() => {
+              resolve(outcome);
+            });
+          },
         },
-        onDelta: nothing,
-        onDone: nothing,
-        onTitle(title) {
-          deps.onTitle?.(conversationId, title);
-        },
-        onError: nothing,
-        onFailure(reason) {
-          failure = reason;
-        },
-        onEnd() {
-          const outcome: Outcome =
-            taken !== null ? 'sent' : failure?.kind === 'offline' ? 'offline' : 'refused';
-          void (taken ?? Promise.resolve()).then(() => {
-            resolve(outcome);
-          });
-        },
-      });
+        one.spoken === true ? { spoken: true } : {},
+      );
     });
   }
 
@@ -151,7 +163,8 @@ const appSender = createWaitingSender({
   outbox: chatOutbox,
   listMessages: (conversationId) => api.listMessages(conversationId),
   createConversation: () => useConversationStore.getState().create(),
-  send: (conversationId, text, handlers) => sendMessage(streamDeps, conversationId, text, handlers),
+  send: (conversationId, text, handlers, options) =>
+    sendMessage(streamDeps, conversationId, text, handlers, [], [], options),
   openConversation: () => useMessageStore.getState().conversationId,
   afterSent(conversationId) {
     void useConversationStore.getState().refreshList();

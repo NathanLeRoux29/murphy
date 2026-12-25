@@ -22,6 +22,10 @@ export interface WaitingMessage {
   afterId: string | null;
   /** When it was written, ISO 8601: the messages leave in this order. */
   at: string;
+  /** When it was last sent again, ISO 8601; absent before. */
+  triedAt?: string | undefined;
+  /** Said aloud in the hands-free mode: Murphy answers short (#415). */
+  spoken?: boolean | undefined;
 }
 
 let ids = 0;
@@ -68,6 +72,8 @@ const waitingSchema = z.object({
   text: z.string(),
   afterId: z.string().nullable(),
   at: z.string(),
+  triedAt: z.string().optional(),
+  spoken: z.boolean().optional(),
 });
 
 const fileSchema = z.object({
@@ -223,15 +229,24 @@ export interface HeldMessage {
   id: string;
   role: string;
   content: string;
+  createdAt: string;
   photos?: readonly unknown[] | undefined;
   documents?: readonly unknown[] | undefined;
 }
+
+/** How far the clock of the phone may be from the server's (`savedWaiting`). */
+const CLOCK_MARGIN_MS = 5_000;
+
+/** How long after a send again its copy may be made: the delay of the connection, at most. */
+const TRY_WINDOW_MS = 30_000;
 
 /**
  * The messages waiting the server already holds, by id: sent once before the network went, their
  * answer lost. Each one is looked for after its place (`afterId`) among the messages of the
  * owner, with the same text, neither known before (`known`: shown already, sent from this phone)
- * nor taken by an earlier one. A place gone from the server: sent again rather than lost.
+ * nor taken by an earlier one, and created when it was sent: before it began to wait (`at`), or
+ * while it was last sent again (`triedAt`), give or take the clock. The same text written at
+ * another time comes from elsewhere. A place gone from the server: sent again rather than lost.
  */
 export function savedWaiting(
   messages: readonly HeldMessage[],
@@ -244,6 +259,10 @@ export function savedWaiting(
   for (const one of waiting) {
     const place = one.afterId === null ? 0 : ids.indexOf(one.afterId) + 1;
     if (place === 0 && one.afterId !== null) continue;
+    const waited = Date.parse(one.at) + CLOCK_MARGIN_MS;
+    const tried = one.triedAt === undefined ? Number.NaN : Date.parse(one.triedAt);
+    const sentThen = (created: number) =>
+      created <= waited || (created >= tried - CLOCK_MARGIN_MS && created <= tried + TRY_WINDOW_MS);
     const copy = messages
       .slice(place)
       .find(
@@ -251,6 +270,7 @@ export function savedWaiting(
           message.role === 'user' &&
           !taken.has(message.id) &&
           message.content === one.text &&
+          sentThen(Date.parse(message.createdAt)) &&
           (message.photos ?? []).length === 0 &&
           (message.documents ?? []).length === 0,
       );
