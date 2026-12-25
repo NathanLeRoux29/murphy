@@ -1,9 +1,12 @@
 import { router } from 'expo-router';
-import { act, fireEvent, renderRouter, screen } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
 import { AccessibilityInfo, StyleSheet, type StyleProp, type ViewStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { DRAWING_HOLD_MS } from '../../src/components/ExerciseDrawings';
+import { useSettingsStore } from '../../src/settings/store';
+import { useConversationStore } from '../../src/state/conversations';
+import { exerciseCopy, exerciseCopyDirectory } from '../../src/training/exerciseCopy';
 import { colors } from '../../src/theme';
 import { catStretch, drawing, EXERCISE_ID, squat, svgResponse } from '../exerciseFixtures';
 import { json, serve, type Request } from '../fakeServer';
@@ -537,5 +540,111 @@ describe('fiche d’exercice', () => {
 
     expect(await screen.findByText('Exercice introuvable.')).toBeOnTheScreen();
     expect(requests.some((request) => request.path.startsWith('/exercises'))).toBe(false);
+  });
+});
+
+describe('la fiche sans réseau (#463 B)', () => {
+  /** Keeps the exercise as the copy of the server of the tests' Réglages, through `answer`. */
+  async function keep(answer: Handler = () => undefined): Promise<void> {
+    catalog(answer);
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    await exerciseCopy.keepWeek([EXERCISE_ID]);
+    useSettingsStore.setState({ settings });
+  }
+
+  /** No network: every request fails before the server. */
+  function down(): Request[] {
+    return serve(fetchMock, BASE, () => {
+      throw new Error('coupé');
+    });
+  }
+
+  beforeEach(() => {
+    const folder = exerciseCopyDirectory();
+    if (folder.exists) folder.delete();
+    useConversationStore.setState({ connectivity: 'online' });
+  });
+
+  it('la fiche et ses dessins se lisent depuis la copie', async () => {
+    await keep();
+    down();
+
+    await open();
+
+    expect(screen.getByRole('header', { name: 'Squat avec haltères' })).toBeOnTheScreen();
+    expect(screen.getByText('Le mouvement')).toBeOnTheScreen();
+    expect(await screen.findByTestId('exercise-drawing-start')).toBeOnTheScreen();
+    expect(screen.queryByText('Dessins indisponibles.')).toBeNull();
+  });
+
+  it('un dessin absent de la copie : la fiche reste, les dessins sont dits indisponibles', async () => {
+    await keep((request) =>
+      request.path.endsWith('/images/1')
+        ? json({ error: { code: 'not_found', message: 'Dessin introuvable.' } }, 404)
+        : undefined,
+    );
+    down();
+
+    await open();
+
+    expect(await screen.findByText('Dessins indisponibles.')).toBeOnTheScreen();
+    expect(screen.getByText('Le mouvement')).toBeOnTheScreen();
+  });
+
+  it('les photos se montrent depuis les fichiers de la copie', async () => {
+    const photo = (byte: number) =>
+      new Response(new Uint8Array([0xff, 0xd8, 0xff, byte]), {
+        headers: { 'content-type': 'image/jpeg' },
+      });
+    await keep((request) => {
+      if (request.path === `/exercises/${EXERCISE_ID}`) return json(catStretch());
+      if (request.path.endsWith('/images/0')) return photo(0);
+      if (request.path.endsWith('/images/1')) return photo(1);
+      return undefined;
+    });
+    down();
+    // La séance, lue sans réseau, l'a déjà dit à toute l'appli.
+    useConversationStore.setState({ connectivity: 'offline' });
+
+    await open();
+
+    await waitFor(() => {
+      const start = hostNode('exercise-photo-start').props['source'] as { uri: string };
+      expect(start.uri).toMatch(/^file:\/\/.*training-exercises\/.*-0\.jpg$/u);
+      expect(start).not.toHaveProperty('headers');
+    });
+  });
+
+  it('une photo qui ne se charge pas du serveur se montre depuis la copie', async () => {
+    const photo = new Response(new Uint8Array([0xff, 0xd8, 0xff, 0]), {
+      headers: { 'content-type': 'image/jpeg' },
+    });
+    await keep((request) => {
+      if (request.path === `/exercises/${EXERCISE_ID}`) return json(catStretch());
+      if (request.path.includes('/images/')) return photo.clone();
+      return undefined;
+    });
+    catalog((request) =>
+      request.path === `/exercises/${EXERCISE_ID}` ? json(catStretch()) : undefined,
+    );
+    await open();
+
+    await fireEvent(screen.getByTestId('exercise-photo-end'), 'error');
+
+    expect(screen.queryByText('Photos indisponibles.')).toBeNull();
+    await waitFor(() => {
+      const end = hostNode('exercise-photo-end').props['source'] as { uri: string };
+      expect(end.uri).toMatch(/-1\.jpg$/u);
+    });
+  });
+
+  it('une fiche absente de la copie dit l’échec, comme avant', async () => {
+    down();
+    await renderRouter('./src/app', { initialUrl: `/exercises/${EXERCISE_ID}` });
+
+    expect(
+      await screen.findByText('Murphy fait dodo : impossible de joindre le serveur.'),
+    ).toBeOnTheScreen();
   });
 });

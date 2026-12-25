@@ -10,6 +10,7 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOfflineBandStore } from '../../src/state/offlineBand';
 import { weekCopy, weekCopyFile } from '../../src/training/weekCopy';
+import { exerciseCopy, exerciseCopyDirectory } from '../../src/training/exerciseCopy';
 import { useMessageStore } from '../../src/state/messages';
 import { useSessionTimer } from '../../src/components/sessionTimer';
 import { spacing } from '../../src/theme';
@@ -1440,6 +1441,23 @@ describe('sans réseau (#463)', () => {
 
     await waitFor(async () => {
       expect(await weekCopy.read()).toMatchObject({ active: activeProgram });
+    });
+  });
+
+  it('chaque lecture réussie garde aussi la fiche et les dessins des exercices de la semaine (#463 B)', async () => {
+    const folder = exerciseCopyDirectory();
+    if (folder.exists) folder.delete();
+
+    await openSession();
+
+    let kept = await exerciseCopy.read(SQUAT_ID);
+    for (let tries = 0; tries < 20 && kept === null; tries += 1) {
+      await settle();
+      kept = await exerciseCopy.read(SQUAT_ID);
+    }
+    expect(kept).toMatchObject({
+      exercise: { id: SQUAT_ID },
+      drawings: [drawing(100), drawing(100)],
     });
   });
 

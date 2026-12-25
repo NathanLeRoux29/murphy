@@ -20,6 +20,9 @@ import {
   type PreparedDrawing,
 } from '../format/exerciseDrawing';
 import { useSettingsStore } from '../settings/store';
+import { exerciseCopy } from '../training/exerciseCopy';
+import { isOffline } from '../training/offline';
+import { useOffline } from './OfflineBand';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { useReducedMotion } from './useReducedMotion';
 import { useScreenReader } from './useScreenReader';
@@ -57,6 +60,22 @@ type DrawingsLoad =
     };
 
 /**
+ * The two drawings of an entry, from the server, or out of reach from the copy kept with the week
+ * (#463), checked again as they are read back; `null` when neither gives both.
+ */
+async function readDrawings(exerciseId: string): Promise<[string, string] | null> {
+  try {
+    return await Promise.all([
+      exercisesApi.getDrawing(exerciseId, 0),
+      exercisesApi.getDrawing(exerciseId, 1),
+    ]);
+  } catch (error) {
+    if (!isOffline(error)) return null;
+    return (await exerciseCopy.read(exerciseId))?.drawings ?? null;
+  }
+}
+
+/**
  * The two drawings of an entry of the catalog, read once, repainted for the dark theme and framed
  * together on the figure (`format/exerciseDrawing.ts`); `retry` reads them again after a failure.
  * For another entry, the component is mounted again (its `key`), so nothing of the previous one is
@@ -67,9 +86,15 @@ function useExerciseDrawings(exerciseId: string): { load: DrawingsLoad; retry: (
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
-    Promise.all([exercisesApi.getDrawing(exerciseId, 0), exercisesApi.getDrawing(exerciseId, 1)])
-      .then(([start, end]) => {
+    readDrawings(exerciseId)
+      .then((read) => {
         if (!current) return;
+        // The failure is not detailed: the sheet stays readable without its drawings.
+        if (read === null) {
+          setLoad({ stage: 'failed' });
+          return;
+        }
+        const [start, end] = read;
         const drawings = [
           prepareDrawing(start, exerciseColors.ink),
           prepareDrawing(end, exerciseColors.ink),
@@ -256,7 +281,8 @@ export function ExerciseDrawings({ exerciseId }: { exerciseId: string }) {
  * The photos of a stretch of free-exercise-db (#395), in the same frame as the drawings
  * (`TakingTurns`): loaded by the images themselves, with the access code (`exercisePhotoSource`),
  * they take turns once both are there. The frame takes the shape of the start photo. A photo that
- * fails shows « Photos indisponibles. » and « Réessayer », which loads both again.
+ * fails shows « Photos indisponibles. » and « Réessayer », which loads both again. Without the
+ * network, or once a photo of the server failed, the files kept with the week are shown (#463).
  */
 export function ExercisePhotos({ exerciseId }: { exerciseId: string }) {
   const settings = useSettingsStore((state) => state.settings);
@@ -264,13 +290,26 @@ export function ExercisePhotos({ exerciseId }: { exerciseId: string }) {
   const [loaded, setLoaded] = useState<readonly Position[]>([]);
   const [failed, setFailed] = useState(false);
   const [ratio, setRatio] = useState(DEFAULT_PHOTO_RATIO);
-  const sources = useMemo(
-    () =>
-      settings == null
-        ? undefined
-        : ([0, 1] as const).map((position) => exercisePhotoSource(settings, exerciseId, position)),
-    [settings, exerciseId],
-  );
+  // The files of the copy of the week (#463), and whether the server's photos failed.
+  const [kept, setKept] = useState<readonly [string, string] | null>(null);
+  const [serverFailed, setServerFailed] = useState(false);
+  const offline = useOffline();
+  useEffect(() => {
+    let current = true;
+    void exerciseCopy.read(exerciseId).then((copy) => {
+      if (current) setKept(copy?.photos ?? null);
+    });
+    return () => {
+      current = false;
+    };
+  }, [exerciseId]);
+  const fromCopy = kept !== null && (offline || serverFailed);
+  const sources = useMemo(() => {
+    if (fromCopy) return kept.map((uri) => ({ uri }));
+    return settings == null
+      ? undefined
+      : ([0, 1] as const).map((position) => exercisePhotoSource(settings, exerciseId, position));
+  }, [fromCopy, kept, settings, exerciseId]);
   const retry = useCallback(() => {
     setLoaded([]);
     setFailed(false);
@@ -283,8 +322,8 @@ export function ExercisePhotos({ exerciseId }: { exerciseId: string }) {
   const ready = loaded.length === 2;
   return (
     <TakingTurns
-      // Mounted again for another attempt: the images load afresh.
-      key={attempt}
+      // Mounted again for another attempt, or for the files of the copy: the images load afresh.
+      key={`${String(attempt)}${fromCopy ? '-copy' : ''}`}
       ready={ready}
       ratio={ratio}
       label="Photos de l’exercice : départ et fin"
@@ -305,7 +344,11 @@ export function ExercisePhotos({ exerciseId }: { exerciseId: string }) {
             setLoaded((done) => (done.includes(position) ? done : [...done, position]));
           }}
           onError={() => {
-            setFailed(true);
+            // The server's photo failed: the copy's, when the week kept it, else it is said.
+            if (kept !== null && !fromCopy) {
+              setServerFailed(true);
+              setLoaded([]);
+            } else setFailed(true);
           }}
         />
       )}
