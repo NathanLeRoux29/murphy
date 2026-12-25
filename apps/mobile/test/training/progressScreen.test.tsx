@@ -1,11 +1,13 @@
-import { fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
+import { act, fireEvent, renderRouter, screen, within } from 'expo-router/testing-library';
 import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import type { TrainingProgressResponse } from '@murphy/shared';
 
 import { fetch as appFetch } from '../../src/api/fetch';
+import { useConversationStore } from '../../src/state/conversations';
+import { useOfflineBandStore } from '../../src/state/offlineBand';
 import { colors } from '../../src/theme';
-import { json, serve } from '../fakeServer';
+import { envelope, json, serve } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 import { progress } from '../trainingFixtures';
@@ -19,8 +21,8 @@ jest.mock('../../src/api/fetch', () => ({ fetch: jest.fn() }));
 const fetchMock = jest.mocked(appFetch);
 const BASE = TEST_SETTINGS.serverUrl;
 
-/** What the fake server answers to `/training/progress`; « offline » throws. */
-let answer: TrainingProgressResponse | 'offline';
+/** What the fake server answers to `/training/progress`; « offline » throws, « error » fails. */
+let answer: TrainingProgressResponse | 'offline' | 'error';
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
@@ -28,10 +30,13 @@ beforeEach(() => {
   resetSecureStore();
   seedSettings();
   fetchMock.mockReset();
+  useConversationStore.setState({ connectivity: 'online' });
+  useOfflineBandStore.setState({ screens: 0 });
   answer = progress;
   serve(fetchMock, BASE, (request) => {
     if (request.path === '/training/progress') {
       if (answer === 'offline') throw new Error('coupé');
+      if (answer === 'error') return envelope(500, 'internal', 'Le serveur a eu un souci.');
       return json(answer);
     }
     if (request.path === '/conversations') return json({ conversations: [] });
@@ -108,7 +113,7 @@ describe('écran Progrès', () => {
   });
 
   it('dit l’échec de la lecture, et « Réessayer » la refait', async () => {
-    answer = 'offline';
+    answer = 'error';
     await open();
 
     expect(
@@ -118,6 +123,24 @@ describe('écran Progrès', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Réessayer' }));
 
     expect(await screen.findAllByTestId('progress-row')).toHaveLength(7);
+  });
+
+  it('sans réseau, les progrès s’afficheront avec le réseau, sous le bandeau (#463)', async () => {
+    answer = 'offline';
+    await open();
+
+    expect(await screen.findByText('Les progrès s’afficheront avec le réseau.')).toBeOnTheScreen();
+    expect(screen.getByTestId('offline-band')).toHaveTextContent(/^Hors connexion$/);
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+
+    answer = progress;
+    await act(() => {
+      useConversationStore.getState().reportSuccess();
+    });
+
+    expect(await screen.findAllByTestId('progress-row')).toHaveLength(7);
+    expect(screen.queryByTestId('offline-band')).toBeNull();
   });
 
   it('« Retour » ramène à l’accueil quand rien n’est derrière', async () => {

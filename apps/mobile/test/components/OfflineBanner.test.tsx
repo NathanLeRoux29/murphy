@@ -17,6 +17,7 @@ import { OfflineBanner } from '../../src/components/OfflineBanner';
 import * as serverSync from '../../src/state/serverSync';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { useOfflineBandStore } from '../../src/state/offlineBand';
 import { useOpeningScreenStore } from '../../src/state/openingScreen';
 import { CONVERSATION_ID, conversation, envelope, json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -102,6 +103,7 @@ beforeEach(() => {
   useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
   useConversationStore.setState({ connectivity: 'online', redirect: null, conversations: [] });
   useOpeningScreenStore.setState({ inView: false });
+  useOfflineBandStore.setState({ screens: 0 });
 });
 
 describe('bandeau « Murphy fait dodo »', () => {
@@ -216,6 +218,29 @@ describe('bandeau « Murphy fait dodo »', () => {
     });
     expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
     expect(screen.getByTestId('screen')).toHaveTextContent('marge 0');
+  });
+
+  it('s’efface tant qu’un écran montre son propre bandeau « Hors connexion » (#463)', async () => {
+    await renderBanner();
+    await goOffline();
+
+    // Deux écrans de la pile le déclarent (la séance, au-dessus de la page Entraînement).
+    await act(() => {
+      useOfflineBandStore.getState().enter();
+      useOfflineBandStore.getState().enter();
+    });
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    expect(screen.getByTestId('screen')).toHaveTextContent('marge 24');
+
+    await act(() => {
+      useOfflineBandStore.getState().leave();
+    });
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+
+    await act(() => {
+      useOfflineBandStore.getState().leave();
+    });
+    expect(screen.getByTestId('offline-banner')).toBeOnTheScreen();
   });
 
   it('a un bouton « Réessayer » d’au moins 44 px', async () => {

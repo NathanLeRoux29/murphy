@@ -6,7 +6,7 @@ import type { TrainingProgressResponse } from '@murphy/shared';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { colors } from '../../src/theme';
-import { hang, json, serve } from '../fakeServer';
+import { envelope, hang, json, serve } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { TEST_SETTINGS, resetSecureStore, seedSettings } from '../secureStore';
 import { drawing, squat, svgResponse } from '../exerciseFixtures';
@@ -23,7 +23,7 @@ const BASE = TEST_SETTINGS.serverUrl;
 const PRESS_KEY = `exercise:${PRESS_ID}`;
 
 /** What the fake server answers to `/training/progress`: the progress, nothing yet, or a cut. */
-let answer: TrainingProgressResponse | 'hang' | 'offline';
+let answer: TrainingProgressResponse | 'hang' | 'offline' | 'error';
 
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
@@ -36,6 +36,7 @@ beforeEach(() => {
     if (request.path === '/training/progress') {
       if (answer === 'hang') return hang(request);
       if (answer === 'offline') throw new Error('coupé');
+      if (answer === 'error') return envelope(500, 'internal', 'Le serveur a eu un souci.');
       return json(answer);
     }
     // A session opened from a screen of progress: as the fixture holds it, under its id.
@@ -136,7 +137,8 @@ describe('écran d’un exercice', () => {
     await openExercise(PRESS_KEY);
     await screen.findByRole('header', { name: 'Presse à cuisses' });
 
-    answer = 'offline';
+    // Une erreur du serveur : hors connexion, le bandeau suffit (#463).
+    answer = 'error';
     await act(() => {
       router.push('/settings');
     });

@@ -4,6 +4,7 @@ import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { trainingApi } from '../api';
+import { readTraining } from '../training/offline';
 import { historySessionMeta, historySessionTitle, sessionsDoneLabel } from '../format/training';
 import { NO_PROGRESS, progressLines, type ProgressLine } from '../format/trainingProgress';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -13,6 +14,7 @@ import { openProgressLine, ProgressRow } from './TrainingProgressRows';
 import { SectionHeader, SessionTypeIcon, TabFailure, trainingStyles } from './TrainingParts';
 import { useFocusLoad } from './useFocusLoad';
 import { RefreshFailed } from './RefreshFailed';
+import { useRereadOnReconnect } from './OfflineBand';
 
 /** Opens the sheet of an exercise of the catalog (#329). */
 function openExercise(exerciseId: string): void {
@@ -71,7 +73,7 @@ interface HistoryData {
  */
 async function readHistory(): Promise<HistoryData> {
   const [history, pains, progress] = await Promise.all([
-    trainingApi.getHistory(),
+    readTraining((api) => api.getHistory()),
     trainingApi.getPains().catch(() => []),
     trainingApi.getProgress().then(progressLines, () => null),
   ]);
@@ -98,10 +100,14 @@ export function TrainingHistory({
   shownWeek?: number | null;
   /** Called with where that week stands, from the top of the tab's parent, once laid out. */
   onShowWeek?: (y: number) => void;
-  /** The page already shows « Pas pu actualiser » (#520): the tab does not show a second one. */
+  /**
+   * The page already shows « Pas pu actualiser » (#520), or the band « Hors connexion » (#463):
+   * the tab does not say it a second time.
+   */
   pageRefreshFailed?: boolean;
 }) {
-  const { load, retry } = useFocusLoad(readHistory);
+  const { load, retry, reread } = useFocusLoad(readHistory);
+  useRereadOnReconnect(reread);
   // Where the tab and the week to show stand: the week is brought into view once both are known.
   const tabY = useRef<number | null>(null);
   const weekY = useRef<number | null>(null);
@@ -109,6 +115,10 @@ export function TrainingHistory({
     if (tabY.current !== null && weekY.current !== null) onShowWeek?.(tabY.current + weekY.current);
   }
   if (load.stage === 'loading') return <Text style={trainingStyles.hint}>Chargement…</Text>;
+  if (load.stage === 'failed' && load.offline === true) {
+    // Not kept on the phone (#463): the history stays online.
+    return <Text style={trainingStyles.hint}>L’historique s’affichera avec le réseau.</Text>;
+  }
   if (load.stage === 'failed') return <TabFailure message={load.message} onRetry={retry} />;
   const { history, pains, progress } = load.value;
   return (

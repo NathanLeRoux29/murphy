@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { trainingApi } from '../api';
+import { readTraining } from '../training/offline';
 import {
   exerciseProgressDetail,
   runProgressDetail,
@@ -22,7 +22,7 @@ import { useFocusLoad } from './useFocusLoad';
 
 /** The screens of an exercise and of the runs read all the progress, as the Progrès screen. */
 function readProgress(): Promise<TrainingProgressResponse> {
-  return trainingApi.getProgress();
+  return readTraining((api) => api.getProgress());
 }
 
 function openSession(sessionId: string): void {

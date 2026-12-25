@@ -152,6 +152,24 @@ export function shortDate(day: string): string {
   return `${WEEKDAYS_SHORT[weekday] ?? ''} ${String(date)}`;
 }
 
+/** The day and the hour of an instant on the phone, as the server writes them: `YYYY-MM-DD`, `HH:mm`. */
+export function phoneClock(now: Date): { today: string; time: string } {
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return { today: localDateOf(now), time: `${hours}:${minutes}` };
+}
+
+/** When the copy of the week was kept (#463), on the phone: « semaine gardée mer. 24 à 18:02 ». */
+export function keptWeekLabel(savedAt: string): string {
+  const { today, time } = phoneClock(new Date(savedAt));
+  return `semaine gardée ${shortDate(today)} à ${time}`;
+}
+
+/** The sets of a session waiting to be sent (#463): « 1 série en attente », « 3 séries… ». */
+export function pendingSetsLabel(count: number): string {
+  return `${String(count)} ${count === 1 ? 'série' : 'séries'} en attente`;
+}
+
 /** A length of time planned: « 35 min », « 1 h », « 1 h 10 ». */
 export function formatMinutes(minutes: number): string {
   if (minutes < 60) return `${String(minutes)} min`;

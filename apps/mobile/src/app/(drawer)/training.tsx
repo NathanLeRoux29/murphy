@@ -11,7 +11,14 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../../api';
+import { keptWeekLabel } from '../../format/training';
 import { MenuButton } from '../../components/MenuButton';
+import {
+  OfflineBand,
+  useOffline,
+  useOwnOfflineBand,
+  useRereadOnReconnect,
+} from '../../components/OfflineBand';
 import { TrainingHistory } from '../../components/TrainingHistory';
 import { StartDiscussionButton } from '../../components/StartDiscussionButton';
 import { RetryButton, trainingStyles } from '../../components/TrainingParts';
@@ -19,6 +26,9 @@ import { TrainingProfile, type ProfileRead } from '../../components/TrainingProf
 import { TrainingWeek } from '../../components/TrainingWeek';
 import { useFocusLoad } from '../../components/useFocusLoad';
 import { RefreshFailed } from '../../components/RefreshFailed';
+import { useConversationStore } from '../../state/conversations';
+import { isOffline, keptWeek, readTraining } from '../../training/offline';
+import { weekCopy } from '../../training/weekCopy';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** The first message of the discussion that builds the program (mockup section 8). */
@@ -41,17 +51,50 @@ type Tab = (typeof TABS)[number]['key'];
 interface PageData {
   active: TrainingActiveProgramResponse;
   profile: ProfileRead;
+  /** When the copy shown was kept (#463); `null` for what the server just gave. */
+  keptAt: string | null;
 }
 
+/** The page as the copy of the week kept on the phone gives it (#463); `null` without one. */
+async function pageFromCopy(): Promise<PageData | null> {
+  const kept = await keptWeek();
+  if (kept === null) return null;
+  return {
+    active: kept.active,
+    profile: { ok: true, profile: kept.profile },
+    keptAt: kept.savedAt,
+  };
+}
+
+/**
+ * Reads the page from the server, and keeps it on the phone (#463); out of reach, the page is
+ * read from that copy, and without one the failure stays.
+ */
 async function readPage(): Promise<PageData> {
-  const [active, profile] = await Promise.all([
-    trainingApi.getProgram(),
-    trainingApi.getProfile().then(
-      (value): ProfileRead => ({ ok: true, profile: value }),
-      (): ProfileRead => ({ ok: false }),
-    ),
-  ]);
-  return { active, profile };
+  const started = weekCopy.startRead();
+  try {
+    const [active, profile] = await Promise.all([
+      readTraining((api) => api.getProgram()),
+      trainingApi.getProfile().then(
+        (value): ProfileRead => ({ ok: true, profile: value }),
+        (): ProfileRead => ({ ok: false }),
+      ),
+    ]);
+    void weekCopy.keepWeek(started, active, profile.ok ? profile.profile : undefined);
+    return { active, profile, keptAt: null };
+  } catch (error) {
+    const kept = isOffline(error) ? await pageFromCopy() : null;
+    if (kept === null) throw error;
+    return kept;
+  }
+}
+
+/**
+ * Already out of reach as the page comes on focus: the copy is shown at once, while the server is
+ * tried (a Wi-Fi without Internet may take its 15 s to fail).
+ */
+async function previewPage(): Promise<PageData | null> {
+  return useConversationStore.getState().connectivity === 'offline' ? pageFromCopy() : null;
 }
 
 /** The profile, when it could be read and there is one. */
@@ -64,11 +107,21 @@ function profileOf(read: ProfileRead): Profile | null {
  * menu: three tabs, « Semaine », « Historique » and « Profil ». Without a program, it proposes
  * « Construire mon programme avec Murphy » instead. Read again each time it comes on focus, as
  * the Lists screen is, so that what Murphy changed in the meantime shows. Today is the server's.
+ * Without the network (#463), the week is read from the copy kept on the phone, today being the
+ * phone's, under the band « Hors connexion · semaine gardée… », and read again once the server
+ * answers.
  */
 export default function TrainingScreen() {
   const insets = useSafeAreaInsets();
-  const { load, retry, reread } = useFocusLoad(readPage);
+  const { load, retry, reread } = useFocusLoad(readPage, previewPage);
   const [tab, setTab] = useState<Tab>('week');
+  const offline = useOffline();
+  useOwnOfflineBand();
+  useRereadOnReconnect(reread);
+  const contentShown =
+    load.stage === 'ready' &&
+    load.value.active.program !== null &&
+    load.value.active.currentWeek !== null;
   // The week the history opens on, from the sheet of a week done (#472); the scroll brings it in
   // view once laid out, from where the content stands in the scroll.
   const [historyWeek, setHistoryWeek] = useState<number | null>(null);
@@ -105,6 +158,7 @@ export default function TrainingScreen() {
         ]}
         keyboardShouldPersistTaps="handled"
       >
+        {offline && !contentShown && <OfflineBand />}
         {load.stage === 'loading' && <Text style={trainingStyles.hint}>Chargement…</Text>}
         {load.stage === 'failed' && (
           <>
@@ -118,7 +172,10 @@ export default function TrainingScreen() {
             <RetryButton onPress={retry} />
           </>
         )}
-        {load.stage === 'ready' && load.refreshFailed === true && <RefreshFailed onRetry={retry} />}
+        {/* Offline, the band says it already (#463). */}
+        {load.stage === 'ready' && load.refreshFailed === true && !offline && (
+          <RefreshFailed onRetry={retry} />
+        )}
         {load.stage === 'ready' &&
           (load.value.active.program === null || load.value.active.currentWeek === null ? (
             <EmptyState />
@@ -131,6 +188,15 @@ export default function TrainingScreen() {
               }}
             >
               <Tabs tab={tab} onChange={changeTab} />
+              {offline && (
+                <OfflineBand
+                  detail={
+                    tab === 'week' && load.value.keptAt !== null
+                      ? keptWeekLabel(load.value.keptAt)
+                      : null
+                  }
+                />
+              )}
               {tab === 'week' && (
                 <TrainingWeek
                   program={load.value.active.program}
@@ -149,7 +215,7 @@ export default function TrainingScreen() {
                 <TrainingHistory
                   currentWeek={load.value.active.currentWeek}
                   shownWeek={historyWeek}
-                  pageRefreshFailed={load.refreshFailed === true}
+                  pageRefreshFailed={load.refreshFailed === true || offline}
                   onShowWeek={(y) => {
                     scroll.current?.scrollTo({ y: contentY.current + y, animated: true });
                   }}
@@ -160,7 +226,7 @@ export default function TrainingScreen() {
                   profile={load.value.profile}
                   today={load.value.active.today}
                   onRetryProfile={reread}
-                  pageRefreshFailed={load.refreshFailed === true}
+                  pageRefreshFailed={load.refreshFailed === true || offline}
                 />
               )}
             </View>
