@@ -155,6 +155,9 @@ const MessageRow = memo(function MessageRow({
   const resend = useCallback(() => {
     useMessageStore.getState().resend(messageKey);
   }, [messageKey]);
+  const cancel = useCallback(() => {
+    useMessageStore.getState().cancelWaiting(messageKey);
+  }, [messageKey]);
   // The speaker of a finished reply (#414), when the server's voice is ready: reads the reply as
   // it stands, or stops it. One reading at a time in the app.
   const speechOn = useVoiceStore(speechReady);
@@ -259,7 +262,8 @@ const MessageRow = memo(function MessageRow({
       <MessageBubble
         content={message.content}
         onCopy={onCopy}
-        onResend={message.status === 'unsent' ? resend : undefined}
+        onResend={message.status === 'unsent' && message.waiting === undefined ? resend : undefined}
+        onCancel={message.waiting === undefined ? undefined : cancel}
         photos={photos}
         documents={message.documents}
         onOpenDocument={openWithSettings}

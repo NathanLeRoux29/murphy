@@ -2,9 +2,11 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { chatOutbox, NEW_DISCUSSIONS, newWaitingId } from '../state/chatOutbox';
 import { useConversationStore } from '../state/conversations';
 import { useMessageStore } from '../state/messages';
 import { colors, fontFamily, fontSize, radii, spacing } from '../theme';
+import { announcePolitely } from './announcePolitely';
 
 export interface StartDiscussionButtonProps {
   /** The button's text, also said to screen readers. */
@@ -13,7 +15,16 @@ export interface StartDiscussionButtonProps {
   message: string;
   /** Called just before the discussion opens: a panel that holds the button closes there. */
   onStarted?: () => void;
+  /**
+   * Without the network, the request waits (#463): kept on the phone, the discussion is created
+   * and its message sent once the network is back (`waitingSender.ts`). Otherwise a creation
+   * without the network fails, said under the button.
+   */
+  waitOffline?: boolean;
 }
+
+/** What a request kept for later says (#463). */
+export const REQUEST_WAITS = 'Ta demande partira au retour du réseau';
 
 /**
  * A button that creates a discussion and sends it a first message, ready made, then opens it
@@ -22,7 +33,12 @@ export interface StartDiscussionButtonProps {
  * the screen while the discussion was being created, nothing is sent and nobody is brought back,
  * as on the home screen.
  */
-export function StartDiscussionButton({ label, message, onStarted }: StartDiscussionButtonProps) {
+export function StartDiscussionButton({
+  label,
+  message,
+  onStarted,
+  waitOffline = false,
+}: StartDiscussionButtonProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // Set at once: a second press in the same frame, before the button shows it is busy, does
@@ -40,13 +56,32 @@ export function StartDiscussionButton({ label, message, onStarted }: StartDiscus
     ),
   );
 
+  /** Keeps the request for the return of the network, and says it. */
+  async function keepForLater(): Promise<void> {
+    await chatOutbox.add(NEW_DISCUSSIONS, {
+      id: newWaitingId(),
+      text: message,
+      afterId: null,
+      at: new Date().toISOString(),
+    });
+    announcePolitely(`${REQUEST_WAITS}.`);
+    onStarted?.();
+  }
+
   async function start(): Promise<void> {
     if (starting.current) return;
     starting.current = true;
     const leavesAtStart = leaves.current;
     setBusy(true);
     setError(null);
-    const created = await useConversationStore.getState().create();
+    const offline = useConversationStore.getState().connectivity === 'offline';
+    const created = waitOffline && offline ? null : await useConversationStore.getState().create();
+    if (created === null || (!created.ok && waitOffline && created.failure?.kind === 'offline')) {
+      await keepForLater();
+      starting.current = false;
+      setBusy(false);
+      return;
+    }
     starting.current = false;
     setBusy(false);
     if (!created.ok) {

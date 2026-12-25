@@ -2,6 +2,7 @@ import type { TrainingActiveProgramResponse, TrainingSessionDetail } from '@murp
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import { scheduleNotificationAsync } from 'expo-notifications';
+import { Directory, Paths } from 'expo-file-system';
 import { AccessibilityInfo, DeviceEventEmitter, Vibration } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
@@ -15,6 +16,7 @@ import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOfflineBandStore } from '../../src/state/offlineBand';
 import { weekCopy, weekCopyFile } from '../../src/training/weekCopy';
+import { chatOutbox, NEW_DISCUSSIONS } from '../../src/state/chatOutbox';
 import { exerciseCopy, exerciseCopyDirectory } from '../../src/training/exerciseCopy';
 import { useMessageStore } from '../../src/state/messages';
 import { useSessionTimer } from '../../src/components/sessionTimer';
@@ -1621,8 +1623,35 @@ describe('hors connexion, la suite (#463 C)', () => {
     }
     expect(menu.getAllByText('Avec le réseau')).toHaveLength(3);
     expect(menu.queryByTestId('session-move-confirm')).toBeNull();
-    // « Remplacer un exercice » écrit à Murphy : c'est la partie D.
+    // « Remplacer un exercice » écrit à Murphy : la demande attend comme un message (#463 D).
     expect(menu.getByRole('button', { name: 'Remplacer un exercice' })).toBeEnabled();
+    expect(menu.getByText('Ta demande partira au retour du réseau')).toBeOnTheScreen();
+  });
+
+  it('sans réseau, « Remplacer » garde la demande pour Murphy, ferme le menu et le dit', async () => {
+    const create = jest.spyOn(useConversationStore.getState(), 'create').mockClear();
+    const folder = new Directory(Paths.document, 'chat-waiting');
+    if (folder.exists) folder.delete();
+    await keepWeek(activeProgram);
+    await openSession({ ...defaultServer(), down: true });
+    await press('Menu de la séance');
+
+    await press('Remplacer un exercice');
+    await press(`Remplacer « ${SQUAT} »`);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('session-menu')).toBeNull();
+    });
+    expect(screen).toHavePathname(`/sessions/${wednesdayGym.id}`);
+    expect(create).not.toHaveBeenCalled();
+    expect(announce).toHaveBeenCalledWith('Ta demande partira au retour du réseau.', {
+      queue: true,
+    });
+    await expect(chatOutbox.list(NEW_DISCUSSIONS)).resolves.toMatchObject([
+      {
+        text: `Dans ma séance « Salle · bas du corps et genou » du mercredi 30 décembre, propose-moi une variante pour « ${SQUAT} ».`,
+      },
+    ]);
   });
 
   it('un ressenti en attente : « Séance faite. », et le bandeau le dit', async () => {

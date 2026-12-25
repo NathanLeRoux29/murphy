@@ -20,6 +20,12 @@ export interface MessageBubbleProps {
    * bubble, and « Réessayer » calls it.
    */
   onResend?: (() => void) | undefined;
+  /**
+   * Given for a message waiting for the network (#463): « En attente · partira au retour du
+   * réseau » shows under the bubble; a touch on the bubble offers « Annuler l’envoi », which calls
+   * it.
+   */
+  onCancel?: (() => void) | undefined;
   /** The photos of the message, in the order sent: a grid above the text. */
   photos?: readonly PhotoSource[] | undefined;
   /** The documents of the message, in the order sent: a card each, under the photos. */
@@ -55,6 +61,7 @@ export const MessageBubble = memo(function MessageBubble({
   content,
   onCopy,
   onResend,
+  onCancel,
   photos = NO_PHOTOS,
   documents = NO_DOCUMENTS,
   onOpenDocument,
@@ -66,6 +73,8 @@ export const MessageBubble = memo(function MessageBubble({
   // kept for the same message whose photos are read again. Neither changes its size.
   const [shown, setShown] = useRecyclingState<number | null>(null, [key]);
   const [attempt, setAttempt] = useRecyclingState(0, [key]);
+  // « Annuler l’envoi », offered by a touch on a message waiting; closed in a recycled cell.
+  const [cancelShown, setCancelShown] = useRecyclingState(false, [key]);
   const open = useCallback(
     (index: number) => {
       setShown(index, true);
@@ -93,8 +102,17 @@ export const MessageBubble = memo(function MessageBubble({
         <Pressable
           testID="user-message"
           style={styles.bubble}
-          accessibilityHint="Appui long pour copier le message"
+          accessibilityHint={
+            onCancel === undefined
+              ? 'Appui long pour copier le message'
+              : 'Touche pour annuler l’envoi, appui long pour copier le message'
+          }
           onLongPress={copy}
+          {...(onCancel !== undefined && {
+            onPress: () => {
+              setCancelShown((shownNow) => !shownNow, true);
+            },
+          })}
         >
           <Text selectable={false} style={styles.text}>
             {content}
@@ -143,6 +161,23 @@ export const MessageBubble = memo(function MessageBubble({
           >
             <Text style={styles.resendText}>Réessayer</Text>
           </Pressable>
+        </View>
+      )}
+      {onCancel !== undefined && (
+        <View style={styles.unsent}>
+          <Text testID="waiting-note" accessibilityLiveRegion="polite" style={styles.unsentText}>
+            En attente · partira au retour du réseau
+          </Text>
+          {cancelShown && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Annuler l’envoi"
+              style={styles.resend}
+              onPress={onCancel}
+            >
+              <Text style={styles.resendText}>Annuler l’envoi</Text>
+            </Pressable>
+          )}
         </View>
       )}
     </>

@@ -24,7 +24,9 @@ import {
   type ChatMessage,
   type MessageStore,
   type MessageStoreDeps,
+  WAITING_HOLD_AFTER_STOP_MS,
 } from '../../src/state/messages';
+import { memoryChatOutbox, type ChatOutbox } from '../../src/state/chatOutbox';
 import { onListsChanged } from '../../src/state/listsRefresh';
 import { onRemindersChanged } from '../../src/state/remindersRefresh';
 import {
@@ -89,7 +91,10 @@ const history = [message('user', 'Une recette de crêpes ?'), message('assistant
  * A store wired to a fake server. By default, the conversation holds `history`, and each send
  * opens a stream that the test feeds by hand. `handler` answers first; `undefined` falls back.
  */
-function setup(handler?: (request: Request) => Response | Promise<Response> | undefined): Harness {
+function setup(
+  handler?: (request: Request) => Response | Promise<Response> | undefined,
+  extra: Partial<MessageStoreDeps> = {},
+): Harness {
   const fetchMock = jest.fn<Promise<Response>, Parameters<typeof fetch>>();
   const timers = manualTimers();
   const streams: FakeStream[] = [];
@@ -132,6 +137,7 @@ function setup(handler?: (request: Request) => Response | Promise<Response> | un
     onFailure,
     onSuccess,
     onReplyComplete,
+    ...extra,
   });
   return { store, timers, requests, streams, onTitle, onFailure, onSuccess, onReplyComplete };
 }
@@ -4962,5 +4968,448 @@ describe('la suite d’une carte d’un service (#499)', () => {
       expect(harness.store.getState().replying).toBe(false);
     });
     expect(countRequests(harness, 'POST', ACTION_PATH)).toBe(0);
+  });
+});
+
+describe('messages en attente hors connexion (#463 D)', () => {
+  const LAST_ID = history.at(-1)?.id ?? '';
+
+  /** A server cut, then back: `messages` is what it holds. */
+  function network(outbox: ChatOutbox = memoryChatOutbox()) {
+    const state = {
+      online: true,
+      messages: [...history] as Message[],
+      /** Reads that still answer, the network cut after them; `null`: no limit. */
+      readsLeft: null as number | null,
+    };
+    const harness = setup(
+      (request) => {
+        if (!state.online) return offline();
+        if (state.readsLeft !== null) {
+          if (state.readsLeft === 0) return offline();
+          if (request.method === 'GET') state.readsLeft -= 1;
+          else return offline();
+        }
+        if (request.method === 'GET' && request.path === MESSAGES_PATH)
+          return json({ messages: state.messages });
+        return undefined;
+      },
+      { outbox },
+    );
+    return { harness, state, outbox };
+  }
+
+  function posted(harness: Harness): unknown[] {
+    return harness.requests
+      .filter((request) => request.method === 'POST' && request.path === MESSAGES_PATH)
+      .map((request) => (request.body as { content: string }).content);
+  }
+
+  function waitingTexts(harness: Harness): string[] {
+    const { keys, messages } = harness.store.getState();
+    return keys.flatMap((key) => {
+      const item = messages[key];
+      return item?.waiting === undefined ? [] : [item.content];
+    });
+  }
+
+  /** Writes `text` with the network cut: it ends waiting. */
+  async function writeOffline(harness: Harness, text: string): Promise<void> {
+    expect(harness.store.getState().send(text)).toBe(true);
+    await waitFor(() => {
+      expect(waitingTexts(harness)).toContain(text);
+    });
+  }
+
+  it('sans réseau, et la relecture non plus : le message attend, gardé sur le téléphone', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+
+    await writeOffline(harness, 'J’ai mal au genou');
+
+    expect(shown(harness.store).at(-1)).toEqual(['user', 'J’ai mal au genou', 'unsent']);
+    expect(harness.store.getState().replying).toBe(false);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toMatchObject([
+      { text: 'J’ai mal au genou', afterId: LAST_ID },
+    ]);
+  });
+
+  it('une erreur du serveur garde « Non envoyé » et « Réessayer » : rien n’attend', async () => {
+    const outbox = memoryChatOutbox();
+    const harness = setup(
+      (request) =>
+        request.method === 'POST'
+          ? envelope(500, 'internal', 'Erreur interne du serveur.')
+          : undefined,
+      { outbox },
+    );
+    await openConversation(harness);
+
+    harness.store.getState().send('Et des gaufres ?');
+
+    await waitFor(() => {
+      expect(shown(harness.store).at(-1)?.[2]).toBe('unsent');
+    });
+    expect(waitingTexts(harness)).toEqual([]);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toEqual([]);
+  });
+
+  it('un message avec des documents n’attend pas : « Non envoyé », comme avant', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    const documents = [
+      {
+        id: '00000000-0000-4000-8000-0000000000d1',
+        name: 'contrat.pdf',
+        kind: 'pdf' as const,
+        bytes: 1200000,
+        pages: 12,
+      },
+    ];
+
+    harness.store.getState().send('Lis', [], documents);
+
+    await waitFor(() => {
+      expect(shown(harness.store).at(-1)?.[2]).toBe('unsent');
+    });
+    expect(waitingTexts(harness)).toEqual([]);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toEqual([]);
+  });
+
+  it('on peut en écrire d’autres : ils attendent derrière, sans essayer le réseau', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    const posts = posted(harness).length;
+
+    await writeOffline(harness, 'Second');
+
+    expect(posted(harness)).toHaveLength(posts);
+    expect(waitingTexts(harness)).toEqual(['Premier', 'Second']);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toMatchObject([
+      { text: 'Premier' },
+      { text: 'Second' },
+    ]);
+  });
+
+  it('au retour du réseau, ils partent dans l’ordre, chacun après la réponse au précédent', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    await writeOffline(harness, 'Second');
+
+    state.online = true;
+    await harness.store.getState().reload();
+
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+    expect(posted(harness).at(-1)).toBe('Premier');
+    // Le second attend encore, après le premier et sa réponse.
+    expect(shown(harness.store).slice(history.length)).toEqual([
+      ['user', 'Premier', 'complete'],
+      ['assistant', '', 'streaming'],
+      ['user', 'Second', 'unsent'],
+    ]);
+    harness.streams[0]?.push(start, delta('Noté.'), done);
+
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(2);
+    });
+    expect(posted(harness).at(-1)).toBe('Second');
+    // Le serveur tient le premier : il n'est plus gardé.
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toMatchObject([{ text: 'Second' }]);
+    harness.streams[1]?.push(
+      {
+        type: 'start',
+        userMessageId: '00000000-0000-4000-8000-0000000000f2',
+        assistantMessageId: '00000000-0000-4000-8000-0000000000f3',
+      },
+      done,
+    );
+    await waitFor(async () => {
+      await expect(outbox.list(CONVERSATION_ID)).resolves.toEqual([]);
+    });
+    expect(waitingTexts(harness)).toEqual([]);
+  });
+
+  it('pas de doublon : un message que le serveur a déjà n’est pas renvoyé', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+
+    // Le serveur l'avait pris avant la coupure.
+    state.messages = [...history, message('user', 'Premier'), message('assistant', 'Noté.')];
+    state.online = true;
+    await harness.store.getState().reload();
+    await tick();
+
+    expect(posted(harness)).toEqual(['Premier']);
+    expect(waitingTexts(harness)).toEqual([]);
+    expect(shown(harness.store).slice(history.length)).toEqual([
+      ['user', 'Premier', 'complete'],
+      ['assistant', 'Noté.', 'complete'],
+    ]);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toEqual([]);
+  });
+
+  it('l’appli fermée puis rouverte : les messages gardés s’affichent, puis partent', async () => {
+    const outbox = memoryChatOutbox();
+    await outbox.add(CONVERSATION_ID, {
+      id: 'gardé',
+      text: 'Écrit hier soir',
+      afterId: LAST_ID,
+      at: '2026-12-24T21:00:00.000Z',
+    });
+    const { harness } = network(outbox);
+
+    await openConversation(harness);
+
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+    expect(posted(harness)).toEqual(['Écrit hier soir']);
+  });
+
+  it('pendant qu’un envoi d’ailleurs tient la conversation, rien ne part d’ici', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    outbox.hold(CONVERSATION_ID);
+
+    state.online = true;
+    await harness.store.getState().reload();
+    await tick();
+
+    expect(posted(harness)).toEqual(['Premier']);
+    expect(waitingTexts(harness)).toEqual(['Premier']);
+  });
+
+  it('renvoyé, mais le réseau repart aussitôt : il attend encore, à sa place, gardé une fois', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    await writeOffline(harness, 'Second');
+
+    // Le réseau revient le temps d'une lecture, puis repart pendant l'envoi.
+    state.readsLeft = 1;
+    state.online = true;
+    await harness.store.getState().reload();
+
+    await waitFor(() => {
+      expect(posted(harness)).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(waitingTexts(harness)).toEqual(['Premier', 'Second']);
+    });
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toMatchObject([
+      { text: 'Premier' },
+      { text: 'Second' },
+    ]);
+  });
+
+  it('« Annuler l’envoi » retire le message, du téléphone aussi', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+
+    expect(harness.store.getState().cancelWaiting(keyOfLast(harness.store))).toBe(true);
+
+    expect(shown(harness.store)).toHaveLength(history.length);
+    await waitFor(async () => {
+      await expect(outbox.list(CONVERSATION_ID)).resolves.toEqual([]);
+    });
+    // Un message qui n'attend pas ne s'annule pas.
+    expect(harness.store.getState().cancelWaiting(LAST_ID)).toBe(false);
+  });
+
+  it('le serveur l’a pris (« start »), puis la réponse est coupée sans réseau : il n’attend plus et ne repart pas', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    harness.streams[0]?.push(start, delta('Je '));
+    // Le serveur le tient : il a son id.
+    await waitFor(() => {
+      expect(Object.values(harness.store.getState().messages)).toContainEqual(
+        expect.objectContaining({ content: 'Premier', id: USER_ID }),
+      );
+    });
+    state.online = false;
+    harness.streams[0]?.close();
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    await tick();
+
+    expect(waitingTexts(harness)).toEqual([]);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toEqual([]);
+    state.online = true;
+    state.messages = [
+      ...history,
+      message('user', 'Premier'),
+      message('assistant', 'Je ', 'interrupted'),
+    ];
+    await harness.store.getState().reload();
+    await tick();
+    expect(posted(harness)).toEqual(['Premier', 'Premier']);
+  });
+
+  it('pendant un envoi depuis l’attente, la conversation est tenue jusqu’à « start »', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    expect(outbox.busy(CONVERSATION_ID)).toBe(true);
+    harness.streams[0]?.push(start);
+    await waitFor(() => {
+      expect(outbox.busy(CONVERSATION_ID)).toBe(false);
+    });
+  });
+
+  it('quittée pendant cet envoi, la conversation reste tenue le temps que le serveur l’enregistre', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    await harness.store.getState().open(OTHER_CONVERSATION_ID);
+
+    expect(outbox.busy(CONVERSATION_ID)).toBe(true);
+    harness.timers.advance(WAITING_HOLD_AFTER_STOP_MS);
+    expect(outbox.busy(CONVERSATION_ID)).toBe(false);
+  });
+
+  it('une réponse en erreur, le réseau présent : le message suivant part', async () => {
+    const { harness, state } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    await writeOffline(harness, 'Second');
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    harness.streams[0]?.push(start, { type: 'error', code: 'internal', message: 'Panne.' });
+
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(2);
+    });
+    expect(posted(harness).at(-1)).toBe('Second');
+  });
+
+  it('une réponse coupée, le réseau présent : le message suivant part', async () => {
+    const { harness, state } = network();
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+    await writeOffline(harness, 'Second');
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+
+    state.messages = [
+      ...history,
+      message('user', 'Premier'),
+      message('assistant', '', 'interrupted'),
+    ];
+    harness.streams[0]?.push(start);
+    await waitFor(() => {
+      expect(harness.store.getState().messages[keyOfLast(harness.store)]).toBeDefined();
+    });
+    harness.streams[0]?.close();
+
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(2);
+    });
+    expect(posted(harness).at(-1)).toBe('Second');
+  });
+
+  it('annulé pendant que le téléphone relit ses messages : ni remis ni envoyé', async () => {
+    const base = memoryChatOutbox();
+    const gate: { open?: () => void; shut: boolean } = { shut: false };
+    const outbox: ChatOutbox = {
+      ...base,
+      async list(conversationId) {
+        const kept = await base.list(conversationId);
+        if (gate.shut)
+          await new Promise<void>((resolve) => {
+            gate.open = resolve;
+          });
+        return kept;
+      },
+    };
+    const { harness, state } = network(outbox);
+    await openConversation(harness);
+    state.online = false;
+    await writeOffline(harness, 'Premier');
+
+    gate.shut = true;
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(gate.open).toBeDefined();
+    });
+    expect(harness.store.getState().cancelWaiting(keyOfLast(harness.store))).toBe(true);
+    gate.shut = false;
+    gate.open?.();
+    await tick();
+
+    expect(posted(harness)).toEqual(['Premier']);
+    expect(shown(harness.store)).toHaveLength(history.length);
+  });
+
+  it('un message dit à voix haute garde sa marque en attente, et la renvoie', async () => {
+    const { harness, state, outbox } = network();
+    await openConversation(harness);
+    state.online = false;
+    expect(harness.store.getState().send('Premier', [], [], { spoken: true })).toBe(true);
+    await waitFor(() => {
+      expect(waitingTexts(harness)).toEqual(['Premier']);
+    });
+    expect(harness.store.getState().send('Second', [], [], { spoken: true })).toBe(true);
+    await expect(outbox.list(CONVERSATION_ID)).resolves.toMatchObject([
+      { text: 'Premier', spoken: true },
+      { text: 'Second', spoken: true },
+    ]);
+
+    state.online = true;
+    await harness.store.getState().reload();
+    await waitFor(() => {
+      expect(harness.streams).toHaveLength(1);
+    });
+    const bodies = harness.requests
+      .filter((request) => request.method === 'POST' && request.path === MESSAGES_PATH)
+      .map((request) => request.body);
+    expect(bodies.at(-1)).toEqual({ content: 'Premier', spoken: true });
   });
 });

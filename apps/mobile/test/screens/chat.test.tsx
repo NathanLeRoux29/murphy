@@ -1,5 +1,6 @@
 import { MAX_MESSAGE_LENGTH } from '@murphy/shared';
 import * as Clipboard from 'expo-clipboard';
+import { Directory, Paths } from 'expo-file-system';
 import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
 import {
@@ -858,6 +859,73 @@ describe('message non envoyé', () => {
     expect(screen.getAllByText('Et des gaufres ?')).toHaveLength(1);
     server.streams[0]?.push(start, delta('Oui.'), done);
     expect(await screen.findByText('Oui.')).toBeOnTheScreen();
+  });
+});
+
+describe('message en attente hors connexion (#463 D)', () => {
+  const offline = () => Promise.reject(new TypeError('Network request failed'));
+
+  beforeEach(() => {
+    const folder = new Directory(Paths.document, 'chat-waiting');
+    if (folder.exists) folder.delete();
+  });
+
+  /** The server, its network cut at will. */
+  function cutServer() {
+    const network = { online: true };
+    const server = startServer(() => (network.online ? undefined : offline()));
+    return { server, network };
+  }
+
+  async function writeOffline(network: { online: boolean }, text: string): Promise<void> {
+    network.online = false;
+    await typeMessage(text);
+    await press('Envoyer');
+    expect(await screen.findByText('En attente · partira au retour du réseau')).toBeOnTheScreen();
+  }
+
+  it('sans réseau : « En attente · partira au retour du réseau », sans « Réessayer »', async () => {
+    const { network } = cutServer();
+    await openChat();
+    await waitForHistory();
+
+    await writeOffline(network, 'J’ai mal au genou');
+
+    expect(screen.getByText('J’ai mal au genou')).toBeOnTheScreen();
+    expect(screen.queryByText('Non envoyé ·')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Réessayer l’envoi' })).toBeNull();
+  });
+
+  it('toucher le message propose « Annuler l’envoi », qui le retire', async () => {
+    const { network } = cutServer();
+    await openChat();
+    await waitForHistory();
+    await writeOffline(network, 'J’ai mal au genou');
+
+    await fireEvent.press(screen.getByText('J’ai mal au genou'));
+    await press('Annuler l’envoi');
+
+    expect(screen.queryByText('J’ai mal au genou')).toBeNull();
+    expect(screen.queryByText('En attente · partira au retour du réseau')).toBeNull();
+  });
+
+  it('le réseau revenu, il part tout seul et Murphy répond', async () => {
+    const { server, network } = cutServer();
+    await openChat();
+    await waitForHistory();
+    await writeOffline(network, 'J’ai mal au genou');
+
+    network.online = true;
+    await act(() => {
+      useConversationStore.getState().reportSuccess();
+    });
+
+    await waitFor(() => {
+      expect(server.streams).toHaveLength(1);
+    });
+    server.streams[0]?.push(start, delta('Je note.'), done);
+    expect(await screen.findByText('Je note.')).toBeOnTheScreen();
+    expect(screen.queryByText('En attente · partira au retour du réseau')).toBeNull();
   });
 });
 

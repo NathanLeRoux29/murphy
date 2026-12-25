@@ -35,6 +35,7 @@ import { openMailAlerts } from '../state/mailAlerts';
 import { useMessageStore } from '../state/messages';
 import { refresh } from '../state/refresh';
 import { syncWithServer } from '../state/serverSync';
+import { sendWaitingMessages } from '../state/waitingSender';
 import { openTrainingTurn } from '../state/trainingTurn';
 import { useVoiceStore } from '../state/voice';
 import { colors, headerScreenOptions, navigationTheme } from '../theme';
@@ -84,6 +85,8 @@ function useRefresh(settings: Settings | null | undefined): void {
       // Le micro et le haut-parleur suivent les services vocaux du serveur (#413) : relus sans le
       // cache, le serveur a pu changer avec les réglages.
       void useVoiceStore.getState().refresh({ force: true });
+      // Les messages à Murphy écrits sans réseau partent (#463).
+      void sendWaitingMessages();
     }
   }, [settings]);
   useEffect(() => {

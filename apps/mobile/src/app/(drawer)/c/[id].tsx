@@ -108,6 +108,15 @@ export default function ChatScreen() {
   const offline = useConversationStore((state) => state.connectivity === 'offline');
   // Unreachable server: the offline banner says it, and reads the conversation again.
   const error = offline && errorKind === 'offline' ? null : storedError;
+  // The server found again, by any call: the messages written without the network leave (#463),
+  // the conversation read again first.
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    const messages = useMessageStore.getState();
+    const waiting = Object.values(messages.messages).some((item) => item.waiting !== undefined);
+    if (wasOffline.current && !offline && waiting) void messages.reload();
+    wasOffline.current = offline;
+  }, [offline]);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
