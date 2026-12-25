@@ -28,6 +28,7 @@ import { useFocusLoad } from '../../components/useFocusLoad';
 import { RefreshFailed } from '../../components/RefreshFailed';
 import { useConversationStore } from '../../state/conversations';
 import { isOffline, keptWeek, readTraining } from '../../training/offline';
+import { exerciseCopy, exerciseIdsOf } from '../../training/exerciseCopy';
 import { weekCopy } from '../../training/weekCopy';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
@@ -84,6 +85,8 @@ async function readPage(): Promise<PageData> {
       trainingApi.getPains().catch(() => undefined),
     ]);
     void weekCopy.keepWeek(started, active, profile.ok ? profile.profile : undefined, pains);
+    // The sheets and the drawings of its exercises too (#463 B).
+    void exerciseCopy.keepWeek(exerciseIdsOf(active));
     return { active, profile, keptAt: null };
   } catch (error) {
     const kept = isOffline(error) ? await pageFromCopy() : null;

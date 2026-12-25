@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { exercisesApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
+import { exerciseCopy } from '../training/exerciseCopy';
+import { isOffline } from '../training/offline';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { BackButton } from './BackButton';
 import { HIDDEN } from './common';
@@ -80,7 +82,8 @@ interface ExerciseSheetProps {
  * one, the tip tied to a pain. An entry without drawings says so where they would be, then shows
  * its steps and muscles. The credit of Everkinetic leads to the Crédits screen. Every text of the
  * entry is shown as plain text. Opened from a session, the band of its rest or of its set timed
- * stays at the bottom (#406).
+ * stays at the bottom (#406). Without the network (#463), an exercise of the week is read from the
+ * copy kept on the phone, its drawings or photos with it.
  */
 export function ExerciseSheet({ exerciseId, painTip, sessionId }: ExerciseSheetProps) {
   const insets = useSafeAreaInsets();
@@ -97,17 +100,22 @@ export function ExerciseSheet({ exerciseId, painTip, sessionId }: ExerciseSheetP
 
   useEffect(() => {
     if (exerciseId === undefined) return undefined;
-    let current = true;
-    exercisesApi.getExercise(exerciseId).then(
-      (exercise) => {
-        if (current) setLoad({ stage: 'ready', exercise });
-      },
-      (failure: unknown) => {
-        if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
-      },
-    );
+    // An object: TypeScript would narrow a `let` read after an `await`.
+    const read = { current: true };
+    void (async () => {
+      try {
+        const exercise = await exercisesApi.getExercise(exerciseId);
+        if (read.current) setLoad({ stage: 'ready', exercise });
+      } catch (failure) {
+        // Out of reach (#463): the sheet kept with the week, if it is one of its exercises.
+        const kept = isOffline(failure) ? await exerciseCopy.read(exerciseId) : null;
+        if (!read.current) return;
+        if (kept !== null) setLoad({ stage: 'ready', exercise: kept.exercise });
+        else setLoad({ stage: 'failed', message: failureMessage(failureOf(failure)) });
+      }
+    })();
     return () => {
-      current = false;
+      read.current = false;
     };
   }, [exerciseId, attempt]);
 

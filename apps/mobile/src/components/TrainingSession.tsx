@@ -33,6 +33,7 @@ import type { TrainingFeedbackAction, TrainingSetAction } from '../reminders/que
 import { isOffline, keptWeek, readTraining } from '../training/offline';
 import { useConversationStore } from '../state/conversations';
 import { useTrainingQueueStore } from '../state/trainingQueue';
+import { exerciseCopy, exerciseIdsOf } from '../training/exerciseCopy';
 import { weekCopy } from '../training/weekCopy';
 import {
   colors,
@@ -93,6 +94,7 @@ async function readSession(id: string): Promise<SessionRead | null> {
       readTraining((api) => api.getProgram()),
     ]);
     void weekCopy.keepWeek(started, active);
+    void exerciseCopy.keepWeek(exerciseIdsOf(active));
     const { program, today } = active;
     if (program?.id !== session.programId) return { session, today, days: [], week: [] };
     const week =
