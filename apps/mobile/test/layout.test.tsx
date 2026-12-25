@@ -18,12 +18,14 @@ import { fetch as appFetch } from '../src/api/fetch';
 import { fontMap } from '../src/fonts';
 import { respondDeps } from '../src/reminders/app';
 import { useSettingsStore } from '../src/settings/store';
+import { chatOutbox } from '../src/state/chatOutbox';
 import { useConversationStore } from '../src/state/conversations';
 import { useMessageStore } from '../src/state/messages';
 import { useVoiceStore } from '../src/state/voice';
 import { colors, fontFamily } from '../src/theme';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from './preloadRoutes';
-import { resetSecureStore, seedSettings } from './secureStore';
+import { CONVERSATION_ID } from './fakeServer';
+import { TEST_SETTINGS, resetSecureStore, seedSettings } from './secureStore';
 
 jest.mock(
   'expo-secure-store/build/ExpoSecureStore',
@@ -400,6 +402,40 @@ describe('layout racine', () => {
         for (const change of changes) change('active');
       });
       expect(briefingReads()).toHaveLength(2);
+    });
+
+    it('fait partir les messages écrits hors connexion au démarrage et au retour au premier plan (#463)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+      await chatOutbox.add(CONVERSATION_ID, {
+        id: 'gardé',
+        text: 'Écrit sans réseau',
+        afterId: null,
+        at: '2026-12-25T10:00:00.000Z',
+      });
+      useSettingsStore.setState({ settings: undefined });
+      jest.mocked(appFetch).mockClear();
+      // Avant de l'envoyer, l'appli relit sa conversation : pas de doublon.
+      const reads = () =>
+        jest
+          .mocked(appFetch)
+          .mock.calls.filter(
+            ([input]) =>
+              new URL(input as string).pathname === `/conversations/${CONVERSATION_ID}/messages`,
+          );
+
+      await renderRouter('./src/app');
+      expect(reads()).toHaveLength(1);
+
+      await act(() => {
+        for (const change of changes) change('background');
+      });
+      await act(() => {
+        for (const change of changes) change('active');
+      });
+      expect(reads()).toHaveLength(2);
+      useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+      await chatOutbox.remove(CONVERSATION_ID, 'gardé');
     });
 
     it('aligne la relève des mails importants au démarrage et au retour au premier plan (#443)', async () => {

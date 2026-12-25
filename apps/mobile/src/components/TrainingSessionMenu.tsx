@@ -10,7 +10,7 @@ import { BottomSheet, SheetAction, SheetError } from './BottomSheet';
 import { Icon } from './Icon';
 import { CalendarDays, Redo2, Repeat, SkipForward } from './icons';
 import type { LucideIcon } from 'lucide-react-native';
-import { StartDiscussionButton } from './StartDiscussionButton';
+import { REQUEST_WAITS, StartDiscussionButton } from './StartDiscussionButton';
 
 interface TrainingSessionMenuProps {
   session: TrainingSessionDetail;
@@ -265,6 +265,7 @@ export function TrainingSessionMenu({
           <OptionRow
             icon={Repeat}
             label="Remplacer un exercice"
+            hint={offline ? REQUEST_WAITS : undefined}
             disabled={busy}
             onPress={() => {
               setReplacing((open) => !open);
@@ -278,6 +279,7 @@ export function TrainingSessionMenu({
               label={`Remplacer « ${exercise.name} »`}
               message={replaceMessage(session, exercise.name)}
               onStarted={onClose}
+              waitOffline
             />
           ))}
         <SheetError message={error} testID="session-menu-failed" />
