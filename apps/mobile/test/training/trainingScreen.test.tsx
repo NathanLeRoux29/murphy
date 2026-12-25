@@ -11,6 +11,8 @@ import type {
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { useOfflineBandStore } from '../../src/state/offlineBand';
+import { weekCopy, weekCopyFile } from '../../src/training/weekCopy';
 import { useMessageStore } from '../../src/state/messages';
 import { colors, fontFamily, MIN_TOUCH, spacing, trainingColors } from '../../src/theme';
 import { CONVERSATION_ID, conversation, envelope, json, serve } from '../fakeServer';
@@ -81,6 +83,9 @@ function defaultServer(): TrainingServer {
 }
 
 const OFFLINE = new Response(null, { status: 599 });
+
+/** An error answer of the server: it was reached. */
+const SERVER_ERROR = envelope(500, 'internal', 'Le serveur a eu un souci.');
 
 /** The answer of the fake server to a request, `undefined` for one it does not know. */
 function answer(state: TrainingServer, method: string, path: string): Response | undefined {
@@ -185,6 +190,10 @@ beforeEach(() => {
   seedSettings();
   fetchMock.mockReset();
   useSettingsStore.setState({ settings: undefined });
+  useConversationStore.setState({ connectivity: 'online' });
+  useOfflineBandStore.setState({ screens: 0 });
+  const copy = weekCopyFile();
+  if (copy.exists) copy.delete();
   jest
     .spyOn(useConversationStore.getState(), 'refreshList')
     .mockResolvedValue({ ok: true, value: [] });
@@ -562,7 +571,8 @@ describe('onglet Semaine', () => {
     const state = defaultServer();
     await openScreen(state);
 
-    state.program = OFFLINE;
+    // Une erreur du serveur : sans réseau, la page se lit depuis la copie (#463).
+    state.program = SERVER_ERROR;
     await act(() => {
       router.push('/settings');
     });
@@ -592,8 +602,8 @@ describe('onglet Semaine', () => {
       requests.filter((one) => one.method === 'GET' && one.path === '/training/pains').length;
     const before = painReads();
 
-    state.program = OFFLINE;
-    state.pains = OFFLINE;
+    state.program = SERVER_ERROR;
+    state.pains = SERVER_ERROR;
     await act(() => {
       router.push('/settings');
     });
@@ -830,12 +840,12 @@ describe('onglet Historique', () => {
   });
 
   it('dit l’échec de la lecture, et « Réessayer » la refait', async () => {
-    const state: TrainingServer = { ...defaultServer(), history: OFFLINE };
+    const state: TrainingServer = { ...defaultServer(), history: SERVER_ERROR };
     await openScreen(state);
     await openTab('Historique');
 
     expect(await screen.findByTestId('training-tab-failed')).toHaveTextContent(
-      'Murphy fait dodo : impossible de joindre le serveur.',
+      'Le serveur a eu un souci.',
     );
     state.history = history;
     await press('Réessayer');
@@ -1145,5 +1155,102 @@ describe('depuis le menu des outils', () => {
 
     expect(await screen.findByTestId('training-screen')).toBeOnTheScreen();
     expect(screen).toHavePathname('/training');
+  });
+});
+
+describe('sans réseau (#463)', () => {
+  /** Wednesday 30 December 2026, 18:02 at Kiritimati: when the copy was kept. */
+  const KEPT_AT = new Date('2026-12-30T04:02:00Z');
+
+  async function keepWeek(): Promise<void> {
+    jest.setSystemTime(KEPT_AT);
+    await weekCopy.keepWeek(activeProgram, profile);
+  }
+
+  function offlineServer(): TrainingServer {
+    return {
+      ...defaultServer(),
+      program: OFFLINE,
+      profile: OFFLINE,
+      pains: OFFLINE,
+      history: OFFLINE,
+      progress: OFFLINE,
+    };
+  }
+
+  function band() {
+    return screen.getByTestId('offline-band');
+  }
+
+  it('chaque lecture réussie garde la semaine et le profil sur le téléphone', async () => {
+    await openScreen();
+
+    await waitFor(async () => {
+      expect(await weekCopy.read()).toMatchObject({ active: activeProgram, profile });
+    });
+  });
+
+  it('l’onglet Semaine s’affiche depuis la copie, avec « Hors connexion · semaine gardée… »', async () => {
+    await keepWeek();
+
+    await openScreen(offlineServer());
+
+    expect(screen.getByRole('button', { name: /^mercredi 30, Salle/ })).toBeOnTheScreen();
+    expect(band()).toHaveTextContent('Hors connexion · semaine gardée mer. 30 à 18:02');
+    // Le bandeau discret remplace « Murphy fait dodo ».
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    expect(screen.queryByTestId('refresh-failed')).toBeNull();
+    expect(useConversationStore.getState().connectivity).toBe('offline');
+  });
+
+  it('le bandeau est sous les onglets, comme dans la maquette', async () => {
+    await keepWeek();
+    await openScreen(offlineServer());
+
+    const content = screen.getByTestId('training-content');
+    const children = (content.children as { props: { testID?: string } }[]).map(
+      (child) => child.props.testID,
+    );
+    expect(children.indexOf('offline-band')).toBe(children.indexOf('training-tabs') + 1);
+  });
+
+  it('sans copie, dit l’échec sous le bandeau', async () => {
+    await openScreen(offlineServer(), 'training-failed');
+
+    expect(band()).toHaveTextContent('Hors connexion');
+    expect(screen.getByTestId('training-failed')).toHaveTextContent(
+      'Murphy fait dodo : impossible de joindre le serveur.',
+    );
+  });
+
+  it('l’Historique s’affichera avec le réseau', async () => {
+    await keepWeek();
+    await openScreen(offlineServer());
+
+    await openTab('Historique');
+
+    expect(await screen.findByText('L’historique s’affichera avec le réseau.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('training-tab-failed')).toBeNull();
+    // Hors de l'onglet Semaine, le bandeau ne parle pas de la semaine gardée.
+    expect(band()).toHaveTextContent(/^Hors connexion$/);
+  });
+
+  it('au retour du réseau, la page et l’Historique se relisent, et le bandeau s’en va', async () => {
+    await keepWeek();
+    const state = offlineServer();
+    const requests = await openScreen(state);
+    await openTab('Historique');
+    await screen.findByText('L’historique s’affichera avec le réseau.');
+    const reads = (path: string) => requests.filter((request) => request.path === path).length;
+    const before = reads('/training/program');
+
+    Object.assign(state, defaultServer());
+    await act(() => {
+      useConversationStore.getState().reportSuccess();
+    });
+
+    expect(await screen.findByTestId('training-history')).toBeOnTheScreen();
+    expect(reads('/training/program')).toBeGreaterThan(before);
+    expect(screen.queryByTestId('offline-band')).toBeNull();
   });
 });

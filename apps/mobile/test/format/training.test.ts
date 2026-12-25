@@ -10,6 +10,9 @@ import {
   formatRunDuration,
   historySessionMeta,
   historySessionTitle,
+  keptWeekLabel,
+  pendingSetsLabel,
+  phoneClock,
   longDate,
   painDetails,
   painReadings,
@@ -645,5 +648,30 @@ describe('les dates relatives des courbes', () => {
 
   it('dit « aujourd’hui » d’un relevé daté plus tard que le jour du serveur', () => {
     expect(relativeDay('2026-12-31', today)).toBe('aujourd’hui');
+  });
+});
+
+describe('hors connexion (#463)', () => {
+  it('dit quand la semaine a été gardée, à l’heure du téléphone', () => {
+    // 18:02 UTC le 30 : le 31 à 08:02 à Kiritimati (UTC+14), le fuseau des tests.
+    expect(keptWeekLabel('2026-12-30T18:02:00.000Z')).toBe('semaine gardée jeu. 31 à 08:02');
+    expect(keptWeekLabel('2026-12-29T10:05:00.000Z')).toBe('semaine gardée mer. 30 à 00:05');
+  });
+
+  it('compte les séries en attente', () => {
+    expect(pendingSetsLabel(1)).toBe('1 série en attente');
+    expect(pendingSetsLabel(3)).toBe('3 séries en attente');
+  });
+
+  it('donne le jour et l’heure du téléphone, comme le serveur les écrit', () => {
+    // 22:00 UTC le 1er : le 2 janvier à midi à Kiritimati.
+    expect(phoneClock(new Date('2027-01-01T22:00:00Z'))).toEqual({
+      today: '2027-01-02',
+      time: '12:00',
+    });
+    expect(phoneClock(new Date('2027-01-01T10:07:00Z'))).toEqual({
+      today: '2027-01-02',
+      time: '00:07',
+    });
   });
 });

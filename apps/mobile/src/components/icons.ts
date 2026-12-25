@@ -69,6 +69,7 @@ import Timer from 'lucide-react-native/icons/timer';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
 import Volume2 from 'lucide-react-native/icons/volume-2';
+import WifiOff from 'lucide-react-native/icons/wifi-off';
 import X from 'lucide-react-native/icons/x';
 
 export {
@@ -137,5 +138,6 @@ export {
   Trash2,
   TriangleAlert,
   Volume2,
+  WifiOff,
   X,
 };

@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
-import { longDate, weekDays } from '../format/training';
+import { longDate, pendingSetsLabel, weekDays } from '../format/training';
 import {
   exercisePlan,
   loadText,
@@ -29,6 +29,8 @@ import {
   takeTrainingSetDrops,
 } from '../reminders/app';
 import type { TrainingSetAction } from '../reminders/queue';
+import { isOffline, keptWeek, reported } from '../training/offline';
+import { weekCopy } from '../training/weekCopy';
 import {
   colors,
   exerciseColors,
@@ -43,6 +45,7 @@ import { announcePolitely } from './announcePolitely';
 import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
+import { OfflineBand, useOffline, useOwnOfflineBand, useRereadOnReconnect } from './OfflineBand';
 import { useSessionTimer, useSessionTimerShown } from './sessionTimer';
 import { SessionTimerBar } from './SessionTimerBar';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
@@ -72,21 +75,37 @@ interface SessionRead {
 
 /**
  * Reads the session, and its week to know which days are free: the current week comes with the
- * program; another one (a session postponed) is read on its own.
+ * program, and is kept on the phone (#463); another one (a session postponed) is read on its own.
+ * Out of reach, the session is read from the copy of the week, today being the phone's; `null`
+ * when the copy does not hold it (« Cette séance n'est pas sur le téléphone »).
  */
-async function readSession(id: string): Promise<SessionRead> {
-  const [session, active] = await Promise.all([
-    trainingApi.getSession(id),
-    trainingApi.getProgram(),
-  ]);
-  const { program, today } = active;
-  if (program?.id !== session.programId) return { session, today, days: [], week: [] };
-  const week =
-    active.currentWeek === session.weekNumber
-      ? active.sessions
-      : (await trainingApi.getWeek(session.weekNumber)).sessions;
-  return { session, today, days: weekDays(program, session.weekNumber), week };
+async function readSession(id: string): Promise<SessionRead | null> {
+  try {
+    const [session, active] = await reported(
+      Promise.all([trainingApi.getSession(id), trainingApi.getProgram()]),
+    );
+    void weekCopy.keepWeek(active);
+    const { program, today } = active;
+    if (program?.id !== session.programId) return { session, today, days: [], week: [] };
+    const week =
+      active.currentWeek === session.weekNumber
+        ? active.sessions
+        : (await reported(trainingApi.getWeek(session.weekNumber))).sessions;
+    return { session, today, days: weekDays(program, session.weekNumber), week };
+  } catch (error) {
+    if (!isOffline(error)) throw error;
+    const kept = await keptWeek();
+    const session = kept?.active.sessions.find((one) => one.id === id);
+    if (kept === null || session === undefined) return null;
+    const { program, today, sessions } = kept.active;
+    // The copy holds the current week of the active program: the session's.
+    const days = program === null ? [] : weekDays(program, session.weekNumber);
+    return { session, today, days, week: sessions };
+  }
 }
+
+/** Said in place of a session out of reach that the copy of the week does not hold (#463). */
+const NOT_KEPT = 'Cette séance n’est pas sur le téléphone. Elle s’ouvrira avec le réseau.';
 
 /** What « Séance déplacée au… » or « Séance reportée au… » says; a skip says it in the status. */
 function noticeOf(
@@ -204,11 +223,17 @@ function unreadableText(
  * screen opens again. A read again that fails keeps what is on screen and says so. A run shows
  * its blocks and « Ma sortie » instead (#332, `TrainingRun.tsx`). « Terminer la séance » opens
  * « C’était comment ? » (#334); a session done without its feeling offers « Mon ressenti ».
+ * Without the network (#463), it is read from the copy of the week, under the band « Hors
+ * connexion · N séries en attente », and read again once the server answers.
  */
 export function TrainingSession({ sessionId }: { sessionId: string | undefined }) {
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<SessionRead | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
+  // Out of reach and not in the copy of the week, with nothing on screen (#463).
+  const [notKept, setNotKept] = useState(false);
+  const offline = useOffline();
+  useOwnOfflineBand();
   const [notice, setNotice] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   // A change on its way, held here: a menu closed and opened again cannot send it twice.
@@ -231,8 +256,10 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
     try {
       const value = await readSession(sessionId);
       if (!alive.current || mine !== readCount.current) return;
-      setData(value);
       setReadError(null);
+      // Not on the phone: what is on screen stays, under the band; with nothing, it is said.
+      setNotKept(value === null);
+      if (value !== null) setData(value);
     } catch (error) {
       if (alive.current && mine === readCount.current) {
         setReadError(failureMessage(failureOf(error)));
@@ -246,6 +273,7 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
       void reread();
     }, [reread]),
   );
+  useRereadOnReconnect(reread);
 
   useEffect(() => {
     if (notice === null) return undefined;
@@ -316,7 +344,13 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
           </Pressable>
         )}
       </View>
-      {data === null && sessionId !== undefined && readError === null && (
+      {offline && data === null && (
+        <View style={styles.band}>
+          <OfflineBand />
+        </View>
+      )}
+      {data === null && notKept && <Text style={styles.hint}>{NOT_KEPT}</Text>}
+      {data === null && sessionId !== undefined && readError === null && !notKept && (
         <Text style={styles.hint}>Chargement…</Text>
       )}
       {data === null && (sessionId === undefined || readError !== null) && (
@@ -402,6 +436,7 @@ function SessionBody({
       alive.current = false;
     };
   }, []);
+  const offline = useOffline();
   const startRest = useSessionTimer((state) => state.startRest);
   const keyboardShown = useKeyboardShown();
   const startWork = useSessionTimer((state) => state.startWork);
@@ -648,114 +683,125 @@ function SessionBody({
   const checkable = session.status === 'planned';
 
   return (
-    <ScrollView
-      testID="session-content"
-      style={styles.body}
-      // The band of the timer, or the keyboard, covers the gesture bar: the list ends above it.
-      contentContainerStyle={[
-        styles.content,
-        { paddingBottom: (bandShown || keyboardShown ? 0 : bottomInset) + spacing[4] },
-      ]}
-      keyboardShouldPersistTaps="handled"
-    >
-      <Text style={styles.meta}>{sessionHeading(session)}</Text>
-      {session.status === 'skipped' && <Text style={styles.status}>Séance sautée.</Text>}
-      {session.status === 'done' && <Text style={styles.status}>Séance faite.</Text>}
-      {readError !== null && (
-        <View style={styles.readFailed}>
-          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
-            {`La séance n’a pas pu être relue : ${readError}`}
-          </Text>
-          <RetryButton onPress={onRetry} />
+    <>
+      {offline && (
+        <View style={styles.band}>
+          <OfflineBand detail={queued.size > 0 ? pendingSetsLabel(queued.size) : null} />
         </View>
       )}
-      {notice !== null && (
-        <Text testID="session-notice" accessibilityLiveRegion="polite" style={styles.notice}>
-          {notice}
-        </Text>
-      )}
-      {failure !== null && (
-        <Text testID="session-set-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
-          {failure}
-        </Text>
-      )}
-      {fieldNotice !== null && (
-        <Text testID="session-field-notice" style={styles.fieldNotice}>
-          {fieldNotice}
-        </Text>
-      )}
-      {lifting && session.why !== null && <Text style={styles.why}>{session.why}</Text>}
-      {!lifting && <RunSection session={session} reread={reread} />}
-      {lifting &&
-        session.exercises.map((exercise) => (
-          <View key={exercise.id} style={styles.exercise}>
-            <ExerciseHeader session={session} exercise={exercise} />
-            {exercise.exerciseId === null && exercise.painTip !== null && (
-              <Text style={styles.tip}>{exercise.painTip}</Text>
-            )}
-            {Array.from({ length: exercise.sets }, (_, index) => index + 1).map((setNumber) => {
-              const key = setKey(exercise.id, setNumber);
-              const shown = entry(exercise, setNumber);
-              const text = (field: Field) => drafts[key]?.[field] ?? fieldText(field, shown);
-              return (
-                <SetRow
-                  key={setNumber}
+      <ScrollView
+        testID="session-content"
+        style={styles.body}
+        // The band of the timer, or the keyboard, covers the gesture bar: the list ends above it.
+        contentContainerStyle={[
+          styles.content,
+          { paddingBottom: (bandShown || keyboardShown ? 0 : bottomInset) + spacing[4] },
+        ]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Text style={styles.meta}>{sessionHeading(session)}</Text>
+        {session.status === 'skipped' && <Text style={styles.status}>Séance sautée.</Text>}
+        {session.status === 'done' && <Text style={styles.status}>Séance faite.</Text>}
+        {readError !== null && (
+          <View style={styles.readFailed}>
+            <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+              {`La séance n’a pas pu être relue : ${readError}`}
+            </Text>
+            <RetryButton onPress={onRetry} />
+          </View>
+        )}
+        {notice !== null && (
+          <Text testID="session-notice" accessibilityLiveRegion="polite" style={styles.notice}>
+            {notice}
+          </Text>
+        )}
+        {failure !== null && (
+          <Text
+            testID="session-set-failed"
+            accessibilityLiveRegion="polite"
+            style={styles.errorText}
+          >
+            {failure}
+          </Text>
+        )}
+        {fieldNotice !== null && (
+          <Text testID="session-field-notice" style={styles.fieldNotice}>
+            {fieldNotice}
+          </Text>
+        )}
+        {lifting && session.why !== null && <Text style={styles.why}>{session.why}</Text>}
+        {!lifting && <RunSection session={session} reread={reread} />}
+        {lifting &&
+          session.exercises.map((exercise) => (
+            <View key={exercise.id} style={styles.exercise}>
+              <ExerciseHeader session={session} exercise={exercise} />
+              {exercise.exerciseId === null && exercise.painTip !== null && (
+                <Text style={styles.tip}>{exercise.painTip}</Text>
+              )}
+              {Array.from({ length: exercise.sets }, (_, index) => index + 1).map((setNumber) => {
+                const key = setKey(exercise.id, setNumber);
+                const shown = entry(exercise, setNumber);
+                const text = (field: Field) => drafts[key]?.[field] ?? fieldText(field, shown);
+                return (
+                  <SetRow
+                    key={setNumber}
+                    exercise={exercise}
+                    setNumber={setNumber}
+                    done={shown.done}
+                    pending={queued.has(key) && entries[key]?.done !== false}
+                    text={text}
+                    checkable={checkable}
+                    onTick={() => {
+                      tick(exercise, setNumber);
+                    }}
+                    onType={(field, typed) => {
+                      type(exercise, setNumber, field, typed);
+                    }}
+                    onEndTyping={(field) => {
+                      endTyping(exercise, setNumber, field);
+                    }}
+                  />
+                );
+              })}
+              {checkable && exercise.reps === null && (
+                <TimedSetButton
                   exercise={exercise}
-                  setNumber={setNumber}
-                  done={shown.done}
-                  pending={queued.has(key) && entries[key]?.done !== false}
-                  text={text}
-                  checkable={checkable}
-                  onTick={() => {
-                    tick(exercise, setNumber);
-                  }}
-                  onType={(field, typed) => {
-                    type(exercise, setNumber, field, typed);
-                  }}
-                  onEndTyping={(field) => {
-                    endTyping(exercise, setNumber, field);
+                  setNumber={currentSet(exercise)}
+                  seconds={(setNumber) => entry(exercise, setNumber).durationSeconds}
+                  disabled={timing}
+                  onLaunch={(setNumber, seconds) => {
+                    launch(exercise, setNumber, seconds);
                   }}
                 />
-              );
-            })}
-            {checkable && exercise.reps === null && (
-              <TimedSetButton
-                exercise={exercise}
-                setNumber={currentSet(exercise)}
-                seconds={(setNumber) => entry(exercise, setNumber).durationSeconds}
-                disabled={timing}
-                onLaunch={(setNumber, seconds) => {
-                  launch(exercise, setNumber, seconds);
-                }}
-              />
-            )}
-          </View>
-        ))}
-      {lifting && checkable && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Terminer la séance"
-          style={styles.finish}
-          onPress={() => {
-            openFeeling();
-          }}
-        >
-          <Text style={styles.finishText}>Terminer la séance</Text>
-        </Pressable>
-      )}
-      {session.status === 'done' && session.feedback === null && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Mon ressenti"
-          style={styles.finish}
-          onPress={() => {
-            openFeeling();
-          }}
-        >
-          <Text style={styles.finishText}>Mon ressenti</Text>
-        </Pressable>
-      )}
-    </ScrollView>
+              )}
+            </View>
+          ))}
+        {lifting && checkable && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Terminer la séance"
+            style={styles.finish}
+            onPress={() => {
+              openFeeling();
+            }}
+          >
+            <Text style={styles.finishText}>Terminer la séance</Text>
+          </Pressable>
+        )}
+        {session.status === 'done' && session.feedback === null && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Mon ressenti"
+            style={styles.finish}
+            onPress={() => {
+              openFeeling();
+            }}
+          >
+            <Text style={styles.finishText}>Mon ressenti</Text>
+          </Pressable>
+        )}
+      </ScrollView>
+    </>
   );
 }
 
@@ -933,6 +979,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   hint: { ...trainingStyles.hint, padding: spacing[4] },
+  band: { paddingHorizontal: spacing[4], paddingTop: spacing[3] },
   failed: { padding: spacing[4], gap: spacing[3] },
   readFailed: { gap: spacing[2] },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },

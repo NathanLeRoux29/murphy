@@ -8,6 +8,8 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { queuedTrainingRun, queuedTrainingSets } from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
+import { useOfflineBandStore } from '../../src/state/offlineBand';
+import { weekCopy, weekCopyFile } from '../../src/training/weekCopy';
 import { useMessageStore } from '../../src/state/messages';
 import { useSessionTimer } from '../../src/components/sessionTimer';
 import { spacing } from '../../src/theme';
@@ -69,6 +71,8 @@ interface SessionServer {
   logRun?: Answer;
   /** The answer to a move, a postponement or a skip; by default, `session`. */
   reschedule?: Answer;
+  /** No network for the training (#463): its every request fails before the server. */
+  down?: boolean;
 }
 
 function defaultServer(): SessionServer {
@@ -100,6 +104,7 @@ const offline: Answer = () => {
 
 function answer(state: SessionServer, request: Request): Response | Promise<Response> {
   const { method, path } = request;
+  if (state.down === true && path.startsWith('/training/')) throw new Error('coupé');
   if (path === '/training/program') return json(state.program);
   if (path === '/training/profile') return json({ profile: null });
   if (path === '/training/pains') return json({ pains: [] });
@@ -207,6 +212,10 @@ beforeEach(() => {
   fetchMock.mockReset();
   announce.mockClear();
   useSettingsStore.setState({ settings: undefined });
+  useConversationStore.setState({ connectivity: 'online' });
+  useOfflineBandStore.setState({ screens: 0 });
+  const copy = weekCopyFile();
+  if (copy.exists) copy.delete();
   mockGivenTime.current = new Date(2026, 11, 30, 19, 15, 0, 0);
   jest
     .spyOn(useConversationStore.getState(), 'refreshList')
@@ -1402,3 +1411,112 @@ describe('minuteur d’un exercice en temps (#407)', () => {
     expect(screen.queryByRole('button', { name: /^Lancer / })).toBeNull();
   });
 });
+
+describe('sans réseau (#463)', () => {
+  const ABSENT = 'Cette séance n’est pas sur le téléphone. Elle s’ouvrira avec le réseau.';
+
+  function band() {
+    return screen.getByTestId('offline-band');
+  }
+
+  it('chaque lecture réussie de la séance garde la semaine sur le téléphone', async () => {
+    await openSession();
+
+    await waitFor(async () => {
+      expect(await weekCopy.read()).toMatchObject({ active: activeProgram });
+    });
+  });
+
+  it('la séance s’affiche depuis la copie ; le bandeau compte les séries en attente', async () => {
+    await weekCopy.keepWeek({
+      ...activeProgram,
+      sessions: activeProgram.sessions.map((one) =>
+        one.id === wednesdayGym.id ? { ...one, setLogs: [squatSetDone(1, 8, 14)] } : one,
+      ),
+    });
+
+    await openSession({ ...defaultServer(), down: true });
+
+    expect(screen.getByText(SQUAT)).toBeOnTheScreen();
+    // Les séries déjà faites viennent de la copie.
+    expect(checkbox(SQUAT, 1)).toBeChecked();
+    expect(band()).toHaveTextContent(/^Hors connexion$/);
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    expect(screen.queryByText(/n’a pas pu être relue/)).toBeNull();
+
+    await fireEvent.press(checkbox(SQUAT, 2));
+    await screen.findByText('en attente d’envoi');
+    expect(band()).toHaveTextContent('Hors connexion · 1 série en attente');
+
+    await fireEvent.press(checkbox(SQUAT, 3));
+    await waitFor(() => {
+      expect(band()).toHaveTextContent('Hors connexion · 2 séries en attente');
+    });
+  });
+
+  it('le bandeau est fixé sous l’en-tête, hors de la liste qui défile', async () => {
+    await weekCopy.keepWeek(activeProgram);
+    await openSession({ ...defaultServer(), down: true });
+
+    expect(band()).toBeOnTheScreen();
+    expect(within(screen.getByTestId('session-content')).queryByTestId('offline-band')).toBeNull();
+  });
+
+  it('une séance absente de la copie le dit, puis s’ouvre au retour du réseau', async () => {
+    const state: SessionServer = { ...defaultServer(), down: true };
+    serve(fetchMock, BASE, (request) => answer(state, request));
+    jest.setSystemTime(NOW);
+    await renderRouter('./src/app', { initialUrl: SESSION_ROUTE });
+
+    expect(await screen.findByText(ABSENT)).toBeOnTheScreen();
+    expect(band()).toHaveTextContent(/^Hors connexion$/);
+    expect(screen.queryByRole('button', { name: 'Réessayer' })).toBeNull();
+
+    state.down = false;
+    await act(() => {
+      useConversationStore.getState().reportSuccess();
+    });
+
+    expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
+    expect(screen.queryByText(ABSENT)).toBeNull();
+    expect(screen.queryByTestId('offline-band')).toBeNull();
+  });
+
+  it('une séance d’une autre semaine que celle de la copie n’est pas sur le téléphone', async () => {
+    await weekCopy.keepWeek({ ...activeProgram, sessions: [mondayHomeOnly()] });
+
+    serve(fetchMock, BASE, (request) => answer({ ...defaultServer(), down: true }, request));
+    jest.setSystemTime(NOW);
+    await renderRouter('./src/app', { initialUrl: SESSION_ROUTE });
+
+    expect(await screen.findByText(ABSENT)).toBeOnTheScreen();
+  });
+
+  it('une séance affichée reste affichée quand le réseau tombe à la relecture', async () => {
+    const state = defaultServer();
+    await openSession(state);
+    // La copie ne la connaît pas (une semaine relue sans elle) : l'écran garde ce qu'il montre.
+    await weekCopy.keepWeek({ ...activeProgram, sessions: [mondayHomeOnly()] });
+
+    state.down = true;
+    await press(`${SQUAT}, ouvrir la fiche`);
+    await screen.findByTestId('exercise-content');
+    await act(() => {
+      router.back();
+    });
+
+    await waitFor(() => {
+      expect(band()).toBeOnTheScreen();
+    });
+    expect(screen.getByTestId('session-content')).toBeOnTheScreen();
+    expect(screen.queryByText(ABSENT)).toBeNull();
+    expect(screen.queryByText(/n’a pas pu être relue/)).toBeNull();
+  });
+});
+
+/** The week holding only its Monday: the Wednesday of the tests is not in it. */
+function mondayHomeOnly(): TrainingSessionDetail {
+  const monday = activeProgram.sessions[0];
+  if (monday === undefined) throw new Error('semaine de test vide');
+  return monday;
+}

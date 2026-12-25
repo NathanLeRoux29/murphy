@@ -9,7 +9,8 @@ import { failureMessage, failureOf } from '../api/errors';
  */
 export type FocusLoad<T> =
   | { stage: 'loading' }
-  | { stage: 'failed'; message: string }
+  /** `offline`: the read did not reach the server (#463), for a screen to say it its own way. */
+  | { stage: 'failed'; message: string; offline?: true }
   | { stage: 'ready'; value: T; refreshFailed?: true };
 
 /**
@@ -43,7 +44,12 @@ export function useFocusLoad<T>(read: () => Promise<T>): {
       },
       (error: unknown) => {
         if (!current) return;
-        const failed: FocusLoad<T> = { stage: 'failed', message: failureMessage(failureOf(error)) };
+        const failure = failureOf(error);
+        const failed: FocusLoad<T> = {
+          stage: 'failed',
+          message: failureMessage(failure),
+          ...(failure.kind === 'offline' && { offline: true }),
+        };
         setLoad((shown) =>
           shown.stage === 'ready'
             ? { stage: 'ready', value: shown.value, refreshFailed: true }

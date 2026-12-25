@@ -10,6 +10,7 @@ import {
 import { SafeAreaInsetsContext, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { failureMessage } from '../api/errors';
+import { useOfflineBandStore } from '../state/offlineBand';
 import { useOpeningScreenStore } from '../state/openingScreen';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { Murphy } from './Murphy';
@@ -38,7 +39,9 @@ function useAnnounceWhenOffline(offline: boolean): void {
  *
  * Over the opening screen, it stays out of the way: that screen shows « Murphy fait dodo » in
  * full when the server is unreachable (#298), and the banner would say it twice. The screen
- * declares when it is in view (`useOpeningScreenStore`); the other screens keep the banner. The
+ * declares when it is in view (`useOpeningScreenStore`). The screens of the training do the same
+ * (`useOfflineBandStore`, #463): they show their own band « Hors connexion ». The others keep the
+ * banner. The
  * announcement of the state stays here though: this component is mounted whatever the screen, and
  * says it once, each time the server becomes unreachable.
  */
@@ -48,8 +51,9 @@ export function OfflineBanner({ children }: { children: ReactNode }): ReactEleme
   // Mounted whatever the screen: the one place that asks the server again by itself.
   useAutoReconnect();
   const openingInView = useOpeningScreenStore((state) => state.inView);
+  const ownBandInView = useOfflineBandStore((state) => state.screens > 0);
   useAnnounceWhenOffline(offline);
-  const shown = offline && !openingInView;
+  const shown = offline && !openingInView && !ownBandInView;
   const screenInsets = useMemo(() => (shown ? { ...insets, top: 0 } : insets), [shown, insets]);
 
   return (
