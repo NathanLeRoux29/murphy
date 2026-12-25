@@ -1,6 +1,6 @@
 import type { TrainingSessionDetail, TrainingSessionRescheduleRequest } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Pressable,
@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
-import { longDate, pendingSetsLabel, weekDays } from '../format/training';
+import { longDate, pendingSetsLabel, sendingLabel, weekDays } from '../format/training';
 import {
   exercisePlan,
   loadText,
@@ -23,14 +23,16 @@ import {
   sessionHeading,
 } from '../format/trainingSession';
 import {
+  queuedTrainingFeedback,
   queuedTrainingSets,
   sendTrainingSet,
-  syncAppReminders,
+  takeTrainingFeedbackDrop,
   takeTrainingSetDrops,
 } from '../reminders/app';
-import type { TrainingSetAction } from '../reminders/queue';
+import type { TrainingFeedbackAction, TrainingSetAction } from '../reminders/queue';
 import { isOffline, keptWeek, readTraining } from '../training/offline';
 import { useConversationStore } from '../state/conversations';
+import { useTrainingQueueStore } from '../state/trainingQueue';
 import { exerciseCopy, exerciseIdsOf } from '../training/exerciseCopy';
 import { weekCopy } from '../training/weekCopy';
 import {
@@ -47,7 +49,13 @@ import { announcePolitely } from './announcePolitely';
 import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { Check, ChevronRight, EllipsisVertical, Timer } from './icons';
-import { OfflineBand, useOffline, useOwnOfflineBand, useRereadOnReconnect } from './OfflineBand';
+import {
+  OfflineBand,
+  SendingBand,
+  useOffline,
+  useOwnOfflineBand,
+  useRereadOnReconnect,
+} from './OfflineBand';
 import { useSessionTimer, useSessionTimerShown } from './sessionTimer';
 import { SessionTimerBar } from './SessionTimerBar';
 import { RetryButton, SessionTypeIcon, trainingStyles } from './TrainingParts';
@@ -62,9 +70,6 @@ type Field = 'load' | 'reps' | 'duration';
 
 /** How long « Séance déplacée au… » stays on screen. */
 const NOTICE_MS = 5_000;
-
-/** How often the sets waiting in the queue are sent again while the screen is open. */
-const FLUSH_MS = 30_000;
 
 /** What the screen reads: the session, the server's day and the sessions of its week. */
 interface SessionRead {
@@ -112,6 +117,44 @@ async function sessionFromCopy(id: string): Promise<SessionRead | null> {
   // The copy holds the current week of the active program: the session's.
   const days = program === null ? [] : weekDays(program, session.weekNumber);
   return { session, today, days, week: sessions };
+}
+
+/**
+ * The session as the phone shows it while its feeling waits in the queue (#463, mockup section 3):
+ * done, with that feeling, until the server takes it (or refuses it).
+ */
+function withFeeling(
+  session: TrainingSessionDetail,
+  feeling: TrainingFeedbackAction | null,
+): TrainingSessionDetail {
+  if (feeling === null) return session;
+  const { difficulty, form, note, at } = feeling;
+  return {
+    ...session,
+    status: 'done',
+    feedback: { sessionId: session.id, difficulty, form, note, at },
+    painsDuring: feeling.pains,
+  };
+}
+
+/** The feeling of a session waiting in the queue, read again each time the queue changes. */
+function useQueuedFeeling(sessionId: string | undefined): TrainingFeedbackAction | null {
+  const version = useTrainingQueueStore((state) => state.version);
+  const [seen, setSeen] = useState<{
+    version: number;
+    sessionId: string | undefined;
+    feeling: TrainingFeedbackAction | null;
+  }>(() => ({
+    version,
+    sessionId,
+    feeling: sessionId === undefined ? null : queuedTrainingFeedback(sessionId),
+  }));
+  if (seen.version !== version || seen.sessionId !== sessionId) {
+    const feeling = sessionId === undefined ? null : queuedTrainingFeedback(sessionId);
+    setSeen({ version, sessionId, feeling });
+    return feeling;
+  }
+  return seen.feeling;
 }
 
 /** Said in place of a session out of reach that the copy of the week does not hold (#463). */
@@ -234,7 +277,9 @@ function unreadableText(
  * its blocks and « Ma sortie » instead (#332, `TrainingRun.tsx`). « Terminer la séance » opens
  * « C’était comment ? » (#334); a session done without its feeling offers « Mon ressenti ».
  * Without the network (#463), it is read from the copy of the week, under the band « Hors
- * connexion · N séries en attente », and read again once the server answers.
+ * connexion · N séries en attente », and read again once the server answers; the menu then greys
+ * what changes the program. A feeling waiting in the queue shows the session done (« séance et
+ * ressenti en attente »); the network back, the band says « Envoi de N séries… » while they leave.
  */
 export function TrainingSession({ sessionId }: { sessionId: string | undefined }) {
   const insets = useSafeAreaInsets();
@@ -333,7 +378,13 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
     [sessionId, reread],
   );
 
-  const session = data?.session ?? null;
+  // A feeling waiting in the queue (#463): the session shows done.
+  const feeling = useQueuedFeeling(sessionId);
+  const shownSession = useMemo(
+    () => (data === null ? null : withFeeling(data.session, feeling)),
+    [data, feeling],
+  );
+  const session = shownSession;
 
   return (
     // The keyboard opened, the screen ends at its top edge: the set typed stays in sight (#517).
@@ -386,10 +437,11 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
           )}
         </View>
       )}
-      {data !== null && (
+      {data !== null && session !== null && (
         <SessionBody
           key={data.session.id}
-          session={data.session}
+          session={session}
+          feelingWaits={feeling !== null}
           notice={notice}
           readError={readError}
           onRetry={() => {
@@ -408,6 +460,7 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
           week={data.week}
           busy={rescheduling}
           error={menuError}
+          offline={offline}
           onApply={reschedule}
           onClose={() => {
             setMenuOpen(false);
@@ -421,6 +474,7 @@ export function TrainingSession({ sessionId }: { sessionId: string | undefined }
 /** The content of the screen, once the session is read. */
 function SessionBody({
   session,
+  feelingWaits,
   notice,
   readError,
   onRetry,
@@ -428,6 +482,8 @@ function SessionBody({
   bottomInset,
 }: {
   session: TrainingSessionDetail;
+  /** Its feeling waits in the queue (#463): the band says so. */
+  feelingWaits: boolean;
   notice: string | null;
   /** The failure of the last read again: what is on screen stays. */
   readError: string | null;
@@ -486,19 +542,25 @@ function SessionBody({
     setQueued(queuedTrainingSets(session.id));
   }, [session.id]);
 
-  /** The sets the server refused for good while the queue was replayed: unticked, and said. */
+  /**
+   * What the server refused for good while the queue was replayed: the sets, unticked, and the
+   * feeling (#463), the session to finish again; the last one said.
+   */
   const takeDrops = useCallback(() => {
     const drops = takeTrainingSetDrops(session.id);
     const last = drops.at(-1);
-    if (last === undefined) return;
-    const dropped = new Set(
-      drops.map(({ action }) => setKey(action.sessionExerciseId, action.setNumber)),
-    );
-    setEntries((known) => without(known, (key) => dropped.has(key)));
-    const exercise = session.exercises.find((one) => one.id === last.action.sessionExerciseId);
-    setFailure(
-      `${setName(last.action.setNumber, exercise?.name ?? '')} non notée : ${last.message}`,
-    );
+    if (last !== undefined) {
+      const dropped = new Set(
+        drops.map(({ action }) => setKey(action.sessionExerciseId, action.setNumber)),
+      );
+      setEntries((known) => without(known, (key) => dropped.has(key)));
+      const exercise = session.exercises.find((one) => one.id === last.action.sessionExerciseId);
+      setFailure(
+        `${setName(last.action.setNumber, exercise?.name ?? '')} non notée : ${last.message}`,
+      );
+    }
+    const feelingDrop = takeTrainingFeedbackDrop(session.id);
+    if (feelingDrop !== null) setFailure(`Ressenti non enregistré : ${feelingDrop.message}`);
   }, [session]);
 
   useFocusEffect(
@@ -507,28 +569,27 @@ function SessionBody({
     }, [takeDrops]),
   );
 
-  // While sets wait in the queue, it is replayed now and then: they leave when the network is back.
-  const waiting = queued.size > 0;
+  // The queue changed (a replay, global since #463, or a send): what was queued stays ticked
+  // once sent, until the session is read again; what the server refused is said.
+  const version = useTrainingQueueStore((state) => state.version);
+  const sending = useTrainingQueueStore((state) => state.sending);
+  const lastQueued = useRef(queued);
   useEffect(() => {
-    if (!waiting) return undefined;
-    const timer = setInterval(() => {
-      const before = queuedTrainingSets(session.id);
-      void syncAppReminders().then(() => {
-        if (!alive.current) return;
-        // What was queued stays ticked once sent, until the session is read again.
-        setEntries((known) => {
-          const next = { ...known };
-          for (const [key, action] of before) next[key] ??= queuedEntry(action);
-          return next;
-        });
-        refreshQueued();
-        takeDrops();
-      });
-    }, FLUSH_MS);
-    return () => {
-      clearInterval(timer);
-    };
-  }, [waiting, session.id, refreshQueued, takeDrops]);
+    lastQueued.current = queued;
+  }, [queued]);
+  const seenVersion = useRef(version);
+  useEffect(() => {
+    if (seenVersion.current === version) return;
+    seenVersion.current = version;
+    const before = lastQueued.current;
+    setEntries((known) => {
+      const next = { ...known };
+      for (const [key, action] of before) next[key] ??= queuedEntry(action);
+      return next;
+    });
+    refreshQueued();
+    takeDrops();
+  }, [version, refreshQueued, takeDrops]);
 
   function entry(exercise: SessionExercise, setNumber: number): SetEntry {
     const key = setKey(exercise.id, setNumber);
@@ -704,7 +765,12 @@ function SessionBody({
     <>
       {offline && (
         <View style={styles.band}>
-          <OfflineBand detail={queued.size > 0 ? pendingSetsLabel(queued.size) : null} />
+          <OfflineBand detail={waitingLabel(queued.size, feelingWaits)} />
+        </View>
+      )}
+      {!offline && sending && (queued.size > 0 || feelingWaits) && (
+        <View style={styles.band}>
+          <SendingBand text={sendingLabel(queued.size)} />
         </View>
       )}
       <ScrollView
@@ -821,6 +887,12 @@ function SessionBody({
       </ScrollView>
     </>
   );
+}
+
+/** What the band says waits (#463): the session and its feeling, or the sets; nothing else. */
+function waitingLabel(sets: number, feelingWaits: boolean): string | null {
+  if (feelingWaits) return 'séance et ressenti en attente';
+  return sets > 0 ? pendingSetsLabel(sets) : null;
 }
 
 /** The name and the plan of an exercise; a touch opens the sheet of an entry of the catalog. */

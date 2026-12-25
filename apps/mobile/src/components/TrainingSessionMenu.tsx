@@ -29,6 +29,11 @@ interface TrainingSessionMenuProps {
   error: string | null;
   /** Sends a change; the screen sends it once, and never through the offline queue. */
   onApply: (change: TrainingSessionRescheduleRequest) => void;
+  /**
+   * The server out of reach (#463): moving, postponing and skipping wait for the network, greyed
+   * with « Avec le réseau ».
+   */
+  offline?: boolean;
   onClose: () => void;
 }
 
@@ -81,7 +86,8 @@ function replaceMessage(session: TrainingSessionDetail, exercise: string): strin
  * The ⋮ menu of a session (#331, mockup of the training, section 5): move it to another day of
  * its week, at its hour or another one; postpone it to the week after; skip it, once confirmed; or
  * ask Murphy for a variant of one of its exercises, the panel closed first. The changes apply at
- * once — the owner makes them — and the screen sends each one once (`busy`).
+ * once — the owner makes them — and the screen sends each one once (`busy`). Without the network
+ * (#463), they wait for it, greyed.
  */
 export function TrainingSessionMenu({
   session,
@@ -92,6 +98,7 @@ export function TrainingSessionMenu({
   error,
   onApply,
   onClose,
+  offline = false,
 }: TrainingSessionMenuProps) {
   const [day, setDay] = useState<string | null>(null);
   const [time, setTime] = useState(session.time);
@@ -104,7 +111,16 @@ export function TrainingSessionMenu({
   return (
     <BottomSheet testID="session-menu" title={session.title} onClose={onClose}>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {targets.length > 0 && (
+        {offline && targets.length > 0 && (
+          <OptionRow
+            icon={CalendarDays}
+            label="Déplacer à un autre jour"
+            hint={NEEDS_NETWORK}
+            disabled
+            onPress={() => undefined}
+          />
+        )}
+        {!offline && targets.length > 0 && (
           <>
             <OptionTitle icon={CalendarDays} text="Déplacer à un autre jour" />
             <View style={styles.days}>
@@ -206,7 +222,8 @@ export function TrainingSessionMenu({
         <OptionRow
           icon={Redo2}
           label="Reporter à la semaine prochaine"
-          disabled={busy}
+          hint={offline ? NEEDS_NETWORK : undefined}
+          disabled={busy || offline}
           onPress={() => {
             onApply({ action: 'postpone' });
           }}
@@ -214,7 +231,8 @@ export function TrainingSessionMenu({
         <OptionRow
           icon={SkipForward}
           label="Sauter cette séance"
-          disabled={busy || session.status === 'skipped'}
+          hint={offline ? NEEDS_NETWORK : undefined}
+          disabled={busy || offline || session.status === 'skipped'}
           onPress={() => {
             setConfirmingSkip(true);
           }}
@@ -268,6 +286,9 @@ export function TrainingSessionMenu({
   );
 }
 
+/** What a change of the program says without the network (#463). */
+const NEEDS_NETWORK = 'Avec le réseau';
+
 /** The title of the option « Déplacer à un autre jour », with its icon. */
 function OptionTitle({ icon, text }: { icon: LucideIcon; text: string }) {
   return (
@@ -278,15 +299,17 @@ function OptionTitle({ icon, text }: { icon: LucideIcon; text: string }) {
   );
 }
 
-/** An option of the menu that acts at once. */
+/** An option of the menu that acts at once; `hint` says under it why it waits. */
 function OptionRow({
   icon,
   label,
+  hint,
   disabled,
   onPress,
 }: {
   icon: LucideIcon;
   label: string;
+  hint?: string | undefined;
   disabled: boolean;
   onPress: () => void;
 }) {
@@ -294,13 +317,17 @@ function OptionRow({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={hint}
       accessibilityState={{ disabled }}
       disabled={disabled}
       style={[styles.option, disabled && styles.off]}
       onPress={onPress}
     >
       <Icon icon={icon} size={iconSize.menu} color={colors.textSecondary} />
-      <Text style={styles.optionText}>{label}</Text>
+      <View style={styles.optionWords}>
+        <Text style={styles.optionText}>{label}</Text>
+        {hint !== undefined && <Text style={styles.optionHint}>{hint}</Text>}
+      </View>
     </Pressable>
   );
 }
@@ -309,6 +336,8 @@ const styles = StyleSheet.create({
   content: { gap: spacing[2] },
   option: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing[3] },
   optionText: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
+  optionWords: { flexShrink: 1 },
+  optionHint: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: 12 },
   days: { gap: spacing[1] },
   daysRow: { flexDirection: 'row', gap: spacing[1] },
   daySpacer: { flex: 1 },

@@ -10,6 +10,7 @@ import type { Settings } from '../api/client';
 import { offlineBannerLayout } from '../components/OfflineBanner';
 import { AppUpdateSheet } from '../components/AppUpdateSheet';
 import { StartupSplash } from '../components/StartupSplash';
+import { useTrainingReplay } from '../components/useTrainingReplay';
 import { fontMap } from '../fonts';
 import { useSettingsStore } from '../settings/store';
 import { useShareReceiver } from '../share/useShareReceiver';
@@ -19,6 +20,7 @@ import {
   setAppUpdateOpener,
   setMailAlertsOpener,
   setPainsMorningOpener,
+  setSessionDoneOpener,
   setWeekReviewOpener,
   startReminders,
   syncAppReminders,
@@ -50,6 +52,9 @@ setWeekReviewOpener(() => openTrainingTurn({ reason: 'week-review' }));
 // Le toucher du lendemain matin d'une séance (#528), ou son « Moins bien », ouvre la discussion de
 // la séance, où Murphy demande comment vont les douleurs.
 setPainsMorningOpener((turn) => openTrainingTurn(turn));
+// Un ressenti donné sans réseau, parti de la file au retour du réseau (#463) : Murphy réagit dans
+// la discussion de la séance, comme après la réponse de l'écran du ressenti.
+setSessionDoneOpener((sessionId) => openTrainingTurn({ reason: 'session-done', sessionId }));
 // Le toucher du briefing du matin (#386) ouvre la discussion du jour, et y lance le briefing s'il
 // n'est pas encore rédigé.
 setBriefingOpener(openBriefing);
@@ -157,6 +162,8 @@ export default function RootLayout() {
   }, [loadSettings]);
 
   useRefresh(settings);
+  // Ce qui attend dans la file de l'entraînement part de lui-même, où que l'on soit (#463).
+  useTrainingReplay();
   // The stack is rendered once ready, and with the settings: the redirect to Réglages comes first.
   useFailureRedirects(ready && !settingsMissing);
   // « Partager vers Murphy » (#400): the files shared lead to « Nouvelle discussion » once the

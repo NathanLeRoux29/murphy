@@ -4,6 +4,8 @@ import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import { trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
+import { isOffline, readTraining } from '../training/offline';
+import { weekCopy } from '../training/weekCopy';
 import {
   availabilityLabel,
   equipmentLabel,
@@ -31,10 +33,20 @@ interface FollowedPain {
 
 /**
  * The pains followed (the active ones; a resolved one is no longer followed) and their logs. A
- * history that cannot be read leaves its pain without a level nor a curve, the pain kept.
+ * history that cannot be read leaves its pain without a level nor a curve, the pain kept. Out of
+ * reach (#463), the pains kept with the copy of the week, without their logs; without them, the
+ * failure stays.
  */
 async function readPains(): Promise<FollowedPain[]> {
-  const pains = (await trainingApi.getPains()).filter((pain) => pain.status === 'active');
+  let read: TrainingPain[];
+  try {
+    read = await readTraining((api) => api.getPains());
+  } catch (error) {
+    const kept = isOffline(error) ? (await weekCopy.read())?.pains : null;
+    if (kept == null) throw error;
+    return kept.filter((pain) => pain.status === 'active').map((pain) => ({ pain, logs: null }));
+  }
+  const pains = read.filter((pain) => pain.status === 'active');
   return Promise.all(
     pains.map(async (pain) => {
       const logs = await trainingApi
@@ -86,6 +98,10 @@ export function TrainingProfile({
   }
 
   if (load.stage === 'loading') return <Text style={trainingStyles.hint}>Chargement…</Text>;
+  // Under the band « Hors connexion » (#463), the failure of the network is not said again.
+  if (load.stage === 'failed' && load.offline === true) {
+    return <Text style={trainingStyles.hint}>Les douleurs s’afficheront avec le réseau.</Text>;
+  }
   if (load.stage === 'failed') return <TabFailure message={load.message} onRetry={retry} />;
   return (
     <View testID="training-profile" style={trainingStyles.tab}>

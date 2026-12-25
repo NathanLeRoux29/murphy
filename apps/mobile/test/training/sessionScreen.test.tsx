@@ -5,7 +5,12 @@ import { scheduleNotificationAsync } from 'expo-notifications';
 import { AccessibilityInfo, DeviceEventEmitter, Vibration } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
-import { queuedTrainingRun, queuedTrainingSets } from '../../src/reminders/app';
+import {
+  queuedTrainingRun,
+  queuedTrainingSets,
+  sendTrainingFeedback,
+  syncAppReminders,
+} from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useOfflineBandStore } from '../../src/state/offlineBand';
@@ -72,6 +77,8 @@ interface SessionServer {
   logRun?: Answer;
   /** The answer to a move, a postponement or a skip; by default, `session`. */
   reschedule?: Answer;
+  /** The answer to a feeling sent; by default, the session done. */
+  feedback?: Answer;
   /** No network for the training (#463): its every request fails before the server. */
   down?: boolean;
   /** A Wi-Fi without Internet (#463): the requests of the training never end. */
@@ -122,6 +129,9 @@ function answer(state: SessionServer, request: Request): Response | Promise<Resp
   }
   if (path === `${SESSION_PATH}/sets`) return (state.logSet ?? keptSet)(request);
   if (path === `${SESSION_PATH}/run`) return (state.logRun ?? keptRun(state))(request);
+  if (path === `${SESSION_PATH}/feedback`) {
+    return state.feedback?.(request) ?? json({ ...state.session, status: 'done' });
+  }
   if (path === `${SESSION_PATH}/reschedule`) {
     return state.reschedule?.(request) ?? json(state.session);
   }
@@ -1558,6 +1568,175 @@ describe('sans réseau (#463)', () => {
     expect(await screen.findByTestId('session-content')).toBeOnTheScreen();
     expect(screen.getByText(SQUAT)).toBeOnTheScreen();
     expect(band()).toHaveTextContent(/^Hors connexion$/);
+  });
+});
+
+describe('hors connexion, la suite (#463 C)', () => {
+  /** Keeps `active` as the copy of the server of the tests' Réglages. */
+  async function keepWeek(active: TrainingActiveProgramResponse): Promise<void> {
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    await weekCopy.keepWeek(weekCopy.startRead(), active);
+    useSettingsStore.setState({ settings });
+  }
+
+  /** A feeling given without the network, waiting in the queue. */
+  async function queueFeeling(): Promise<void> {
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    serve(fetchMock, BASE, () => {
+      throw new Error('coupé');
+    });
+    await sendTrainingFeedback({
+      kind: 'training-feedback',
+      sessionId: wednesdayGym.id,
+      difficulty: 7,
+      form: 'normal',
+      note: null,
+      pains: [],
+      at: '2026-12-30T19:30:00.000Z',
+    });
+    useSettingsStore.setState({ settings });
+  }
+
+  async function wait(ms: number): Promise<void> {
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  it('le menu, sans réseau : Déplacer, Reporter et Sauter sont grisés, « Avec le réseau »', async () => {
+    await keepWeek(activeProgram);
+    await openSession({ ...defaultServer(), down: true });
+
+    await press('Menu de la séance');
+
+    const menu = within(screen.getByTestId('session-menu'));
+    for (const name of [
+      'Déplacer à un autre jour',
+      'Reporter à la semaine prochaine',
+      'Sauter cette séance',
+    ]) {
+      expect(menu.getByRole('button', { name })).toBeDisabled();
+    }
+    expect(menu.getAllByText('Avec le réseau')).toHaveLength(3);
+    expect(menu.queryByTestId('session-move-confirm')).toBeNull();
+    // « Remplacer un exercice » écrit à Murphy : c'est la partie D.
+    expect(menu.getByRole('button', { name: 'Remplacer un exercice' })).toBeEnabled();
+  });
+
+  it('un ressenti en attente : « Séance faite. », et le bandeau le dit', async () => {
+    await keepWeek(activeProgram);
+    await queueFeeling();
+
+    await openSession({ ...defaultServer(), down: true });
+
+    expect(screen.getByText('Séance faite.')).toBeOnTheScreen();
+    expect(screen.getByTestId('offline-band')).toHaveTextContent(
+      'Hors connexion · séance et ressenti en attente',
+    );
+    expect(screen.queryByRole('button', { name: 'Terminer la séance' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mon ressenti' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Menu de la séance' })).toBeNull();
+    expect(checkbox(SQUAT, 1)).toBeDisabled();
+  });
+
+  it('un ressenti refusé au rejeu le dit, et la séance se termine de nouveau', async () => {
+    await queueFeeling();
+    await openSession({
+      ...defaultServer(),
+      feedback: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
+    });
+
+    await wait(30_000);
+
+    expect(
+      await screen.findByText(
+        'Ressenti non enregistré : Cette séance est sautée : elle ne se note pas.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Terminer la séance' })).toBeOnTheScreen();
+  });
+
+  it('un ressenti refusé pendant que la séance est fermée est dit à sa réouverture', async () => {
+    await queueFeeling();
+    // Le rejeu se fait sans l'écran : au premier plan, depuis une autre page.
+    const state: SessionServer = {
+      ...defaultServer(),
+      feedback: () => envelope(409, 'conflict', 'Cette séance est sautée : elle ne se note pas.'),
+    };
+    const { settings } = useSettingsStore.getState();
+    useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
+    serve(fetchMock, BASE, (request) => answer(state, request));
+    await syncAppReminders();
+    useSettingsStore.setState({ settings });
+
+    await openSession(defaultServer());
+
+    expect(
+      await screen.findByText(
+        'Ressenti non enregistré : Cette séance est sautée : elle ne se note pas.',
+      ),
+    ).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Terminer la séance' })).toBeOnTheScreen();
+  });
+
+  it('au retour du réseau, le bandeau dit « Envoi de 1 série… », puis disparaît', async () => {
+    const state: SessionServer = { ...defaultServer(), logSet: offline };
+    await openSession(state);
+    await fireEvent.press(checkbox(SQUAT, 1));
+    await screen.findByText('en attente d’envoi');
+    const later = deferred();
+    state.logSet = later.answer;
+
+    await wait(30_000);
+
+    expect(screen.getByTestId('sending-band')).toHaveTextContent('Envoi de 1 série…');
+    later.give(json(squatSetDone(1, 10, 16)));
+    await waitFor(() => {
+      expect(screen.queryByTestId('sending-band')).toBeNull();
+    });
+    expect(screen.queryByText('en attente d’envoi')).toBeNull();
+  });
+
+  it('une série en attente part aussi quand la séance n’est plus à l’écran', async () => {
+    const state: SessionServer = { ...defaultServer(), logSet: offline };
+    const requests = await openSession(state);
+    await fireEvent.press(checkbox(SQUAT, 1));
+    await screen.findByText('en attente d’envoi');
+    await act(() => {
+      router.replace('/training');
+    });
+    state.logSet = keptSet;
+
+    await wait(30_000);
+
+    await waitFor(() => {
+      expect(posts(requests, '/sets')).toHaveLength(2);
+    });
+    expect(queuedTrainingSets(wednesdayGym.id).size).toBe(0);
+  });
+
+  it('une série envoyée entre dans la copie : sans réseau, elle reste cochée', async () => {
+    /** The sets of the Wednesday the copy holds, once its writes are done. */
+    async function keptSets(): Promise<unknown[]> {
+      let sets: unknown[] = [];
+      for (let tries = 0; tries < 20 && sets.length === 0; tries += 1) {
+        await settle();
+        const kept = await weekCopy.read();
+        sets = kept?.active.sessions.find((one) => one.id === wednesdayGym.id)?.setLogs ?? [];
+      }
+      return sets;
+    }
+    await openSession();
+    await settle();
+
+    await fireEvent.press(checkbox(SQUAT, 1));
+    await settle();
+
+    expect(await keptSets()).toEqual([
+      expect.objectContaining({ sessionExerciseId: SQUAT_ROW_ID, setNumber: 1 }),
+    ]);
   });
 });
 

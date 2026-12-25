@@ -18,10 +18,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
-import { scheduleTrainingNextMorning } from '../reminders/app';
+import { scheduleTrainingNextMorning, sendTrainingFeedback } from '../reminders/app';
 import { openTrainingTurn } from '../state/trainingTurn';
+import { isOffline, keptWeek, readTraining } from '../training/offline';
 import {
   colors,
   fontFamily,
@@ -36,6 +36,7 @@ import { announcePolitely } from './announcePolitely';
 import { BackButton } from './BackButton';
 import { Icon } from './Icon';
 import { SquarePen } from './icons';
+import { OfflineBand, useOffline, useOwnOfflineBand, useRereadOnReconnect } from './OfflineBand';
 import { RetryButton, trainingStyles } from './TrainingParts';
 import { useKeyboardShown } from './useKeyboardShown';
 
@@ -60,14 +61,40 @@ interface FeelingRead {
   pains: TrainingPain[];
 }
 
-async function readFeeling(id: string): Promise<FeelingRead> {
-  const [session, pains] = await Promise.all([trainingApi.getSession(id), trainingApi.getPains()]);
+/** The pains to ask about: those followed, and those already noted during the session. */
+function feelingOf(session: TrainingSessionDetail, pains: readonly TrainingPain[]): FeelingRead {
   const noted = new Set(session.painsDuring.map((pain) => pain.painId));
   return {
     session,
     pains: pains.filter((pain) => pain.status === 'active' || noted.has(pain.id)),
   };
 }
+
+/**
+ * Reads the session and the pains; out of reach (#463), from the copy of the week, `null` when it
+ * does not hold the session.
+ */
+async function readFeeling(id: string): Promise<FeelingRead | null> {
+  try {
+    const [session, pains] = await Promise.all([
+      readTraining((api) => api.getSession(id)),
+      readTraining((api) => api.getPains()),
+    ]);
+    return feelingOf(session, pains);
+  } catch (error) {
+    if (!isOffline(error)) throw error;
+    const kept = await keptWeek();
+    const session = kept?.active.sessions.find((one) => one.id === id);
+    if (kept === null || session === undefined) return null;
+    return feelingOf(session, kept.pains ?? []);
+  }
+}
+
+/** Said in place of a session out of reach that the copy of the week does not hold (#463). */
+const NOT_KEPT = 'Cette séance n’est pas sur le téléphone. Elle s’ouvrira avec le réseau.';
+
+/** Said when the feeling waits in the queue, before going back to the session (#463). */
+const KEPT_FOR_LATER = 'Ressenti gardé : il partira avec le réseau.';
 
 function backToSession(): void {
   if (router.canGoBack()) router.back();
@@ -79,12 +106,19 @@ function backToSession(): void {
  * from 1 to 10, the form before it, the pain during it for each pain followed (orange beyond
  * 5/10), and a word. « Enregistrer » sends the feeling, then opens the conversation of the week
  * where Murphy reacts (the turn launched by the app, #333). A feeling already given comes back.
- * Not queued offline: refused or out of reach, it is said, and the screen stays.
+ * Refused, it is said, and the screen stays. Out of reach (#463), the session and the pains come
+ * from the copy of the week, and the feeling waits in the offline queue with the moment it was
+ * given: the screen goes back to the session, done on the phone; the note of the next morning and
+ * Murphy's turn follow once the server takes it (`reminders/app.ts`).
  */
 export function TrainingFeeling({ sessionId }: { sessionId: string | undefined }) {
   const insets = useSafeAreaInsets();
   const [data, setData] = useState<FeelingRead | null>(null);
   const [readError, setReadError] = useState<string | null>(null);
+  // Out of reach and not in the copy of the week (#463).
+  const [notKept, setNotKept] = useState(false);
+  const offline = useOffline();
+  useOwnOfflineBand();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -98,7 +132,8 @@ export function TrainingFeeling({ sessionId }: { sessionId: string | undefined }
     try {
       const value = await readFeeling(sessionId);
       if (!alive.current) return;
-      setData(value);
+      setNotKept(value === null);
+      if (value !== null) setData(value);
       setReadError(null);
     } catch (error) {
       if (alive.current) setReadError(failureMessage(failureOf(error)));
@@ -114,6 +149,11 @@ export function TrainingFeeling({ sessionId }: { sessionId: string | undefined }
       void read();
     }, [read]),
   );
+  // Back with the network, a session that could not be read is read; what is answered stays.
+  const readAgain = useCallback(() => {
+    if (data === null) void read();
+  }, [data, read]);
+  useRereadOnReconnect(readAgain);
 
   return (
     // The keyboard opened, the screen ends at its top edge: the word typed stays in sight (#408).
@@ -124,7 +164,13 @@ export function TrainingFeeling({ sessionId }: { sessionId: string | undefined }
           C’était comment ?
         </Text>
       </View>
-      {data === null && sessionId !== undefined && readError === null && (
+      {offline && (
+        <View style={styles.band}>
+          <OfflineBand />
+        </View>
+      )}
+      {data === null && notKept && <Text style={styles.hint}>{NOT_KEPT}</Text>}
+      {data === null && sessionId !== undefined && readError === null && !notKept && (
         <Text style={styles.hint}>Chargement…</Text>
       )}
       {data === null && (sessionId === undefined || readError !== null) && (
@@ -203,24 +249,36 @@ function FeelingForm({ read, bottomInset }: { read: FeelingRead; bottomInset: nu
     setSaving(true);
     try {
       const word = note.trim();
-      let saved: TrainingSessionDetail;
-      try {
-        saved = await trainingApi.giveFeedback(session.id, {
-          difficulty,
-          form,
-          note: word === '' ? null : word,
-          pains: pains.flatMap((pain) => {
-            const value = painValues[pain.id];
-            return value === undefined ? [] : [{ painId: pain.id, value }];
-          }),
-        });
-      } catch (error) {
-        if (alive.current) say(`Ressenti non enregistré : ${failureMessage(failureOf(error))}`);
+      const sent = await sendTrainingFeedback({
+        kind: 'training-feedback',
+        sessionId: session.id,
+        difficulty,
+        form,
+        note: word === '' ? null : word,
+        pains: pains.flatMap((pain) => {
+          const value = painValues[pain.id];
+          return value === undefined ? [] : [{ painId: pain.id, value }];
+        }),
+        zones: Object.fromEntries(
+          pains.flatMap((pain) =>
+            painValues[pain.id] === undefined ? [] : [[pain.id, pain.zone] as const],
+          ),
+        ),
+        at: new Date().toISOString(),
+      });
+      if (sent.outcome === 'refused') {
+        if (alive.current) say(`Ressenti non enregistré : ${sent.message}`);
+        return;
+      }
+      if (sent.outcome === 'queued') {
+        // Gardé dans la file (#463) : la séance, faite sur le téléphone, le dit sous le bandeau.
+        announcePolitely(KEPT_FOR_LATER);
+        if (alive.current) backToSession();
         return;
       }
       // Seulement après la réponse 200 : le serveur refuse la réponse du lendemain d'une séance
       // pas faite ou d'une douleur pas notée (#335).
-      await scheduleTrainingNextMorning(saved, pains);
+      await scheduleTrainingNextMorning(sent.session, pains);
       // In the place of this screen: going back leads to the session, not to a feeling sent again.
       const opened = await openTrainingTurn(
         { reason: 'session-done', sessionId: session.id },
@@ -434,6 +492,7 @@ const styles = StyleSheet.create({
     fontSize: fontSize.heading,
   },
   hint: { ...trainingStyles.hint, padding: spacing[4] },
+  band: { paddingHorizontal: spacing[4], paddingTop: spacing[3] },
   failed: { padding: spacing[4], gap: spacing[3] },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
   body: { flex: 1 },

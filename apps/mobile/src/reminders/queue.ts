@@ -36,7 +36,8 @@ export type QueuedAction =
     }
   | TrainingSetAction
   | TrainingRunAction
-  | TrainingMorningAction;
+  | TrainingMorningAction
+  | TrainingFeedbackAction;
 
 /**
  * A set of a training session ticked while the server was out of reach (#331): sent again as it
@@ -86,6 +87,29 @@ interface TrainingMorningAction {
   painId: string;
   sessionId: string;
   value: 'better' | 'same' | 'worse';
+  at: string;
+  queuedAt?: number | undefined;
+  refusedAt?: number | undefined;
+}
+
+/**
+ * The feeling given at the end of a session while the server was out of reach (#463): the
+ * difficulty, the form, the note and the pains during. Sent again as it is, with `at`, the moment
+ * it was given — the server replaces the feeling of a session, so a replay never counts it twice.
+ * A feeling given again for the same session replaces the one queued.
+ */
+export interface TrainingFeedbackAction {
+  kind: 'training-feedback';
+  sessionId: string;
+  difficulty: number;
+  form: 'tired' | 'normal' | 'fresh';
+  note: string | null;
+  pains: { painId: string; value: number }[];
+  /**
+   * The names of the pains noted, by id, kept on the phone only: the note of the next morning
+   * names them even when the list of the pains cannot be read at the replay.
+   */
+  zones?: Record<string, string> | undefined;
   at: string;
   queuedAt?: number | undefined;
   refusedAt?: number | undefined;
@@ -152,6 +176,18 @@ const storedActionSchema: z.ZodType<QueuedAction> = z.discriminatedUnion('kind',
     queuedAt: z.number().optional(),
     refusedAt: z.number().optional(),
   }),
+  z.object({
+    kind: z.literal('training-feedback'),
+    sessionId: z.string(),
+    difficulty: z.number(),
+    form: z.enum(['tired', 'normal', 'fresh']),
+    note: z.string().nullable(),
+    pains: z.array(z.object({ painId: z.string(), value: z.number() })),
+    zones: z.record(z.string(), z.string()).optional(),
+    at: z.string(),
+    queuedAt: z.number().optional(),
+    refusedAt: z.number().optional(),
+  }),
 ]);
 
 const storedQueueSchema = z.array(storedActionSchema);
@@ -161,6 +197,13 @@ const storedQueueSchema = z.array(storedActionSchema);
  * the same timer, or the same set of the same exercise of a session.
  */
 function sameOccurrence(left: QueuedAction, right: QueuedAction): boolean {
+  if (left.kind === 'training-feedback' || right.kind === 'training-feedback') {
+    return (
+      left.kind === 'training-feedback' &&
+      right.kind === 'training-feedback' &&
+      left.sessionId === right.sessionId
+    );
+  }
   if (left.kind === 'training-morning' || right.kind === 'training-morning') {
     return (
       left.kind === 'training-morning' &&
@@ -273,19 +316,23 @@ export async function replayActions(
 const QUEUE_LIMIT = 50;
 
 /**
- * The most actions of the training (ticked sets, « Ma sortie », the answers of the next morning)
+ * The most actions of the training (ticked sets, « Ma sortie », the feelings, the answers of the
+ * next morning)
  * the queue holds, counted apart from the reminders (#350): the largest session, 20 exercises ×
  * 20 sets, fits whole offline.
  */
 const TRAINING_QUEUE_LIMIT = 400;
 
-function isTraining(
+/** Whether the action is one of the training's (#350): counted apart, shown on its screens. */
+export function isTraining(
   action: QueuedAction,
-): action is TrainingSetAction | TrainingRunAction | TrainingMorningAction {
+): action is
+  TrainingSetAction | TrainingRunAction | TrainingMorningAction | TrainingFeedbackAction {
   return (
     action.kind === 'training-set' ||
     action.kind === 'training-run' ||
-    action.kind === 'training-morning'
+    action.kind === 'training-morning' ||
+    action.kind === 'training-feedback'
   );
 }
 

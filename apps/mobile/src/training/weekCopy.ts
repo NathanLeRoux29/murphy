@@ -1,8 +1,12 @@
 import {
   trainingActiveProgramResponseSchema,
+  trainingPainSchema,
   trainingProfileResponseSchema,
   type TrainingActiveProgramResponse,
+  type TrainingPain,
   type TrainingProfile,
+  type TrainingSessionDetail,
+  type TrainingSetLog,
 } from '@murphy/shared';
 import { File, Paths } from 'expo-file-system';
 import { z } from 'zod';
@@ -20,6 +24,8 @@ export interface WeekCopy {
   savedAt: string;
   active: TrainingActiveProgramResponse;
   profile: TrainingProfile | null;
+  /** The pains followed; `null` when they were never read with the week. */
+  pains: TrainingPain[] | null;
 }
 
 /** The version of the file: a file of another version is not read. */
@@ -35,6 +41,8 @@ const fileSchema = z.object({
   savedAt: z.iso.datetime(),
   active: trainingActiveProgramResponseSchema,
   profile: trainingProfileResponseSchema.shape.profile,
+  /** Absent from a copy written before them (#463, part C), or never read: `null`. */
+  pains: z.array(trainingPainSchema).nullable().optional(),
 });
 
 export interface WeekCopyStore {
@@ -49,14 +57,23 @@ export interface WeekCopyStore {
    * Keeps `active`, read by the read `started`, in place of the copy — unless the copy in place
    * came from a read started later (a slow read of the page ending after that of a session):
    * the copy never goes back. `profile` left out (a read without it, or whose profile failed),
-   * the copy keeps the one it had. Never fails: a file that cannot be written leaves the copy as
-   * it was.
+   * the copy keeps the one it had; likewise `pains`. Never fails: a file that cannot be written
+   * leaves the copy as it was.
    */
   keepWeek(
     started: number,
     active: TrainingActiveProgramResponse,
     profile?: TrainingProfile | null,
+    pains?: TrainingPain[],
   ): Promise<void>;
+  /**
+   * Puts a set the server took (`log`) in its session, in place of the same set: a set sent from
+   * the queue does not come back unticked without the network. The copy keeps its hour, and a
+   * read started earlier no longer replaces it. Nothing without a copy holding the session.
+   */
+  keepSet(sessionId: string, log: TrainingSetLog): Promise<void>;
+  /** Likewise, a session as the server answered it (a feeling or a run taken: now done). */
+  keepSession(session: TrainingSessionDetail): Promise<void>;
 }
 
 export interface WeekCopyDeps {
@@ -97,8 +114,8 @@ export function createWeekCopy({
       if (!target.exists) return null;
       const parsed = fileSchema.safeParse(JSON.parse(await target.text()));
       if (!parsed.success || parsed.data.server !== address) return null;
-      const { savedAt, active, profile } = parsed.data;
-      return { savedAt, active, profile };
+      const { savedAt, active, profile, pains = null } = parsed.data;
+      return { savedAt, active, profile, pains };
     } catch {
       return null;
     }
@@ -117,31 +134,64 @@ export function createWeekCopy({
     }
   }
 
+  /** Writes `copy` whole, as the copy of the read `started`. */
+  async function save(started: number, address: string, copy: WeekCopy): Promise<void> {
+    const content = { version: VERSION, server: address, ...copy };
+    const target = file();
+    const draft = temporary(target);
+    await draft.write(JSON.stringify(content));
+    await draft.move(target, { overwrite: true });
+    kept = started;
+  }
+
   async function write(
     started: number,
     active: TrainingActiveProgramResponse,
     profile: TrainingProfile | null | undefined,
+    pains: TrainingPain[] | undefined,
   ): Promise<void> {
     if (started <= kept) return;
     try {
       const address = server();
       if (address === null) return;
-      const previous = profile === undefined ? ((await read())?.profile ?? null) : profile;
-      const content = {
-        version: VERSION,
-        server: address,
+      const previous = profile === undefined || pains === undefined ? await read() : null;
+      await save(started, address, {
         savedAt: now().toISOString(),
         active,
-        profile: previous,
-      };
-      const target = file();
-      const draft = temporary(target);
-      await draft.write(JSON.stringify(content));
-      await draft.move(target, { overwrite: true });
-      kept = started;
+        profile: profile === undefined ? (previous?.profile ?? null) : profile,
+        pains: pains ?? previous?.pains ?? null,
+      });
     } catch {
       // Out of reach (a full disk, say): the copy stays as it was, the screen as it is.
     }
+  }
+
+  /** Changes the session `id` of the copy in place; nothing without a copy holding it. */
+  async function patch(
+    started: number,
+    id: string,
+    change: (session: TrainingSessionDetail) => TrainingSessionDetail,
+  ): Promise<void> {
+    try {
+      const address = server();
+      const copy = await read();
+      if (address === null || copy?.active.sessions.some((one) => one.id === id) !== true) return;
+      const active = trainingActiveProgramResponseSchema.safeParse({
+        ...copy.active,
+        sessions: copy.active.sessions.map((one) => (one.id === id ? change(one) : one)),
+      });
+      // A session the week can no longer hold (moved to another week, say): the copy stays.
+      if (!active.success) return;
+      await save(started, address, { ...copy, active: active.data });
+    } catch {
+      // As for a week: the copy stays as it was.
+    }
+  }
+
+  function queued(job: () => Promise<void>): Promise<void> {
+    const next = last.then(job);
+    last = next;
+    return next;
   }
 
   return {
@@ -153,10 +203,29 @@ export function createWeekCopy({
       reads += 1;
       return reads;
     },
-    keepWeek(started, active, profile) {
-      const next = last.then(() => write(started, active, profile));
-      last = next;
-      return next;
+    keepWeek(started, active, profile, pains) {
+      return queued(() => write(started, active, profile, pains));
+    },
+    keepSet(sessionId, log) {
+      reads += 1;
+      const started = reads;
+      return queued(() =>
+        patch(started, sessionId, (session) => ({
+          ...session,
+          setLogs: [
+            ...session.setLogs.filter(
+              (one) =>
+                one.sessionExerciseId !== log.sessionExerciseId || one.setNumber !== log.setNumber,
+            ),
+            log,
+          ],
+        })),
+      );
+    },
+    keepSession(session) {
+      reads += 1;
+      const started = reads;
+      return queued(() => patch(started, session.id, () => session));
     },
   };
 }

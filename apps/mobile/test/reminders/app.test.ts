@@ -13,8 +13,13 @@ import {
   handleInitialResponse,
   remindersSyncDeps,
   respondDeps,
+  queuedTrainingFeedback,
+  queuedTrainingSets,
   scheduleTrainingNextMorning,
+  sendTrainingFeedback,
+  sendTrainingSet,
   setBriefingOpener,
+  setSessionDoneOpener,
   setPainsMorningOpener,
   startReminders,
   setWeekReviewOpener,
@@ -30,7 +35,17 @@ import { useRemindersPermission } from '../../src/reminders/state';
 import { useSettingsStore } from '../../src/settings/store';
 import { reminderCardsStore } from '../../src/state/reminderCards';
 import { Alert, AppState } from 'react-native';
-import { activeProgram, noProgram, profile } from '../trainingFixtures';
+import {
+  activeProgram,
+  knee,
+  noProgram,
+  profile,
+  SQUAT_ROW_ID,
+  squatSetDone,
+  wednesdayGym,
+} from '../trainingFixtures';
+import { weekCopy } from '../../src/training/weekCopy';
+import { useTrainingQueueStore } from '../../src/state/trainingQueue';
 import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
 
 /**
@@ -1574,3 +1589,219 @@ describe('le toucher du corps, appli en arrière-plan sans être tuée (#434)', 
     expect(briefingOpener).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('le ressenti et les séries hors connexion (#463)', () => {
+  const SESSION_PATH = `/training/sessions/${wednesdayGym.id}`;
+  const feeling = {
+    kind: 'training-feedback' as const,
+    sessionId: wednesdayGym.id,
+    difficulty: 7,
+    form: 'normal' as const,
+    note: null,
+    pains: [{ painId: knee.id, value: 3 }],
+    at: '2026-12-30T18:40:00.000Z',
+  };
+  const done = {
+    ...wednesdayGym,
+    status: 'done' as const,
+    painsDuring: [{ painId: knee.id, value: 3 }],
+    feedback: {
+      sessionId: wednesdayGym.id,
+      difficulty: 7,
+      form: 'normal' as const,
+      note: null,
+      at: feeling.at,
+    },
+  };
+
+  /** The server back: it takes the feeling and the sets, and knows the knee. */
+  function online(): void {
+    serve(({ url, init }) => {
+      const path = new URL(url).pathname;
+      if (path === `${SESSION_PATH}/feedback`) return Promise.resolve(json(done));
+      if (path === `${SESSION_PATH}/sets`) {
+        const body = JSON.parse(init.body as string) as { setNumber: number };
+        return Promise.resolve(json(squatSetDone(body.setNumber, 10, 16)));
+      }
+      if (path === '/training/pains') return Promise.resolve(json({ pains: [knee] }));
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      return Promise.reject(new Error(`route inattendue : ${url}`));
+    });
+  }
+
+  function nextMornings(): unknown[] {
+    return [...expoNotificationsMemory.scheduled.values()].filter(
+      (one) => (one.content as { data?: { murphy?: string } }).data?.murphy === 'training-morning',
+    );
+  }
+
+  let leaveScreens: (() => void) | undefined;
+  afterEach(() => {
+    setSessionDoneOpener(undefined);
+    leaveScreens?.();
+    leaveScreens = undefined;
+  });
+
+  it('en ligne, le ressenti part et la séance répondue revient ; rien n’attend', async () => {
+    online();
+    await expect(sendTrainingFeedback(feeling)).resolves.toEqual({
+      outcome: 'sent',
+      session: done,
+    });
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+  });
+
+  it('sans réseau, il attend dans la file, avec l’heure où il a été donné', async () => {
+    const before = useTrainingQueueStore.getState().version;
+    await expect(sendTrainingFeedback(feeling)).resolves.toEqual({ outcome: 'queued' });
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toMatchObject({
+      at: feeling.at,
+      difficulty: 7,
+    });
+    // Les écrans l'apprennent : la file a changé.
+    expect(useTrainingQueueStore.getState().version).toBeGreaterThan(before);
+  });
+
+  it('au retour du réseau, il part, la note du lendemain est programmée, puis Murphy est lancé', async () => {
+    startReminders();
+    const opener = jest.fn(() => Promise.resolve({ ok: true as const, conversationId: 'c' }));
+    setSessionDoneOpener(opener);
+    appStateBecomes('active');
+    leaveScreens = handleInitialResponse();
+    await sendTrainingFeedback(feeling);
+
+    online();
+    await syncAppReminders();
+    await flush();
+
+    expect(seen.map(pathOf)).toContain(`${SESSION_PATH}/feedback`);
+    expect(
+      JSON.parse(
+        seen.find((call) => pathOf(call) === `${SESSION_PATH}/feedback`)?.init.body as string,
+      ),
+    ).toMatchObject({ at: feeling.at });
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+    expect(nextMornings()).toHaveLength(1);
+    expect(opener).toHaveBeenCalledWith(wednesdayGym.id);
+  });
+
+  /** The server back, but its list of the pains does not answer. */
+  function onlineWithoutPains(): void {
+    serve(({ url, init }) => {
+      const path = new URL(url).pathname;
+      if (path === '/training/pains') return Promise.resolve(json({ error: 'panne' }, 500));
+      if (path === `${SESSION_PATH}/feedback`) return Promise.resolve(json(done));
+      if (path === '/reminders') return Promise.resolve(json({ reminders: [] }));
+      if (path === '/timers') return Promise.resolve(json({ timers: [] }));
+      return Promise.reject(new Error(`route inattendue : ${url} ${String(init.method)}`));
+    });
+  }
+
+  it('sans la liste des douleurs ni la copie, la note du lendemain nomme celles du ressenti', async () => {
+    await sendTrainingFeedback({ ...feeling, zones: { [knee.id]: knee.zone } });
+
+    onlineWithoutPains();
+    await syncAppReminders();
+    await flush();
+
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+    expect(nextMornings()).toHaveLength(1);
+    expect(JSON.stringify(nextMornings()[0])).toContain(knee.zone);
+  });
+
+  it('sans aucun nom pour les douleurs notées, la note du lendemain déjà là n’est pas annulée', async () => {
+    await sendTrainingFeedback(feeling);
+    // La note programmée quand le ressenti a été donné, avant la coupure.
+    expoNotificationsMemory.scheduled.set('earlier', {
+      content: { data: { murphy: 'training-morning', sessionId: wednesdayGym.id } },
+      trigger: null,
+    });
+
+    onlineWithoutPains();
+    await syncAppReminders();
+    await flush();
+
+    expect(queuedTrainingFeedback(wednesdayGym.id)).toBeNull();
+    expect(nextMornings()).toHaveLength(1);
+  });
+
+  it('parti pendant que l’appli est en arrière-plan, Murphy est lancé au retour au premier plan', async () => {
+    startReminders();
+    const opener = jest.fn(() => Promise.resolve({ ok: true as const, conversationId: 'c' }));
+    setSessionDoneOpener(opener);
+    leaveScreens = handleInitialResponse();
+    await sendTrainingFeedback(feeling);
+    appStateBecomes('background');
+
+    online();
+    await syncAppReminders();
+    await flush();
+    expect(opener).not.toHaveBeenCalled();
+
+    appStateBecomes('active');
+    await flush();
+    expect(opener).toHaveBeenCalledTimes(1);
+  });
+
+  it('une série prise par le serveur entre dans la copie de la semaine', async () => {
+    await weekCopy.keepWeek(weekCopy.startRead(), activeProgram, profile);
+    online();
+
+    await expect(
+      sendTrainingSet({
+        kind: 'training-set',
+        sessionId: wednesdayGym.id,
+        sessionExerciseId: SQUAT_ROW_ID,
+        setNumber: 1,
+        reps: 10,
+        loadKg: 16,
+        durationSeconds: null,
+        at: '2026-12-30T17:40:00.000Z',
+      }),
+    ).resolves.toEqual({ outcome: 'sent' });
+    expect(queuedTrainingSets(wednesdayGym.id).size).toBe(0);
+
+    await waitForCopy(async () => {
+      const kept = await weekCopy.read();
+      return kept?.active.sessions.find((one) => one.id === wednesdayGym.id)?.setLogs ?? [];
+    }, [squatSetDone(1, 10, 16)]);
+  });
+
+  it('la file dit si de l’entraînement attend ; une synchronisation sans entraînement ne la touche pas', async () => {
+    await sendTrainingFeedback(feeling);
+    expect(useTrainingQueueStore.getState().waiting).toBe(true);
+    online();
+    await syncAppReminders();
+    expect(useTrainingQueueStore.getState().waiting).toBe(false);
+
+    // Rien de l'entraînement n'attend : les écrans ne sont pas redessinés pour rien.
+    const before = useTrainingQueueStore.getState();
+    await syncAppReminders();
+    expect(useTrainingQueueStore.getState()).toBe(before);
+  });
+
+  it('pendant le rejeu, la file dit qu’elle envoie ; puis plus rien', async () => {
+    await sendTrainingFeedback(feeling);
+    online();
+    const sending: boolean[] = [];
+    const unsubscribe = useTrainingQueueStore.subscribe((state) => {
+      sending.push(state.sending);
+    });
+
+    await syncAppReminders();
+    unsubscribe();
+
+    expect(sending).toContain(true);
+    expect(useTrainingQueueStore.getState().sending).toBe(false);
+  });
+});
+
+/** Waits for the copy to read `expected`: its writes follow one another. */
+async function waitForCopy(read: () => Promise<unknown>, expected: unknown): Promise<void> {
+  for (let tries = 0; tries < 20; tries += 1) {
+    await flush();
+    if (JSON.stringify(await read()) === JSON.stringify(expected)) return;
+  }
+  expect(await read()).toEqual(expected);
+}

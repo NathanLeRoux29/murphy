@@ -1,5 +1,6 @@
 import type { RemindersClient } from '../api/reminders';
 import type { TrainingClient } from '../api/training';
+import type { TrainingSessionDetail, TrainingSetLog } from '@murphy/shared';
 
 import { ApiError, failureMessage } from '../api/errors';
 import { applyPlan, planFromPhone, type NotificationsModule } from './notifier';
@@ -12,6 +13,7 @@ import {
   type QueuedAction,
   type QueueStorage,
   type SendOutcome,
+  type TrainingFeedbackAction,
   type TrainingRunAction,
   type TrainingSetAction,
 } from './queue';
@@ -64,10 +66,23 @@ export interface SyncDeps {
   /** Told how the exact alarms stand, for the Rappels page. */
   onExactAlarm(state: ExactAlarmState): void;
   /**
-   * Where the training's actions queued offline are sent: the sets (#331), the runs (#332) and
-   * the answers of the next morning (#335).
+   * Where the training's actions queued offline are sent: the sets (#331), the runs (#332), the
+   * answers of the next morning (#335) and the feelings (#463).
    */
-  training?: Partial<Pick<TrainingClient, 'logSet' | 'logRun' | 'answerNextMorning'>>;
+  training?: Partial<
+    Pick<TrainingClient, 'logSet' | 'logRun' | 'answerNextMorning' | 'giveFeedback'>
+  >;
+  /** Told when the server took a set, with the set it noted: the copy of the week keeps it (#463). */
+  onTrainingSetDone?: (action: TrainingSetAction, log: TrainingSetLog) => void;
+  /** Told when the server took a run, with the session now done (#463). */
+  onTrainingRunDone?: (action: TrainingRunAction, session: TrainingSessionDetail) => void;
+  /**
+   * Told when the server took a feeling, with the session now done (#463): the note of the next
+   * morning and Murphy's turn follow, as after the answer of the feeling's screen.
+   */
+  onTrainingFeedbackDone?: (action: TrainingFeedbackAction, session: TrainingSessionDetail) => void;
+  /** Told when the server refused a queued feeling for good (#463). */
+  onTrainingFeedbackGone?: (action: TrainingFeedbackAction, message: string) => void;
   /** Told when the server refused a queued set for good: the session's screen says so. */
   onTrainingSetGone?: (action: TrainingSetAction, message: string) => void;
   /** Told when the server refused a queued run for good (#332): the session's screen says so. */
@@ -115,7 +130,17 @@ function permissionStateOf(answer: {
 export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<SendOutcome> {
   return async (action) => {
     try {
-      if (action.kind === 'training-morning') {
+      if (action.kind === 'training-feedback') {
+        if (deps.training?.giveFeedback === undefined) return 'unreachable';
+        const session = await deps.training.giveFeedback(action.sessionId, {
+          difficulty: action.difficulty,
+          form: action.form,
+          note: action.note,
+          pains: action.pains,
+          at: action.at,
+        });
+        deps.onTrainingFeedbackDone?.(action, session);
+      } else if (action.kind === 'training-morning') {
         if (deps.training?.answerNextMorning === undefined) return 'unreachable';
         await deps.training.answerNextMorning({
           painId: action.painId,
@@ -125,16 +150,17 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<Send
         });
       } else if (action.kind === 'training-run') {
         if (deps.training?.logRun === undefined) return 'unreachable';
-        await deps.training.logRun(action.sessionId, {
+        const session = await deps.training.logRun(action.sessionId, {
           distanceMeters: action.distanceMeters,
           durationSeconds: action.durationSeconds,
           elevationGainMeters: action.elevationGainMeters,
           intervalsDone: action.intervalsDone,
           note: action.note,
         });
+        deps.onTrainingRunDone?.(action, session);
       } else if (action.kind === 'training-set') {
         if (deps.training?.logSet === undefined) return 'unreachable';
-        await deps.training.logSet(action.sessionId, {
+        const log = await deps.training.logSet(action.sessionId, {
           sessionExerciseId: action.sessionExerciseId,
           setNumber: action.setNumber,
           reps: action.reps,
@@ -142,6 +168,7 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<Send
           durationSeconds: action.durationSeconds,
           at: action.at,
         });
+        deps.onTrainingSetDone?.(action, log);
       } else if (action.kind === 'reminder-done')
         await deps.reminders.doneReminder(action.reminderId, action.dueAt);
       else if (action.kind === 'reminder-snooze') {
@@ -155,6 +182,9 @@ export function senderOf(deps: SyncDeps): (action: QueuedAction) => Promise<Send
         }
         if (action.kind === 'training-run' && error instanceof ApiError) {
           deps.onTrainingRunGone?.(action, failureMessage(error.failure));
+        }
+        if (action.kind === 'training-feedback' && error instanceof ApiError) {
+          deps.onTrainingFeedbackGone?.(action, failureMessage(error.failure));
         }
         return 'gone';
       }

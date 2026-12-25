@@ -718,6 +718,23 @@ describe('TrainingStore', () => {
       expect(db.training.painHistory(back.id)?.logs).toEqual([]);
     });
 
+    it('keeps the hour sent with a feeling queued offline (#463), for it and its pains', () => {
+      const { gym: planned } = seedProgram();
+      const knee = db.training.createPain({ zone: 'Genou droit' });
+
+      const read = db.training.giveFeedback(planned.id, {
+        difficulty: 6,
+        form: 'normal',
+        pains: [{ painId: knee.id, value: 3 }],
+        at: '2026-12-14T18:40:00.000Z',
+      });
+
+      expect(read.feedback?.at).toBe('2026-12-14T18:40:00.000Z');
+      expect(db.training.painHistory(knee.id)?.logs).toEqual([
+        expect.objectContaining({ moment: 'during', at: '2026-12-14T18:40:00.000Z' }),
+      ]);
+    });
+
     it('notes neither a run nor a feeling on a skipped session', () => {
       const { gym: planned, run: running } = seedProgram();
       db.training.reschedule(planned.id, { action: 'skip' });

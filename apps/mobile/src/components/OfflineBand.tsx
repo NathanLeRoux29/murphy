@@ -6,7 +6,7 @@ import { useConversationStore } from '../state/conversations';
 import { useOfflineBandStore } from '../state/offlineBand';
 import { colors, fontFamily, fontSize, iconSize, radii, spacing } from '../theme';
 import { Icon } from './Icon';
-import { WifiOff } from './icons';
+import { RefreshCw, WifiOff } from './icons';
 
 /**
  * The discreet band « Hors connexion » of the training (#463, mockup sections 1, 2 and 6), at the
@@ -28,6 +28,25 @@ export function OfflineBand({ detail }: { detail?: string | null }) {
         Hors connexion
         {detail != null && <Text style={styles.detail}>{` · ${detail}`}</Text>}
       </Text>
+    </View>
+  );
+}
+
+/**
+ * The band while what waited leaves, the network back (#463, mockup section 5): « Envoi de 3
+ * séries… ». It goes once everything has left.
+ */
+export function SendingBand({ text }: { text: string }) {
+  return (
+    <View
+      testID="sending-band"
+      accessible
+      accessibilityLabel={text}
+      accessibilityLiveRegion="polite"
+      style={[styles.band, styles.sending]}
+    >
+      <Icon icon={RefreshCw} size={iconSize.small} color={colors.accent} />
+      <Text style={styles.sendingText}>{text}</Text>
     </View>
   );
 }
@@ -84,4 +103,11 @@ const styles = StyleSheet.create({
     fontSize: fontSize.caption,
   },
   detail: { color: colors.textSecondary, fontFamily: fontFamily.medium },
+  sending: { backgroundColor: colors.accentDim },
+  sendingText: {
+    flexShrink: 1,
+    color: colors.textStrong,
+    fontFamily: fontFamily.semiBold,
+    fontSize: fontSize.caption,
+  },
 });

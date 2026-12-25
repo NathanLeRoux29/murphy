@@ -615,9 +615,9 @@ describe('onglet Semaine', () => {
     });
 
     await screen.findByRole('button', { name: 'Pas pu actualiser. Réessayer' });
-    // L'onglet a lui aussi relu, et échoué.
+    // L'onglet a lui aussi relu, et échoué ; la page lit aussi les douleurs, pour la copie (#463).
     await waitFor(() => {
-      expect(painReads()).toBe(before + 1);
+      expect(painReads()).toBe(before + 2);
     });
     await act(async () => {
       await Promise.resolve();
@@ -1015,7 +1015,8 @@ describe('onglet Profil', () => {
   });
 
   it('dit l’échec de la lecture des douleurs, et « Réessayer » la refait', async () => {
-    const state: TrainingServer = { ...defaultServer(), pains: OFFLINE };
+    // Une erreur du serveur : sans réseau, l'onglet le dit autrement (#463).
+    const state: TrainingServer = { ...defaultServer(), pains: SERVER_ERROR };
     await openScreen(state);
     await openTab('Profil');
 
@@ -1165,12 +1166,12 @@ describe('sans réseau (#463)', () => {
   /** Wednesday 30 December 2026, 18:02 at Kiritimati: when the copy was kept. */
   const KEPT_AT = new Date('2026-12-30T04:02:00Z');
 
-  async function keepWeek(): Promise<void> {
+  async function keepWeek(pains?: TrainingPain[]): Promise<void> {
     jest.setSystemTime(KEPT_AT);
     // The copy is tied to the server of the Réglages: those of the tests.
     const { settings } = useSettingsStore.getState();
     useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });
-    await weekCopy.keepWeek(weekCopy.startRead(), activeProgram, profile);
+    await weekCopy.keepWeek(weekCopy.startRead(), activeProgram, profile, pains);
     useSettingsStore.setState({ settings });
   }
 
@@ -1195,6 +1196,40 @@ describe('sans réseau (#463)', () => {
     await waitFor(async () => {
       expect(await weekCopy.read()).toMatchObject({ active: activeProgram, profile });
     });
+  });
+
+  it('chaque lecture réussie garde aussi les douleurs, pour le ressenti et le Profil (#463 C)', async () => {
+    await openScreen();
+
+    await waitFor(async () => {
+      expect(await weekCopy.read()).toMatchObject({ pains: [knee, back, resolvedPain] });
+    });
+  });
+
+  it('l’onglet Profil, sans réseau, montre les douleurs gardées sans redire l’échec du réseau', async () => {
+    await keepWeek([knee, back, resolvedPain]);
+    await openScreen(offlineServer());
+
+    await openTab('Profil');
+
+    expect(await screen.findByText(knee.zone)).toBeOnTheScreen();
+    expect(screen.getByText(back.zone)).toBeOnTheScreen();
+    // Une douleur résolue n'est plus suivie.
+    expect(screen.queryByText(resolvedPain.zone)).toBeNull();
+    expect(screen.queryByText(/Murphy fait dodo/)).toBeNull();
+    expect(screen.queryByTestId('training-tab-failed')).toBeNull();
+    expect(band()).toHaveTextContent(/^Hors connexion$/);
+  });
+
+  it('sans douleurs gardées, l’onglet Profil dit qu’elles s’afficheront avec le réseau', async () => {
+    await keepWeek();
+    await openScreen(offlineServer());
+
+    await openTab('Profil');
+
+    expect(await screen.findByText('Les douleurs s’afficheront avec le réseau.')).toBeOnTheScreen();
+    expect(screen.queryByText(/Murphy fait dodo/)).toBeNull();
+    expect(screen.queryByTestId('training-tab-failed')).toBeNull();
   });
 
   it('l’onglet Semaine s’affiche depuis la copie, avec « Hors connexion · semaine gardée… »', async () => {

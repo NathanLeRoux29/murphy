@@ -497,6 +497,153 @@ describe('l’émetteur des réponses du lendemain matin (#335)', () => {
   });
 });
 
+describe('ce que le serveur a pris, reporté dans la copie de la semaine (#463)', () => {
+  const SESSION_ID = '44444444-4444-4444-8444-444444444444';
+
+  it('une série prise donne la série notée par le serveur', async () => {
+    const log = { id: 'log', setNumber: 2 };
+    const done: unknown[] = [];
+    const built = build({
+      training: { logSet: () => Promise.resolve(log as never) },
+      onTrainingSetDone: (action, noted) => {
+        done.push([action.setNumber, noted]);
+      },
+    });
+    await senderOf(built.deps)({
+      kind: 'training-set',
+      sessionId: SESSION_ID,
+      sessionExerciseId: '55555555-5555-4555-8555-555555555555',
+      setNumber: 2,
+      reps: 8,
+      loadKg: 16,
+      durationSeconds: null,
+      at: '2026-12-30T17:40:00.000Z',
+    });
+    expect(done).toEqual([[2, log]]);
+  });
+
+  it('une sortie prise donne la séance, désormais faite', async () => {
+    const session = { id: SESSION_ID, status: 'done' };
+    const done: unknown[] = [];
+    const built = build({
+      training: { logRun: () => Promise.resolve(session as never) },
+      onTrainingRunDone: (_action, answered) => {
+        done.push(answered);
+      },
+    });
+    await senderOf(built.deps)({
+      kind: 'training-run',
+      sessionId: SESSION_ID,
+      distanceMeters: null,
+      durationSeconds: 1_800,
+      elevationGainMeters: null,
+      intervalsDone: null,
+      note: null,
+    });
+    expect(done).toEqual([session]);
+  });
+});
+
+describe('l’émetteur des ressentis (#463)', () => {
+  const action = {
+    kind: 'training-feedback' as const,
+    sessionId: '44444444-4444-4444-8444-444444444444',
+    difficulty: 7,
+    form: 'tired' as const,
+    note: 'dur',
+    pains: [{ painId: '77777777-7777-4777-8777-777777777777', value: 3 }],
+    at: '2026-12-30T18:40:00.000Z',
+    queuedAt: 1,
+  };
+
+  it('envoie le ressenti avec l’heure où il a été donné, et dit la séance répondue', async () => {
+    const sent: unknown[] = [];
+    const answered: unknown[] = [];
+    const session = { id: action.sessionId, status: 'done' };
+    const built = build({
+      training: {
+        giveFeedback: (sessionId, feedback) => {
+          sent.push([sessionId, feedback]);
+          return Promise.resolve(session as never);
+        },
+      },
+      onTrainingFeedbackDone: (queued, detail) => {
+        answered.push([queued.sessionId, detail]);
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('done');
+    expect(sent).toEqual([
+      [
+        action.sessionId,
+        {
+          difficulty: 7,
+          form: 'tired',
+          note: 'dur',
+          pains: action.pains,
+          at: '2026-12-30T18:40:00.000Z',
+        },
+      ],
+    ]);
+    expect(answered).toEqual([[action.sessionId, session]]);
+  });
+
+  it('un refus définitif le retire et le dit ; hors ligne, il attend', async () => {
+    const gone: unknown[] = [];
+    const refusal = new ApiError({
+      kind: 'server',
+      status: 404,
+      code: 'not_found',
+      message: 'Séance introuvable.',
+    });
+    const built = build({
+      training: { giveFeedback: () => Promise.reject(refusal) },
+      onTrainingFeedbackGone: (queued, message) => {
+        gone.push([queued.sessionId, message]);
+      },
+    });
+    await expect(senderOf(built.deps)(action)).resolves.toBe('gone');
+    expect(gone).toEqual([[action.sessionId, 'Séance introuvable.']]);
+
+    const offline = build({
+      training: { giveFeedback: () => Promise.reject(new ApiError({ kind: 'offline' })) },
+    });
+    await expect(senderOf(offline.deps)(action)).resolves.toBe('unreachable');
+    await expect(senderOf(build({}).deps)(action)).resolves.toBe('unreachable');
+  });
+
+  it('rejouée, la file garde l’ordre : les séries d’abord, puis le ressenti', async () => {
+    const order: string[] = [];
+    const built = build({
+      training: {
+        logSet: () => {
+          order.push('série');
+          return Promise.resolve({} as never);
+        },
+        giveFeedback: () => {
+          order.push('ressenti');
+          return Promise.resolve({} as never);
+        },
+      },
+    });
+    built.queue.value = JSON.stringify([
+      {
+        kind: 'training-set',
+        sessionId: action.sessionId,
+        sessionExerciseId: '55555555-5555-4555-8555-555555555555',
+        setNumber: 1,
+        reps: 8,
+        loadKg: 16,
+        durationSeconds: null,
+        at: '2026-12-30T17:40:00.000Z',
+      },
+      action,
+    ]);
+    await syncReminders(built.deps);
+    expect(order).toEqual(['série', 'ressenti']);
+    expect(JSON.parse(built.queue.get() ?? '[]')).toEqual([]);
+  });
+});
+
 describe('l’autorisation des notifications', () => {
   it('est dite accordée à qui suit l’état', async () => {
     const built = build();
