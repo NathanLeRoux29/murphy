@@ -1,5 +1,6 @@
 import type { GoogleConnectOutcome } from '@murphy/shared';
 import type { Db } from '../db/client.js';
+import { GMAIL_KEY } from '../db/settings.js';
 import { NEVER } from '../timers.js';
 import { GoogleError, type GoogleHttp } from './http.js';
 import { createGoogleOAuth, grantedRights, revokeGoogleToken, type GoogleClient } from './oauth.js';
@@ -74,17 +75,20 @@ export type ForgetOutcome = 'revoked' | 'alreadyGone' | 'failed' | 'none';
  * Revokes the refresh token at Google, then forgets the connection, even when Google does not
  * answer (`failed`: the owner should then withdraw the access from the Google account). Google
  * answers 400 to the revocation of a token it no longer knows: the access is already gone
- * (withdrawn from the account), not an outage. Any other failure is one. Needs no client.
+ * (withdrawn from the account), not an outage. Any other failure is one. The notifications of
+ * the important mails are turned off with it: a new connection never turns them on by itself.
+ * Needs no client.
  */
 export async function forgetConnection({
   db,
   http,
   oauthUrl,
 }: {
-  db: Pick<Db, 'googleConnection'>;
+  db: Pick<Db, 'googleConnection' | 'settings'>;
   http: GoogleHttp;
   oauthUrl?: string | undefined;
 }): Promise<ForgetOutcome> {
+  db.settings.put(GMAIL_KEY, JSON.stringify({ alerts: false }));
   const connection = db.googleConnection.get();
   if (connection === undefined) return 'none';
   const outcome = await revokeGoogleToken({ http, oauthUrl }, connection.refreshToken, NEVER).then(

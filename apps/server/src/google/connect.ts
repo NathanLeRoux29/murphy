@@ -263,8 +263,9 @@ export async function connectGoogle({
 }
 
 /**
- * Disconnects Google, its calendar and Gmail: revokes the refresh token at Google, then forgets the connection, even
- * when Google does not answer (the command then says what to do). Resolves with the exit code.
+ * Disconnects Google, its calendar and Gmail: revokes the refresh token at Google, then forgets
+ * the connection, even when Google does not answer (the command then says what to do), and turns
+ * the notifications of the mails off. Resolves with the exit code.
  */
 export async function disconnectGoogle({
   db,
@@ -272,7 +273,7 @@ export async function disconnectGoogle({
   oauthUrl,
   timers,
 }: {
-  db: Pick<Db, 'googleConnection'>;
+  db: Pick<Db, 'googleConnection' | 'settings'>;
   io: CommandIo;
   oauthUrl?: string;
   timers?: Timers;

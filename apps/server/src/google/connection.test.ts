@@ -9,6 +9,8 @@ import {
 } from '../../test/fakeGoogle.js';
 import { migrationsFolder } from '../../test/helpers.js';
 import { createDb, type Db } from '../db/client.js';
+import { GMAIL_KEY } from '../db/settings.js';
+import { readGmailSettings } from '../gmail/watch.js';
 import { exchangeConsent, forgetConnection } from './connection.js';
 import { createGoogleHttp } from './http.js';
 import { consentAddress, createPkce } from './oauth.js';
@@ -167,6 +169,15 @@ describe('forgetConnection', () => {
       expect(db.googleConnection.get()).toBeUndefined();
     },
   );
+
+  it('turns the notifications of the mails off: a new connection never turns them on', async () => {
+    fake.refreshTokens.push('faux-rafraichir');
+    save();
+    db.settings.put(GMAIL_KEY, JSON.stringify({ alerts: true }));
+    fake.failures.push('error');
+    expect(await forget()).toBe('failed');
+    expect(readGmailSettings(db).alerts).toBe(false);
+  });
 
   it('says none, without asking Google, when there is no connection', async () => {
     expect(await forget()).toBe('none');

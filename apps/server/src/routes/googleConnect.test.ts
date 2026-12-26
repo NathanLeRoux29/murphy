@@ -14,6 +14,7 @@ import {
   type FakeGoogle,
 } from '../../test/fakeGoogle.js';
 import { buildTestApp, type TestAppOverrides } from '../../test/helpers.js';
+import { GMAIL_KEY } from '../db/settings.js';
 
 const REDIRECT = 'https://ton-pc.exemple.ts.net/google/callback';
 const GOOGLE_ENV = {
@@ -262,9 +263,16 @@ describe('the connection of Google from the app', () => {
       const test = await app();
       fake.refreshTokens.push('faux-rafraichir');
       save(test);
+      test.db.settings.put(GMAIL_KEY, JSON.stringify({ alerts: true }));
       expect(await test.disconnect()).toBe('revoked');
       expect(fake.revoked).toEqual(['faux-rafraichir']);
       expect(test.db.googleConnection.get()).toBeUndefined();
+      const status = await test.app.inject({
+        method: 'GET',
+        url: '/google/status',
+        headers: test.authHeaders,
+      });
+      expect(status.json()).toMatchObject({ state: 'disconnected', mailAlerts: false });
     });
 
     it('says alreadyGone when Google had already withdrawn it (400)', async () => {
