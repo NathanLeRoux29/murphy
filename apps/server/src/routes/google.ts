@@ -5,7 +5,7 @@ import type {
   GoogleStatusResponse,
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
-import type { Config } from '../config.js';
+import { GOOGLE_CALLBACK_PATH, type Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { AppError } from '../errors.js';
 import { readGmailSettings } from '../gmail/watch.js';
@@ -112,7 +112,7 @@ export const googleRoutes: FastifyPluginCallback<GoogleRoutesOptions> = (
    * app with the id of the attempt, never the code nor the `state`.
    */
   app.get(
-    '/google/callback',
+    GOOGLE_CALLBACK_PATH,
     {
       // A HEAD would run the exchange as well: GET only.
       exposeHeadRoute: false,
