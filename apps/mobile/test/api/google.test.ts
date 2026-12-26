@@ -150,3 +150,75 @@ describe('googleApi.putGmailSettings', () => {
     });
   });
 });
+
+describe('googleApi.connect', () => {
+  const started = {
+    id: 'tentative-0123456789',
+    address: 'https://accounts.google.com/o/oauth2/v2/auth?state=etat',
+  };
+
+  it('envoie POST /google/connect sans corps, et rend la tentative', async () => {
+    const { client, calls } = setup(() => json(started));
+
+    await expect(client.connect()).resolves.toEqual(started);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(`${BASE}/google/connect`);
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.body).toBeUndefined();
+    expect(new Headers(calls[0]?.init.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('garde le message du serveur pour une 409 (serveur non préparé)', async () => {
+    const { client } = setup(() => envelope(409, 'conflict', 'Pas préparé.'));
+
+    await expectFailure(client.connect(), {
+      kind: 'server',
+      status: 409,
+      code: 'conflict',
+      message: 'Pas préparé.',
+    });
+  });
+
+  it('donne invalid-response pour une adresse qui n’en est pas une', async () => {
+    const { client } = setup(() => json({ ...started, address: 'javascript:alert(1)' }));
+
+    await expectFailure(client.connect(), { kind: 'invalid-response' });
+  });
+});
+
+describe('googleApi.attempt', () => {
+  it('lit GET /google/connect/:id, l’id encodé, et rend le résultat', async () => {
+    const { client, calls } = setup(() => json({ outcome: 'connected' }));
+
+    await expect(client.attempt('a/b c')).resolves.toBe('connected');
+
+    expect(calls[0]?.url).toBe(`${BASE}/google/connect/a%2Fb%20c`);
+    expect(calls[0]?.init.method).toBe('GET');
+  });
+
+  it('donne invalid-response pour un résultat inconnu', async () => {
+    const { client } = setup(() => json({ outcome: 'peut-etre' }));
+
+    await expectFailure(client.attempt('x'), { kind: 'invalid-response' });
+  });
+});
+
+describe('googleApi.disconnect', () => {
+  it('envoie DELETE /google/connection, et rend ce que Google a répondu', async () => {
+    const { client, calls } = setup(() => json({ result: 'failed' }));
+
+    await expect(client.disconnect()).resolves.toBe('failed');
+
+    expect(calls[0]?.url).toBe(`${BASE}/google/connection`);
+    expect(calls[0]?.init.method).toBe('DELETE');
+  });
+
+  it('donne offline pour une erreur réseau', async () => {
+    const { client } = setup(() => {
+      throw new TypeError('Network request failed');
+    });
+
+    await expectFailure(client.disconnect(), { kind: 'offline' });
+  });
+});

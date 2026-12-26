@@ -44,7 +44,7 @@ const GMAIL_BOX =
 const EXPIRED_BOX =
   'Google a retiré l’accès de Murphy (mot de passe changé, accès retiré depuis ton compte Google, ou accès trop ancien). Refais la connexion Google depuis le PC, avec le guide d’installation : cet écran passera à « Connecté » tout seul.';
 const DISCONNECTED_BOX =
-  'Murphy n’a pas encore accès à Google. La connexion se fait une seule fois, depuis le PC : le guide d’installation explique les étapes. Rien à faire dans l’appli : cet écran passera à « Connecté » tout seul.';
+  'La connexion depuis l’appli n’est pas encore préparée sur le serveur. Le guide d’installation explique comment, une seule fois sur le PC (environ 10 minutes). En attendant, la commande du PC marche toujours.';
 
 const CONNECTED_AT = '2026-12-20T09:30:00.000Z';
 const CONNECTED = {
@@ -273,7 +273,7 @@ describe('écran Réglages › Google (#442)', () => {
     expect(alertsSwitch()).toBeDisabled();
   });
 
-  it('non connecté (ou Google non configuré sur le serveur) : l’encadré du guide, sans note de compte', async () => {
+  it('non connecté, serveur pas préparé (ou Google non configuré) : l’encadré du guide, sans note de compte', async () => {
     googleServer(DISCONNECTED);
     await openScreen();
 
@@ -286,7 +286,7 @@ describe('écran Réglages › Google (#442)', () => {
     expect(screen.getByTestId('google-box')).toHaveStyle({ backgroundColor: colors.userBubble });
     expect(alertsSwitch()).toBeDisabled();
     expect(screen.queryByText(ACCOUNT_NOTE)).toBeNull();
-    // Aucun bouton « Connecter » : l'accès à Google reste sur le PC.
+    // Aucun bouton « Connecter » : serveur pas préparé, l'accès à Google reste sur le PC.
     expect(screen.queryByText(/\bConnecter\b/)).toBeNull();
   });
 

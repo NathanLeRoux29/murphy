@@ -18,8 +18,9 @@ interface GoogleRowState {
 /**
  * The state of the line (maquette de Gmail, partie 1): « Connecté » in green, « Gmail non
  * connecté » for a connection that holds the calendar alone, « Accès expiré », both in yellow,
- * and « Non connecté · voir le guide » in grey (never connected, or Google not configured on the
- * server: the route says `disconnected` for both).
+ * and « Non connecté » in grey (never connected, or Google not configured on the server: the
+ * route says `disconnected` for both), with « · voir le guide » while the server is not prepared
+ * for the connection from the app (#503).
  */
 function rowStateOf(status: GoogleStatusResponse): GoogleRowState {
   switch (status.state) {
@@ -35,12 +36,14 @@ function rowStateOf(status: GoogleStatusResponse): GoogleRowState {
     case 'expired':
       return { text: 'Accès expiré', a11y: 'accès expiré', color: colors.warning, dot: false };
     case 'disconnected':
-      return {
-        text: 'Non connecté · voir le guide',
-        a11y: 'non connecté, voir le guide',
-        color: colors.textSecondary,
-        dot: false,
-      };
+      return status.appConnect
+        ? { text: 'Non connecté', a11y: 'non connecté', color: colors.textSecondary, dot: false }
+        : {
+            text: 'Non connecté · voir le guide',
+            a11y: 'non connecté, voir le guide',
+            color: colors.textSecondary,
+            dot: false,
+          };
   }
 }
 
