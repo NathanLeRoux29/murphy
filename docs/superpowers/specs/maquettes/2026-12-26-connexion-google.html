@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connexion Google depuis l’appli : maquette</title>
+<!-- Maquette de #503 (associer le compte Google plus simplement), à valider par le propriétaire.
+     Décidé le 2026-12-26 : un bouton « Connecter Google » dans Réglages › Google ; la page de Google s'ouvre
+     dans le navigateur du téléphone et revient seule, par l'adresse HTTPS de Tailscale du serveur (dans le réseau
+     Tailscale seulement, jamais Funnel) ; changer de compte et se déconnecter aussi depuis l'appli ; les commandes
+     du PC restent en secours. Aucune requête externe : police du système, icônes Lucide (ISC) en SVG.
+     Couleurs et tailles d'après apps/mobile/src/theme.ts et app/google-settings.tsx. Adresses inventées.
+     La page de Google est dessinée de façon schématique : ce n'est pas une copie de l'écran réel. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--face:#2E1065;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--bad-line2:#5A2323;--ok:#86EFAC;--ok-bg:#052E16;--warn:#FCD34D;--warn-bg:#2A2206}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.note code,.note2 code{font-size:12px;color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:600px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong)}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+/* écran Google (app/google-settings.tsx) */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.card.off{opacity:.4}
+.gstate{display:flex;align-items:center;gap:8px;min-height:52px;padding:0 14px;border-bottom:1px solid var(--line);font-size:16px;font-weight:600;color:var(--strong)}
+.gstate .d{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.gstate .d.grey{background:var(--muted)}
+.gstate .d.warn{background:var(--warn)}
+.gstate.grey{color:var(--muted)}
+.gstate.warn{color:var(--warn)}
+.gstate .s{margin-left:auto;font-size:13px;font-weight:500;color:var(--ok)}
+.gstate .s.warn{color:var(--warn)}
+.gstate .s.mail{color:var(--muted);max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sec{font-size:13px;font-weight:700;color:var(--muted);padding:10px 14px 0}
+.caps{list-style:none;margin:0;padding:2px 14px 6px}
+.caps li{display:flex;align-items:flex-start;gap:10px;padding:8px 0;font-size:15px;font-weight:600;color:var(--ink);border-top:1px solid var(--line)}
+.caps li:first-child{border-top:0}
+.caps li>.i{width:16px;height:16px;color:var(--ok);flex:none;margin-top:3px}
+.caps li.no{color:var(--muted)}
+.caps li.no>.i{color:var(--muted)}
+.caps small{display:block;font-size:13px;font-weight:400;color:var(--muted)}
+.caps li>.i.chv{margin-left:auto;color:var(--muted)}
+.opt-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:0 14px}
+.opt-row .n{color:var(--strong);font-weight:600;font-size:16px}
+.sw{margin-left:auto;width:52px;height:32px;border-radius:16px;background:var(--accent);position:relative;flex:none}
+.sw::after{content:"";position:absolute;top:4px;left:24px;width:24px;height:24px;border-radius:12px;background:var(--face)}
+.sw.offs{background:var(--line2)}
+.sw.offs::after{left:4px;background:var(--muted)}
+.expl{margin:2px 4px 0;color:var(--muted);font-size:15px}
+.small{margin:0 4px;font-size:13px;color:var(--muted)}
+.warnbox{display:flex;gap:8px;align-items:flex-start;background:var(--warn-bg);color:var(--warn);border-radius:8px;padding:10px 12px;font-size:14px;font-weight:600;line-height:1.45}
+.warnbox .i{width:16px;height:16px;flex:none;margin-top:3px}
+.greybox{background:var(--bubble);color:var(--ink);border-radius:8px;padding:10px 12px;font-size:14px;font-weight:500;line-height:1.45}
+.badline{color:var(--danger);font-weight:500;font-size:15px;margin:0 4px}
+.okline{display:flex;gap:8px;align-items:center;background:var(--ok-bg);color:var(--ok);border-radius:8px;padding:10px 12px;font-size:14px;font-weight:600}
+.okline .i{width:16px;height:16px;flex:none}
+/* boutons */
+.btn1{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border-radius:8px;background:#fff;color:#000;font-weight:700;font-size:16px}
+.btn1 .i{width:18px;height:18px}
+.btn1.busy{opacity:.6}
+.btn2{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;border:1px solid var(--line2);border-radius:8px;color:var(--strong);font-weight:600;font-size:16px}
+.btn2 .i{width:16px;height:16px}
+.btnd{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;color:var(--danger);font-weight:600;font-size:16px}
+.spin{width:16px;height:16px;border-radius:50%;border:2.5px solid #0002;border-top-color:#000;flex:none}
+.foot{margin-top:auto;display:flex;flex-direction:column;gap:6px}
+/* feuille de confirmation */
+.scrim{position:absolute;inset:0;background:#000b}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:1px solid var(--line2);border-radius:18px 18px 0 0;padding:18px 16px 20px;display:flex;flex-direction:column;gap:10px}
+.sheet .st{font-size:18px;font-weight:800;color:var(--strong)}
+.sheet p{margin:0;color:var(--ink);font-size:15px}
+.sheet ul{margin:0;padding-left:20px;color:var(--muted);font-size:14px}
+.sheet .bts{display:flex;gap:8px;margin-top:6px}
+.sheet .bts>div{flex:1}
+.btnD{display:flex;align-items:center;justify-content:center;min-height:44px;border-radius:8px;background:var(--bad-bg);border:1px solid var(--bad-line2);color:var(--bad-soft);font-weight:600;font-size:16px}
+/* navigateur (rendu schématique) */
+.browser{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 10px;border-radius:10px;background:var(--bubble);font-size:13px;color:var(--muted)}
+.browser .i{width:16px;height:16px;flex:none}
+.browser .u{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+.gpage{flex:1;border-radius:12px;background:#f3f3f3;color:#1f1f1f;padding:20px 18px;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.gpage .gt{font-size:20px;font-weight:600;color:#1f1f1f}
+.gpage .acct{display:flex;align-items:center;gap:10px;padding:10px;border:1px solid #d0d0d0;border-radius:10px;background:#fff}
+.gpage .av{width:32px;height:32px;border-radius:50%;background:#7c5cd6;color:#fff;display:grid;place-items:center;font-weight:700}
+.gpage .chk{display:flex;gap:10px;align-items:flex-start}
+.gpage .box{width:18px;height:18px;border-radius:3px;background:#2f5bd3;flex:none;margin-top:2px;display:grid;place-items:center;color:#fff}
+.gpage .box .i{width:14px;height:14px;stroke-width:3}
+.gpage .gb{margin-top:auto;display:flex;justify-content:flex-end;gap:10px}
+.gpage .gb span{padding:8px 16px;border-radius:18px;font-weight:600}
+.gpage .gb .p{background:#2f5bd3;color:#fff}
+.gpage .muted{color:#5f5f5f;font-size:13px}
+.done{flex:1;border-radius:12px;background:var(--surface);border:1px solid var(--line2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:20px}
+.done .i{width:36px;height:36px;color:var(--ok)}
+.done b{color:var(--strong);font-size:17px}
+.done span{color:var(--muted);font-size:14px}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul,.note2 ol{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.safe{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:14px 18px;border:1px solid #14532D;border-radius:12px;background:var(--ok-bg);color:var(--ok);max-width:900px;font-weight:600}
+.safe .i{width:22px;height:22px;flex:none;margin-top:1px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="external" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+<symbol id="circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Connecter Google depuis l’appli</h1>
+<p class="lead">Maquette de <b>#503</b>. Aujourd’hui, la connexion Google se fait sur le PC : une commande dans le terminal, puis l’adresse de retour à recoller. Demain, <b>un bouton dans Réglages › Google</b> : la page de Google s’ouvre sur le téléphone, puis Murphy revient tout seul, connecté. Changer de compte et se déconnecter se font aussi dans l’appli. Adresses inventées ; la page de Google est schématique.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Un bouton « Connecter Google »</b> dans Réglages › Google. La page de Google s’ouvre dans le navigateur du téléphone, et revient seule à Murphy.</li>
+<li><b>Le retour passe par l’adresse HTTPS de Tailscale</b> du serveur, joignable seulement par tes appareils (jamais Funnel).</li>
+<li><b>Une préparation unique sur le PC</b>, environ 10 minutes, guidée : activer le HTTPS de Tailscale et créer un client Google de type « Web ».</li>
+<li><b>Changer de compte et se déconnecter</b> se font aussi depuis l’appli, la déconnexion après une confirmation.</li>
+<li><b>Les commandes du PC restent</b> en secours.</li>
+</ul>
+</div>
+
+<div class="safe"><svg class="i" aria-hidden="true"><use href="#shield-check"/></svg><span>Seul le serveur garde l’accès Google. Le téléphone ne voit jamais de jeton ni de code de Google, et une page de retour ne sert qu’une fois, pendant 10 minutes.</span></div>
+
+<ul class="toc">
+<li><a href="#connecter">1. Connecter</a></li>
+<li><a href="#gerer">2. Changer de compte, se déconnecter</a></li>
+<li><a href="#cas">3. Cas particuliers</a></li>
+<li><a href="#preparer">4. Préparation sur le PC</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. CONNECTER ======================= -->
+<h2 id="connecter">1. Connecter</h2>
+<p class="lead">Trois étapes : le bouton, la page de Google, le retour dans Murphy.</p>
+<div class="row">
+
+<div><h3>Non connecté</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate grey"><span class="d grey"></span>Non connecté</div>
+<div class="sec">Ce que Murphy pourra faire</div>
+<ul class="caps">
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Agenda</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Gmail : lire et chercher</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Brouillons</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Envoi</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Rangement</span></li>
+</ul>
+</div>
+<div class="btn1"><svg class="i"><use href="#external"/></svg>Connecter Google</div>
+<p class="small">La page de Google s’ouvre dans ton navigateur. Choisis ton compte, puis accepte en laissant cochés l’agenda et Gmail.</p>
+<div class="card off">
+<div class="opt-row"><span class="n">Notifications des mails importants</span><span class="sw offs"></span></div>
+</div>
+</div>
+<p class="note">Le bouton remplace l’encadré gris d’aujourd’hui (« La connexion se fait une seule fois, depuis le PC… »).</p>
+</div>
+
+<div><h3>La page de Google</h3>
+<div class="phone">
+<div class="browser"><svg class="i"><use href="#x"/></svg><svg class="i"><use href="#lock"/></svg><span class="u">accounts.google.com</span></div>
+<div class="gpage">
+<div class="gt">Murphy veut accéder à ton compte Google</div>
+<div class="acct"><span class="av">T</span><span>ton.adresse@exemple.fr</span></div>
+<div class="chk"><span class="box"><svg class="i"><use href="#check"/></svg></span><span>Voir, modifier, partager et supprimer tous les agendas</span></div>
+<div class="chk"><span class="box"><svg class="i"><use href="#check"/></svg></span><span>Lire, rédiger et envoyer des e-mails, et les ranger</span></div>
+<p class="muted">Avant cette page, Google prévient : « Google n’a pas validé cette application ». Touche <b>Paramètres avancés</b> › <b>Accéder à Murphy (non sécurisé)</b>. C’est normal pour une appli personnelle.</p>
+<div class="gb"><span>Annuler</span><span class="p">Continuer</span></div>
+</div>
+</div>
+<p class="note">C’est la vraie page de Google, ouverte dans un onglet du navigateur par-dessus Murphy (ce n’est pas une page de Murphy). La croix en haut à gauche ferme l’onglet et revient à Murphy sans rien changer.</p>
+</div>
+
+<div><h3>De retour dans Murphy</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="okline"><svg class="i"><use href="#circle-check"/></svg>Google connecté : agenda et Gmail.</div>
+<div class="card">
+<div class="gstate"><span class="d"></span>Connecté<span class="s mail">ton.adresse@exemple.fr</span></div>
+<div class="sec">Ce que Murphy peut faire</div>
+<ul class="caps">
+<li><svg class="i"><use href="#check"/></svg><span>Agenda<small>lire, et écrire après ta confirmation</small></span><svg class="i chv"><use href="#chev"/></svg></li>
+<li><svg class="i"><use href="#check"/></svg><span>Gmail : lire et chercher<small>avec les pièces jointes PDF et Word</small></span></li>
+<li><svg class="i"><use href="#check"/></svg><span>Brouillons<small>enregistrés dans Gmail, après ta confirmation</small></span></li>
+<li><svg class="i"><use href="#check"/></svg><span>Envoi<small>mail par mail, après ta confirmation</small></span></li>
+<li><svg class="i"><use href="#check"/></svg><span>Rangement<small>lu, archiver, libellés, corbeille, après ta confirmation</small></span></li>
+</ul>
+</div>
+<div class="card">
+<div class="opt-row"><span class="n">Notifications des mails importants</span><span class="sw offs"></span></div>
+</div>
+</div>
+<p class="note">Une fois que tu as touché « Continuer », le navigateur passe par l’adresse Tailscale du serveur : le serveur enregistre la connexion, et l’onglet se referme sur Murphy. La ligne verte reste jusqu’à ce que tu quittes l’écran. <b>Nouveau :</b> l’adresse du compte s’affiche à la place de « depuis le 20 déc. », pour savoir quel compte est branché. Les notifications restent coupées : tu les allumes toi-même.</p>
+</div>
+
+</div>
+
+<!-- ======================= 2. GÉRER ======================= -->
+<h2 id="gerer">2. Changer de compte, se déconnecter</h2>
+<p class="lead">En bas de l’écran, à la place de « Pour changer de compte ou te déconnecter : depuis le PC… ».</p>
+<div class="row">
+
+<div><h3>Connecté</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate"><span class="d"></span>Connecté<span class="s mail">ton.adresse@exemple.fr</span></div>
+<div class="sec">Ce que Murphy peut faire</div>
+<ul class="caps">
+<li><svg class="i"><use href="#check"/></svg><span>Agenda<small>lire, et écrire après ta confirmation</small></span><svg class="i chv"><use href="#chev"/></svg></li>
+<li><svg class="i"><use href="#check"/></svg><span>Gmail, brouillons, envoi, rangement<small>après ta confirmation</small></span></li>
+</ul>
+</div>
+<div class="card">
+<div class="opt-row"><span class="n">Notifications des mails importants</span><span class="sw"></span></div>
+</div>
+<p class="expl">Murphy relève ta boîte toutes les 5 minutes environ et te prévient de ce qui compte, d’après ce qu’il sait de toi.</p>
+<div class="foot">
+<div class="btn2"><svg class="i"><use href="#refresh"/></svg>Changer de compte</div>
+<div class="btnd">Déconnecter Google</div>
+</div>
+</div>
+<p class="note">La liste « Ce que Murphy peut faire » est raccourcie ici pour la place ; elle ne change pas. <b>« Changer de compte »</b> rouvre la page de Google, qui propose de choisir le compte. La nouvelle connexion remplace l’ancienne seulement quand Google a dit oui : si tu annules, l’ancienne reste.</p>
+</div>
+
+<div><h3>Confirmer la déconnexion</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate"><span class="d"></span>Connecté<span class="s mail">ton.adresse@exemple.fr</span></div>
+</div>
+<div class="scrim"></div>
+<div class="sheet">
+<div class="st">Déconnecter Google ?</div>
+<p>Murphy n’aura plus accès à ton agenda ni à tes mails.</p>
+<ul>
+<li>l’accès est retiré chez Google et effacé du serveur ;</li>
+<li>les notifications des mails s’arrêtent ;</li>
+<li>les cartes d’agenda ou de mail encore en attente ne pourront plus être faites.</li>
+</ul>
+<p class="small" style="margin:0">Tu pourras te reconnecter quand tu veux.</p>
+<div class="bts"><div class="btn2">Annuler</div><div class="btnD">Déconnecter</div></div>
+</div>
+</div>
+<p class="note">La même chose que la commande <code>google:disconnect</code> du PC. Rien n’est effacé dans Gmail ni dans l’agenda.</p>
+</div>
+
+<div><h3>Déconnecté</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="okline"><svg class="i"><use href="#circle-check"/></svg>Google déconnecté.</div>
+<div class="card">
+<div class="gstate grey"><span class="d grey"></span>Non connecté</div>
+<div class="sec">Ce que Murphy pourra faire</div>
+<ul class="caps">
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Agenda</span></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Gmail, brouillons, envoi, rangement</span></li>
+</ul>
+</div>
+<div class="btn1"><svg class="i"><use href="#external"/></svg>Connecter Google</div>
+</div>
+<p class="note">Si Google ne répond pas au moment du retrait, la connexion est quand même effacée du serveur, et l’écran le dit : « Google n’a pas pu être prévenu : retire aussi Murphy depuis ton compte Google (Sécurité › Applications tierces) ».</p>
+</div>
+
+</div>
+
+<!-- ======================= 3. CAS PARTICULIERS ======================= -->
+<h2 id="cas">3. Cas particuliers</h2>
+<div class="row">
+
+<div><h3>Gmail décoché sur la page de Google</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate"><span class="d"></span>Connecté<span class="s warn">Gmail non connecté</span></div>
+<div class="sec">Ce que Murphy peut faire</div>
+<ul class="caps">
+<li><svg class="i"><use href="#check"/></svg><span>Agenda<small>lire, et écrire après ta confirmation</small></span><svg class="i chv"><use href="#chev"/></svg></li>
+<li class="no"><svg class="i"><use href="#ban"/></svg><span>Gmail, brouillons, envoi, rangement</span></li>
+</ul>
+</div>
+<div class="warnbox"><svg class="i" aria-hidden="true"><use href="#triangle-alert"/></svg><span>Gmail n’a pas été autorisé. Pour l’ouvrir à Murphy, reconnecte-toi et laisse la case de Gmail cochée. L’agenda marche d’ici là.</span></div>
+<div class="btn1"><svg class="i"><use href="#external"/></svg>Reconnecter Google</div>
+</div>
+<p class="note">Sans la case de l’agenda, rien n’est enregistré : « L’accès à l’agenda n’a pas été accordé : reconnecte-toi en laissant la case de l’agenda cochée. »</p>
+</div>
+
+<div><h3>Accès expiré</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate warn"><span class="d warn"></span>Accès expiré</div>
+</div>
+<div class="warnbox"><svg class="i" aria-hidden="true"><use href="#triangle-alert"/></svg><span>Google a retiré l’accès de Murphy (mot de passe changé, accès retiré depuis ton compte Google, ou accès trop ancien). Reconnecte-toi pour le rendre.</span></div>
+<div class="btn1"><svg class="i"><use href="#external"/></svg>Reconnecter Google</div>
+<div class="btnd">Déconnecter Google</div>
+</div>
+<p class="note">Avant, il fallait aller sur le PC. La ligne « Google » des Réglages reste jaune (« Accès expiré ») tant que ce n’est pas fait.</p>
+</div>
+
+<div><h3>Refusé, annulé, ou en panne</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate grey"><span class="d grey"></span>Non connecté</div>
+</div>
+<div class="btn1"><svg class="i"><use href="#external"/></svg>Connecter Google</div>
+<p class="badline">Connexion non terminée : rien n’a changé.</p>
+<p class="small">Les autres messages possibles, à la même place :</p>
+<ul class="small" style="padding-left:20px;margin-top:-4px">
+<li>« Accès refusé sur la page de Google : rien n’a changé. »</li>
+<li>« Google ne répond pas : réessaie dans un instant. »</li>
+<li>« La page de Google a expiré (10 minutes) : recommence. »</li>
+<li>« Murphy fait dodo… » (serveur injoignable), comme partout.</li>
+</ul>
+</div>
+<p class="note">« Connexion non terminée » s’affiche quand tu fermes l’onglet ou que tu reviens à Murphy sans avoir fini. Si une connexion était déjà là, elle reste.</p>
+</div>
+
+<div><h3>Pas encore préparé</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Google</span></div>
+<div class="card">
+<div class="gstate grey"><span class="d grey"></span>Non connecté</div>
+</div>
+<div class="greybox">La connexion depuis l’appli n’est pas encore préparée sur le serveur. Le guide d’installation explique comment, une seule fois sur le PC (environ 10 minutes). En attendant, la commande du PC marche toujours.</div>
+</div>
+<p class="note">Le bouton n’apparaît pas tant que le serveur n’a pas son adresse de retour HTTPS. C’est aussi l’état d’un serveur sans Google configuré du tout : le texte dit alors seulement de suivre le guide.</p>
+</div>
+
+</div>
+
+<!-- ======================= 4. PRÉPARATION ======================= -->
+<h2 id="preparer">4. Préparation unique sur le PC</h2>
+<p class="lead">Je te guiderai pas à pas le moment venu. Pour savoir ce qui t’attend :</p>
+<div class="note2">
+<ol>
+<li><b>Tailscale</b> : dans la console d’administration de Tailscale (DNS), active <b>HTTPS Certificates</b>. Puis, sur le PC : <code>tailscale serve --bg 3000</code>. Le serveur devient joignable à <code>https://ton-pc.exemple.ts.net</code>, <b>seulement depuis tes appareils Tailscale</b> (ce n’est pas Funnel). Le nom de la machine apparaît dans les registres publics des certificats, mais le serveur reste fermé à Internet.</li>
+<li><b>Google Cloud</b> : dans le projet Murphy, <b>Clients › Créer un client</b> de type <b>Application Web</b>, avec l’adresse de retour <code>https://ton-pc.exemple.ts.net/google/callback</code>. Copie l’ID et le code secret.</li>
+<li><b>Fichier d’environnement du conteneur</b> : remplace les deux identifiants Google par ceux du nouveau client, ajoute l’adresse de retour, puis recrée le conteneur.</li>
+<li>Dans l’appli : Réglages › Google › <b>Connecter Google</b>. Il faudra te reconnecter une fois, parce que l’ancien accès appartenait à l’ancien client.</li>
+</ol>
+<p class="small" style="margin-top:10px">L’adresse du serveur dans l’appli ne change pas (<code>http://100.x.y.z:3000</code>) : l’adresse HTTPS ne sert qu’au retour de Google.</p>
+</div>
+
+<!-- ======================= POINTS À VALIDER ======================= -->
+<div class="note2" id="valider" style="margin-top:64px">
+<h2>Points à valider</h2>
+<ul>
+<li><b>Un seul client Google, de type Web</b>, à la place de l’actuel « Application de bureau ». La commande du PC écoute alors une adresse de retour locale fixe (<code>http://127.0.0.1:8765</code>), ajoutée au même client. Cela évite deux clients à gérer.</li>
+<li><b>L’adresse du compte</b> s’affiche sur la ligne d’état, à la place de la date de connexion.</li>
+<li><b>Les notifications ne s’allument pas toutes seules</b> après une connexion.</li>
+<li><b>La déconnexion efface quand même la connexion du serveur</b> si Google ne répond pas, et dit d’aller retirer l’accès dans le compte Google.</li>
+<li><b>Le bouton n’apparaît que si le serveur est préparé</b> ; sinon, un encadré gris renvoie au guide.</li>
+<li><b>Hors de ce sujet</b> : plusieurs comptes Google (c’est #504, plusieurs utilisateurs) et les services MCP, qui ont déjà leur propre écran.</li>
+</ul>
+</div>
+</main>
+</body>
+</html>
