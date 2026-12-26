@@ -203,6 +203,25 @@ describe('startServer', { timeout: 20_000 }, () => {
       }
     });
 
+    it('disconnects from the app on the Google given', async () => {
+      const google = await startFakeGoogle();
+      onTestFinished(() => google.close());
+      const server = await start(googleEnv, { googleOAuthUrl: google.oauthUrl });
+      google.refreshTokens.push('faux-rafraichir-app');
+      const command = createDb(dbPath, {
+        migrationsFolder: MIGRATIONS_FOLDER,
+        recoverInterrupted: false,
+      });
+      command.googleConnection.save({ refreshToken: 'faux-rafraichir-app', scope: CALENDAR_SCOPE });
+      command.close();
+      const response = await fetch(`http://127.0.0.1:${String(server.port)}/google/connection`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${TEST_TOKEN}` },
+      });
+      expect(await response.json()).toEqual({ result: 'revoked' });
+      expect(google.revoked).toEqual(['faux-rafraichir-app']);
+    });
+
     it('is disconnected without GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET', async () => {
       const server = await start({ GOOGLE_CLIENT_ID: '', GOOGLE_CLIENT_SECRET: ' ' });
       expect(await status(server)).toEqual({ state: 'disconnected' });

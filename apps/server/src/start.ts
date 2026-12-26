@@ -152,6 +152,9 @@ export async function startServer(
       ]),
       ...(calendar === undefined ? {} : { calendar }),
       ...(gmail === undefined ? {} : { gmail: { client: gmail.client, account: gmail.account } }),
+      ...(options.googleOAuthUrl === undefined
+        ? {}
+        : { googleEndpoints: { oauthUrl: options.googleOAuthUrl } }),
       ...(options.extraRoutes === undefined ? {} : { extraRoutes: options.extraRoutes }),
       ...(options.mcpNetwork === undefined ? {} : { mcpNetwork: options.mcpNetwork }),
       onShutdownDeadline: () => {

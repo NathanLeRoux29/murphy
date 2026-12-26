@@ -1,0 +1,1 @@
+ALTER TABLE `google_connection` ADD `email` text;

@@ -112,6 +112,11 @@ export interface AppDeps {
    * reading of the inbox then never reads anything.
    */
   gmail?: { client: GmailClient; account: GmailAccount };
+  /**
+   * Google's OAuth endpoints and consent page for the connection from the app and the
+   * disconnection: a fake Google's in the tests and the end-to-end server, Google's own by default.
+   */
+  googleEndpoints?: { oauthUrl?: string; consentUrl?: string };
   options?: Partial<AppOptions>;
   loggerStream?: LogStream;
   /** The version `GET /health` gives; `serverVersion(process.env)` by default. */
@@ -335,7 +340,11 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(greetingRoutes, { greetings });
   await app.register(briefingRoutes, { db: deps.db });
   await app.register(calendarRoutes, { db: deps.db, calendar: deps.calendar, timers });
-  await app.register(googleRoutes, { db: deps.db, configured: deps.config.google !== null });
+  await app.register(googleRoutes, {
+    db: deps.db,
+    google: deps.config.google,
+    ...deps.googleEndpoints,
+  });
   await app.register(mailAlertRoutes, {
     db: deps.db,
     configured: deps.config.google !== null,

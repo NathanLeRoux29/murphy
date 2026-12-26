@@ -389,6 +389,11 @@ export const googleConnection = sqliteTable(
     scope: text('scope').notNull(),
     state: text('state', { enum: ['connected', 'expired'] }).notNull(),
     connectedAt: integer('connected_at').notNull(),
+    /**
+     * The address of the account, read at the connection when Google verified it; `null` when
+     * unknown (connections made before it was read).
+     */
+    email: text('email'),
   },
   (table) => [
     check('google_connection_single_row', sql`${table.id} = 1`),

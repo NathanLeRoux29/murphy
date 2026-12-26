@@ -253,6 +253,13 @@
       "when": 1798131315380,
       "tag": "0035_memory_events_replaced_by_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "6",
+      "when": 1798278412360,
+      "tag": "0036_google_connection_email",
+      "breakpoints": true
     }
   ]
 }

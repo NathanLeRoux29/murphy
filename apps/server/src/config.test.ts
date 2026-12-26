@@ -152,6 +152,7 @@ describe('loadConfig', () => {
       GITHUB_REPO: 'valeur-depot-secret',
       GOOGLE_CLIENT_ID: 'valeur identifiant secret',
       GOOGLE_CLIENT_SECRET: 'valeur secret secret',
+      GOOGLE_REDIRECT_URL: 'valeur-retour-secret',
       VOICE_STT_URL: 'valeur-stt-secret',
       VOICE_STT_MODEL: 'valeur modele secret',
       VOICE_TTS_URL: 'valeur-tts-secret',
@@ -309,6 +310,7 @@ describe('loadConfig', () => {
       expect(config.google).toEqual({
         clientId: 'identifiant-factice.apps.example',
         clientSecret: 'secret-factice',
+        redirectUrl: null,
       });
       expect(Object.isFrozen(config.google)).toBe(true);
     });
@@ -333,6 +335,60 @@ describe('loadConfig', () => {
         expect(message).toBe(`Configuration invalide : ${name} (ne doit pas contenir d'espace)`);
       },
     );
+  });
+
+  describe('GOOGLE_REDIRECT_URL', () => {
+    const google = {
+      GOOGLE_CLIENT_ID: 'identifiant-factice.apps.example',
+      GOOGLE_CLIENT_SECRET: 'secret-factice',
+    };
+    const RETURN = 'https://ton-pc.exemple.ts.net/google/callback';
+
+    it('is null when unset: the connection from the app is not available', () => {
+      expect(loadConfig({ ...validEnv, ...google }).google?.redirectUrl).toBeNull();
+      expect(
+        loadConfig({ ...validEnv, ...google, GOOGLE_REDIRECT_URL: '  ' }).google?.redirectUrl,
+      ).toBeNull();
+    });
+
+    it.each([
+      [RETURN, RETURN],
+      [`  ${RETURN}  `, RETURN],
+      ['HTTPS://Ton-PC.Exemple.TS.NET/google/callback', RETURN],
+      [
+        'https://ton-pc.exemple.ts.net:8443/google/callback',
+        'https://ton-pc.exemple.ts.net:8443/google/callback',
+      ],
+    ])('accepts %j, written back as %j', (raw, expected) => {
+      const config = loadConfig({ ...validEnv, ...google, GOOGLE_REDIRECT_URL: raw });
+      expect(config.google?.redirectUrl).toBe(expected);
+    });
+
+    it.each([
+      ['http://ton-pc.exemple.ts.net/google/callback', 'doit être une URL https'],
+      ['ftp://ton-pc.exemple.ts.net/google/callback', 'doit être une URL https'],
+      ['pas une adresse', 'doit être une URL https'],
+      ['https:///google/callback', "doit avoir un nom d'hôte"],
+      [
+        'https://moi:mdp@ton-pc.exemple.ts.net/google/callback',
+        "ne doit pas contenir d'identifiants",
+      ],
+      ['https://ton-pc.exemple.ts.net/google/callback?x=1', 'ne doit pas contenir de paramètres'],
+      ['https://ton-pc.exemple.ts.net/google/callback#x', 'ne doit pas contenir de paramètres'],
+      ['https://ton-pc.exemple.ts.net', 'doit finir par /google/callback'],
+      ['https://ton-pc.exemple.ts.net/google/callback/', 'doit finir par /google/callback'],
+      ['https://ton-pc.exemple.ts.net/murphy/google/callback', 'doit finir par /google/callback'],
+    ])('refuses %j, without showing it', (raw, problem) => {
+      expect(messageOf({ ...validEnv, ...google, GOOGLE_REDIRECT_URL: raw })).toBe(
+        `Configuration invalide : GOOGLE_REDIRECT_URL (${problem})`,
+      );
+    });
+
+    it('is refused without the Google client, naming the variable missing', () => {
+      expect(messageOf({ ...validEnv, GOOGLE_REDIRECT_URL: RETURN })).toBe(
+        'Configuration invalide : GOOGLE_CLIENT_ID (manquante : va avec GOOGLE_REDIRECT_URL), GOOGLE_CLIENT_SECRET (manquante : va avec GOOGLE_REDIRECT_URL)',
+      );
+    });
   });
 
   describe('MCP_RUNNER_URL and MCP_RUNNER_TOKEN', () => {

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { Server } from 'node:http';
+import { createServer, Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,8 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_EMAIL,
+  FAKE_GOOGLE_EMAIL_SCOPE,
   FAKE_GOOGLE_GMAIL_SCOPE,
   startFakeGoogle,
   type FakeGoogle,
@@ -15,6 +18,7 @@ import { migrationsFolder } from '../../test/helpers.js';
 import { manualTimers } from '../../test/timers.js';
 import { createDb, type Db } from '../db/client.js';
 import {
+  CONNECT_PORT,
   CONSENT_WAIT_MS,
   connectGoogle,
   disconnectGoogle,
@@ -77,7 +81,8 @@ describe('google:connect', () => {
     await fake.close();
   });
 
-  function connect(term: ReturnType<typeof terminal>, timers = manualTimers()) {
+  // A port the system picks, unless a test asks for the fixed one: never two tests on 8765.
+  function connect(term: ReturnType<typeof terminal>, timers = manualTimers(), port = 0) {
     return connectGoogle({
       db,
       google,
@@ -85,6 +90,7 @@ describe('google:connect', () => {
       oauthUrl: fake.oauthUrl,
       consentUrl: fake.consentUrl,
       timers,
+      port,
     });
   }
 
@@ -108,31 +114,60 @@ describe('google:connect', () => {
     expect(await running).toBe(0);
     expect(db.googleConnection.get()).toEqual({
       refreshToken: fake.refreshTokens[0],
-      scope: `${FAKE_GOOGLE_CALENDAR_SCOPE} ${FAKE_GOOGLE_GMAIL_SCOPE}`,
+      scope: `${FAKE_GOOGLE_CALENDAR_SCOPE} ${FAKE_GOOGLE_GMAIL_SCOPE} openid ${FAKE_GOOGLE_EMAIL_SCOPE}`,
       state: 'connected',
       connectedAt: 5_000,
+      email: FAKE_GOOGLE_EMAIL,
     });
     expect(term.printed.at(-1)).toBe('Google connecté : agenda et Gmail.');
     expect(term.listening()).toBe(false);
   });
 
-  it('listens on 127.0.0.1 only, on a port the system picks', async () => {
+  it('listens on 127.0.0.1 only, on the fixed port 8765 a Web client declares', async () => {
     const listen = vi.spyOn(Server.prototype, 'listen');
     const term = terminal();
-    const running = connect(term);
+    const running = connectGoogle({
+      db,
+      google,
+      io: term.io,
+      oauthUrl: fake.oauthUrl,
+      consentUrl: fake.consentUrl,
+      timers: manualTimers(),
+    });
     const consent = await consentOf(term);
-    expect(listen).toHaveBeenCalledWith(0, '127.0.0.1', expect.any(Function));
+    expect(CONNECT_PORT).toBe(8765);
+    expect(listen).toHaveBeenCalledWith(8765, '127.0.0.1', expect.any(Function));
+    expect(consent.searchParams.get('redirect_uri')).toBe('http://127.0.0.1:8765');
     await fetch(consent);
     expect(await running).toBe(0);
   });
 
-  it('asks for the calendar and Gmail rights together', async () => {
+  it('stops at once, and says what to do, when the port is already taken', async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { port } = other.address() as AddressInfo;
+    try {
+      const term = terminal();
+      expect(await connect(term, manualTimers(), port)).toBe(1);
+      expect(term.printed).toEqual([
+        `Le port ${String(port)} est déjà pris : ferme l’autre commande google:connect, puis relance.`,
+      ]);
+      expect(term.opened).toEqual([]);
+      expect(term.listening()).toBe(false);
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
+  it('asks for the calendar and Gmail rights together, and the address of the account', async () => {
     const term = terminal();
     const running = connect(term);
     const consent = await consentOf(term);
     expect(consent.searchParams.get('scope')?.split(' ')).toEqual([
       FAKE_GOOGLE_CALENDAR_SCOPE,
       FAKE_GOOGLE_GMAIL_SCOPE,
+      'openid',
+      'email',
     ]);
     await fetch(consent);
     expect(await running).toBe(0);
@@ -148,7 +183,7 @@ describe('google:connect', () => {
     );
     expect(await running).toBe(0);
     expect(db.googleConnection.get()).toMatchObject({
-      scope: FAKE_GOOGLE_CALENDAR_SCOPE,
+      scope: `${FAKE_GOOGLE_CALENDAR_SCOPE} openid ${FAKE_GOOGLE_EMAIL_SCOPE}`,
       state: 'connected',
     });
     expect(term.printed.at(-1)).toBe(
@@ -462,7 +497,7 @@ describe('runGoogleCommand', { timeout: 20_000 }, () => {
     };
   }
 
-  const seams = () => ({ oauthUrl: fake.oauthUrl, consentUrl: fake.consentUrl });
+  const seams = () => ({ oauthUrl: fake.oauthUrl, consentUrl: fake.consentUrl, port: 0 });
 
   it('connects into the base of DB_PATH, readable by its owner only', async () => {
     const term = terminal();

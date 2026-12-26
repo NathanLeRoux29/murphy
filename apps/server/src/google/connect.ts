@@ -4,17 +4,15 @@ import type { AddressInfo } from 'node:net';
 import { ConfigError, loadConfig } from '../config.js';
 import { createDb, type Db } from '../db/client.js';
 import { MIGRATIONS_FOLDER } from '../migrations.js';
-import { NEVER, systemTimers, type Timers } from '../timers.js';
-import { createGoogleHttp, GoogleError, type GoogleHttp } from './http.js';
+import { systemTimers, type Timers } from '../timers.js';
 import {
-  consentAddress,
-  createGoogleOAuth,
-  createPkce,
-  grantedRights,
-  newState,
-  revokeGoogleToken,
-  type GoogleClient,
-} from './oauth.js';
+  exchangeConsent,
+  forgetConnection,
+  isConnected,
+  type ConsentOutcome,
+} from './connection.js';
+import { createGoogleHttp } from './http.js';
+import { consentAddress, createPkce, newState, type GoogleClient } from './oauth.js';
 
 /** How long `google:connect` waits for the answer of the consent page. */
 export const CONSENT_WAIT_MS = 5 * 60_000;
@@ -24,6 +22,12 @@ const REPLY_WAIT_MS = 10_000;
 
 /** The only address the local server listens on: never reachable from another machine. */
 const LOOPBACK = '127.0.0.1';
+
+/**
+ * The fixed port of the local address (`http://127.0.0.1:8765`): a Web client accepts only the
+ * return addresses it declares, a desktop client any port of the loopback.
+ */
+export const CONNECT_PORT = 8765;
 
 /** The terminal of a command. */
 export interface CommandIo {
@@ -42,7 +46,10 @@ interface ConsentAnswer {
   reply?: (message: string) => Promise<void>;
 }
 
-const MESSAGES = {
+const MESSAGES: Record<
+  ConsentOutcome | 'timeout' | 'notReturnAddress' | 'otherConnection',
+  string
+> = {
   connected: 'Google connecté : agenda et Gmail.',
   connectedWithoutGmail:
     "Agenda Google connecté. Gmail n'a pas été autorisé : relance la commande et coche Gmail pour l'ouvrir à Murphy.",
@@ -60,7 +67,7 @@ const MESSAGES = {
     "Ce n'est pas l'adresse de retour : colle l'adresse complète de la barre du navigateur (elle contient « code= » et « state= »).",
   otherConnection:
     'Cette adresse ne vient pas de cette connexion : colle celle de la dernière page ouverte.',
-} as const;
+};
 
 /** What the browser shows once back: never a token nor a code. */
 const PAGES = {
@@ -70,6 +77,14 @@ const PAGES = {
   denied: "Accès refusé : rien n'a changé. Tu peux fermer cette page.",
   failed: 'La connexion a échoué : regarde le terminal.',
 } as const;
+
+/** The page the browser shows for each outcome. */
+function pageOf(outcome: ConsentOutcome): keyof typeof PAGES {
+  if (outcome === 'connected' || outcome === 'connectedWithoutGmail' || outcome === 'denied') {
+    return outcome;
+  }
+  return 'failed';
+}
 
 /** The two states are the same, compared in constant time. */
 function sameState(given: string | null, expected: string): boolean {
@@ -127,13 +142,13 @@ function pastedQuery(line: string): URLSearchParams | undefined {
 }
 
 /**
- * Connects the owner's Google account, its calendar and Gmail: prints the address of Google's consent page and tries to
- * open it, then waits, 5 minutes at most, for its answer on a local address (`127.0.0.1`, a port
- * the system picks, the `redirect_uri`) or pasted in the terminal (the browser of the PC cannot
- * reach a container). The answer must bring the `state` back. The code is exchanged, with its PKCE
- * verifier, for a refresh token, stored only with the calendar right (Gmail may be missing:
- * the command then says how to grant it). Resolves with the exit code;
- * nothing printed holds a token, a code or the secret.
+ * Connects the owner's Google account, its calendar and Gmail: prints the address of Google's
+ * consent page and tries to open it, then waits, 5 minutes at most, for its answer on a local
+ * address (`127.0.0.1`, port `CONNECT_PORT` unless a test gives another, the `redirect_uri`) or
+ * pasted in the terminal (the browser of the PC cannot reach a container). The answer must bring
+ * the `state` back. The code is exchanged, with its PKCE verifier, for a refresh token, stored
+ * only with the calendar right (Gmail may be missing: the command then says how to grant it).
+ * Resolves with the exit code; nothing printed holds a token, a code or the secret.
  */
 export async function connectGoogle({
   db,
@@ -142,6 +157,7 @@ export async function connectGoogle({
   oauthUrl,
   consentUrl,
   timers = systemTimers,
+  port = CONNECT_PORT,
 }: {
   db: Pick<Db, 'googleConnection'>;
   google: GoogleClient;
@@ -149,6 +165,8 @@ export async function connectGoogle({
   oauthUrl?: string;
   consentUrl?: string;
   timers?: Timers;
+  /** `0`: a port the system picks, for the tests. */
+  port?: number;
 }): Promise<number> {
   const { verifier, challenge } = createPkce();
   const state = newState();
@@ -171,10 +189,18 @@ export async function connectGoogle({
     waiting = false;
     settle({ query: url.searchParams, reply: (text) => page(res, 200, text, timers) });
   });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, LOOPBACK, resolve);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, LOOPBACK, resolve);
+    });
+  } catch (caught) {
+    if ((caught as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw caught;
+    io.print(
+      `Le port ${String(port)} est déjà pris : ferme l’autre commande google:connect, puis relance.`,
+    );
+    return 1;
+  }
   const redirectUri = `http://${LOOPBACK}:${String((server.address() as AddressInfo).port)}`;
   const stopListening = io.onLine((line) => {
     if (!waiting) return;
@@ -221,9 +247,9 @@ export async function connectGoogle({
       verifier,
       redirectUri,
     });
-    await answer.reply?.(PAGES[outcome.page]);
-    io.print(MESSAGES[outcome.message]);
-    return outcome.message === 'connected' || outcome.message === 'connectedWithoutGmail' ? 0 : 1;
+    await answer.reply?.(PAGES[pageOf(outcome)]);
+    io.print(MESSAGES[outcome]);
+    return isConnected(outcome) ? 0 : 1;
   } finally {
     stopListening();
     timers.clearTimeout(timer);
@@ -237,66 +263,9 @@ export async function connectGoogle({
 }
 
 /**
- * Exchanges the code of the answer of the consent page, and stores the connection when it is
- * complete. A refusal of Google (`disconnected`) is not a failure of Google: the code is no longer
- * valid, the connection is simply not stored, and the command says to start over.
- */
-async function exchangeConsent(
-  query: URLSearchParams,
-  {
-    db,
-    google,
-    http,
-    oauthUrl,
-    verifier,
-    redirectUri,
-  }: {
-    db: Pick<Db, 'googleConnection'>;
-    google: GoogleClient;
-    http: GoogleHttp;
-    oauthUrl?: string | undefined;
-    verifier: string;
-    redirectUri: string;
-  },
-): Promise<{ message: keyof typeof MESSAGES; page: keyof typeof PAGES }> {
-  const error = query.get('error');
-  const code = query.get('code');
-  if (error === 'access_denied') return { message: 'denied', page: 'denied' };
-  if (error !== null || code === null) return { message: 'refusedByGoogle', page: 'failed' };
-  const oauth = createGoogleOAuth({
-    google,
-    http,
-    ...(oauthUrl === undefined ? {} : { oauthUrl }),
-  });
-  let exchange: { refreshToken: string | null; scopes: string[] };
-  try {
-    exchange = await oauth.exchangeCode({ code, verifier, redirectUri }, NEVER);
-  } catch (caught) {
-    const refused = caught instanceof GoogleError && caught.reason === 'disconnected';
-    return { message: refused ? 'codeRefused' : 'unavailable', page: 'failed' };
-  }
-  const rights = grantedRights(exchange.scopes.join(' '));
-  if (!rights.calendar) return { message: 'noCalendarRight', page: 'failed' };
-  if (exchange.refreshToken === null) return { message: 'noRefreshToken', page: 'failed' };
-  try {
-    db.googleConnection.save({
-      refreshToken: exchange.refreshToken,
-      scope: exchange.scopes.join(' '),
-    });
-  } catch {
-    // The base refused the write: nothing is stored, and no token is named.
-    return { message: 'notStored', page: 'failed' };
-  }
-  // Without Gmail, the calendar works all the same: the connection is kept, and the owner told how
-  // to open Gmail to Murphy.
-  return rights.gmail
-    ? { message: 'connected', page: 'connected' }
-    : { message: 'connectedWithoutGmail', page: 'connectedWithoutGmail' };
-}
-
-/**
- * Disconnects Google, its calendar and Gmail: revokes the refresh token at Google, then forgets the connection, even
- * when Google does not answer (the command then says what to do). Resolves with the exit code.
+ * Disconnects Google, its calendar and Gmail: revokes the refresh token at Google, then forgets
+ * the connection, even when Google does not answer (the command then says what to do), and turns
+ * the notifications of the mails off. Resolves with the exit code.
  */
 export async function disconnectGoogle({
   db,
@@ -304,27 +273,17 @@ export async function disconnectGoogle({
   oauthUrl,
   timers,
 }: {
-  db: Pick<Db, 'googleConnection'>;
+  db: Pick<Db, 'googleConnection' | 'settings'>;
   io: CommandIo;
   oauthUrl?: string;
   timers?: Timers;
 }): Promise<number> {
-  const connection = db.googleConnection.get();
-  if (connection === undefined) {
+  const http = createGoogleHttp(timers === undefined ? {} : { timers });
+  const outcome = await forgetConnection({ db, http, oauthUrl });
+  if (outcome === 'none') {
     io.print("Google n'était pas connecté.");
     return 0;
   }
-  const http = createGoogleHttp(timers === undefined ? {} : { timers });
-  // Google answers 400 to the revocation of a token it no longer knows: the access is already
-  // gone (removed from the Google account), not an outage. Any other status is one.
-  const outcome = await revokeGoogleToken({ http, oauthUrl }, connection.refreshToken, NEVER).then(
-    () => 'revoked' as const,
-    (caught: unknown) =>
-      caught instanceof GoogleError && caught.status === 400
-        ? ('alreadyGone' as const)
-        : ('failed' as const),
-  );
-  db.googleConnection.remove();
   if (outcome === 'failed') {
     io.print(
       'Google ne répond pas : accès effacé sur le PC ; retire aussi Murphy des accès de ton compte Google.',
@@ -348,7 +307,7 @@ export async function runGoogleCommand(
   command: 'connect' | 'disconnect',
   env: NodeJS.ProcessEnv,
   io: CommandIo,
-  seams: { oauthUrl?: string; consentUrl?: string } = {},
+  seams: { oauthUrl?: string; consentUrl?: string; port?: number } = {},
 ): Promise<number> {
   let config;
   try {
