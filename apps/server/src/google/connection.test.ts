@@ -12,11 +12,40 @@ import { createDb, type Db } from '../db/client.js';
 import { GMAIL_KEY } from '../db/settings.js';
 import { readGmailSettings } from '../gmail/watch.js';
 import { exchangeConsent, forgetConnection } from './connection.js';
-import { createGoogleHttp } from './http.js';
+import { createGoogleHttp, type GoogleHttp } from './http.js';
 import { consentAddress, createPkce } from './oauth.js';
 
 const google = { clientId: FAKE_GOOGLE_CLIENT_ID, clientSecret: FAKE_GOOGLE_CLIENT_SECRET };
 const REDIRECT = 'https://ton-pc.exemple.ts.net/google/callback';
+
+/** The answer of the fake consent page, for a verifier of its own, sent back to `REDIRECT`. */
+async function answer(fake: FakeGoogle): Promise<{ query: URLSearchParams; verifier: string }> {
+  const { verifier, challenge } = createPkce();
+  const address = consentAddress({
+    consentUrl: fake.consentUrl,
+    clientId: FAKE_GOOGLE_CLIENT_ID,
+    redirectUri: REDIRECT,
+    challenge,
+    state: 'etat',
+  });
+  const back = await fetch(address, { redirect: 'manual' });
+  const location = new URL(back.headers.get('location') ?? '');
+  expect(`${location.origin}${location.pathname}`).toBe(REDIRECT);
+  return { query: location.searchParams, verifier };
+}
+
+/** A whole consent through the fake Google, exchanged and stored in `db`. */
+async function exchangeThrough(fake: FakeGoogle, db: Db): Promise<string> {
+  const { query, verifier } = await answer(fake);
+  return exchangeConsent(query, {
+    db,
+    google,
+    http: createGoogleHttp(),
+    oauthUrl: fake.oauthUrl,
+    verifier,
+    redirectUri: REDIRECT,
+  });
+}
 
 describe('exchangeConsent', () => {
   let fake: FakeGoogle;
@@ -32,33 +61,7 @@ describe('exchangeConsent', () => {
     await fake.close();
   });
 
-  /** The answer of the fake consent page, for a verifier of its own, sent back to `REDIRECT`. */
-  async function answer(): Promise<{ query: URLSearchParams; verifier: string }> {
-    const { verifier, challenge } = createPkce();
-    const address = consentAddress({
-      consentUrl: fake.consentUrl,
-      clientId: FAKE_GOOGLE_CLIENT_ID,
-      redirectUri: REDIRECT,
-      challenge,
-      state: 'etat',
-    });
-    const back = await fetch(address, { redirect: 'manual' });
-    const location = new URL(back.headers.get('location') ?? '');
-    expect(`${location.origin}${location.pathname}`).toBe(REDIRECT);
-    return { query: location.searchParams, verifier };
-  }
-
-  async function exchange(): Promise<string> {
-    const { query, verifier } = await answer();
-    return exchangeConsent(query, {
-      db,
-      google,
-      http: createGoogleHttp(),
-      oauthUrl: fake.oauthUrl,
-      verifier,
-      redirectUri: REDIRECT,
-    });
-  }
+  const exchange = () => exchangeThrough(fake, db);
 
   it('stores the connection with the address of the account, verified by Google', async () => {
     expect(await exchange()).toBe('connected');
@@ -177,6 +180,27 @@ describe('forgetConnection', () => {
     fake.failures.push('error');
     expect(await forget()).toBe('failed');
     expect(readGmailSettings(db).alerts).toBe(false);
+  });
+
+  it('leaves alone a connection made while Google revoked the former one', async () => {
+    fake.refreshTokens.push('faux-rafraichir');
+    save();
+    const http = createGoogleHttp();
+    // The revocation answers only once a connection from the app was stored meanwhile.
+    const slowRevocation: GoogleHttp = {
+      json: (request, schema, signal) => http.json(request, schema, signal),
+      send: async (request, signal) => {
+        await http.send(request, signal);
+        expect(await exchangeThrough(fake, db)).toBe('connected');
+      },
+    };
+    const outcome = await forgetConnection({ db, http: slowRevocation, oauthUrl: fake.oauthUrl });
+    expect(outcome).toBe('revoked');
+    expect(fake.revoked).toEqual(['faux-rafraichir']);
+    const kept = db.googleConnection.get();
+    expect(kept).toMatchObject({ state: 'connected', email: FAKE_GOOGLE_EMAIL });
+    expect(kept?.refreshToken).not.toBe('faux-rafraichir');
+    expect(fake.refreshTokens).toContain(kept?.refreshToken);
   });
 
   it('says none, without asking Google, when there is no connection', async () => {

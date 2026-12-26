@@ -68,7 +68,10 @@ export async function exchangeConsent(
   return rights.gmail ? 'connected' : 'connectedWithoutGmail';
 }
 
-/** How the disconnection went; the connection is forgotten in every case. */
+/**
+ * How the disconnection went; the connection revoked is forgotten in every case. A new connection
+ * made during the revocation is kept: the outcome is the one of the former token.
+ */
 export type ForgetOutcome = 'revoked' | 'alreadyGone' | 'failed' | 'none';
 
 /**
@@ -77,7 +80,8 @@ export type ForgetOutcome = 'revoked' | 'alreadyGone' | 'failed' | 'none';
  * answers 400 to the revocation of a token it no longer knows: the access is already gone
  * (withdrawn from the account), not an outage. Any other failure is one. The notifications of
  * the important mails are turned off with it: a new connection never turns them on by itself.
- * Needs no client.
+ * Only the connection revoked is forgotten: one made from the app while Google answered holds
+ * another token, still open at Google, and stays. Needs no client.
  */
 export async function forgetConnection({
   db,
@@ -98,6 +102,6 @@ export async function forgetConnection({
         ? ('alreadyGone' as const)
         : ('failed' as const),
   );
-  db.googleConnection.remove();
+  db.googleConnection.removeIfToken(connection.refreshToken);
   return outcome;
 }

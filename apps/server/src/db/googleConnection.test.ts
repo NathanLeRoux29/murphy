@@ -84,6 +84,16 @@ describe('GoogleConnectionStore', () => {
     db.googleConnection.remove();
     expect(db.googleConnection.get()).toBeUndefined();
   });
+
+  it('removes the connection only while it holds the token given', () => {
+    db.googleConnection.save({ refreshToken: 'rafraichir-2', scope: CALENDAR_SCOPE });
+    db.googleConnection.removeIfToken('rafraichir-1');
+    expect(db.googleConnection.get()?.refreshToken).toBe('rafraichir-2');
+    db.googleConnection.removeIfToken('rafraichir-2');
+    expect(db.googleConnection.get()).toBeUndefined();
+    db.googleConnection.removeIfToken('rafraichir-2');
+    expect(db.googleConnection.get()).toBeUndefined();
+  });
 });
 
 describe('the google_connection table', { timeout: 20_000 }, () => {
@@ -146,6 +156,10 @@ describe('the google_connection table', { timeout: 20_000 }, () => {
     expect(stored(file, first)).toBe(false);
     db.googleConnection.remove();
     expect(stored(file, second)).toBe(false);
+    const third = 'jeton-efface-mvbnrt';
+    db.googleConnection.save({ refreshToken: third, scope: CALENDAR_SCOPE });
+    db.googleConnection.removeIfToken(third);
+    expect(stored(file, third)).toBe(false);
     db.close();
   });
 });
