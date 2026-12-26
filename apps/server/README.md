@@ -57,23 +57,24 @@ cp .env.example .env
 
 Ouvre ensuite `.env` et remplace les valeurs factices. **Le fichier `.env` n'est jamais committé** : il est ignoré par Git, car il contient la clé du modèle et le code d'accès.
 
-| Variable               | Rôle                                                                                                           | Règle                                                                                                                                                                                                                        | Par défaut             |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| `LLM_BASE_URL`         | Adresse de l'API du modèle, compatible OpenAI                                                                  | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe.                         | aucune                 |
-| `LLM_API_KEY`          | Clé d'API du modèle                                                                                            | Obligatoire, non vide, sans espace                                                                                                                                                                                           | aucune                 |
-| `LLM_MODEL`            | Nom du modèle (par exemple `glm-5`)                                                                            | Obligatoire, non vide                                                                                                                                                                                                        | aucune                 |
-| `ACCESS_TOKEN`         | Code d'accès que l'appli (ou `curl`) doit présenter                                                            | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                                                       | aucune                 |
-| `PORT`                 | Port d'écoute                                                                                                  | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                                            | `3000`                 |
-| `HOST`                 | Adresse d'écoute                                                                                               | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                                                   | `0.0.0.0`              |
-| `DB_PATH`              | Chemin du fichier SQLite                                                                                       | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                                               | `./data/murphy.sqlite` |
-| `LLM_IDLE_TIMEOUT_MS`  | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée                            | Entier de 1 à 2147483647                                                                                                                                                                                                     | `60000` (60 s)         |
-| `LOG_LEVEL`            | Niveau des journaux                                                                                            | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                                               | `info`                 |
-| `SEARXNG_URL`          | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                                   | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)). | aucune                 |
-| `GITHUB_TOKEN`         | Jeton GitHub à grain fin des issues du dépôt, pour [signaler un bug ou une idée](#signaler-un-bug-ou-une-idée) | Facultative, sans espace, avec `GITHUB_REPO`. Absentes ou vides toutes les deux : Murphy ne propose pas d'issue.                                                                                                             | aucune                 |
-| `GITHUB_REPO`          | Le dépôt des issues, sous la forme `proprietaire/depot`                                                        | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                             | aucune                 |
-| `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application de bureau » de la [connexion Google](#google)                                 | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a accès ni à l'agenda ni à Gmail.                                                                                        | aucune                 |
-| `GOOGLE_CLIENT_SECRET` | Code secret de ce client                                                                                       | Facultative, sans espace, avec `GOOGLE_CLIENT_ID`                                                                                                                                                                            | aucune                 |
-| `APP_UPDATES_DIR`      | Le dossier des APK de l'appli et de leur `latest.json` ([mises à jour de l'appli](#mises-à-jour-de-lappli))    | Facultative, chemin absolu. Fixée à `/apk` par `deploy/compose.yaml`. Absente : aucune version proposée                                                                                                                      |
+| Variable               | Rôle                                                                                                                                                                                              | Règle                                                                                                                                                                                                                          | Par défaut             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| `LLM_BASE_URL`         | Adresse de l'API du modèle, compatible OpenAI                                                                                                                                                     | Obligatoire. URL `http` ou `https` avec un nom d'hôte, sans identifiants (`user:motdepasse@`), sans paramètres (`?…`, `#…`). Elle peut finir par `/chat/completions` : le serveur retire ce suffixe.                           | aucune                 |
+| `LLM_API_KEY`          | Clé d'API du modèle                                                                                                                                                                               | Obligatoire, non vide, sans espace                                                                                                                                                                                             | aucune                 |
+| `LLM_MODEL`            | Nom du modèle (par exemple `glm-5`)                                                                                                                                                               | Obligatoire, non vide                                                                                                                                                                                                          | aucune                 |
+| `ACCESS_TOKEN`         | Code d'accès que l'appli (ou `curl`) doit présenter                                                                                                                                               | Obligatoire. Au moins 6 caractères ASCII imprimables, sans espace ni accent. Ne doit pas commencer par `remplace-moi`.                                                                                                         | aucune                 |
+| `PORT`                 | Port d'écoute                                                                                                                                                                                     | Entier de 0 à 65535. `0` laisse le système choisir un port libre.                                                                                                                                                              | `3000`                 |
+| `HOST`                 | Adresse d'écoute                                                                                                                                                                                  | Non vide. `0.0.0.0` écoute sur toutes les interfaces réseau de la machine.                                                                                                                                                     | `0.0.0.0`              |
+| `DB_PATH`              | Chemin du fichier SQLite                                                                                                                                                                          | Non vide. Un chemin relatif part du dossier où le serveur est lancé (`apps/server` avec les commandes `pnpm`).                                                                                                                 | `./data/murphy.sqlite` |
+| `LLM_IDLE_TIMEOUT_MS`  | Délai d'inactivité du modèle, en millisecondes : au-delà, la réponse est abandonnée                                                                                                               | Entier de 1 à 2147483647                                                                                                                                                                                                       | `60000` (60 s)         |
+| `LOG_LEVEL`            | Niveau des journaux                                                                                                                                                                               | `fatal`, `error`, `warn`, `info`, `debug`, `trace` ou `silent`                                                                                                                                                                 | `info`                 |
+| `SEARXNG_URL`          | Adresse de SearXNG, le moteur de recherche hébergé sur le PC                                                                                                                                      | Facultative. Adresse de base, sans `/search`. URL `http` ou `https` avec un nom d'hôte, sans identifiants ni paramètres. Absente ou vide : Murphy ne cherche pas sur Internet (voir [SearXNG](#recherche-web-avec-searxng)).   | aucune                 |
+| `GITHUB_TOKEN`         | Jeton GitHub à grain fin des issues du dépôt, pour [signaler un bug ou une idée](#signaler-un-bug-ou-une-idée)                                                                                    | Facultative, sans espace, avec `GITHUB_REPO`. Absentes ou vides toutes les deux : Murphy ne propose pas d'issue.                                                                                                               | aucune                 |
+| `GITHUB_REPO`          | Le dépôt des issues, sous la forme `proprietaire/depot`                                                                                                                                           | Facultative, avec `GITHUB_TOKEN`                                                                                                                                                                                               | aucune                 |
+| `GOOGLE_CLIENT_ID`     | ID du client OAuth « Application Web » de la [connexion Google](#google)                                                                                                                          | Facultative, sans espace, avec `GOOGLE_CLIENT_SECRET`. Absentes ou vides toutes les deux : Murphy n'a accès ni à l'agenda ni à Gmail.                                                                                          | aucune                 |
+| `GOOGLE_CLIENT_SECRET` | Code secret de ce client                                                                                                                                                                          | Facultative, sans espace, avec `GOOGLE_CLIENT_ID`                                                                                                                                                                              | aucune                 |
+| `GOOGLE_REDIRECT_URL`  | L'adresse de retour de Google : l'adresse HTTPS de Tailscale du serveur suivie de `/google/callback` (voir [Préparer la connexion depuis l'appli](#préparer-la-connexion-depuis-lappli-une-fois)) | Facultative, seulement avec `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`. `https`, un nom d'hôte, sans identifiants ni paramètres, chemin exactement `/google/callback`. Absente : la connexion se fait seulement depuis le PC | aucune                 |
+| `APP_UPDATES_DIR`      | Le dossier des APK de l'appli et de leur `latest.json` ([mises à jour de l'appli](#mises-à-jour-de-lappli))                                                                                       | Facultative, chemin absolu. Fixée à `/apk` par `deploy/compose.yaml`. Absente : aucune version proposée                                                                                                                        |
 
 Une variable facultative laissée vide (`PORT=`) compte comme absente : sa valeur par défaut s'applique. Si une variable est absente ou invalide, le serveur refuse de démarrer et nomme la variable en cause, sans jamais afficher sa valeur (voir [Dépannage](#dépannage)).
 
@@ -201,13 +202,15 @@ Toutes les réponses sont en JSON, sauf les flux de réponse, qui sont en SSE (v
 
 ### Authentification
 
-Chaque requête, `/health` compris, doit porter l'en-tête :
+Chaque requête, `/health` compris, doit porter l'en-tête (seule exception : `GET /google/callback`, voir plus bas) :
 
 ```text
 Authorization: Bearer <code d'accès>
 ```
 
 Le mot `Bearer` peut s'écrire en majuscules ou en minuscules ; il est suivi d'une seule espace. Sans code, ou avec un mauvais code, le serveur répond `401` avec l'en-tête `WWW-Authenticate: Bearer`, sans lire le corps de la requête. Le code est comparé en temps constant : la durée de la comparaison ne révèle rien.
+
+`GET /google/callback` est la **seule** route sans code d'accès : c'est le navigateur du téléphone qui y revient de la page de Google, et il n'a pas le code. Le `state` d'une tentative de connexion la protège (256 bits tirés au hasard, 10 minutes, une seule fois) : voir [Connecter depuis l'appli](#connecter-depuis-lappli). Une méthode ou un chemin inconnus demandent toujours le code.
 
 ### Limitation de débit
 
@@ -218,6 +221,8 @@ L'envoi d'une photo (`POST /photos`) a sa propre limite, plus basse : **30 photo
 La dictée et la voix ont aussi leur propre compteur, de la même façon : **30 enregistrements par minute** (`POST /voice/transcriptions`) et **60 textes lus par minute** (`/voice/speech`), par adresse IP.
 
 L'ajout d'un serveur MCP, le remplacement de sa clé, le changement d'un serveur local et le nouvel essai de connexion (`POST /mcp/servers`, `PUT /mcp/servers/:id/key`, `PATCH /mcp/servers/:id/local`, `POST /mcp/servers/:id/retry`) ont chacun leur compteur : **10 essais par minute**, toutes adresses confondues, car chaque essai fait sortir une requête ou démarre un processus.
+
+La connexion de Google depuis l'appli a aussi les siennes : **10 tentatives par minute** (`POST /google/connect`) et **30 retours de Google par minute** (`GET /google/callback`), par adresse IP.
 
 Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un proxy inverse, toutes les requêtes partageraient la même limite.
 
@@ -286,6 +291,10 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `GET`    | `/photos/:id`                             | Rend le fichier d'une photo, en `image/jpeg`                                                                                                                                                                                                  | `200`, le fichier                                                                |
 | `GET`    | `/calendar/status`                        | État de l'agenda Google pour les Réglages (voir [Google](#google))                                                                                                                                                                            | `200`, `{ "state", … }`                                                          |
 | `GET`    | `/google/status`                          | État de la connexion Google (agenda et Gmail) pour les Réglages (voir [Google](#google))                                                                                                                                                      | `200`, `{ "state", … }`                                                          |
+| `POST`   | `/google/connect`                         | Commence une connexion de Google depuis l'appli (voir [Connecter depuis l'appli](#connecter-depuis-lappli)) ; `409` (`reason: "not_configured"`) sans `GOOGLE_REDIRECT_URL` ni client                                                         | `200`, `{ "id", "address" }`                                                     |
+| `GET`    | `/google/connect/:id`                     | Le résultat d'une tentative ; un id inconnu ou oublié donne `expired`, jamais `404`                                                                                                                                                           | `200`, `{ "outcome" }`                                                           |
+| `GET`    | `/google/callback`                        | Retour du navigateur depuis la page de Google, **sans code d'accès** ; `404` et une page « recommence » pour un `state` inconnu, expiré ou déjà servi                                                                                         | `302` vers `murphy://google?attempt=<id>`                                        |
+| `DELETE` | `/google/connection`                      | Déconnecte Google comme `google:disconnect` : révoque chez Google, puis efface, même si Google ne répond pas                                                                                                                                  | `200`, `{ "result" }`                                                            |
 | `GET`    | `/gmail/settings`                         | L'interrupteur « Notifications des mails importants » (voir [Mails importants](#mails-importants))                                                                                                                                            | `200`, `{ "alerts" }`                                                            |
 | `PUT`    | `/gmail/settings`                         | Allume ou coupe les notifications : corps `{ "alerts" }` ; `409` pour allumer sans Gmail connecté                                                                                                                                             | `200`, `{ "alerts" }`                                                            |
 | `POST`   | `/mail/alerts/claim`                      | Le téléphone prend les alertes pas encore livrées : corps `{ "claimId" }` (uuid)                                                                                                                                                              | `200`, `{ "batch", "accessExpired" }`                                            |
@@ -1027,7 +1036,7 @@ Le service lance le script de `~/murphy/src`, le clone que `murphy-update` tient
 
 #### Connexion du compte Google
 
-La connexion se fait une seule fois, depuis le PC, comme décrit dans [Google](#google) (y compris le cas du conteneur, où l'adresse de retour se colle dans le terminal). La base visée est celle du déploiement :
+La connexion se fait depuis l'appli (Réglages › Google › **Connecter Google**), une fois le serveur préparé : voir [Préparer la connexion depuis l'appli](#préparer-la-connexion-depuis-lappli-une-fois) ; la variable `GOOGLE_REDIRECT_URL` va dans `~/murphy/murphy.env` avec les deux identifiants. En secours, la commande du PC marche toujours, comme décrit dans [Google](#google) (y compris le cas du conteneur, où l'adresse de retour se colle dans le terminal). La base visée est celle du déploiement :
 
 ```bash
 cd ~/murphy/src/apps/server
@@ -2072,7 +2081,7 @@ Supprimer une discussion supprime ses messages, leurs photos et leurs fichiers. 
 
 ## Google
 
-Murphy lit et modifie l'agenda Google du propriétaire, et bientôt ses mails Gmail, en appelant directement les API REST de Google Calendar et de Gmail. **Une seule connexion** sert aux deux. Elle se fait **une seule fois, depuis le PC** (ou dans le conteneur), avec la commande `google:connect` ; l'appli ne fait que montrer l'état de la connexion dans les Réglages. Cette partie du serveur range la connexion, donne son état (`GET /google/status`, et `GET /calendar/status` pour le détail de l'agenda) et fournit à Murphy les outils de l'agenda ; le client de Gmail est prêt, ses outils viennent ensuite.
+Murphy lit et modifie l'agenda Google du propriétaire et ses mails Gmail, en appelant directement les API REST de Google Calendar et de Gmail. **Une seule connexion** sert aux deux. Elle se fait **depuis l'appli** (Réglages › Google › **Connecter Google**), une fois le serveur préparé : la page de Google s'ouvre dans le navigateur du téléphone, puis revient seule à Murphy par l'adresse HTTPS de Tailscale du serveur. Changer de compte et se déconnecter se font aussi dans l'appli. Les commandes du PC (`google:connect`, `google:disconnect`) restent, **en secours**. Cette partie du serveur range la connexion, donne son état (`GET /google/status`, et `GET /calendar/status` pour le détail de l'agenda) et fournit à Murphy les outils de l'agenda et de Gmail.
 
 Sans `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET`, aucun outil de l'agenda n'est proposé à Murphy, `GET /calendar/status` et `GET /google/status` répondent `disconnected`, et Murphy reçoit à la place des consignes de l'agenda une ligne qui dit que la fonction n'est pas branchée sur ce serveur.
 
@@ -2082,6 +2091,8 @@ Murphy demande deux droits à Google :
 
 - `https://www.googleapis.com/auth/calendar` : lire et écrire dans tes agendas ;
 - `https://www.googleapis.com/auth/gmail.modify` : lire, chercher, écrire des brouillons, envoyer et ranger tes mails (marquer comme lu, archiver, libellés, corbeille).
+
+Il demande aussi `openid email`, qui ne sont pas des droits : Google donne alors, à la connexion, l'**adresse du compte**, affichée dans les Réglages pour savoir quel compte est branché. Elle n'est gardée que si Google l'a vérifiée ; sinon, la connexion marche quand même, sans adresse.
 
 `gmail.modify` **ne permet pas** de supprimer un mail pour de bon : il faut pour cela le droit complet `https://mail.google.com/`, que Murphy ne demande pas. Un mail mis à la corbeille y reste 30 jours, et Murphy ne vide jamais la corbeille. C'est un droit **restreint** chez Google : pour une appli personnelle, Google affiche l'avertissement « appli non vérifiée », qu'on passe (voir plus bas).
 
@@ -2098,7 +2109,11 @@ Murphy demande deux droits à Google :
    - coordonnées : les tiennes ; accepte les conditions › **Créer**.
 5. Dans **Accès aux données** › **Ajouter ou supprimer des champs d'application** › coche `.../auth/calendar` (API Google Calendar) et `.../auth/gmail.modify` (API Gmail) › **Mettre à jour** › **Enregistrer**. Ce sont les deux seuls droits que Murphy demande (voir [Les droits demandés](#les-droits-demandés)). La console range `gmail.modify` parmi les « champs d'application restreints » : c'est normal, il n'y a rien à demander à Google pour un usage personnel.
 6. Dans **Audience** › **Publier l'application** › confirme : le statut passe à **En production**. Sinon, l'accès expire tous les 7 jours. Ne demande pas de validation : l'appli reste « non vérifiée », c'est normal pour une appli personnelle.
-7. Dans **Clients** › **Créer un client** › type **Application de bureau** › nom : `Murphy PC` › **Créer** : copie l'**ID client** et le **code secret du client**.
+7. Dans **Clients** › **Créer un client** › type **Application Web** › nom : `Murphy` › dans **URI de redirection autorisés**, ajoute les deux adresses de retour :
+   - `https://<pc>.ts.net/google/callback` (l'adresse HTTPS de Tailscale du serveur, voir [Préparer la connexion depuis l'appli](#préparer-la-connexion-depuis-lappli-une-fois)) ;
+   - `http://127.0.0.1:8765` (la commande du PC, en secours) ;
+
+   puis **Créer** : copie l'**ID client** et le **code secret du client**. Un seul client sert à l'appli et à la commande.
 
 Les noms des menus de la console changent de temps en temps : si un intitulé diffère, cherche l'équivalent (« Google Auth Platform » a remplacé une partie de « Écran de consentement OAuth » en 2025).
 
@@ -2109,13 +2124,52 @@ Les noms des menus de la console changent de temps en temps : si un intitulé di
   ```bash
   GOOGLE_CLIENT_ID=<l'ID client>
   GOOGLE_CLIENT_SECRET=<le code secret du client>
+  GOOGLE_REDIRECT_URL=https://<pc>.ts.net/google/callback
   ```
 
-- **Serveur dans Docker** : les deux mêmes lignes dans le fichier d'environnement du conteneur (celui de `--env-file`, par exemple `~/murphy/murphy.env`, voir [Lancer le conteneur](#lancer-le-conteneur)), puis **recrée le conteneur** (`docker rm -f murphy`, puis la même commande `docker run`) : un conteneur ne relit pas son fichier d'environnement en redémarrant.
+- **Serveur dans Docker** : les mêmes lignes dans le fichier d'environnement du conteneur (celui de `--env-file`, par exemple `~/murphy/murphy.env`, voir [Lancer le conteneur](#lancer-le-conteneur)), puis **recrée le conteneur** (`docker rm -f murphy`, puis la même commande `docker run`) : un conteneur ne relit pas son fichier d'environnement en redémarrant.
 
-Les deux vont ensemble : l'un sans l'autre, le serveur refuse de démarrer et nomme la variable manquante. Ils ne vont **que** dans `.env` ou le fichier du conteneur, jamais dans le dépôt, une discussion, une issue ou une PR. Pour un client « Application de bureau », Google ne considère pas le secret comme confidentiel, mais il n'est jamais journalisé ni affiché.
+Les deux identifiants vont ensemble : l'un sans l'autre, le serveur refuse de démarrer et nomme la variable manquante. `GOOGLE_REDIRECT_URL` ne va qu'avec eux ; sans elle, la connexion depuis l'appli est indisponible (le bouton n'apparaît pas) et seule la commande du PC connecte. Les identifiants ne vont **que** dans `.env` ou le fichier du conteneur, jamais dans le dépôt, une discussion, une issue ou une PR. Le secret n'est jamais journalisé ni affiché.
 
-### Connecter le compte Google
+### Préparer la connexion depuis l'appli (une fois)
+
+Environ 10 minutes, sur le PC. Le retour de Google passe par une adresse **HTTPS** du serveur, que seul Tailscale donne ici : elle n'est joignable que par tes appareils Tailscale.
+
+1. **HTTPS de Tailscale** : dans la console d'administration de Tailscale, page **DNS**, active **HTTPS Certificates** (MagicDNS doit être actif).
+2. **`tailscale serve`**, sur le PC du serveur :
+
+   ```bash
+   tailscale serve --bg 3000
+   ```
+
+   Si le port du conteneur n'est publié que sur l'adresse Tailscale (`-p 100.x.y.z:3000:3000`, voir [Accès depuis le téléphone avec Tailscale](#accès-depuis-le-téléphone-avec-tailscale)), donne cette adresse : `tailscale serve --bg http://100.x.y.z:3000`. Le serveur devient joignable à `https://<pc>.ts.net` (par exemple `https://ton-pc.exemple.ts.net`), **seulement depuis tes appareils Tailscale**. `tailscale serve status` affiche l'adresse.
+
+3. **Client Google** : le client « Application Web », avec ses deux adresses de retour (étape 7 de [Créer le projet Google Cloud](#créer-le-projet-google-cloud-pas-à-pas)). S'il existe déjà un client « Application de bureau », crée le client Web à côté, puis supprime l'ancien quand tout marche.
+4. **Fichier d'environnement** : remplace les deux identifiants par ceux du client Web, ajoute `GOOGLE_REDIRECT_URL=https://<pc>.ts.net/google/callback`, puis **recrée le conteneur** (voir [Où mettre les identifiants](#où-mettre-les-identifiants)).
+5. Dans l'appli : Réglages › Google › **Connecter Google**.
+
+L'adresse du serveur dans l'appli ne change pas (`http://100.x.y.z:3000`) : l'adresse HTTPS ne sert qu'au retour de Google.
+
+Après le changement de client, Google refuse le jeton de l'ancien : la connexion passe à « Accès expiré », et l'écran propose « Reconnecter Google ». Il n'y a rien d'autre à faire.
+
+Le nom de la machine (`<pc>.ts.net`) apparaît dans les registres publics des certificats HTTPS, mais le serveur reste fermé à Internet. N'active **jamais Tailscale Funnel** : il publierait le serveur sur Internet.
+
+### Connecter depuis l'appli
+
+1. L'appli demande une tentative : `POST /google/connect` (code d'accès) répond `{ "id", "address" }`. Le serveur tire au hasard l'`id`, le `state` (32 octets chacun) et le vérificateur PKCE ; seul le défi `S256` part vers Google, dans `address`, avec `redirect_uri` = `GOOGLE_REDIRECT_URL`.
+2. L'appli ouvre `address` dans le navigateur du téléphone. Le propriétaire choisit son compte et accepte, en laissant cochés l'agenda et Gmail.
+3. Google renvoie le navigateur vers `GET /google/callback?state=…&code=…`, par l'adresse HTTPS de Tailscale. Le serveur marque la tentative servie, échange le code (la même logique que la commande), range la connexion, note le résultat, puis répond `302 Location: murphy://google?attempt=<id>` : le navigateur rend la main à l'appli.
+4. L'appli lit le résultat : `GET /google/connect/:id` (code d'accès) répond `{ "outcome" }`, puis relit `GET /google/status`.
+
+`outcome` vaut `pending` (Google n'a pas encore renvoyé le navigateur), puis l'un des résultats de la commande : `connected`, `connectedWithoutGmail`, `denied`, `noCalendarRight`, `noRefreshToken`, `codeRefused`, `refusedByGoogle`, `unavailable`, `notStored` ; ou `expired` pour une tentative inconnue ou oubliée (jamais `404`).
+
+- Les tentatives ne vivent **qu'en mémoire** : 10 minutes sans réponse de Google, puis 10 minutes de plus une fois leur résultat connu ; 5 au plus à la fois, la plus ancienne part. Un redémarrage du serveur les oublie : l'appli dit alors que la page de Google a expiré.
+- Un `state` inconnu, expiré ou déjà servi : `404` et une page « Cette page de connexion n’est plus valable : recommence depuis l’appli Murphy. », avec `cache-control: no-store`, `referrer-policy: no-referrer`, `x-content-type-options: nosniff` et `content-security-policy: default-src 'none'`.
+- Le téléphone ne reçoit **jamais** de jeton, de code de Google ni de `state` en dehors de la page de consentement : la redirection vers l'appli ne porte que l'id de la tentative, qui ne donne que le résultat, et seulement avec le code d'accès.
+- Le journal n'écrit que le chemin de la requête (`/google/callback`), jamais sa query : ni le code ni le `state`.
+- Une nouvelle connexion ne remplace l'ancienne que quand Google a dit oui : refusée ou annulée, l'ancienne reste. Elle n'allume pas les notifications des mails.
+
+### Connecter depuis le PC (secours)
 
 Sur le PC, serveur allumé ou non, depuis la racine du dépôt :
 
@@ -2133,7 +2187,7 @@ La commande :
 
 1. affiche l'adresse de la page de consentement de Google et essaie de l'ouvrir dans le navigateur (`xdg-open`, `open` ou `explorer.exe`, lancés sans shell ; dans un conteneur, rien ne s'ouvre : copie l'adresse affichée dans le navigateur du PC) ;
 2. sur la page de Google, choisis le compte, clique **Paramètres avancés** › **Accéder à Murphy (non sécurisé)** (l'avertissement « appli non vérifiée », normal pour une appli personnelle), puis accepte l'accès **en laissant cochées la case de l'agenda et celle de Gmail** ;
-3. Google renvoie le navigateur vers une adresse locale que la commande écoute (`http://127.0.0.1:<port>`, port pris au hasard). Sur le PC, la page affiche « Google connecté : agenda et Gmail. Tu peux fermer cette page. » et le terminal « Google connecté : agenda et Gmail. » ;
+3. Google renvoie le navigateur vers une adresse locale que la commande écoute (`http://127.0.0.1:8765`, un port fixe : le client Web ne connaît que les adresses de retour déclarées). Si le port est déjà pris, la commande s'arrête : « Le port 8765 est déjà pris : ferme l’autre commande google:connect, puis relance. ». Sur le PC, la page affiche « Google connecté : agenda et Gmail. Tu peux fermer cette page. » et le terminal « Google connecté : agenda et Gmail. » ;
 4. **dans Docker**, le navigateur du PC ne joint pas l'adresse locale du conteneur : la page de retour ne s'affiche pas (« connexion refusée »). Ce n'est pas grave : copie l'adresse de la barre du navigateur (elle commence par `http://127.0.0.1:` et contient `code=` et `state=`), colle-la dans le terminal de la commande, puis Entrée. Le terminal affiche « Google connecté : agenda et Gmail. ».
 
 Si la case de Gmail était décochée, la commande range quand même la connexion pour l'agenda, se termine bien, et le dit : « Agenda Google connecté. Gmail n'a pas été autorisé : relance la commande et coche Gmail pour l'ouvrir à Murphy. » L'agenda marche, Gmail reste « non connecté » jusqu'à la prochaine connexion.
@@ -2147,7 +2201,7 @@ La commande et le serveur doivent tourner avec le **même code** : après une mi
 Une connexion faite avant Gmail ne porte que le droit de l'agenda : l'agenda continue de marcher comme avant, et Gmail est « non connecté » (Réglages › Google). Pour ouvrir Gmail à Murphy :
 
 1. active l'API Gmail et ajoute le droit `gmail.modify` au projet Google Cloud (étapes 3 et 5 plus haut) ;
-2. relance **la même commande** `google:connect`, et coche les deux cases sur la page de Google.
+2. reconnecte-toi (« Reconnecter Google » dans l'appli, ou **la même commande** `google:connect`), et coche les deux cases sur la page de Google.
 
 La nouvelle connexion remplace l'ancienne, sans redémarrer le serveur ; les Réglages passent à « Connecté » à leur prochaine lecture.
 
@@ -2168,17 +2222,22 @@ La commande lit la même configuration que le serveur : `apps/server/.env` sur l
 ### Ce que fait la connexion
 
 - **PKCE et `state`** : la commande tire au hasard un vérificateur PKCE (seul son défi `S256` part vers la page de Google) et un `state`. Seule une réponse qui rapporte ce `state` est acceptée, par l'adresse locale comme collée dans le terminal. L'adresse locale n'écoute que sur `127.0.0.1`, répond `404` à tout le reste, ne répond qu'une fois, avec `cache-control: no-store` et sans aucun jeton dans la page, puis se ferme.
-- Paramètres de consentement : `response_type=code`, `scope=https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.modify`, `access_type=offline` et `prompt=consent` (Google donne un nouveau jeton de rafraîchissement à chaque connexion).
-- Le **jeton de rafraîchissement** est rangé dans la base (table `google_connection`, une seule ligne), avec les droits accordés et la date de connexion. Gmail est « connecté » quand ces droits contiennent `gmail.modify`. La base a les droits `600`, comme ses fichiers compagnons. Le jeton n'est jamais journalisé, jamais renvoyé par une route, jamais mis dans une erreur ni dans un message au modèle : seul le corps des requêtes vers Google le porte. Un jeton remplacé ou effacé ne reste ni dans le fichier ni dans le journal WAL.
+- Paramètres de consentement : `response_type=code`, `scope=https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/gmail.modify openid email`, `access_type=offline` et `prompt=consent` (Google donne un nouveau jeton de rafraîchissement à chaque connexion).
+- L'**adresse du compte** est lue dans la charge utile de l'`id_token` que Google donne à l'échange du code, sans vérifier sa signature : il arrive directement de Google, en TLS, en réponse à l'échange. Elle n'est gardée que si `email_verified` est vrai ; sans `id_token`, ou s'il est illisible, la connexion est rangée sans adresse.
+- Le **jeton de rafraîchissement** est rangé dans la base (table `google_connection`, une seule ligne), avec les droits accordés, l'adresse du compte et la date de connexion. Gmail est « connecté » quand ces droits contiennent `gmail.modify`. La base a les droits `600`, comme ses fichiers compagnons. Le jeton n'est jamais journalisé, jamais renvoyé par une route, jamais mis dans une erreur ni dans un message au modèle : seul le corps des requêtes vers Google le porte. Un jeton remplacé ou effacé ne reste ni dans le fichier ni dans le journal WAL.
 - Rien n'est rangé si Google ne donne pas le droit de l'agenda, ou pas de jeton de rafraîchissement : la commande l'explique. Sans le droit de Gmail, la connexion est rangée pour l'agenda seul.
 - Le **jeton d'accès** (une heure) ne vit qu'en mémoire, **un seul pour l'agenda et Gmail** : le serveur le renouvelle une minute avant son expiration, un seul renouvellement à la fois. Il relit la connexion à chaque demande : une connexion effacée n'est plus utilisée, une nouvelle remplace l'ancienne. Un `401` de Google fait renouveler le jeton d'accès une fois, pas plus.
 - Chaque requête vers Google a **10 s** au plus, réponse lue comprise ; une redirection n'est jamais suivie ; la réponse est bornée (4 Mio) et vérifiée. Seule la pièce jointe d'un mail a ses propres bornes : 1 minute et 28 Mio (20 Mo de document en base64). Les erreurs ont un message fixe, sans jeton ni réponse de Google : `disconnected` (accès retiré, ou droit de Gmail retiré : un `403 insufficientPermissions`), `notFound` (un `404` : un mail disparu, un historique trop ancien), `refused` (un envoi que Gmail refusera encore : adresse refusée, limite d'envoi du jour), `unreadable`, sinon `unavailable` (panne, délai, quota).
 
 ### Accès expiré, reconnexion
 
-Google retire l'accès de temps en temps : mot de passe du compte changé (dès que la connexion porte un droit Gmail, Google retire le jeton à chaque changement de mot de passe), accès retiré depuis le compte Google, jeton trop ancien. Le renouvellement reçoit alors `invalid_grant` : la connexion passe à `expired`, pour l'agenda comme pour Gmail, le journal le dit (`google connection expired`, sans jeton), et les Réglages affichent « Reconnecte l'agenda depuis le PC ». Murphy, lui, dit simplement « Je n'ai pas accès à ton agenda en ce moment » et renvoie au PC (voir plus bas). Pour reconnecter, relance simplement `google:connect` : la nouvelle connexion remplace l'ancienne, sans redémarrer le serveur. Une autre erreur de Google est une panne passagère : elle ne touche pas à la connexion.
+Google retire l'accès de temps en temps : mot de passe du compte changé (dès que la connexion porte un droit Gmail, Google retire le jeton à chaque changement de mot de passe), accès retiré depuis le compte Google, jeton trop ancien. Le renouvellement reçoit alors `invalid_grant` : la connexion passe à `expired`, pour l'agenda comme pour Gmail, le journal le dit (`google connection expired`, sans jeton), et les Réglages affichent « Accès expiré » avec le bouton « Reconnecter Google » (ou, serveur non préparé, la commande du PC). Murphy, lui, dit simplement « Je n'ai pas accès à ton agenda en ce moment » et renvoie au PC (voir plus bas). Pour reconnecter, touche « Reconnecter Google » dans l'appli (ou relance `google:connect`) : la nouvelle connexion remplace l'ancienne, sans redémarrer le serveur. Une autre erreur de Google est une panne passagère : elle ne touche pas à la connexion.
 
 ### Déconnecter le compte Google
+
+Dans l'appli : Réglages › Google › **Déconnecter Google**, après une confirmation. L'appli appelle `DELETE /google/connection` (code d'accès), qui fait le même travail que la commande et répond `{ "result" }` : `revoked` (accès retiré chez Google), `alreadyGone` (Google l'avait déjà retiré), `failed` (Google ne répond pas : la connexion est effacée quand même, et l'appli dit de retirer aussi Murphy depuis le compte Google) ou `none` (rien à déconnecter).
+
+En secours, depuis le PC :
 
 ```bash
 pnpm --filter @murphy/server google:disconnect     # sur le PC
@@ -2189,12 +2248,14 @@ La commande révoque le jeton chez Google (l'agenda et Gmail ensemble), puis eff
 
 ### État de la connexion : `GET /google/status`
 
-Derrière le code d'accès, comme les autres routes. Le serveur ne lit que sa base, sans rien demander à Google. Réponse (schéma `googleStatusResponseSchema` de `packages/shared`) : `{ "state", "connectedAt"?, "calendar", "gmail", "mailAlerts" }`.
+Derrière le code d'accès, comme les autres routes. Le serveur ne lit que sa base, sans rien demander à Google. Réponse (schéma `googleStatusResponseSchema` de `packages/shared`) : `{ "state", "connectedAt"?, "email"?, "calendar", "gmail", "mailAlerts", "appConnect" }`.
 
 - `state` : `disconnected` (jamais connecté, déconnecté, ou `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` absents), `expired` (Google a retiré l'accès) ou `connected` ;
 - `connectedAt` : la date de la connexion (ISO, UTC), sauf quand `disconnected` ;
+- `email` : l'adresse du compte, vérifiée par Google, ou `null` (connexion faite avant, ou adresse non vérifiée), sauf quand `disconnected` ;
 - `calendar`, `gmail` : ce que la connexion permet, seulement quand elle est `connected`. `gmail` vaut `false` pour une connexion faite pour l'agenda seul : les Réglages affichent alors « Gmail non connecté » ;
-- `mailAlerts` : l'interrupteur « Notifications des mails importants », tel que le propriétaire l'a laissé (réglage `gmail` de la table `settings`, éteint par défaut).
+- `mailAlerts` : l'interrupteur « Notifications des mails importants », tel que le propriétaire l'a laissé (réglage `gmail` de la table `settings`, éteint par défaut) ;
+- `appConnect` : le serveur est préparé pour la connexion depuis l'appli (`GOOGLE_REDIRECT_URL` et le client présents) ; l'appli n'offre « Connecter Google » qu'alors.
 
 ```bash
 curl -s -H "Authorization: Bearer $ACCESS_TOKEN" http://127.0.0.1:3000/google/status
@@ -2222,7 +2283,7 @@ Le journal ne porte que des nombres (« gmail watch », `{ "added", "important" 
 Derrière le code d'accès, comme les autres routes. Réponses (schéma `calendarStatusResponseSchema` de `packages/shared`) :
 
 - `{ "state": "disconnected" }` : jamais connecté, déconnecté, ou `GOOGLE_CLIENT_ID` et `GOOGLE_CLIENT_SECRET` absents ;
-- `{ "state": "expired" }` : Google a retiré l'accès, à reconnecter depuis le PC ;
+- `{ "state": "expired" }` : Google a retiré l'accès, à reconnecter (Réglages › Google, ou la commande du PC) ;
 - `{ "state": "connected", "connectedAt", "timeZone", "calendars" }` : la date de connexion (ISO, UTC), le fuseau de l'agenda principal, et les agendas du compte, le principal en premier, chacun `{ "name", "primary", "readOnly" }` (`readOnly` : Murphy peut le lire, pas y écrire). `name` est le nom donné par le propriétaire dans Google Agenda, sinon celui de l'agenda, 200 caractères au plus.
 
 Le serveur demande la liste des agendas à Google à chaque appel : le renouvellement du jeton d'accès et la liste partagent **un même délai de 10 s au total**. Si Google ne répond pas à temps ou répond une erreur, la réponse reste `connected`, avec `connectedAt` mais **sans** `timeZone` ni `calendars`, et le journal le note (`google calendar unavailable`, avec le motif). Si Google refuse le jeton pendant l'appel, la réponse est `expired`.
@@ -2265,7 +2326,7 @@ Les arguments que le modèle envoie portent la **référence courte** de l'agend
 
 ### Tests et faux Google
 
-Les tests ne joignent jamais Google : ils passent par un **faux Google** local (`test/fakeGoogle.ts`) qui joue la page de consentement (avec vérification de PKCE), le point d'échange des jetons (code, rafraîchissement, `invalid_grant` à la demande), la révocation, la liste des agendas, les événements de chaque agenda (fenêtre `timeMin` / `timeMax` et fuseau honorés, triés par début, les séries tenues hors des listes comme `singleEvents` le fait), un événement lu en entier (avec son `etag` et son lien), et les **écritures** : création sous l'identifiant choisi par le client (409 s'il existe déjà), modification et suppression sous `If-Match` (412), 404 et 410, déplacement, occurrences d'une série — la règle y est dépliée comme Google la déplie : la première occurrence d'une série mensuelle ou annuelle y figure, une heure que le changement d'heure retire (02 h 30 la nuit où les horloges avancent) se lit après le changement (03 h 30), la fin d'une occurrence garde son heure locale, et une fréquence inconnue ne déplie rien. Deux mots déclencheurs, comme le mot de panne du faux GitHub : un titre qui le porte fait échouer la première création (puis « Réessayer » réussit), et un événement ainsi nommé « change ailleurs » avant la première modification ou suppression (puis « Revoir » relit la nouvelle version). Le serveur de bout en bout en joue des scénarios entiers : création avec et sans chevauchement, modification, suppression simple et d'une occurrence, panne puis « Réessayer », changement entre-temps puis « Revoir » — les parcours de l'appli écrivent dans l'agenda sans jamais joindre Google ni le vrai modèle. `startServer` accepte ses adresses (`googleOAuthUrl`, `googleApiUrl`), comme `githubApiUrl` pour le faux GitHub. Le serveur de bout en bout démarre avec l'agenda **connecté** d'office (une connexion rangée dans sa base temporaire, sur un jeton du faux Google) ou **déconnecté** (`googleDisconnected: true`) : les parcours de l'appli lisent l'agenda sans jamais joindre Google ni le vrai modèle.
+Les tests ne joignent jamais Google : ils passent par un **faux Google** local (`test/fakeGoogle.ts`) qui joue la page de consentement (avec vérification de PKCE, vers l'adresse locale de la commande ou le retour HTTPS du serveur), le point d'échange des jetons (code, `id_token` vérifié, non vérifié, absent ou illisible à la demande, rafraîchissement, `invalid_grant` à la demande), la révocation, la liste des agendas, les événements de chaque agenda (fenêtre `timeMin` / `timeMax` et fuseau honorés, triés par début, les séries tenues hors des listes comme `singleEvents` le fait), un événement lu en entier (avec son `etag` et son lien), et les **écritures** : création sous l'identifiant choisi par le client (409 s'il existe déjà), modification et suppression sous `If-Match` (412), 404 et 410, déplacement, occurrences d'une série — la règle y est dépliée comme Google la déplie : la première occurrence d'une série mensuelle ou annuelle y figure, une heure que le changement d'heure retire (02 h 30 la nuit où les horloges avancent) se lit après le changement (03 h 30), la fin d'une occurrence garde son heure locale, et une fréquence inconnue ne déplie rien. Deux mots déclencheurs, comme le mot de panne du faux GitHub : un titre qui le porte fait échouer la première création (puis « Réessayer » réussit), et un événement ainsi nommé « change ailleurs » avant la première modification ou suppression (puis « Revoir » relit la nouvelle version). Le serveur de bout en bout en joue des scénarios entiers : création avec et sans chevauchement, modification, suppression simple et d'une occurrence, panne puis « Réessayer », changement entre-temps puis « Revoir » — les parcours de l'appli écrivent dans l'agenda sans jamais joindre Google ni le vrai modèle. `startServer` accepte ses adresses (`googleOAuthUrl`, `googleApiUrl`), comme `githubApiUrl` pour le faux GitHub. Le serveur de bout en bout démarre avec l'agenda **connecté** d'office (une connexion rangée dans sa base temporaire, sur un jeton du faux Google) ou **déconnecté** (`googleDisconnected: true`) : les parcours de l'appli lisent l'agenda sans jamais joindre Google ni le vrai modèle.
 
 ## Serveurs MCP
 

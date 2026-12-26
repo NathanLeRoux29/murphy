@@ -27,14 +27,28 @@ describe('GoogleConnectionStore', () => {
     expect(db.googleConnection.get()).toBeUndefined();
   });
 
-  it('saves a connection, connected at the time of the save', () => {
+  it('saves a connection, connected at the time of the save, its address unknown by default', () => {
     db.googleConnection.save({ refreshToken: 'rafraichir-1', scope: CALENDAR_SCOPE });
     expect(db.googleConnection.get()).toEqual({
       refreshToken: 'rafraichir-1',
       scope: CALENDAR_SCOPE,
       state: 'connected',
       connectedAt: 1_000,
+      email: null,
     });
+  });
+
+  it('saves the address of the account with the connection, and forgets it with the next one', () => {
+    db.googleConnection.save({
+      refreshToken: 'rafraichir-1',
+      scope: CALENDAR_SCOPE,
+      email: 'ton.adresse@exemple.fr',
+    });
+    expect(db.googleConnection.get()?.email).toBe('ton.adresse@exemple.fr');
+    db.googleConnection.markExpired('rafraichir-1');
+    expect(db.googleConnection.get()?.email).toBe('ton.adresse@exemple.fr');
+    db.googleConnection.save({ refreshToken: 'rafraichir-2', scope: CALENDAR_SCOPE, email: null });
+    expect(db.googleConnection.get()?.email).toBeNull();
   });
 
   it('keeps one connection at most: a new one replaces the old, expired or not', () => {
@@ -47,6 +61,7 @@ describe('GoogleConnectionStore', () => {
       scope: CALENDAR_SCOPE,
       state: 'connected',
       connectedAt: 2_000,
+      email: null,
     });
   });
 
@@ -103,6 +118,21 @@ describe('the google_connection table', { timeout: 20_000 }, () => {
     expect(() => insert(1, 'expired')).not.toThrow();
     expect(() => insert(1, 'connected')).toThrow(/UNIQUE|PRIMARY/);
     raw.close();
+  });
+
+  it('keeps the connections made before the address, without it', () => {
+    const file = path.join(dir, 'murphy.sqlite');
+    createDb(file, { migrationsFolder }).close();
+    const raw = new Database(file);
+    raw
+      .prepare(
+        "INSERT INTO google_connection (id, refresh_token, scope, state, connected_at) VALUES (1, 'r', 's', 'connected', 0)",
+      )
+      .run();
+    raw.close();
+    const db = createDb(file, { migrationsFolder });
+    expect(db.googleConnection.get()).toMatchObject({ refreshToken: 'r', email: null });
+    db.close();
   });
 
   it('leaves no trace of a replaced or removed token, in the file nor in the log', () => {

@@ -3,6 +3,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildMinimalApp, TOKEN } from '../test/minimalApp.js';
 import { registerAuth } from './auth.js';
+import { registerRateLimit } from './rateLimit.js';
 
 let app: FastifyInstance | undefined;
 afterEach(async () => {
@@ -92,6 +93,45 @@ describe('authentication', () => {
       payload: '{not json',
     });
     expect(res.statusCode).toBe(401);
+  });
+
+  describe('a route declared without the access code', () => {
+    /** The app of the tests, with `GET /open` declared without the access code. */
+    async function withOpenRoute(): Promise<FastifyInstance> {
+      const built = Fastify();
+      await registerRateLimit(built, { max: 1000 });
+      registerAuth(built, TOKEN);
+      await built.register((scope, _opts, done) => {
+        scope.get('/open', { config: { withoutAccessCode: true } }, () => ({ open: true }));
+        scope.get('/closed', () => ({ open: false }));
+        done();
+      });
+      await built.ready();
+      return built;
+    }
+
+    it('answers that route without a code, and with any code', async () => {
+      app = await withOpenRoute();
+      expect((await app.inject({ method: 'GET', url: '/open' })).json()).toEqual({ open: true });
+      const wrong = await app.inject({
+        method: 'GET',
+        url: '/open?x=1',
+        headers: { authorization: 'Bearer faux' },
+      });
+      expect(wrong.statusCode).toBe(200);
+    });
+
+    it('still asks for the code everywhere else: the other routes, other methods, unknown paths', async () => {
+      app = await withOpenRoute();
+      for (const [method, url] of [
+        ['GET', '/closed'],
+        ['POST', '/open'],
+        ['GET', '/open/plus'],
+        ['GET', '/inconnue'],
+      ] as const) {
+        expect((await app.inject({ method, url })).statusCode, `${method} ${url}`).toBe(401);
+      }
+    });
   });
 
   it('throws when the rate limiter is missing', () => {

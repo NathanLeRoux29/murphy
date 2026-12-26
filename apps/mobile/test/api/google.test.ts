@@ -13,6 +13,8 @@ const connected = {
   calendar: true,
   gmail: true,
   mailAlerts: false,
+  appConnect: true,
+  email: 'ton.adresse@exemple.fr',
 };
 
 function json(body: unknown, status = 200): Response {
@@ -74,10 +76,29 @@ describe('googleApi.status', () => {
   });
 
   it('rend l’état « disconnected » sans date', async () => {
-    const none = { state: 'disconnected', calendar: false, gmail: false, mailAlerts: false };
+    const none = {
+      state: 'disconnected',
+      calendar: false,
+      gmail: false,
+      mailAlerts: false,
+      appConnect: false,
+    };
     const { client } = setup(() => json(none));
 
     await expect(client.status()).resolves.toEqual(none);
+  });
+
+  it('lit l’état d’un serveur plus ancien : ni connexion depuis l’appli, ni adresse', async () => {
+    const older = {
+      state: 'connected',
+      connectedAt: connected.connectedAt,
+      calendar: true,
+      gmail: true,
+      mailAlerts: false,
+    };
+    const { client } = setup(() => json(older));
+
+    await expect(client.status()).resolves.toEqual({ ...older, appConnect: false, email: null });
   });
 
   it('donne invalid-response pour un état inconnu', async () => {

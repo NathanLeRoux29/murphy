@@ -4,12 +4,15 @@ import {
   FAKE_GOOGLE_CALENDAR_SCOPE,
   FAKE_GOOGLE_CLIENT_ID,
   FAKE_GOOGLE_CLIENT_SECRET,
+  FAKE_GOOGLE_EMAIL,
+  FAKE_GOOGLE_EMAIL_SCOPE,
   FAKE_GOOGLE_GMAIL_SCOPE,
   startFakeGoogle,
   type FakeGoogle,
 } from '../../test/fakeGoogle.js';
 import { createGoogleHttp, GoogleError } from './http.js';
 import {
+  accountEmail,
   CALENDAR_SCOPE,
   consentAddress,
   GMAIL_SCOPE,
@@ -62,7 +65,7 @@ describe('grantedRights', () => {
 });
 
 describe('the consent address', () => {
-  it("asks Google's page for a code, the calendar and Gmail rights, offline access, with PKCE and the state", () => {
+  it("asks Google's page for a code, the calendar and Gmail rights and the address of the account, offline access, with PKCE and the state", () => {
     const address = new URL(
       consentAddress({
         clientId: 'client',
@@ -76,7 +79,7 @@ describe('the consent address', () => {
       response_type: 'code',
       client_id: 'client',
       redirect_uri: REDIRECT,
-      scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE}`,
+      scope: `${CALENDAR_SCOPE} ${GMAIL_SCOPE} openid email`,
       access_type: 'offline',
       prompt: 'consent',
       code_challenge: 'defi',
@@ -129,13 +132,19 @@ describe('the OAuth client', () => {
     return new URL(back.headers.get('location') ?? '').searchParams.get('code') ?? '';
   }
 
-  it('exchanges the code for a refresh token and the rights granted', async () => {
+  it('exchanges the code for a refresh token, the rights granted and the address of the account', async () => {
     const { verifier, challenge } = createPkce();
     const code = await codeFor(challenge);
     const exchanged = await oauth.exchangeCode({ code, verifier, redirectUri: REDIRECT }, signal);
     expect(exchanged).toEqual({
       refreshToken: fake.refreshTokens[0],
-      scopes: [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE],
+      scopes: [
+        FAKE_GOOGLE_CALENDAR_SCOPE,
+        FAKE_GOOGLE_GMAIL_SCOPE,
+        'openid',
+        FAKE_GOOGLE_EMAIL_SCOPE,
+      ],
+      email: FAKE_GOOGLE_EMAIL,
     });
     const sent = fake.requests.at(-1);
     expect(sent?.method).toBe('POST');
@@ -148,10 +157,19 @@ describe('the OAuth client', () => {
     const code = await codeFor(challenge);
     await expect(
       oauth.exchangeCode({ code, verifier, redirectUri: REDIRECT }, signal),
-    ).resolves.toEqual({
-      refreshToken: null,
-      scopes: [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE],
-    });
+    ).resolves.toMatchObject({ refreshToken: null });
+  });
+
+  it.each([
+    ['not verified by Google', 'unverified'],
+    ['without any id_token', 'missing'],
+    ['with an id_token it cannot read', 'unreadable'],
+  ] as const)('exchanges all the same, without the address, %s', async (_name, idToken) => {
+    fake.idToken = idToken;
+    const { verifier, challenge } = createPkce();
+    const code = await codeFor(challenge);
+    const exchanged = await oauth.exchangeCode({ code, verifier, redirectUri: REDIRECT }, signal);
+    expect(exchanged).toMatchObject({ refreshToken: fake.refreshTokens[0], email: null });
   });
 
   it('fails as disconnected with a wrong verifier: invalid_grant', async () => {
@@ -196,5 +214,41 @@ describe('the OAuth client', () => {
     await expect(
       revokeGoogleToken({ http, oauthUrl: fake.oauthUrl }, 'inconnu', signal),
     ).rejects.toMatchObject({ reason: 'unavailable' });
+  });
+});
+
+describe('accountEmail', () => {
+  const part = (value: unknown): string =>
+    Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url');
+  const token = (payload: unknown): string =>
+    `${part({ alg: 'RS256' })}.${part(payload)}.${part('signature')}`;
+
+  it('reads the address of the payload, when Google verified it', () => {
+    expect(accountEmail(token({ email: 'ton.adresse@exemple.fr', email_verified: true }))).toBe(
+      'ton.adresse@exemple.fr',
+    );
+  });
+
+  it.each([
+    ['not verified', token({ email: 'ton.adresse@exemple.fr', email_verified: false })],
+    ['verified as a string', token({ email: 'ton.adresse@exemple.fr', email_verified: 'true' })],
+    ['without its verification', token({ email: 'ton.adresse@exemple.fr' })],
+    ['without address', token({ email_verified: true })],
+    ['with an empty address', token({ email: '', email_verified: true })],
+    ['with an address that is no text', token({ email: 42, email_verified: true })],
+    ['with a payload that is no JSON', `${part('{}')}.${part('pas du json')}.${part('s')}`],
+    ['with a payload that is no object', token(['ton.adresse@exemple.fr'])],
+    ['in two parts', `${part({})}.${part({ email: 'a@b.fr', email_verified: true })}`],
+    ['empty', ''],
+    ['no text', 42],
+    ['absent', undefined],
+  ])('gives null when the token is %s', (_name, idToken) => {
+    expect(accountEmail(idToken)).toBeNull();
+  });
+
+  it('gives null for an address too long to be one', () => {
+    expect(
+      accountEmail(token({ email: `${'a'.repeat(320)}@b.fr`, email_verified: true })),
+    ).toBeNull();
   });
 });

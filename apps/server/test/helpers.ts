@@ -50,9 +50,10 @@ export interface TestAppOverrides {
   extraTools?: readonly ToolDefinition[];
   /**
    * The addresses of a fake Google (`startFakeGoogle`): with `GOOGLE_CLIENT_ID` and its secret in
-   * `env`, the calendar goes there, on `timers` when given.
+   * `env`, the calendar goes there, on `timers` when given, and the connection from the app (its
+   * consent page too, when given).
    */
-  google?: { oauthUrl: string; apiUrl: string };
+  google?: { oauthUrl: string; apiUrl: string; consentUrl?: string };
   /** Called on close when the shutdown deadline is reached. */
   onShutdownDeadline?: () => void;
   /** The version `/health` gives; that of the environment by default. */
@@ -155,6 +156,16 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
       ...(overrides.extraTools ?? []),
     ]),
     ...(calendar === undefined ? {} : { calendar }),
+    ...(overrides.google === undefined
+      ? {}
+      : {
+          googleEndpoints: {
+            oauthUrl: overrides.google.oauthUrl,
+            ...(overrides.google.consentUrl === undefined
+              ? {}
+              : { consentUrl: overrides.google.consentUrl }),
+          },
+        }),
     ...(overrides.options === undefined ? {} : { options: overrides.options }),
     ...(overrides.loggerStream === undefined ? {} : { loggerStream: overrides.loggerStream }),
     ...(overrides.version === undefined ? {} : { version: overrides.version }),

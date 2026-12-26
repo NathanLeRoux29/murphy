@@ -38,10 +38,16 @@ export interface Config {
    */
   readonly github: { readonly token: string; readonly repo: string } | null;
   /**
-   * The OAuth client (« Application de bureau ») of the owner's Google Calendar; `null` turns the
-   * calendar off. The secret goes to Google's token endpoint only, never to a log.
+   * The OAuth client of the owner's Google account (calendar and Gmail); `null` turns Google off.
+   * The secret goes to Google's token endpoint only, never to a log. `redirectUrl`: the HTTPS
+   * address of the server in the Tailscale network where Google sends the browser back
+   * (`GOOGLE_REDIRECT_URL`); `null` without it, and the app cannot connect Google by itself.
    */
-  readonly google: { readonly clientId: string; readonly clientSecret: string } | null;
+  readonly google: {
+    readonly clientId: string;
+    readonly clientSecret: string;
+    readonly redirectUrl: string | null;
+  } | null;
   /** The voice services, each `null` when its address is unset (see `VoiceConfig`). */
   readonly voice: VoiceConfig;
   /**
@@ -103,16 +109,19 @@ function normalizePath(pathname: string): string {
   return trimTrailingSlashes(withoutSuffix);
 }
 
+const HTTP_URL_PROBLEM = 'doit être une URL http ou https';
+const HTTPS_URL_PROBLEM = 'doit être une URL https';
+
 function parseBaseUrl(raw: string): URL | string {
   const value = raw.trim();
   let url: URL;
   try {
     url = new URL(value);
   } catch {
-    return 'doit être une URL http ou https';
+    return HTTP_URL_PROBLEM;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return 'doit être une URL http ou https';
+    return HTTP_URL_PROBLEM;
   }
   // The URL parser silently repairs "https:///host" into "https://host".
   if (!/^https?:\/\/[^/\\]/i.test(value)) return "doit avoir un nom d'hôte";
@@ -139,6 +148,31 @@ function baseUrl(normalize: (pathname: string) => string) {
     return parsed.origin + normalize(parsed.pathname);
   });
 }
+
+/** The only path Google may send the browser back to on the server (`GET /google/callback`). */
+export const GOOGLE_CALLBACK_PATH = '/google/callback';
+
+/**
+ * `GOOGLE_REDIRECT_URL`: an https address with a host name, without credentials nor parameters,
+ * whose path is exactly that of the callback; or what is wrong with it.
+ */
+function parseGoogleRedirectUrl(raw: string): URL | string {
+  const parsed = parseBaseUrl(raw);
+  if (typeof parsed === 'string') return parsed === HTTP_URL_PROBLEM ? HTTPS_URL_PROBLEM : parsed;
+  if (parsed.protocol !== 'https:') return HTTPS_URL_PROBLEM;
+  if (parsed.pathname !== GOOGLE_CALLBACK_PATH) return `doit finir par ${GOOGLE_CALLBACK_PATH}`;
+  return parsed;
+}
+
+/** `GOOGLE_REDIRECT_URL`, written back as origin + path. */
+const googleRedirectUrl = text.transform((raw, ctx) => {
+  const parsed = parseGoogleRedirectUrl(raw);
+  if (typeof parsed === 'string') {
+    ctx.issues.push({ code: 'custom', message: parsed, input: raw });
+    return z.NEVER;
+  }
+  return parsed.origin + parsed.pathname;
+});
 
 // The rule is shared with the app (`@murphy/shared`); only the wording is the server's.
 const ACCESS_TOKEN_MESSAGES: Record<AccessTokenProblem, string> = {
@@ -278,6 +312,8 @@ const schema = z
     // Both or neither: the calendar stays off without them.
     GOOGLE_CLIENT_ID: secret.optional(),
     GOOGLE_CLIENT_SECRET: secret.optional(),
+    // With the client only: the connection from the app is not available without it.
+    GOOGLE_REDIRECT_URL: googleRedirectUrl.optional(),
     ...voiceShape,
     // Both or neither: the local MCP servers are not available without them.
     MCP_RUNNER_URL: baseUrl(trimTrailingSlashes).optional(),
@@ -299,6 +335,8 @@ const schema = z
       ['GITHUB_REPO', 'GITHUB_TOKEN'],
       ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET'],
       ['GOOGLE_CLIENT_SECRET', 'GOOGLE_CLIENT_ID'],
+      ['GOOGLE_REDIRECT_URL', 'GOOGLE_CLIENT_ID'],
+      ['GOOGLE_REDIRECT_URL', 'GOOGLE_CLIENT_SECRET'],
       ['MCP_RUNNER_URL', 'MCP_RUNNER_TOKEN'],
       ['MCP_RUNNER_TOKEN', 'MCP_RUNNER_URL'],
     ]);
@@ -318,6 +356,7 @@ const OPTIONAL_VARIABLES = [
   'GITHUB_REPO',
   'GOOGLE_CLIENT_ID',
   'GOOGLE_CLIENT_SECRET',
+  'GOOGLE_REDIRECT_URL',
   ...Object.keys(voiceShape),
   'MCP_RUNNER_URL',
   'MCP_RUNNER_TOKEN',
@@ -383,6 +422,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
         : Object.freeze({
             clientId: values.GOOGLE_CLIENT_ID,
             clientSecret: values.GOOGLE_CLIENT_SECRET,
+            redirectUrl: values.GOOGLE_REDIRECT_URL ?? null,
           }),
     voice: toVoiceConfig(values),
     mcpRunner:

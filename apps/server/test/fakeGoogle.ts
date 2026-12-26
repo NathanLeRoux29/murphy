@@ -14,8 +14,37 @@ export const FAKE_GOOGLE_CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calen
 /** The right Murphy asks for along with it: reading, writing, sending and tidying up the mails. */
 export const FAKE_GOOGLE_GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.modify';
 
-/** The rights the fake consent page knows: the others asked are not granted. */
-const KNOWN_SCOPES: readonly string[] = [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE];
+/**
+ * What Google grants for the `email` asked along with `openid`: the address of the account, read
+ * in the `id_token`.
+ */
+export const FAKE_GOOGLE_EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email';
+
+/** The address of the fake account: an invented one. */
+export const FAKE_GOOGLE_EMAIL = 'ton.adresse@exemple.fr';
+
+/**
+ * The rights the fake consent page knows, and what it grants for each: the others asked are not
+ * granted.
+ */
+const KNOWN_SCOPES: ReadonlyMap<string, string> = new Map([
+  [FAKE_GOOGLE_CALENDAR_SCOPE, FAKE_GOOGLE_CALENDAR_SCOPE],
+  [FAKE_GOOGLE_GMAIL_SCOPE, FAKE_GOOGLE_GMAIL_SCOPE],
+  ['openid', 'openid'],
+  ['email', FAKE_GOOGLE_EMAIL_SCOPE],
+]);
+
+/**
+ * The return addresses the fake consent page accepts: the local address of `google:connect`, or
+ * the callback of the server, in HTTPS.
+ */
+const RETURN_ADDRESS = /^(?:http:\/\/127\.0\.0\.1:\d+\/?|https:\/\/[^/?#]+\/google\/callback)$/;
+
+/**
+ * The `id_token` of the exchange, when `openid` was granted: the address `verified` by Google,
+ * `unverified`, `missing` (no `id_token`), or `unreadable` (not a token).
+ */
+type FakeIdToken = 'verified' | 'unverified' | 'missing' | 'unreadable';
 
 /**
  * A summary holding this word makes the fake Google fail the first creation it sees, as a service
@@ -114,6 +143,12 @@ interface PendingCode {
   withRefreshToken: boolean;
 }
 
+/** A token of three parts as Google writes them, its payload `payload`, its signature invented. */
+function fakeIdToken(payload: Record<string, unknown>): string {
+  const part = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url');
+  return `${part({ alg: 'RS256', typ: 'JWT' })}.${part(payload)}.${part('signature-inventee')}`;
+}
+
 export interface FakeGoogle {
   /** The base of its OAuth endpoints (`/token`, `/revoke`), instead of Google's. */
   oauthUrl: string;
@@ -126,6 +161,8 @@ export interface FakeGoogle {
   /** The owner's Gmail: mails, drafts, labels, history, and what Murphy wrote. */
   gmail: FakeGmail;
   consent: FakeConsent;
+  /** The `id_token` the next exchanges give, when `openid` was granted: `verified` by default. */
+  idToken: FakeIdToken;
   /** The owner's calendars. */
   calendars: FakeCalendar[];
   /** The events of the calendars, as `singleEvents=true` would list them. */
@@ -447,10 +484,11 @@ export interface FakeGoogleOptions {
  * A Google that runs on a local port, for the tests and the end-to-end server: the CI never
  * reaches the real one. It knows:
  * - `GET /auth`, the consent page: checks the parameters Murphy sends (PKCE `S256`, offline
- *   access, local address), then sends the browser back to `redirect_uri` with a code and the
- *   `state`, or `error=access_denied` (`consent`);
- * - `POST /token`: exchanges a code once against its PKCE verifier, or refreshes a valid refresh
- *   token; `invalid_grant` otherwise, `invalid_client` without the right client;
+ *   access, a return address it knows), then sends the browser back to `redirect_uri` with a
+ *   code and the `state`, or `error=access_denied` (`consent`);
+ * - `POST /token`: exchanges a code once against its PKCE verifier (with an `id_token` when
+ *   `openid` was granted, see `idToken`), or refreshes a valid refresh token; `invalid_grant`
+ *   otherwise, `invalid_client` without the right client;
  * - `POST /revoke`: revokes a refresh token;
  * - `GET /calendar/v3/users/me/calendarList`: the calendars, with a valid access token;
  * - `GET /calendar/v3/calendars/{id}/events`: the events of one calendar, its window
@@ -512,7 +550,7 @@ export async function startFakeGoogle({
       query.get('access_type') === 'offline' &&
       query.get('prompt') === 'consent' &&
       new Set((query.get('scope') ?? '').split(' ')).has(FAKE_GOOGLE_CALENDAR_SCOPE) &&
-      /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(redirectUri);
+      RETURN_ADDRESS.test(redirectUri);
     if (!valid) return [400, 'Requête de consentement invalide.'];
     const back = new URL(redirectUri);
     back.searchParams.set('state', query.get('state') ?? '');
@@ -526,10 +564,13 @@ export async function startFakeGoogle({
       fake.consent === 'without-calendar'
         ? 'openid'
         : asked
-            .filter((right) => KNOWN_SCOPES.includes(right))
             .filter(
               (right) => fake.consent !== 'without-gmail' || right !== FAKE_GOOGLE_GMAIL_SCOPE,
             )
+            .flatMap((right) => {
+              const granted = KNOWN_SCOPES.get(right);
+              return granted === undefined ? [] : [granted];
+            })
             .join(' ');
     codes.set(code, {
       challenge: query.get('code_challenge') ?? '',
@@ -560,8 +601,24 @@ export async function startFakeGoogle({
         scope: code.scope,
         token_type: 'Bearer',
         ...refresh,
+        ...idTokenOf(code.scope),
       },
     ];
+  }
+
+  /** The `id_token` of an exchange, as `idToken` says, when `openid` was granted. */
+  function idTokenOf(scope: string): { id_token?: string } {
+    if (!scope.split(' ').includes('openid') || fake.idToken === 'missing') return {};
+    if (fake.idToken === 'unreadable') return { id_token: 'pas-un-jeton' };
+    return {
+      id_token: fakeIdToken({
+        iss: 'https://accounts.google.com',
+        aud: FAKE_GOOGLE_CLIENT_ID,
+        sub: '1234567890',
+        email: FAKE_GOOGLE_EMAIL,
+        email_verified: fake.idToken === 'verified',
+      }),
+    };
   }
 
   async function token(req: IncomingMessage): Promise<[number, unknown]> {
@@ -1105,6 +1162,7 @@ export async function startFakeGoogle({
     gmailApiUrl: `${server.url}/gmail/v1/users/me`,
     gmail: gmailFake.gmail,
     consent: 'grant',
+    idToken: 'verified',
     calendars: defaultCalendars(),
     events: defaultEvents(),
     eventsPageSize: 250,

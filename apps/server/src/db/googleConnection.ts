@@ -14,13 +14,18 @@ interface GoogleConnection {
   state: 'connected' | 'expired';
   /** When the owner connected the calendar, in milliseconds since the epoch. */
   connectedAt: number;
+  /** The address of the account, when Google verified it at the connection; `null` otherwise. */
+  email: string | null;
 }
 
 export interface GoogleConnectionStore {
   /** The connection, or `undefined` when the calendar was never connected, or disconnected. */
   get(): GoogleConnection | undefined;
-  /** Stores a new connection, `connected` from now on: it replaces the former one, if any. */
-  save(connection: { refreshToken: string; scope: string }): void;
+  /**
+   * Stores a new connection, `connected` from now on: it replaces the former one, if any, its
+   * address with it (`null` when not given).
+   */
+  save(connection: { refreshToken: string; scope: string; email?: string | null }): void;
   /**
    * Marks the connection `expired`, only while it still holds `refreshToken`, the token Google
    * refused: a new connection made meanwhile is left alone.
@@ -43,11 +48,17 @@ export function createGoogleConnectionStore(
     get() {
       const row = db.select().from(googleConnection).where(eq(googleConnection.id, ROW_ID)).get();
       if (row === undefined) return undefined;
-      const { refreshToken, scope, state, connectedAt } = row;
-      return { refreshToken, scope, state, connectedAt };
+      const { refreshToken, scope, state, connectedAt, email } = row;
+      return { refreshToken, scope, state, connectedAt, email };
     },
-    save({ refreshToken, scope }) {
-      const values = { refreshToken, scope, state: 'connected' as const, connectedAt: now() };
+    save({ refreshToken, scope, email = null }) {
+      const values = {
+        refreshToken,
+        scope,
+        state: 'connected' as const,
+        connectedAt: now(),
+        email,
+      };
       db.insert(googleConnection)
         .values({ id: ROW_ID, ...values })
         .onConflictDoUpdate({ target: googleConnection.id, set: values })

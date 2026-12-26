@@ -47,7 +47,31 @@ describe('GET /google/status', () => {
       calendar: false,
       gmail: false,
       mailAlerts: false,
+      appConnect: false,
     });
+  });
+
+  it('offers the connection from the app once GOOGLE_REDIRECT_URL is set, whatever the state', async () => {
+    const { db, status } = await app({
+      env: { ...GOOGLE_ENV, GOOGLE_REDIRECT_URL: 'https://ton-pc.exemple.ts.net/google/callback' },
+    });
+    expect(await status()).toMatchObject({ state: 'disconnected', appConnect: true });
+    db.googleConnection.save({ refreshToken: 'faux-rafraichir', scope: BOTH });
+    expect(await status()).toMatchObject({ state: 'connected', appConnect: true });
+    db.googleConnection.markExpired('faux-rafraichir');
+    expect(await status()).toMatchObject({ state: 'expired', appConnect: true });
+  });
+
+  it('gives the address of the account, connected or expired', async () => {
+    const { db, status } = await app();
+    db.googleConnection.save({
+      refreshToken: 'faux-rafraichir',
+      scope: BOTH,
+      email: 'ton.adresse@exemple.fr',
+    });
+    expect(await status()).toMatchObject({ state: 'connected', email: 'ton.adresse@exemple.fr' });
+    db.googleConnection.markExpired('faux-rafraichir');
+    expect(await status()).toMatchObject({ state: 'expired', email: 'ton.adresse@exemple.fr' });
   });
 
   it('is disconnected without GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, whatever is stored', async () => {
@@ -62,9 +86,11 @@ describe('GET /google/status', () => {
     expect(await status()).toEqual({
       state: 'connected',
       connectedAt: '2026-12-20T09:15:00.000Z',
+      email: null,
       calendar: true,
       gmail: true,
       mailAlerts: false,
+      appConnect: false,
     });
   });
 
@@ -81,9 +107,11 @@ describe('GET /google/status', () => {
     expect(await status()).toEqual({
       state: 'expired',
       connectedAt: '2026-12-20T09:15:00.000Z',
+      email: null,
       calendar: false,
       gmail: false,
       mailAlerts: false,
+      appConnect: false,
     });
   });
 
