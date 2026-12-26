@@ -141,7 +141,7 @@ Appli                         Serveur (http://100.x:3000)              Google
 
 README du serveur, section Google :
 - la connexion depuis l’appli devient le chemin principal ;
-- la **préparation unique** est décrite pas à pas (maquette, partie 4) : HTTPS de Tailscale dans la console d’administration, `tailscale serve --bg 3000`, client « Application Web » avec les deux adresses de retour (`https://<pc>.ts.net/google/callback` et `http://127.0.0.1:8765`), identifiants et `GOOGLE_REDIRECT_URL` dans le fichier d’environnement, conteneur recréé ;
+- la **préparation unique** est décrite pas à pas (maquette, partie 4) : HTTPS de Tailscale dans la console d’administration, `tailscale serve --bg 3000` (ou `tailscale serve --bg http://100.x.y.z:3000` quand le port n’est publié que sur l’adresse Tailscale), client « Application Web » avec les deux adresses de retour (`https://<pc>.ts.net/google/callback` et `http://127.0.0.1:8765`), identifiants et `GOOGLE_REDIRECT_URL` dans le fichier d’environnement, conteneur recréé ;
 - un rappel : le nom de la machine apparaît dans les registres publics des certificats, mais jamais Funnel ;
 - la commande du PC est décrite comme un secours ;
 - `GOOGLE_REDIRECT_URL` est ajoutée au tableau des variables ;
