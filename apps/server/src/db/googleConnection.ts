@@ -33,6 +33,11 @@ export interface GoogleConnectionStore {
   markExpired(refreshToken: string): void;
   /** Forgets the connection; nothing happens when there is none. */
   remove(): void;
+  /**
+   * Forgets the connection, only while it still holds `refreshToken`, the token just revoked: a
+   * new connection made meanwhile is left alone.
+   */
+  removeIfToken(refreshToken: string): void;
 }
 
 /**
@@ -75,6 +80,14 @@ export function createGoogleConnectionStore(
     },
     remove() {
       db.delete(googleConnection).where(eq(googleConnection.id, ROW_ID)).run();
+      afterErase();
+    },
+    removeIfToken(refreshToken) {
+      db.delete(googleConnection)
+        .where(
+          and(eq(googleConnection.id, ROW_ID), eq(googleConnection.refreshToken, refreshToken)),
+        )
+        .run();
       afterErase();
     },
   };

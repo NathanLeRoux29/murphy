@@ -132,15 +132,21 @@ export function createAppConnect({
       const attempt = state === null ? undefined : byState.get(keyOf(state));
       if (attempt === undefined || attempt.served) return undefined;
       attempt.served = true;
-      const outcome = await exchangeConsent(query, {
-        db,
-        google,
-        http,
-        oauthUrl,
-        verifier: attempt.verifier,
-        redirectUri: redirectUrl,
-      });
-      attempt.outcome = outcome;
+      try {
+        attempt.outcome = await exchangeConsent(query, {
+          db,
+          google,
+          http,
+          oauthUrl,
+          verifier: attempt.verifier,
+          redirectUri: redirectUrl,
+        });
+      } catch {
+        // A failure no outcome foresees: the base write comes last and is caught on its own, so
+        // nothing was stored. Settled all the same, so that the attempt does not stay pending,
+        // holding one of the places, forever.
+        attempt.outcome = 'notStored';
+      }
       attempt.settledAt = now();
       return attempt.id;
     },

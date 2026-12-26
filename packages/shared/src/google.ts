@@ -70,8 +70,8 @@ export const googleConnectAttemptResponseSchema = z.object({ outcome: googleConn
 export type GoogleConnectAttemptResponse = z.infer<typeof googleConnectAttemptResponseSchema>;
 
 /**
- * How the disconnection went (`DELETE /google/connection`); the connection is forgotten by the
- * server in every case. `revoked`: Google withdrew the access; `alreadyGone`: it was already
+ * How the disconnection went (`DELETE /google/connection`); the connection revoked is forgotten
+ * by the server in every case (a new one made meanwhile is kept). `revoked`: Google withdrew the access; `alreadyGone`: it was already
  * withdrawn; `failed`: Google did not answer, the owner should withdraw it from the account;
  * `none`: there was no connection.
  */

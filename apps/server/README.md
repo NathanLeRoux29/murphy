@@ -2235,7 +2235,7 @@ Google retire l'accès de temps en temps : mot de passe du compte changé (dès 
 
 ### Déconnecter le compte Google
 
-Dans l'appli : Réglages › Google › **Déconnecter Google**, après une confirmation. L'appli appelle `DELETE /google/connection` (code d'accès), qui fait le même travail que la commande et répond `{ "result" }` : `revoked` (accès retiré chez Google), `alreadyGone` (Google l'avait déjà retiré), `failed` (Google ne répond pas : la connexion est effacée quand même, et l'appli dit de retirer aussi Murphy depuis le compte Google) ou `none` (rien à déconnecter).
+Dans l'appli : Réglages › Google › **Déconnecter Google**, après une confirmation. L'appli appelle `DELETE /google/connection` (code d'accès), qui fait le même travail que la commande et répond `{ "result" }` : `revoked` (accès retiré chez Google), `alreadyGone` (Google l'avait déjà retiré), `failed` (Google ne répond pas : la connexion est effacée quand même, et l'appli dit de retirer aussi Murphy depuis le compte Google) ou `none` (rien à déconnecter). Seule la connexion révoquée est effacée : si une connexion depuis l'appli se termine pendant que Google répond, elle porte un autre jeton, toujours ouvert chez Google, et elle est gardée ; le résultat est celui de l'ancien jeton.
 
 En secours, depuis le PC :
 

@@ -126,6 +126,23 @@ describe('the attempts of the connection from the app', () => {
     expect(attempts.outcome(id)).toBe('connected');
   });
 
+  it('settles an attempt whose exchange breaks unexpectedly: notStored, its place freed later', async () => {
+    const { id, address } = attempts.start();
+    const answer = await googleAnswer(address);
+    // A query that breaks once the exchange reads it: a failure no outcome foresees.
+    const breaking = new (class extends URLSearchParams {
+      override get(name: string): string | null {
+        if (name === 'state') return super.get(name);
+        throw new Error('panne imprévue');
+      }
+    })(answer);
+    expect(await attempts.callback(breaking)).toBe(id);
+    expect(attempts.outcome(id)).toBe('notStored');
+    expect(db.googleConnection.get()).toBeUndefined();
+    clock += ATTEMPT_LIFETIME_MS;
+    expect(attempts.outcome(id)).toBe('expired');
+  });
+
   it.each([
     ['no state', new URLSearchParams({ code: 'faux-code' })],
     ['an unknown state', new URLSearchParams({ state: 'inconnu', code: 'faux-code' })],
