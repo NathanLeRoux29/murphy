@@ -8,6 +8,7 @@ import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { colors, MIN_TOUCH, spacing } from '../../src/theme';
+import { appRoutesWith } from '../appRoutes';
 import { memoryCard } from '../memoryFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
 import { scrollBottomPadding } from '../scrollContent';
@@ -100,7 +101,7 @@ function EssaiScreen() {
 }
 
 async function renderWithTestRoute(initialUrl: string): Promise<void> {
-  await renderRouter({ appDir: './src/app', overrides: { essai: EssaiScreen } }, { initialUrl });
+  await renderRouter(appRoutesWith({ essai: EssaiScreen }), { initialUrl });
 }
 
 async function openSettings(): Promise<void> {
@@ -1162,6 +1163,22 @@ describe('ligne Google (#442)', () => {
     expect(screen.getByTestId('google-state-text')).toHaveTextContent(
       'Non connecté · voir le guide',
     );
+    expect(screen.getByTestId('google-state-text')).toHaveStyle({ color: colors.textSecondary });
+  });
+
+  it('annonce « Non connecté » seul quand le serveur est préparé : la connexion se fait dans l’appli', async () => {
+    serveGoogle({
+      state: 'disconnected',
+      calendar: false,
+      gmail: false,
+      mailAlerts: false,
+      appConnect: true,
+    });
+    seedSettings();
+    await openSettings();
+
+    await screen.findByRole('button', { name: 'Google, non connecté' });
+    expect(screen.getByTestId('google-state-text')).toHaveTextContent('Non connecté');
     expect(screen.getByTestId('google-state-text')).toHaveStyle({ color: colors.textSecondary });
   });
 

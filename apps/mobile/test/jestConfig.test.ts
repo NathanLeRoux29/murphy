@@ -73,6 +73,12 @@ describe('jest.config.js', () => {
     );
   });
 
+  it('remplace le navigateur d’expo-web-browser par sa doublure', () => {
+    expect(loadJestConfig().moduleNameMapper?.['^expo-web-browser$']).toBe(
+      '<rootDir>/test/expoWebBrowserStandIn.ts',
+    );
+  });
+
   it('remplace le panneau animé du menu de côté par sa doublure, et lui seul', () => {
     // Les doublures des modules natifs se posent par moduleNameMapper : pas besoin de les
     // charger d'avance.

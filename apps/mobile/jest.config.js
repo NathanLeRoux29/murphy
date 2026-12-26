@@ -31,8 +31,8 @@ module.exports = {
   fakeTimers: { doNotFake: ['nextTick', 'queueMicrotask'] },
   // Le panneau animé du menu de côté ne se rend pas sous Jest : une doublure le remplace, le
   // reste du menu d'Expo Router est le vrai (voir le fichier). Ajouté aux fichiers de jest-expo.
-  // Les modules natifs d'expo-notifications, d'expo-task-manager, d'expo-background-task et
-  // d'expo-audio sont remplacés par doublure via moduleNameMapper.
+  // Les modules natifs d'expo-notifications, d'expo-task-manager, d'expo-background-task,
+  // d'expo-audio et d'expo-web-browser sont remplacés par doublure via moduleNameMapper.
   setupFiles: ['<rootDir>/test/drawerLayoutStandIn.tsx'],
   // Les icônes Lucide (issue #273) sont rendues pour de vrai, mais leur build CJS : le preset
   // résout la condition « react-native » du paquet, qui donne ses modules ES (.mjs), que Jest ne
@@ -47,6 +47,7 @@ module.exports = {
     '^expo-task-manager$': '<rootDir>/test/expoTaskManagerStandIn.ts',
     '^expo-background-task$': '<rootDir>/test/expoBackgroundTaskStandIn.ts',
     '^expo-audio$': '<rootDir>/test/expoAudioStandIn.ts',
+    '^expo-web-browser$': '<rootDir>/test/expoWebBrowserStandIn.ts',
   },
   transformIgnorePatterns: [withFlashList, ...otherPatterns],
   collectCoverageFrom: ['src/**/*.{ts,tsx}'],
