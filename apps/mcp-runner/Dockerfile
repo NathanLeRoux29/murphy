@@ -5,7 +5,7 @@
 # chaque serveur local sous l'utilisateur de son emplacement et l'arrêter, rien d'autre.
 
 # node:24-slim (Debian bookworm), épinglée par l'empreinte de sa liste de manifestes, comme le serveur.
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS build
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 
 WORKDIR /repo
 ENV CI=true \
@@ -31,7 +31,7 @@ RUN pnpm --filter @murphy/mcp-runner build
 # uv et uvx, pour les serveurs `uvx …`, épinglés par l'empreinte de leur image.
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
-FROM node:24-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 ENV NODE_ENV=production \
     HOST=0.0.0.0 \
