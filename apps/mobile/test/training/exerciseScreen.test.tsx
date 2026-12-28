@@ -688,6 +688,28 @@ describe('la fiche sans réseau (#463 B)', () => {
     expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
   });
 
+  it('déjà hors connexion : une page d’erreur d’un relais (502) laisse la fiche de la copie (#576)', async () => {
+    await keep();
+    catalog((request) =>
+      request.path === `/exercises/${EXERCISE_ID}`
+        ? new Response('<html>Bad Gateway</html>', { status: 502 })
+        : undefined,
+    );
+    useConversationStore.setState({ connectivity: 'offline' });
+
+    await open();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    // The answer of the relay read through: the fake timers leave the microtasks alone.
+    await act(async () => {
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+    });
+    expect(screen.getByText('Le mouvement')).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+  });
+
   it('une fiche absente de la copie dit l’échec, comme avant', async () => {
     down();
     await renderRouter('./src/app', { initialUrl: `/exercises/${EXERCISE_ID}` });
