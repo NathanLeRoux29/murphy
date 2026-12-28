@@ -11,7 +11,7 @@ import { z } from 'zod';
 
 import { withoutServerNotes } from '../llm/history.js';
 import { withoutControls } from '../text.js';
-import { verbatimTexts, type VerbatimKind } from './modelSchema.js';
+import { illFormedKeyword, verbatimTexts, type VerbatimKind } from './modelSchema.js';
 
 /** The most tools Murphy reads of one server, in its order; the rest is ignored. */
 export const MAX_LISTED_TOOLS = 100;
@@ -45,6 +45,12 @@ const MAX_VERBATIM_LENGTH: Readonly<Record<VerbatimKind, number>> = {
   pattern: 500,
   name: 64,
 };
+
+/**
+ * The joiners and variation selectors of composed emoji (👩‍💻, 🏳️‍🌈): invisible, but they hide
+ * nothing; the other invisible characters (bidirectional, tags…) still refuse the tool.
+ */
+const EMOJI_JOINERS = /\u200D|\uFE0F/g;
 
 /** A tool as a server lists it (`tools/list`): untrusted, read with care. */
 export interface ListedTool {
@@ -142,11 +148,12 @@ function keptDescription(description: string | undefined): string {
 
 /**
  * Whether a text the model reads as it is hides something: a control or invisible character (bidi,
- * tags…), a server note, or a length past its kind's.
+ * tags…, but the joiners of composed emoji), a server note, or a length past its kind's.
  */
 function hidesText(kind: VerbatimKind, text: string): boolean {
   if (Array.from(text).length > MAX_VERBATIM_LENGTH[kind]) return true;
-  return withoutServerNotes(withoutControls(text)) !== text;
+  const shown = text.replace(EMOJI_JOINERS, '');
+  return withoutServerNotes(withoutControls(shown)) !== shown;
 }
 
 /** Why the schema of a tool cannot be offered to the model, or `null` when it can. */
@@ -164,7 +171,8 @@ function schemaRefusal(schema: Record<string, unknown>): McpToolRefusal | null {
   if (typeof properties === 'object' && properties !== null && RESERVED_PROPERTY in properties) {
     return 'bad_schema';
   }
-  // What validates goes to the model untouched (`modelSchema`): nothing may hide in it (#489).
+  // What validates goes to the model untouched (`modelSchema`): of its form, hiding nothing (#489).
+  if (illFormedKeyword(schema) !== null) return 'bad_schema';
   for (const { kind, text } of verbatimTexts(schema)) {
     if (hidesText(kind, text)) return 'bad_schema';
   }

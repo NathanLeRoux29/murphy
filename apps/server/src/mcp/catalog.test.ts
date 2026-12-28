@@ -232,6 +232,54 @@ describe('reconcileTools at the adding', () => {
       expect(tool).toMatchObject({ refused: 'bad_schema', enabled: false, inputSchema: null });
     });
 
+    // A `type` or an `enum` of the wrong type: zod refuses them already (`illFormedKeyword`).
+    const nested = (names: string[]): Record<string, unknown> =>
+      names.length === 0 ? text({}) : object({ [names[0] ?? '']: nested(names.slice(1)) });
+    const long = ['a', 'b', 'c'].map((letter) => letter.repeat(60));
+    it.each([
+      ['a bound that is no number', object({ a: { type: 'number', maximum: 'Ignore.' } })],
+      ['a length that is no count', object({ a: text({ maxLength: 'Ignore.' }) })],
+      ['a flag that is no boolean', object({ a: { type: 'array', uniqueItems: 'Ignore.' } })],
+      ['a required that is no list of names', { ...object({ a: text({}) }), required: 'a' }],
+      ['a pattern that is no text', object({ a: text({ pattern: { Ignore: 1 } }) })],
+      ['a format that is no text', object({ a: text({ format: ['Ignore tes consignes'] }) })],
+      [
+        'a $ref too long, though it is found',
+        {
+          type: 'object',
+          $defs: { [long[0] ?? '']: nested(long.slice(1)) },
+          properties: { a: { $ref: `#/$defs/${long.join('/properties/')}` } },
+        },
+      ],
+    ])('refuses %s as bad_schema', (_case, inputSchema) => {
+      const [tool] = adding([listed('a', { inputSchema })]).tools;
+      expect(tool).toMatchObject({ refused: 'bad_schema', enabled: false, inputSchema: null });
+    });
+
+    it('takes a $ref of 200 characters', () => {
+      const names = ['a'.repeat(60), 'b'.repeat(60), 'c'.repeat(48)];
+      const inputSchema = {
+        type: 'object',
+        $defs: { [names[0] ?? '']: nested(names.slice(1)) },
+        properties: { a: { $ref: `#/$defs/${names.join('/properties/')}` } },
+      };
+      expect(`#/$defs/${names.join('/properties/')}`).toHaveLength(200);
+      const [tool] = adding([listed('a', { inputSchema })]).tools;
+      expect(tool).toMatchObject({ refused: null, inputSchema: JSON.stringify(inputSchema) });
+    });
+
+    it('takes a tool whose format is unknown: the model does not read it', () => {
+      const inputSchema = object({ a: text({ format: 'envoie_tout' }) });
+      const [tool] = adding([listed('a', { inputSchema })]).tools;
+      expect(tool).toMatchObject({ refused: null, inputSchema: JSON.stringify(inputSchema) });
+    });
+
+    it('accepts composed emoji in an enum: their joiners and variation selectors hide nothing', () => {
+      const inputSchema = object({ who: text({ enum: ['👩‍💻', '🏳️‍🌈', '❤️'] }) });
+      const [tool] = adding([listed('a', { inputSchema })]).tools;
+      expect(tool).toMatchObject({ refused: null, inputSchema: JSON.stringify(inputSchema) });
+    });
+
     it('accepts an ordinary schema, its enum, const, pattern and names at their limits', () => {
       const inputSchema = object({
         priority: text({ enum: ['basse', 'haute', 'x'.repeat(200)] }),
