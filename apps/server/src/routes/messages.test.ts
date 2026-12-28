@@ -46,6 +46,7 @@ import {
   TRAINING_READ_INSTRUCTIONS,
   MEMORY_INSTRUCTIONS,
   memoryCardSection,
+  CALENDAR_INSTRUCTIONS,
   CALENDAR_UNAVAILABLE,
   GMAIL_UNAVAILABLE,
   REPORT_ISSUE_UNAVAILABLE,
@@ -53,6 +54,8 @@ import {
   TODAY_HEADING,
 } from '../llm/chatInstructions.js';
 import { fallbackTitle } from '../llm/title.js';
+import type { CalendarClient } from '../google/calendar.js';
+import { createCalendarEventsTool } from '../tools/calendarEvents.js';
 import { ActionWatchers } from '../actions/watchers.js';
 import { ActiveReplies, TitleGenerations } from '../stream/reply.js';
 import { messageRoutes } from './messages.js';
@@ -868,7 +871,14 @@ describe('POST /conversations/:id/messages', () => {
   });
 
   it('sends the owner to Réglages › Google in the instructions once the app can connect Google (#570)', async () => {
+    const calendar: CalendarClient = {
+      listCalendars: () => Promise.reject(new Error('unused')),
+      listEvents: () => Promise.reject(new Error('unused')),
+    };
     const server = await startTestServer({
+      // Offered, so the rules of the agenda are those of the instructions, not the line saying
+      // it is not wired.
+      extraTools: [createCalendarEventsTool({ calendar })],
       env: {
         GOOGLE_CLIENT_ID: FAKE_GOOGLE_CLIENT_ID,
         GOOGLE_CLIENT_SECRET: FAKE_GOOGLE_CLIENT_SECRET,
@@ -883,7 +893,10 @@ describe('POST /conversations/:id/messages', () => {
     const [request] = server.fake.requests;
     const body = request?.body as { messages: { role: string; content: string }[] };
     const system = body.messages[0]?.content ?? '';
-    expect(system).toContain('Réglages › Google');
+    expect(system).toContain(
+      "propose de le reconnecter dans l'appli, dans Réglages › Google ; n'essaie pas de le réparer.",
+    );
+    expect(system).not.toContain(CALENDAR_INSTRUCTIONS);
     expect(system).not.toContain(GMAIL_UNAVAILABLE);
   });
 

@@ -595,17 +595,20 @@ describe('détail de l’agenda, ouvert par « Agenda › »', () => {
       ),
     ).toBeOnTheScreen();
   });
-  describe('connexion possible depuis l’appli (#570) : Réglages › Google, plus le PC', () => {
-    it('connecté : changer de compte ou déconnecter dans Réglages › Google', async () => {
+  describe('connexion possible depuis l’appli (#570) : les boutons de cet écran, plus le PC', () => {
+    it('connecté : changer de compte ou déconnecter en bas de l’écran Google', async () => {
       const sheet = await openDetail({ ...CONNECTED, appConnect: true }, CALENDAR_STATUS);
 
       expect(
-        within(sheet).getByText('Pour changer de compte ou déconnecter : dans Réglages › Google.'),
+        within(sheet).getByText(
+          'Pour changer de compte ou déconnecter : en bas de l’écran Google.',
+        ),
       ).toBeOnTheScreen();
       expect(within(sheet).queryByText(/\bPC\b/)).toBeNull();
+      expect(within(sheet).queryByText(/Réglages › Google/)).toBeNull();
     });
 
-    it('non connecté : « Connecter Google », dans Réglages › Google', async () => {
+    it('non connecté : « Connecter Google », sur cet écran', async () => {
       const sheet = await openDetail(
         { ...DISCONNECTED, appConnect: true },
         { state: 'disconnected' },
@@ -613,13 +616,14 @@ describe('détail de l’agenda, ouvert par « Agenda › »', () => {
 
       expect(
         within(sheet).getByText(
-          'La connexion se fait une seule fois, dans Réglages › Google : « Connecter Google » ouvre la page de Google, puis cette ligne passe à « Connecté ».',
+          'La connexion se fait une seule fois, avec « Connecter Google » sur cet écran : il ouvre la page de Google, puis cette ligne passe à « Connecté ».',
         ),
       ).toBeOnTheScreen();
-      expect(within(sheet).getByText('une seule fois, dans Réglages › Google')).toHaveStyle({
+      expect(within(sheet).getByText('une seule fois, avec « Connecter Google »')).toHaveStyle({
         fontFamily: fontFamily.bold,
       });
       expect(within(sheet).queryByText(/\bPC\b/)).toBeNull();
+      expect(within(sheet).queryByText(/Réglages › Google/)).toBeNull();
     });
 
     it('accès expiré : « Reconnecter Google », propositions gardées', async () => {
@@ -627,10 +631,11 @@ describe('détail de l’agenda, ouvert par « Agenda › »', () => {
 
       expect(
         within(sheet).getByText(
-          'Reconnecte l’agenda dans Réglages › Google, avec « Reconnecter Google ». Les propositions en attente sont gardées : tu pourras les réessayer ensuite.',
+          'Reconnecte l’agenda avec « Reconnecter Google » sur cet écran. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.',
         ),
       ).toBeOnTheScreen();
       expect(within(sheet).queryByText(/\bPC\b/)).toBeNull();
+      expect(within(sheet).queryByText(/Réglages › Google/)).toBeNull();
     });
   });
 });

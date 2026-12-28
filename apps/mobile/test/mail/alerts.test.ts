@@ -242,7 +242,7 @@ describe('relève des mails importants', () => {
         identifier: 'google-expired',
         content: {
           title: 'Murphy n’a plus accès à Gmail',
-          body: 'Refais la connexion Google depuis le PC.',
+          body: 'Refais la connexion dans Réglages › Google.',
           data: { murphy: 'google-expired' },
         },
         trigger: { channelId: MAIL_CHANNEL },

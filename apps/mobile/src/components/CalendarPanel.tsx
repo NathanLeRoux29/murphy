@@ -16,7 +16,8 @@ export interface CalendarPanelProps {
   status: CalendarStatusResponse;
   /**
    * The server is prepared for the connection from the app (`appConnect` of `/google/status`):
-   * the connection is made in Réglages › Google, else from the PC (#570).
+   * the connection is made with the buttons of the screen the panel opens on (Réglages › Google),
+   * else from the PC (#570).
    */
   appConnect: boolean;
   /** Android's back button, the screen readers' escape gesture, a press beside the panel, « Fermer ». */
@@ -113,7 +114,7 @@ function ConnectedBody({
       )}
       <Text style={styles.meta}>
         {appConnect
-          ? 'Pour changer de compte ou déconnecter : dans Réglages › Google.'
+          ? 'Pour changer de compte ou déconnecter : en bas de l’écran Google.'
           : 'Pour changer de compte ou déconnecter : depuis le PC, avec le guide d’installation.'}
       </Text>
     </>
@@ -127,8 +128,8 @@ function DisconnectedBody({ appConnect }: { appConnect: boolean }) {
       {appConnect ? (
         <Text style={sheetStyles.body}>
           La connexion se fait{' '}
-          <Text style={styles.strong}>une seule fois, dans Réglages › Google</Text> : « Connecter
-          Google » ouvre la page de Google, puis cette ligne passe à « Connecté ».
+          <Text style={styles.strong}>une seule fois, avec « Connecter Google »</Text> sur cet écran
+          : il ouvre la page de Google, puis cette ligne passe à « Connecté ».
         </Text>
       ) : (
         <Text style={sheetStyles.body}>
@@ -150,9 +151,8 @@ function ExpiredBody({ appConnect }: { appConnect: boolean }) {
       </Text>
       {appConnect ? (
         <Text style={sheetStyles.body}>
-          <Text style={styles.strong}>Reconnecte l’agenda dans Réglages › Google</Text>, avec «
-          Reconnecter Google ». Les propositions en attente sont gardées : tu pourras les réessayer
-          ensuite.
+          <Text style={styles.strong}>Reconnecte l’agenda avec « Reconnecter Google »</Text> sur cet
+          écran. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.
         </Text>
       ) : (
         <Text style={sheetStyles.body}>

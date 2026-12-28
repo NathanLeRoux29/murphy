@@ -162,7 +162,8 @@ export function createMailCheck(deps: MailCheckDeps): () => Promise<MailCheckRes
         identifier: GOOGLE_EXPIRED_MARK,
         content: {
           title: 'Murphy n’a plus accès à Gmail',
-          body: 'Refais la connexion Google depuis le PC.',
+          // Réglages › Google says how, from the app or from the PC (#570).
+          body: 'Refais la connexion dans Réglages › Google.',
           data: { murphy: GOOGLE_EXPIRED_MARK },
         },
         trigger: { channelId: MAIL_CHANNEL },
