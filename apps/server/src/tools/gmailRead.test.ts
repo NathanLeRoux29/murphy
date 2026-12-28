@@ -49,12 +49,13 @@ describe('the tools that read Gmail', () => {
   let tools: Map<string, ToolDefinition>;
   const signal = new AbortController().signal;
 
-  function build(): void {
+  function build(appConnect?: boolean): void {
     tools = new Map(
       createGmailReadTools({
         gmail,
         documents,
         account: createGmailAccount(gmail),
+        ...(appConnect === undefined ? {} : { appConnect }),
       }).map((tool) => [tool.name, tool]),
     );
   }
@@ -232,6 +233,13 @@ describe('the tools that read Gmail', () => {
       const { result } = await run(GMAIL_SEARCH_TOOL_NAME, { query: 'devis' });
       expect(result).toMatchObject({ ok: false, outage: true });
       expect(!result.ok && result.error).toContain('expired');
+    });
+
+    it('sends the owner to Réglages › Google once the app can connect Google (#570)', async () => {
+      build(true);
+      fake.failures.push('insufficient-permissions');
+      const { result } = await run(GMAIL_SEARCH_TOOL_NAME, { query: 'devis' });
+      expect(!result.ok && result.error).toContain('Réglages › Google');
     });
 
     it('words its bubble with the search', () => {

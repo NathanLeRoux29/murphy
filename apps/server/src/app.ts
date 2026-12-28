@@ -8,6 +8,7 @@ import { clientErrorHandler, frameworkErrorHandler } from './errors.js';
 import { createMailWatch, type MailWatch } from './gmail/watch.js';
 import { createGreetings } from './greetings/service.js';
 import { buildLoggerOptions } from './logger.js';
+import { appConnectReady } from './google/appConnect.js';
 import type { CalendarClient } from './google/calendar.js';
 import type { GmailClient } from './google/gmail.js';
 import type { LlmClient } from './llm/client.js';
@@ -325,6 +326,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
       timers,
       tools: deps.tools.all(),
       mcp: mcpTools,
+      googleAppConnect: appConnectReady(deps.config.google),
     },
   });
   // What the server filled itself in the arguments of an action, the app never reads: the Google
@@ -348,6 +350,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(mailAlertRoutes, {
     db: deps.db,
     configured: deps.config.google !== null,
+    appConnect: appConnectReady(deps.config.google),
     onAlertsOn: () => {
       void mailWatch.poll();
     },

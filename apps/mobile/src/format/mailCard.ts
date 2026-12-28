@@ -191,9 +191,9 @@ function failureOf(text: string, final = false): MailFailure {
 }
 
 const OUTAGE = failureOf('Gmail ne répond pas. Ta proposition est gardée.');
+// Réglages › Google says how, from the app or from the PC (#570).
 const DISCONNECTED = failureOf(
-  'Murphy n’a plus accès à Gmail : refais la connexion Google depuis le PC, avec le guide ' +
-    'd’installation, puis réessaie.',
+  'Murphy n’a plus accès à Gmail : reconnecte Google dans Réglages › Google, puis réessaie.',
 );
 const CHANGED = failureOf('Le compte Google a changé depuis la proposition.');
 const UNCONFIRMED = {

@@ -142,7 +142,10 @@ const SEARCH_WORDINGS: readonly ToolWording[] = [
   })),
 ];
 
-function createSearchTool(gmail: GmailClient): ToolDefinition<typeof searchParameters> {
+function createSearchTool(
+  gmail: GmailClient,
+  appConnect: boolean,
+): ToolDefinition<typeof searchParameters> {
   return {
     name: GMAIL_SEARCH_TOOL_NAME,
     description:
@@ -159,7 +162,7 @@ function createSearchTool(gmail: GmailClient): ToolDefinition<typeof searchParam
       try {
         mails = await gmail.search(args.query, args.max ?? DEFAULT_SEARCH_RESULTS, signal);
       } catch (error) {
-        return gmailFailure(error, signal);
+        return gmailFailure(error, signal, appConnect);
       }
       const userLabels = await labelNames(gmail, mails, signal);
       for (const mail of mails) {
@@ -267,7 +270,10 @@ const READ_WORDINGS: readonly ToolWording[] = [
   ),
 ];
 
-function createReadTool(gmail: GmailClient): ToolDefinition<typeof readParameters> {
+function createReadTool(
+  gmail: GmailClient,
+  appConnect: boolean,
+): ToolDefinition<typeof readParameters> {
   return {
     name: GMAIL_READ_TOOL_NAME,
     description:
@@ -287,7 +293,7 @@ function createReadTool(gmail: GmailClient): ToolDefinition<typeof readParameter
           args.threadId ?? (await gmail.message(args.messageId ?? '', signal)).threadId;
         thread = await gmail.thread(threadId, signal);
       } catch (error) {
-        return gmailFailure(error, signal);
+        return gmailFailure(error, signal, appConnect);
       }
       const left = Math.max(0, thread.mails.length - MAX_THREAD_MAILS);
       const mails = thread.mails.slice(left);
@@ -437,6 +443,7 @@ function documentValue(
 function createAttachmentTool(
   gmail: GmailClient,
   documents: DocumentExtractor,
+  appConnect: boolean,
 ): ToolDefinition<typeof attachmentParameters> {
   return {
     name: GMAIL_ATTACHMENT_TOOL_NAME,
@@ -457,7 +464,7 @@ function createAttachmentTool(
         if (!signal.aborted && error instanceof GoogleError && error.reason === 'unreadable') {
           return { ok: false, error: TOO_LARGE };
         }
-        return gmailFailure(error, signal);
+        return gmailFailure(error, signal, appConnect);
       }
       // Its name tells a CSV from a text; the bytes tell the rest. Read in memory alone.
       const seen = sources.mails.attachmentName(args.messageId, args.attachmentId);
@@ -537,6 +544,7 @@ function shownForModel(value: JSONValue): JSONValue {
 function createShowTool(
   gmail: GmailClient,
   account: GmailAccount,
+  appConnect: boolean,
 ): ToolDefinition<typeof showParameters> {
   return {
     name: GMAIL_SHOW_TOOL_NAME,
@@ -576,7 +584,7 @@ function createShowTool(
           ),
         );
       } catch (error) {
-        return gmailFailure(error, signal);
+        return gmailFailure(error, signal, appConnect);
       }
       const mails: MailCardMail[] = [];
       const gone: string[] = [];
@@ -621,15 +629,18 @@ export function createGmailReadTools({
   gmail,
   documents,
   account,
+  appConnect = false,
 }: {
   gmail: GmailClient;
   documents: DocumentExtractor;
   account: GmailAccount;
+  /** Google can be connected again from the app: Gmail's access lost says so (#570). */
+  appConnect?: boolean;
 }): ToolDefinition[] {
   return [
-    createSearchTool(gmail),
-    createReadTool(gmail),
-    createAttachmentTool(gmail, documents),
-    createShowTool(gmail, account),
+    createSearchTool(gmail, appConnect),
+    createReadTool(gmail, appConnect),
+    createAttachmentTool(gmail, documents, appConnect),
+    createShowTool(gmail, account, appConnect),
   ] as ToolDefinition[];
 }

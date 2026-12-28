@@ -97,6 +97,21 @@ describe('GET and PUT /gmail/settings', () => {
     }
   });
 
+  it('sends the owner to Réglages › Google once the app can connect Google (#570)', async () => {
+    const { inject } = await app({
+      env: { ...GOOGLE_ENV, GOOGLE_REDIRECT_URL: 'https://ton-pc.exemple.ts.net/google/callback' },
+    });
+
+    const put = await inject('PUT', '/gmail/settings', { alerts: true });
+
+    expect(put.statusCode).toBe(409);
+    expectError(
+      put.json(),
+      'conflict',
+      "Gmail n'est pas connecté : refais la connexion Google dans Réglages › Google avant d'allumer les notifications.",
+    );
+  });
+
   it('turns off whatever the connection, and drops what was waiting', async () => {
     const { db, inject, claim } = await app();
     db.googleConnection.save({ refreshToken: 'r', scope: BOTH });

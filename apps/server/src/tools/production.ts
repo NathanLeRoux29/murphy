@@ -58,6 +58,11 @@ export interface ToolServices {
   rates?: CurrencyRatesService | undefined;
   /** Where a breakdown of a tool that relies on the base alone is told (`documents`). */
   log?: { warn(details: object, message: string): void } | undefined;
+  /**
+   * Google can be connected again from the app (`appConnectReady`): the tools of the agenda and
+   * of Gmail send the owner to Réglages › Google when the access is lost, else to the PC (#570).
+   */
+  googleAppConnect?: boolean | undefined;
 }
 
 /**
@@ -74,6 +79,7 @@ export function createProductionTools({
   gmail,
   rates,
   log,
+  googleAppConnect: appConnect = false,
 }: ToolServices): ToolRegistry {
   return createToolRegistry([
     createDateTimeTool(),
@@ -97,11 +103,13 @@ export function createProductionTools({
     ...(calendar === undefined
       ? []
       : [
-          createCalendarEventsTool({ calendar }),
+          createCalendarEventsTool({ calendar, appConnect }),
           // The events of the sessions of the training are tied to them (#337).
-          withSessionCreation(createCalendarCreateTool({ calendar }), calendar),
-          withSessionUnlinking(createCalendarUpdateTool({ calendar }), 'update'),
-          withSessionUnlinking(createCalendarDeleteTool({ calendar }), 'delete'),
+          withSessionCreation(createCalendarCreateTool({ calendar, appConnect }), calendar, {
+            appConnect,
+          }),
+          withSessionUnlinking(createCalendarUpdateTool({ calendar, appConnect }), 'update'),
+          withSessionUnlinking(createCalendarDeleteTool({ calendar, appConnect }), 'delete'),
         ]),
     // Offered only while the connection holds the right of Gmail (`streamAssistantReply`): the
     // reads, then the writes (a draft, a mail sent, mails tidied, each one by a card).
@@ -112,8 +120,9 @@ export function createProductionTools({
             gmail: gmail.client,
             documents: gmail.documents,
             account: gmail.account,
+            appConnect,
           }),
-          ...createGmailWriteTools({ gmail: gmail.client, account: gmail.account }),
+          ...createGmailWriteTools({ gmail: gmail.client, account: gmail.account, appConnect }),
         ]),
     // Together or not at all: the rules of both come with web_search (`chatInstructions`).
     // read_page may also open again the sources stored with the conversation's replies.

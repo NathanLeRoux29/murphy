@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { GoogleConnectOutcome } from '@murphy/shared';
+import type { Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { exchangeConsent } from './connection.js';
 import type { GoogleHttp } from './http.js';
@@ -13,6 +14,17 @@ export const ATTEMPT_LIFETIME_MS = 10 * 60_000;
 
 /** The attempts alive at the same time, at most: a new one makes the oldest go. */
 export const MAX_ATTEMPTS = 5;
+
+/**
+ * Whether the connection to Google can be made from the app (#503): the client and the callback
+ * address, both. `/google/status` says it as `appConnect`; the texts that send the owner to
+ * connect Google again name the place with it (#570): Réglages › Google, else the PC.
+ */
+export function appConnectReady(
+  google: Config['google'],
+): google is NonNullable<Config['google']> & { readonly redirectUrl: string } {
+  return google !== null && google.redirectUrl !== null;
+}
 
 /** One connection from the app, between `POST /google/connect` and the reading of its outcome. */
 interface Attempt {

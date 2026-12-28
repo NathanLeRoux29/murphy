@@ -5,7 +5,7 @@ import {
   type CalendarCardEvent,
 } from '@murphy/shared';
 
-import { dayBounds, offsetAt } from './calendarEvents.js';
+import { calendarDisconnected, dayBounds, offsetAt } from './calendarEvents.js';
 import { localDateTime } from './date.js';
 import {
   type CalendarClient,
@@ -16,6 +16,7 @@ import {
 } from '../google/calendar.js';
 import { GoogleError } from '../google/http.js';
 import { shortened } from '../text.js';
+import { ProposalUnavailable } from './proposeAction.js';
 import type { ToolResult } from './registry.js';
 
 /** The longest title of an event the model may name, in code points once trimmed. */
@@ -598,25 +599,48 @@ export function resultLink(htmlLink: string | undefined): string | undefined {
 }
 
 // For the model, which may relay them: fixed, without any detail of the failure.
-export const CALENDAR_WRITE_DISCONNECTED =
-  "The owner's Google Calendar is disconnected: tell the owner to reconnect it from the PC, " +
-  'and answer with what you know.';
 export const CALENDAR_WRITE_UNAVAILABLE =
   'Google Calendar is unavailable: tell the owner you could not propose it, and answer with ' +
   'what you know.';
 // For the owner, on a modification or a review: fixed too.
-export const CALENDAR_WRITE_DISCONNECTED_FOR_OWNER =
-  "L'agenda est déconnecté : reconnecte-le depuis le PC.";
-export const CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER =
+const CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER =
   'Google Agenda ne répond pas. Ta proposition est gardée, réessaie dans un instant.';
 
+/** The agenda disconnected, for the owner, as `calendarDisconnected` says it to the model. */
+function calendarDisconnectedForOwner(appConnect: boolean): string {
+  return appConnect
+    ? "L'agenda est déconnecté : reconnecte-le dans Réglages › Google."
+    : "L'agenda est déconnecté : reconnecte-le depuis le PC.";
+}
+
+/**
+ * Why a card cannot be built when Google fails, for the model and the owner: two distinct
+ * breakdowns, the connection lost and Google down.
+ */
+export function proposalUnavailableOf(
+  error: GoogleError,
+  appConnect: boolean,
+): ProposalUnavailable {
+  if (error.reason === 'disconnected') {
+    return new ProposalUnavailable(
+      calendarDisconnected(appConnect),
+      calendarDisconnectedForOwner(appConnect),
+    );
+  }
+  return new ProposalUnavailable(CALENDAR_WRITE_UNAVAILABLE, CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER);
+}
+
 /** Why a write to Google failed, for the model and the card: fixed, never the original error. */
-export function writeFailureOf(error: unknown, signal: AbortSignal): ToolResult {
+export function writeFailureOf(
+  error: unknown,
+  signal: AbortSignal,
+  appConnect: boolean,
+): ToolResult {
   if (signal.aborted) throw error;
   if (error instanceof GoogleError && error.reason === 'disconnected') {
     return {
       ok: false,
-      error: CALENDAR_WRITE_DISCONNECTED,
+      error: calendarDisconnected(appConnect),
       outage: true,
       failure: 'disconnected',
     };

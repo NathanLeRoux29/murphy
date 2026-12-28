@@ -363,8 +363,7 @@ describe('carte d’un envoi (#441)', () => {
     await renderCards([mailAction(sendCard(), { state: 'failed', failure: 'disconnected' })]);
 
     expect(screen.getByTestId('action-card-status')).toHaveTextContent(
-      'Murphy n’a plus accès à Gmail : refais la connexion Google depuis le PC, avec le guide ' +
-        'd’installation, puis réessaie.',
+      'Murphy n’a plus accès à Gmail : reconnecte Google dans Réglages › Google, puis réessaie.',
     );
     expect(buttonNames()).toEqual(['Réessayer', 'Annuler']);
   });

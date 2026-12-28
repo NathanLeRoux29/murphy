@@ -232,8 +232,10 @@ const FAILURES = {
     announcement: 'Google Agenda ne répond pas, ta proposition est gardée',
   },
   disconnected: {
-    text: 'Murphy n’a plus accès à ton agenda Google. Reconnecte-le depuis le PC, puis réessaie.',
-    announcement: 'Murphy n’a plus accès à ton agenda Google, reconnecte-le depuis le PC',
+    // Réglages › Google says how, from the app or from the PC (#570).
+    text: 'Murphy n’a plus accès à ton agenda Google. Reconnecte Google dans Réglages › Google, puis réessaie.',
+    announcement:
+      'Murphy n’a plus accès à ton agenda Google, reconnecte Google dans Réglages › Google',
   },
   changed: {
     text: 'L’événement a changé depuis la proposition.',

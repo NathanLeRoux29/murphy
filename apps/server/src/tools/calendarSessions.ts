@@ -3,14 +3,8 @@ import { z, ZodObject } from 'zod';
 import type { CalendarClient, WritableCalendarClient } from '../google/calendar.js';
 import { GoogleError } from '../google/http.js';
 import { oneAfterAnother } from '../turns.js';
-import {
-  CALENDAR_WRITE_DISCONNECTED,
-  CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
-  CALENDAR_WRITE_UNAVAILABLE,
-  CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER,
-  eventIdForAction,
-} from './calendarCard.js';
-import { ProposalGone, ProposalRefusal, ProposalUnavailable } from './proposeAction.js';
+import { eventIdForAction, proposalUnavailableOf } from './calendarCard.js';
+import { ProposalGone, ProposalRefusal } from './proposeAction.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
 /*
@@ -131,6 +125,7 @@ async function requireSessionFree(
   args: CreationArgs,
   context: ToolContext,
   sessionId: string,
+  appConnect: boolean,
 ): Promise<void> {
   const { db } = context;
   if (args.repeat != null) throw new ProposalRefusal(REPEATS, REPEATS_FOR_OWNER);
@@ -157,18 +152,7 @@ async function requireSessionFree(
   try {
     stands = await eventStands(calendar, writableIds(args), linked, context.signal);
   } catch (error) {
-    if (error instanceof GoogleError && error.reason === 'disconnected') {
-      throw new ProposalUnavailable(
-        CALENDAR_WRITE_DISCONNECTED,
-        CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
-      );
-    }
-    if (error instanceof GoogleError) {
-      throw new ProposalUnavailable(
-        CALENDAR_WRITE_UNAVAILABLE,
-        CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER,
-      );
-    }
+    if (error instanceof GoogleError) throw proposalUnavailableOf(error, appConnect);
     throw error;
   }
   if (stands) throw new ProposalRefusal(HAS_EVENT, HAS_EVENT_FOR_OWNER);
@@ -177,11 +161,13 @@ async function requireSessionFree(
 /**
  * The creation of an event that may name its session (`trainingSessionId`): checked at every
  * card, and before creating; once created, the event is tied to the session. Without a session,
- * the creation is the tool's own.
+ * the creation is the tool's own. `appConnect`: Google can be connected again from the app, as
+ * the agenda lost says (#570).
  */
 export function withSessionCreation(
   definition: ToolDefinition,
   calendar: WritableCalendarClient,
+  { appConnect = false }: { appConnect?: boolean } = {},
 ): ToolDefinition {
   return {
     ...definition,
@@ -189,7 +175,14 @@ export function withSessionCreation(
     proposal: async (rawArgs, context) => {
       const args = rawArgs as CreationArgs;
       if (args.trainingSessionId !== undefined) {
-        await requireSessionFree(calendar, definition.name, args, context, args.trainingSessionId);
+        await requireSessionFree(
+          calendar,
+          definition.name,
+          args,
+          context,
+          args.trainingSessionId,
+          appConnect,
+        );
       }
       if (definition.proposal === undefined) throw new Error(`No proposal: ${definition.name}`);
       return definition.proposal(rawArgs, context);

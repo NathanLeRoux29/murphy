@@ -365,3 +365,24 @@ describe('the events of the sessions of the training (#337)', () => {
     });
   });
 });
+
+describe('the events of the sessions, where to connect Google again (#570)', () => {
+  it('sends the owner to Réglages › Google when the event of a session cannot be read', async () => {
+    const down = new StubCalendar();
+    down.getEvent = () => Promise.reject(new GoogleError('disconnected'));
+    const create = createCalendarCreateTool({ calendar: down, appConnect: true });
+    const bench = trainingBench(withSessionCreation(create, down, { appConnect: true }));
+    try {
+      const { gymId } = bench.seedProgram();
+      bench.db.training.linkCalendarEvent(gymId, 'ancien');
+      const { result, action } = await bench.call(creation(gymId));
+      expect(result).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('Réglages › Google') as unknown,
+      });
+      expect(action).toBeUndefined();
+    } finally {
+      bench.close();
+    }
+  });
+});

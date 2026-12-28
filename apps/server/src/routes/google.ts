@@ -9,7 +9,7 @@ import { GOOGLE_CALLBACK_PATH, type Config } from '../config.js';
 import type { Db } from '../db/client.js';
 import { AppError } from '../errors.js';
 import { readGmailSettings } from '../gmail/watch.js';
-import { createAppConnect } from '../google/appConnect.js';
+import { appConnectReady, createAppConnect } from '../google/appConnect.js';
 import { forgetConnection } from '../google/connection.js';
 import { createGoogleHttp } from '../google/http.js';
 import { grantedRights } from '../google/oauth.js';
@@ -52,17 +52,16 @@ export const googleRoutes: FastifyPluginCallback<GoogleRoutesOptions> = (
 ) => {
   const http = createGoogleHttp();
   // The connection from the app needs the client and the callback address, both: none otherwise.
-  const attempts =
-    google === null || google.redirectUrl === null
-      ? null
-      : createAppConnect({
-          db,
-          google,
-          redirectUrl: google.redirectUrl,
-          http,
-          oauthUrl,
-          consentUrl,
-        });
+  const attempts = appConnectReady(google)
+    ? createAppConnect({
+        db,
+        google,
+        redirectUrl: google.redirectUrl,
+        http,
+        oauthUrl,
+        consentUrl,
+      })
+    : null;
 
   /**
    * The state of the Google connection for the Settings, read in the base alone: Google is never

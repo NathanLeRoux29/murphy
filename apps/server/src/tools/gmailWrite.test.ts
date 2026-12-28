@@ -88,12 +88,13 @@ describe('the writes of Gmail', () => {
   let clock: number;
 
   /** The tools on a client of the fake Gmail, possibly changed by `wrap`. */
-  function toolsOn(client: GmailClient) {
+  function toolsOn(client: GmailClient, appConnect?: boolean) {
     const [draftTool, sendTool, organizeTool] = createGmailWriteTools({
       gmail: client,
       account: createGmailAccount(client),
       timeZone: 'Europe/Paris',
       recheckDelayMs: 1,
+      ...(appConnect === undefined ? {} : { appConnect }),
     });
     if (draftTool === undefined || sendTool === undefined || organizeTool === undefined) {
       throw new Error('Three tools expected.');
@@ -380,6 +381,16 @@ describe('the writes of Gmail', () => {
       });
     });
 
+    it('sends the owner to Réglages › Google once the app can connect Google (#570)', async () => {
+      const { sendTool } = toolsOn(gmail, true);
+      fake.failures.push('insufficient-permissions');
+      const refused = propose(sendTool, { to: [CLAIRE], subject: 'Objet', body: 'Texte.' });
+      await expect(refused).rejects.toMatchObject({
+        forModel: expect.stringContaining('Réglages › Google') as unknown,
+        forOwner: 'Murphy n’a plus accès à Gmail : reconnecte Google dans Réglages › Google.',
+      });
+    });
+
     it('refuses an edit that names another mail to answer than the one read', async () => {
       const { args } = await propose(send, { body: 'Merci.', replyTo: { messageId: 'm-diner' } });
       const edited = { ...(args as object), replyTo: { messageId: 'm-devis-1' } };
@@ -496,6 +507,20 @@ describe('the writes of Gmail', () => {
       const { sendTool } = toolsOn(failing);
       const { args } = await propose(sendTool, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
       expect(await confirm(sendTool, args)).toMatchObject({ ok: false, failure });
+    });
+
+    it('sends the owner to Réglages › Google when the access went before the run (#570)', async () => {
+      const failing: GmailClient = {
+        ...gmail,
+        send: () => Promise.reject(new GoogleError('disconnected', 403)),
+      };
+      const { sendTool } = toolsOn(failing, true);
+      const { args } = await propose(sendTool, { to: [CLAIRE], subject: 'Coucou', body: 'Texte.' });
+      expect(await confirm(sendTool, args)).toMatchObject({
+        ok: false,
+        failure: 'disconnected',
+        error: expect.stringContaining('Réglages › Google') as unknown,
+      });
     });
 
     it('finds the reply of an earlier attempt in its thread, however many mails went since', async () => {

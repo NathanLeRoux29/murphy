@@ -458,6 +458,7 @@ export default function GoogleSettingsScreen() {
       {calendar !== null && (
         <CalendarPanel
           status={calendar}
+          appConnect={status.appConnect}
           onClose={() => {
             setCalendar(null);
           }}

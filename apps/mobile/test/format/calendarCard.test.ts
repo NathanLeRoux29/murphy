@@ -282,10 +282,10 @@ describe('les échecs par motif', () => {
     });
   });
 
-  it('accès retiré : reconnecter depuis le PC, puis réessayer', () => {
+  it('accès retiré : reconnecter dans Réglages › Google, puis réessayer (#570)', () => {
     const content = actionContent(calendarAction({ state: 'failed', failure: 'disconnected' }));
     expect(content.failedText).toBe(
-      'Murphy n’a plus accès à ton agenda Google. Reconnecte-le depuis le PC, puis réessaie.',
+      'Murphy n’a plus accès à ton agenda Google. Reconnecte Google dans Réglages › Google, puis réessaie.',
     );
   });
 

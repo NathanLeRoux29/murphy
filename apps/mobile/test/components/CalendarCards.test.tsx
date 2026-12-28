@@ -565,7 +565,7 @@ describe('les états d’une carte de l’agenda', () => {
     ['outage', 'Google Agenda ne répond pas. Ta proposition est gardée.', 'Réessayer'],
     [
       'disconnected',
-      'Murphy n’a plus accès à ton agenda Google. Reconnecte-le depuis le PC, puis réessaie.',
+      'Murphy n’a plus accès à ton agenda Google. Reconnecte Google dans Réglages › Google, puis réessaie.',
       'Réessayer',
     ],
   ] as const)(

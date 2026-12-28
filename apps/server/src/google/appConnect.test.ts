@@ -9,6 +9,7 @@ import {
 import { migrationsFolder } from '../../test/helpers.js';
 import { createDb, type Db } from '../db/client.js';
 import {
+  appConnectReady,
   ATTEMPT_LIFETIME_MS,
   createAppConnect,
   MAX_ATTEMPTS,
@@ -192,5 +193,13 @@ describe('the attempts of the connection from the app', () => {
     expect(attempts.outcome(first.id)).toBe('expired');
     expect(await attempts.callback(answer)).toBeUndefined();
     for (const other of others) expect(attempts.outcome(other.id)).toBe('pending');
+  });
+});
+
+describe('appConnectReady', () => {
+  it('holds with the client and the callback address, both', () => {
+    expect(appConnectReady({ ...google, redirectUrl: REDIRECT })).toBe(true);
+    expect(appConnectReady({ ...google, redirectUrl: null })).toBe(false);
+    expect(appConnectReady(null)).toBe(false);
   });
 });
