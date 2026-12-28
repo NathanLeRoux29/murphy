@@ -639,6 +639,55 @@ describe('la fiche sans réseau (#463 B)', () => {
     });
   });
 
+  /** A network that never answers (Tailscale with no coverage, say): every request waits. */
+  function hanging(): Request[] {
+    return serve(fetchMock, BASE, () => new Promise<Response>(() => undefined));
+  }
+
+  it('déjà hors connexion : la fiche et ses dessins viennent de la copie sans attendre le serveur (#576)', async () => {
+    await keep();
+    hanging();
+    useConversationStore.setState({ connectivity: 'offline' });
+
+    await open();
+
+    expect(screen.getByRole('header', { name: 'Squat avec haltères' })).toBeOnTheScreen();
+    expect(await screen.findByTestId('exercise-drawing-start')).toBeOnTheScreen();
+    expect(screen.queryByText('Chargement…')).toBeNull();
+  });
+
+  it('déjà hors connexion : la réponse du serveur remplace ensuite la copie (#576)', async () => {
+    await keep();
+    const answer = pending();
+    catalog((request) =>
+      request.path === `/exercises/${EXERCISE_ID}` ? answer.promise : undefined,
+    );
+    useConversationStore.setState({ connectivity: 'offline' });
+    await open();
+    expect(screen.getByRole('header', { name: 'Squat avec haltères' })).toBeOnTheScreen();
+
+    await act(async () => {
+      answer.resolve(json({ ...squat(), name: 'Squat goblet' }));
+      await Promise.resolve();
+    });
+
+    expect(await screen.findByRole('header', { name: 'Squat goblet' })).toBeOnTheScreen();
+  });
+
+  it('déjà hors connexion : un échec du serveur laisse la fiche de la copie (#576)', async () => {
+    await keep();
+    down();
+    useConversationStore.setState({ connectivity: 'offline' });
+
+    await open();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled();
+    });
+    expect(screen.getByText('Le mouvement')).toBeOnTheScreen();
+    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+  });
+
   it('une fiche absente de la copie dit l’échec, comme avant', async () => {
     down();
     await renderRouter('./src/app', { initialUrl: `/exercises/${EXERCISE_ID}` });

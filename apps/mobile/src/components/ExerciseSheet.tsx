@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { exercisesApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
+import { useConversationStore } from '../state/conversations';
 import { exerciseCopy } from '../training/exerciseCopy';
 import { isOffline } from '../training/offline';
 import { colors, exerciseColors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
@@ -102,11 +103,26 @@ export function ExerciseSheet({ exerciseId, painTip, sessionId }: ExerciseSheetP
     if (exerciseId === undefined) return undefined;
     // An object: TypeScript would narrow a `let` read after an `await`.
     const read = { current: true };
+    // Whether the server answered, and whether the copy is on screen: a copy read late never
+    // replaces the server's answer, and a failure of the server never replaces the copy shown.
+    const seen = { answered: false, copy: false };
+    // Already out of reach (#576): the copy at once, while the server is tried (a network that
+    // does not answer takes its 15 s to fail).
+    if (useConversationStore.getState().connectivity === 'offline') {
+      void exerciseCopy.read(exerciseId).then((kept) => {
+        if (!read.current || seen.answered || kept === null) return;
+        seen.copy = true;
+        setLoad({ stage: 'ready', exercise: kept.exercise });
+      });
+    }
     void (async () => {
       try {
         const exercise = await exercisesApi.getExercise(exerciseId);
+        seen.answered = true;
         if (read.current) setLoad({ stage: 'ready', exercise });
       } catch (failure) {
+        seen.answered = true;
+        if (seen.copy && isOffline(failure)) return;
         // Out of reach (#463): the sheet kept with the week, if it is one of its exercises.
         const kept = isOffline(failure) ? await exerciseCopy.read(exerciseId) : null;
         if (!read.current) return;
