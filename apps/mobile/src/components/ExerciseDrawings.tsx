@@ -20,6 +20,7 @@ import {
   type PreparedDrawing,
 } from '../format/exerciseDrawing';
 import { useSettingsStore } from '../settings/store';
+import { useConversationStore } from '../state/conversations';
 import { exerciseCopy } from '../training/exerciseCopy';
 import { isOffline } from '../training/offline';
 import { useOffline } from './OfflineBand';
@@ -64,6 +65,11 @@ type DrawingsLoad =
  * (#463), checked again as they are read back; `null` when neither gives both.
  */
 async function readDrawings(exerciseId: string): Promise<[string, string] | null> {
+  // Already out of reach (#576): the drawings kept, at once; they do not change on the server.
+  if (useConversationStore.getState().connectivity === 'offline') {
+    const kept = (await exerciseCopy.read(exerciseId))?.drawings;
+    if (kept != null) return kept;
+  }
   try {
     return await Promise.all([
       exercisesApi.getDrawing(exerciseId, 0),
