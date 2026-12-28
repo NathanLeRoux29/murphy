@@ -5,7 +5,7 @@ import { AccessibilityInfo, StyleSheet, type TextStyle, type ViewStyle } from 'r
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { ActionCards } from '../../src/components/ActionCards';
-import { mcpRawJson } from '../../src/format/mcpCard';
+import { MAX_RAW_LENGTH, MAX_SHOWN_TEXT, mcpRawJson } from '../../src/format/mcpCard';
 import type { ActionCardHandlers, ActionOutcome } from '../../src/state/actionCard';
 import { colors, fontFamily, MIN_TOUCH } from '../../src/theme';
 import { mcpAction, mcpCard, NOTE_BODY, taskUpdateCard } from '../mcpFixtures';
@@ -130,6 +130,32 @@ describe('carte d’un outil d’un service (maquette MCP, partie 5)', () => {
     expect(body().props['numberOfLines']).toBe(3);
   });
 
+  it('une valeur longue dans une liste ou un objet imbriqué : « Lire tout » la déplie (#493)', async () => {
+    const long = `${'Une ligne de la liste, assez longue pour être repliée. '.repeat(4)}Fin.`;
+    await renderCards([
+      mcpAction(mcpCard({ args: { steps: [long, 'court'], blocks: [{ text: long }] } })),
+    ]);
+
+    const folded = (): unknown[] =>
+      screen
+        .getAllByText(new RegExp(long.slice(0, 30)))
+        .map((text): unknown => text.props['numberOfLines']);
+    expect(folded()).toEqual([3, 3]);
+    // Un « Lire tout » par ligne d'argument, sous la ligne : la ligne se lit toujours d'un bloc.
+    const readAll = screen.getAllByRole('button', { name: 'Lire tout' });
+    expect(readAll).toHaveLength(2);
+    expect(
+      within(screen.getByTestId('action-card-arg-steps')).queryByRole('button', {
+        name: 'Lire tout',
+      }),
+    ).toBeNull();
+
+    await fireEvent.press(readAll[0] as never);
+    expect(folded()).toEqual([undefined, 3]);
+    await fireEvent.press(button('Réduire'));
+    expect(folded()).toEqual([3, 3]);
+  });
+
   it('un texte court n’a pas de « Lire tout »', async () => {
     await renderCards([mcpAction(mcpCard({ args: { title: 'Révision du vélo' } }))]);
 
@@ -205,6 +231,15 @@ describe('carte d’un outil d’un service (maquette MCP, partie 5)', () => {
     expect(screen.queryByRole('link')).toBeNull();
   });
 
+  it('la description se replie d’après ses points de code, comme le reste (#493)', async () => {
+    // 100 émojis : 200 unités UTF-16, mais 100 points de code, sous le seuil de 160.
+    const description = '🚲'.repeat(100);
+    await renderCards([mcpAction(mcpCard({ description, args: { a: 1 } }))]);
+
+    expect(screen.getByTestId('action-card-description').props['numberOfLines']).toBeUndefined();
+    expect(screen.queryByRole('button', { name: 'Lire tout' })).toBeNull();
+  });
+
   it('une description longue est repliée, elle aussi', async () => {
     const description = `${'Une description très longue. '.repeat(30)}Fin.`;
     await renderCards([mcpAction(mcpCard({ description, args: { a: 1 } }))]);
@@ -214,15 +249,17 @@ describe('carte d’un outil d’un service (maquette MCP, partie 5)', () => {
     expect(screen.getByTestId('action-card-description').props['numberOfLines']).toBeUndefined();
   });
 
-  it('un argument de 100 Ko ne fige rien : replié, et dessiné vite', async () => {
+  it('un argument de 100 Ko ne fige rien : replié, et coupé avant d’être dessiné', async () => {
     const huge = 'x'.repeat(100_000);
-    const started = Date.now();
     await renderCards([mcpAction(mcpCard({ args: { body: huge } }))]);
 
-    expect(screen.getByTestId('action-card-arg-body-text').props['numberOfLines']).toBe(3);
+    // Mesuré sans chrono : ce qui est dessiné est borné, quelle que soit la machine.
+    const body = screen.getByTestId('action-card-arg-body-text');
+    expect(body.props['numberOfLines']).toBe(3);
+    expect(String(body.props['children']).length).toBeLessThanOrEqual(MAX_SHOWN_TEXT + 40);
     await fireEvent.press(button('Voir tel quel'));
-    expect(screen.getByTestId('action-card-raw')).toBeOnTheScreen();
-    expect(Date.now() - started).toBeLessThan(3000);
+    const raw = String(screen.getByTestId('action-card-raw').props['children']);
+    expect(raw.length).toBeLessThanOrEqual(MAX_RAW_LENGTH + 40);
   });
 
   it('« Valider » confirme, « Annuler » annule', async () => {
@@ -320,12 +357,12 @@ describe('carte d’un outil d’un service, une fois décidée', () => {
     expect(within(panel).queryByRole('button', { name: /Réessayer|Valider|Revoir/ })).toBeNull();
   });
 
-  it('en échec pour un délai : « Notes de test n’a pas répondu à temps. »', async () => {
+  it('en échec sans réponse lisible : « Notes de test n’a pas répondu à temps, ou pas comme attendu. »', async () => {
     await renderCards([mcpAction(mcpCard(), { state: 'failed', failure: 'outage' })]);
 
     await fireEvent.press(screen.getByTestId('action-line'));
     expect(screen.getByTestId('action-detail-failed')).toHaveTextContent(
-      'Notes de test n’a pas répondu à temps.',
+      'Notes de test n’a pas répondu à temps, ou pas comme attendu.',
     );
   });
 

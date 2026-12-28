@@ -21,6 +21,13 @@ function valueOf(args: Record<string, unknown>): McpArgValue | undefined {
   return rowsOf(args).rows[0]?.value;
 }
 
+/** How many levels a value draws: a text is one. */
+function levels(value: McpArgValue | undefined): number {
+  if (value === undefined || value.kind === 'text' || value.kind === 'chips') return 1;
+  const inner = value.kind === 'bullets' ? value.items : value.rows.map((row) => row.value);
+  return 1 + Math.max(0, ...inner.map(levels));
+}
+
 describe('mcpActionCard', () => {
   it('la carte d’un outil d’un service, ou rien pour une autre action', () => {
     expect(mcpActionCard(mcpAction())).toEqual(mcpCard());
@@ -174,14 +181,14 @@ describe('arguments lisibles (maquette, partie 5)', () => {
   it('une imbrication pathologique ne bloque rien', () => {
     let nested: unknown = 'fond';
     for (let i = 0; i < 3000; i += 1) nested = [nested];
-    const started = Date.now();
 
     const { rows } = rowsOf({ nested });
     const raw = mcpRawJson({ nested } as never);
 
+    // Mesuré sans chrono : au plus trois niveaux dessinés, le reste en JSON sur une ligne.
     expect(rows).toHaveLength(1);
+    expect(levels(rows[0]?.value)).toBeLessThanOrEqual(3);
     expect(raw).toBe(JSON.stringify({ nested }));
-    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 
@@ -203,6 +210,23 @@ describe('Voir tel quel', () => {
         '}',
       ].join('\n'),
     );
+  });
+
+  it('écrit aussi DEL et les contrôles C1 en \\u (#493)', () => {
+    const args = { title: 'a\u007Fb\u0085c\u009Fd' };
+    const raw = mcpRawJson(args);
+
+    expect(raw).toContain('a\\u007fb\\u0085c\\u009fd');
+    expect(JSON.parse(raw)).toEqual(args);
+  });
+
+  it('coupe à 20 000 caractères sans casser un émoji en deux (#493)', () => {
+    // `{\n  "t": "` fait 10 caractères : le premier émoji tombe à cheval sur la coupure.
+    const args = { t: `${'x'.repeat(MAX_RAW_LENGTH - 11)}🚲🚲` };
+    const raw = mcpRawJson(args);
+
+    expect(raw).toMatch(/x… \(coupé\)$/u);
+    expect(raw).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
   });
 
   it('écrit les caractères invisibles en \\u, sans changer ce qui part', () => {
@@ -300,7 +324,8 @@ describe('contenu de la carte (actionContent)', () => {
   });
 
   it.each([
-    ['outage', 'Notes de test n’a pas répondu à temps.'],
+    // Pas de réponse, pas à temps, trop grosse ou illisible : le même motif côté serveur.
+    ['outage', 'Notes de test n’a pas répondu à temps, ou pas comme attendu.'],
     [
       'disconnected',
       'Notes de test refuse l’accès de Murphy : vérifie sa clé dans Réglages › Services.',
@@ -308,6 +333,8 @@ describe('contenu de la carte (actionContent)', () => {
     ['gone', 'Cet outil, ou Notes de test, n’est plus disponible.'],
     ['refused', 'Notes de test a répondu par une erreur.'],
     [undefined, 'Notes de test a répondu par une erreur.'],
+    // Jamais pour l'appel d'un service (rien à revoir) : un texte qui n'invente pas d'erreur.
+    ['changed', 'L’action n’a pas abouti.'],
   ] as const)('échec %s sans erreur du service : « %s »', (failure, text) => {
     const action = mcpAction(mcpCard(), {
       state: 'failed',

@@ -95,7 +95,7 @@ export interface McpArgRow {
   spoken: string;
 }
 
-function codePoints(text: string): number {
+export function codePoints(text: string): number {
   return Array.from(text).length;
 }
 
@@ -145,6 +145,23 @@ function valueOf(value: unknown, depth: number): McpArgValue {
   }
   // Not JSON: the schema of the card lets none through.
   return textValue('(illisible)');
+}
+
+/**
+ * Whether a value holds a text folded until « Lire tout »: itself, or in its items or rows (a
+ * list, an object set in a list).
+ */
+export function holdsLongText(value: McpArgValue): boolean {
+  switch (value.kind) {
+    case 'text':
+      return value.long;
+    case 'chips':
+      return false;
+    case 'bullets':
+      return value.items.some(holdsLongText);
+    case 'object':
+      return value.rows.some((row) => holdsLongText(row.value));
+  }
 }
 
 /** What a screen reader says of a value. */
@@ -201,18 +218,27 @@ function depthOf(value: unknown, limit: number): number {
   return deepest + 1;
 }
 
-/** Invisible characters (format characters: `\p{Cf}`), only ever inside a JSON string. */
-const INVISIBLE = /\p{Cf}/gu;
+/**
+ * Invisible characters (format characters: `\p{Cf}`), DEL and the C1 controls, which
+ * `JSON.stringify` leaves as they are: only ever inside a JSON string.
+ */
+const INVISIBLE = /[\p{Cf}\u007F-\u009F]/gu;
+
+/** The first `length` characters of `text`, one less rather than half of a surrogate pair. */
+function cutAt(text: string, length: number): string {
+  const last = text.charCodeAt(length - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? length - 1 : length);
+}
 
 /**
  * « Voir tel quel »: the exact JSON that goes to the service, indented — on one line past
- * `MAX_INDENTED_DEPTH` levels, cut past `MAX_RAW_LENGTH`. Each invisible character is written
- * `\uXXXX`, which the JSON reads the same.
+ * `MAX_INDENTED_DEPTH` levels, cut past `MAX_RAW_LENGTH` (on a code point). Each invisible
+ * character is written `\uXXXX`, which the JSON reads the same.
  */
 export function mcpRawJson(args: ActionArgs): string {
   const indented = depthOf(args, MAX_INDENTED_DEPTH) <= MAX_INDENTED_DEPTH;
   const whole = indented ? JSON.stringify(args, null, 2) : JSON.stringify(args);
-  const json = whole.length <= MAX_RAW_LENGTH ? whole : `${whole.slice(0, MAX_RAW_LENGTH)}${CUT}`;
+  const json = whole.length <= MAX_RAW_LENGTH ? whole : `${cutAt(whole, MAX_RAW_LENGTH)}${CUT}`;
   return json.replace(
     INVISIBLE,
     (character) => `\\u${(character.codePointAt(0) ?? 0).toString(16).padStart(4, '0')}`,
@@ -225,16 +251,19 @@ function failedText(action: Action, service: string): string {
     return `${service} a répondu par une erreur : « ${plainServiceText(action.serviceError)} ».`;
   }
   switch (action.failure) {
+    // No answer, too late, too big or unreadable: one reason for all on the server.
     case 'outage':
-      return `${service} n’a pas répondu à temps.`;
+      return `${service} n’a pas répondu à temps, ou pas comme attendu.`;
     case 'disconnected':
       return `${service} refuse l’accès de Murphy : vérifie sa clé dans Réglages › Services.`;
     case 'gone':
       return `Cet outil, ou ${service}, n’est plus disponible.`;
     case 'refused':
-    case 'changed':
     case undefined:
       return `${service} a répondu par une erreur.`;
+    // Never for a call to a service, which nothing reviews: a text that invents no error.
+    case 'changed':
+      return 'L’action n’a pas abouti.';
   }
 }
 
