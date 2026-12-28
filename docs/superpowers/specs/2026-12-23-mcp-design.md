@@ -134,6 +134,10 @@ Le processeur est plafonné pour tout le conteneur à 1 : aucun serveur local n'
 
 **Ce qu'un serveur local peut joindre** : internet seulement. Au démarrage du conteneur, `murphy-egress` (`apps/mcp-runner/egress.sh`) pose dans son espace réseau des règles `iptables` et `ip6tables` qui refusent aux uid 20001 à 20003 les réseaux privés (RFC 1918, ULA), CGNAT, le lien local, le bouclage, les adresses réservées et multicast, les IPv4 cachées dans IPv6 : ni le réseau de la maison, ni la machine, ni les réseaux de Docker (donc ni Murphy ni l'API du runner). Seul le DNS de Docker (127.0.0.11) leur reste ouvert. Puis il lance le runner sans `NET_ADMIN` ni `SETPCAP`, retirés de son ensemble limite : plus personne dans le conteneur ne peut changer ces règles. Une règle qui échoue arrête le conteneur : jamais de serveur sans filtre. **Limite** : une adresse publique de la machine elle-même (si elle en a une) n'est pas connue du conteneur et reste joignable ; derrière une box, la machine n'a que des adresses privées.
 
+**Deux autres limites connues** (relecture de #491, notées par #489) :
+- `docker-init` (le PID 1 de `init: true`) et une commande `docker exec` lancée en root gardent `NET_ADMIN` et `SETPCAP` : seul le runner les perd. Aucun serveur local ne peut s'en servir (autre uid, aucune capacité, `no-new-privileges`), et `docker exec` demande déjà la main sur la machine ;
+- les adresses IPv6 publiques (GUA) du réseau de la maison ne sont pas filtrées : `egress.sh` ne refuse que les plages réservées. C'est sans effet tant que le réseau `mcp-egress` n'a pas d'IPv6 (pas d'`enable_ipv6` dans `deploy/compose.yaml`). S'il en reçoit un, il faudra n'ouvrir en IPv6 que le DNS aux uid des serveurs.
+
 **Ce qui survit à un serveur, et ce qui ne survit pas** : à son arrêt (retrait, relance, ou abandon après deux arrêts), le runner fait tuer sous son uid tous ses processus, même ceux qui ont quitté son groupe (`kill(-1)`), puis vide son dossier, ses fichiers de `/tmp`, `/dev/shm` et `/dev/mqueue`, et ses objets IPC System V (mémoire partagée, files, sémaphores).
 
 #### Ce que le runner accepte
@@ -190,7 +194,7 @@ Si le propriétaire préfère cette option, seule l'issue du runner change : l'A
 **Bornes** :
 - nom d'origine : 1 à 128 caractères `[A-Za-z0-9_.-]` (la règle des noms de MCP). Sinon, l'outil est refusé (`bad_name`) ;
 - description : coupée à 1 000 caractères, avec « … ». Une description absente devient « (sans description) » ;
-- schéma : un objet JSON (`type: "object"`) de 8 Ko au plus une fois sérialisé, sans `$ref` distant, convertible par `z.fromJSONSchema` (zod, déjà dans le catalogue). Sinon refusé : `too_big` ou `bad_schema`. Une propriété nommée `__murphy` est refusée aussi (clé réservée, voir « Outils ») ;
+- schéma : un objet JSON (`type: "object"`) de 8 Ko au plus une fois sérialisé, sans `$ref` distant, convertible par `z.fromJSONSchema` (zod, déjà dans le catalogue). Sinon refusé : `too_big` ou `bad_schema`. Une propriété nommée `__murphy` est refusée aussi (clé réservée, voir « Outils »), comme un schéma dont un texte donné tel quel au modèle (valeur d'`enum` ou de `const`, `pattern`, nom de propriété, de définition ou d'argument requis) porte un caractère de contrôle ou invisible (bidi, tags…), une note du serveur, ou dépasse 200 caractères (valeur), 500 (`pattern`) ou 64 (nom) : `bad_schema` (#489) ;
 - un outil refusé est montré (« Trop gros pour Murphy », « Outil illisible pour Murphy »), interrupteur grisé, jamais proposé au modèle.
 
 **Rapprochement** :

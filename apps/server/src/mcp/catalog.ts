@@ -9,7 +9,9 @@ import {
 } from '@murphy/shared';
 import { z } from 'zod';
 
+import { withoutServerNotes } from '../llm/history.js';
 import { withoutControls } from '../text.js';
+import { verbatimTexts, type VerbatimKind } from './modelSchema.js';
 
 /** The most tools Murphy reads of one server, in its order; the rest is ignored. */
 export const MAX_LISTED_TOOLS = 100;
@@ -33,6 +35,16 @@ const HASH_SUFFIX_LENGTH = 6;
 const RESERVED_PROPERTY = '__murphy';
 
 const VALID_TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+
+/**
+ * The longest text of a schema the model reads as it is, in code points, by what it holds: a
+ * value of `enum` or `const`, a `pattern`, a name. Longer, it could hold a message (#489).
+ */
+const MAX_VERBATIM_LENGTH: Readonly<Record<VerbatimKind, number>> = {
+  value: 200,
+  pattern: 500,
+  name: 64,
+};
 
 /** A tool as a server lists it (`tools/list`): untrusted, read with care. */
 export interface ListedTool {
@@ -128,6 +140,15 @@ function keptDescription(description: string | undefined): string {
     : points.join('');
 }
 
+/**
+ * Whether a text the model reads as it is hides something: a control or invisible character (bidi,
+ * tags…), a server note, or a length past its kind's.
+ */
+function hidesText(kind: VerbatimKind, text: string): boolean {
+  if (Array.from(text).length > MAX_VERBATIM_LENGTH[kind]) return true;
+  return withoutServerNotes(withoutControls(text)) !== text;
+}
+
 /** Why the schema of a tool cannot be offered to the model, or `null` when it can. */
 function schemaRefusal(schema: Record<string, unknown>): McpToolRefusal | null {
   let json: string;
@@ -142,6 +163,10 @@ function schemaRefusal(schema: Record<string, unknown>): McpToolRefusal | null {
   const properties = schema['properties'];
   if (typeof properties === 'object' && properties !== null && RESERVED_PROPERTY in properties) {
     return 'bad_schema';
+  }
+  // What validates goes to the model untouched (`modelSchema`): nothing may hide in it (#489).
+  for (const { kind, text } of verbatimTexts(schema)) {
+    if (hidesText(kind, text)) return 'bad_schema';
   }
   try {
     // Turned once into zod: what the model gives is checked by it (#477). Only local `$ref`.

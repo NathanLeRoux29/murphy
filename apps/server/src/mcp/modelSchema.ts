@@ -119,3 +119,57 @@ export function modelSchema(schema: unknown): JSONSchema7Definition {
   }
   return kept;
 }
+
+/**
+ * What a text of the schema given as it is to the model holds (`modelSchema`): a value of `enum`
+ * or `const`, a `pattern` (or a key of `patternProperties`), or a name (of a property, a
+ * definition, a required argument).
+ */
+export type VerbatimKind = 'value' | 'pattern' | 'name';
+
+/** Every string of a value of `enum` or `const`, its keys included, at any depth. */
+function* valueStrings(value: unknown): Generator<string> {
+  if (typeof value === 'string') yield value;
+  else if (Array.isArray(value)) for (const item of value) yield* valueStrings(item);
+  else if (isRecord(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      yield key;
+      yield* valueStrings(item);
+    }
+  }
+}
+
+/**
+ * The texts of a schema the model reads as they are, since they validate (`enum`, `const`,
+ * `pattern`, the names): whatever `modelSchema` keeps without neutralizing it, at every depth.
+ * The catalog refuses a tool whose texts hide anything (#489).
+ */
+export function* verbatimTexts(schema: unknown): Generator<{ kind: VerbatimKind; text: string }> {
+  if (!isRecord(schema)) return;
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'enum' || key === 'const') {
+      for (const text of valueStrings(value)) yield { kind: 'value', text };
+    } else if (key === 'pattern' && typeof value === 'string') {
+      yield { kind: 'pattern', text: value };
+    } else if (key === 'required' && Array.isArray(value)) {
+      for (const name of value) if (typeof name === 'string') yield { kind: 'name', text: name };
+    } else if (ONE_SCHEMA.has(key)) {
+      for (const one of Array.isArray(value) ? value : [value]) yield* verbatimTexts(one);
+    } else if (SCHEMA_LISTS.has(key)) {
+      if (Array.isArray(value)) for (const one of value) yield* verbatimTexts(one);
+    } else if (SCHEMA_MAPS.has(key) && isRecord(value)) {
+      for (const [name, one] of Object.entries(value)) {
+        yield { kind: key === 'patternProperties' ? 'pattern' : 'name', text: name };
+        yield* verbatimTexts(one);
+      }
+    } else if (key === 'dependencies' && isRecord(value)) {
+      for (const [name, one] of Object.entries(value)) {
+        yield { kind: 'name', text: name };
+        if (Array.isArray(one)) {
+          for (const item of one) if (typeof item === 'string') yield { kind: 'name', text: item };
+        } else yield* verbatimTexts(one);
+      }
+    }
+    // `dependentRequired` and `dependentSchemas`: zod refuses them, and the tool with them.
+  }
+}
