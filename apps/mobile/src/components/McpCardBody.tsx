@@ -3,6 +3,8 @@ import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import {
+  codePoints,
+  holdsLongText,
   mcpArgRows,
   mcpRawJson,
   plainServiceText,
@@ -17,7 +19,7 @@ import { ChevronRight } from './icons';
 /** How many lines a long text shows before « Lire tout ». */
 const FOLDED_LINES = 3;
 
-/** A description longer than this, in characters, is folded until « Lire tout ». */
+/** A description longer than this, in code points, is folded until « Lire tout ». */
 const LONG_DESCRIPTION = 160;
 
 export interface McpCardBodyProps {
@@ -57,7 +59,7 @@ export function McpCardBody({
         <FoldedText
           testID={`${testID}-description`}
           text={description}
-          long={description.length > LONG_DESCRIPTION || description.split('\n').length > 3}
+          long={codePoints(description) > LONG_DESCRIPTION || description.split('\n').length > 3}
           style={styles.description}
         />
       )}
@@ -150,7 +152,10 @@ function More({ count }: { count: number }) {
   );
 }
 
-/** A row: its key (or title) and its value, read as one; an object's rows set in below. */
+/**
+ * A row: its key (or title) and its value, read as one; an object's rows set in below. A long
+ * text, even inside a list, is folded: one « Lire tout » under the row unfolds all of it.
+ */
 function ArgRow({ testID, row }: { testID: string; row: McpArgRow }) {
   const [open, setOpen] = useState(false);
   const { value } = row;
@@ -174,7 +179,7 @@ function ArgRow({ testID, row }: { testID: string; row: McpArgRow }) {
       </View>
     );
   }
-  const long = value.kind === 'text' && value.long;
+  const long = holdsLongText(value);
   return (
     <View>
       <View testID={testID} accessible accessibilityLabel={row.spoken} style={styles.row}>
@@ -189,7 +194,7 @@ function ArgRow({ testID, row }: { testID: string; row: McpArgRow }) {
               {value.text}
             </Text>
           ) : (
-            <Value value={value} />
+            <Value value={value} open={open} />
           )}
         </View>
       </View>
@@ -198,12 +203,18 @@ function ArgRow({ testID, row }: { testID: string; row: McpArgRow }) {
   );
 }
 
-/** A value inside a row, or an item of a list: never a button, the row is read as one. */
-function Value({ value }: { value: McpArgValue }) {
+/**
+ * A value inside a row, or an item of a list: never a button, the row is read as one; its long
+ * texts folded until the « Lire tout » of the row (`open`).
+ */
+function Value({ value, open }: { value: McpArgValue; open: boolean }) {
   switch (value.kind) {
     case 'text':
       return (
-        <Text style={styles.valueText} {...(value.long && { numberOfLines: FOLDED_LINES })}>
+        <Text
+          style={styles.valueText}
+          {...(value.long && !open && { numberOfLines: FOLDED_LINES })}
+        >
           {value.text}
         </Text>
       );
@@ -226,7 +237,7 @@ function Value({ value }: { value: McpArgValue }) {
               <Text
                 key={index}
                 style={styles.valueText}
-                {...(item.long && { numberOfLines: FOLDED_LINES })}
+                {...(item.long && !open && { numberOfLines: FOLDED_LINES })}
               >
                 {`• ${item.text}`}
               </Text>
@@ -234,7 +245,7 @@ function Value({ value }: { value: McpArgValue }) {
               <View key={index} style={styles.bulletRow}>
                 <Text style={styles.valueText}>•</Text>
                 <View style={styles.value}>
-                  <Value value={item} />
+                  <Value value={item} open={open} />
                 </View>
               </View>
             ),
@@ -251,7 +262,7 @@ function Value({ value }: { value: McpArgValue }) {
                 {child.label}
               </Text>
               <View style={styles.value}>
-                <Value value={child.value} />
+                <Value value={child.value} open={open} />
               </View>
             </View>
           ))}

@@ -59,7 +59,8 @@ env:
       true: '${!output.toReview}'
     commands:
       - evalScript: "${output.toReview = json(http.get(HOST_SERVER_URL + '/mcp/servers', { headers: { Authorization: 'Bearer ' + ACCESS_CODE } }).body).servers.some(function (server) { return server.toReview > 0 })}"
-      # Une seconde d'attente entre deux lectures : rien ne porte ce texte.
+      # Pas de sleep en Maestro : la seconde d'attente entre deux lectures est l'attente,
+      # optionnelle, d'un texte que rien ne porte, qui finit toujours au bout de son délai.
       - runFlow:
           when:
             true: '${!output.toReview}'
