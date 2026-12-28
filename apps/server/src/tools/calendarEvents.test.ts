@@ -783,6 +783,21 @@ describe('createCalendarEventsTool: the failures', () => {
     expect(refusal.error).not.toContain('token');
   });
 
+  it('sends the owner to Réglages › Google once the app can connect Google (#570)', async () => {
+    const failing = failingClient(new GoogleError('disconnected'));
+    const fromApp = createCalendarEventsTool({
+      calendar: failing,
+      now: () => new Date(0),
+      appConnect: true,
+    });
+    const fromPc = createCalendarEventsTool({ calendar: failing, now: () => new Date(0) });
+    const args = { from: '2026-12-08', to: '2026-12-08' };
+    const inApp = (await run(fromApp, args)) as { error: string };
+    expect(inApp.error).toContain('Réglages › Google');
+    expect(inApp.error).not.toContain('PC');
+    expect(((await run(fromPc, args)) as { error: string }).error).toContain('from the PC');
+  });
+
   it('fails on an answer too large or unreadable, another fixed message', async () => {
     const tool = createCalendarEventsTool({
       calendar: failingClient(new GoogleError('unreadable')),

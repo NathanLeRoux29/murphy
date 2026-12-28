@@ -19,8 +19,12 @@ export const CLAIM_RATE_LIMIT_MAX = 30;
 
 const INVALID_SETTINGS =
   'Les réglages de Gmail doivent indiquer si les notifications sont allumées.';
-const NOT_CONNECTED =
-  "Gmail n'est pas connecté : refais la connexion Google depuis le PC avant d'allumer les notifications.";
+/** Gmail not connected: Google to connect again in Réglages › Google, else from the PC (#570). */
+function notConnected(appConnect: boolean): string {
+  return appConnect
+    ? "Gmail n'est pas connecté : refais la connexion Google dans Réglages › Google avant d'allumer les notifications."
+    : "Gmail n'est pas connecté : refais la connexion Google depuis le PC avant d'allumer les notifications.";
+}
 const INVALID_CLAIM = 'La demande doit porter un claimId (uuid).';
 const INVALID_BATCH = 'Identifiant de mails importants invalide.';
 const UNKNOWN_BATCH = 'Ces mails importants ne sont plus connus.';
@@ -29,6 +33,8 @@ interface MailAlertRoutesOptions {
   db: Db;
   /** `GOOGLE_CLIENT_ID` and its secret are set: without them, Gmail is never connected. */
   configured: boolean;
+  /** Google can be connected again from the app (`appConnectReady`): the refusal says where. */
+  appConnect: boolean;
   /** Called when the switch is turned on: the first reading starts at once. */
   onAlertsOn: () => void;
 }
@@ -39,7 +45,7 @@ interface MailAlertRoutesOptions {
  */
 export const mailAlertRoutes: FastifyPluginCallback<MailAlertRoutesOptions> = (
   app,
-  { db, configured, onAlertsOn },
+  { db, configured, appConnect, onAlertsOn },
   done,
 ) => {
   app.get('/gmail/settings', (): GmailSettings => readGmailSettings(db));
@@ -48,7 +54,7 @@ export const mailAlertRoutes: FastifyPluginCallback<MailAlertRoutesOptions> = (
     const body = gmailSettingsSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(INVALID_SETTINGS);
     const { alerts } = body.data;
-    if (alerts && !(configured && gmailConnected(db))) throw conflict(NOT_CONNECTED);
+    if (alerts && !(configured && gmailConnected(db))) throw conflict(notConnected(appConnect));
     const before = readGmailSettings(db).alerts;
     db.transaction(() => {
       db.settings.put(GMAIL_KEY, JSON.stringify({ alerts }));

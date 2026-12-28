@@ -10,7 +10,7 @@ import {
 import { fetch as appFetch } from '../../src/api/fetch';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { colors, MIN_TOUCH, spacing } from '../../src/theme';
+import { colors, fontFamily, MIN_TOUCH, spacing } from '../../src/theme';
 import { MAIL_TASK } from '../../src/mail/alerts';
 // La tâche de fond est définie au chargement de l'entrée de l'appli : sans elle, rien ne s'enregistre.
 import '../../src/mail/task';
@@ -594,5 +594,43 @@ describe('détail de l’agenda, ouvert par « Agenda › »', () => {
         'Reconnecte l’agenda depuis le PC, avec le guide d’installation. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.',
       ),
     ).toBeOnTheScreen();
+  });
+  describe('connexion possible depuis l’appli (#570) : Réglages › Google, plus le PC', () => {
+    it('connecté : changer de compte ou déconnecter dans Réglages › Google', async () => {
+      const sheet = await openDetail({ ...CONNECTED, appConnect: true }, CALENDAR_STATUS);
+
+      expect(
+        within(sheet).getByText('Pour changer de compte ou déconnecter : dans Réglages › Google.'),
+      ).toBeOnTheScreen();
+      expect(within(sheet).queryByText(/\bPC\b/)).toBeNull();
+    });
+
+    it('non connecté : « Connecter Google », dans Réglages › Google', async () => {
+      const sheet = await openDetail(
+        { ...DISCONNECTED, appConnect: true },
+        { state: 'disconnected' },
+      );
+
+      expect(
+        within(sheet).getByText(
+          'La connexion se fait une seule fois, dans Réglages › Google : « Connecter Google » ouvre la page de Google, puis cette ligne passe à « Connecté ».',
+        ),
+      ).toBeOnTheScreen();
+      expect(within(sheet).getByText('une seule fois, dans Réglages › Google')).toHaveStyle({
+        fontFamily: fontFamily.bold,
+      });
+      expect(within(sheet).queryByText(/\bPC\b/)).toBeNull();
+    });
+
+    it('accès expiré : « Reconnecter Google », propositions gardées', async () => {
+      const sheet = await openDetail({ ...EXPIRED, appConnect: true }, { state: 'expired' });
+
+      expect(
+        within(sheet).getByText(
+          'Reconnecte l’agenda dans Réglages › Google, avec « Reconnecter Google ». Les propositions en attente sont gardées : tu pourras les réessayer ensuite.',
+        ),
+      ).toBeOnTheScreen();
+      expect(within(sheet).queryByText(/\bPC\b/)).toBeNull();
+    });
   });
 });

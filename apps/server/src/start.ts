@@ -4,6 +4,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp, type AppDeps, type AppOptions, type LogStream } from './app.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createDb, MigrationsError } from './db/client.js';
+import { appConnectReady } from './google/appConnect.js';
 import { createGoogleClients } from './google/clients.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
@@ -147,6 +148,7 @@ export async function startServer(
           gmail,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
           log,
+          googleAppConnect: appConnectReady(config.google),
         }).all(),
         ...(options.extraTools ?? []),
       ]),

@@ -1542,3 +1542,39 @@ describe('the spoken rules over the others (#519)', () => {
     );
   });
 });
+
+describe('the instructions of Google, where to connect it again (#570)', () => {
+  function instructions(gmail: boolean, googleAppConnect?: boolean): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, {
+      webSearch: false,
+      conversationSearch: false,
+      calendar: true,
+      gmail,
+      ...(googleAppConnect === undefined ? {} : { googleAppConnect }),
+    });
+  }
+
+  it('send the owner to Réglages › Google once the app can connect Google', () => {
+    for (const [gmail, places] of [
+      [true, 2],
+      [false, 2],
+    ] as const) {
+      const text = instructions(gmail, true);
+      expect(text).not.toMatch(/\bPC\b/);
+      expect(text.split('Réglages › Google')).toHaveLength(places + 1);
+    }
+  });
+
+  it('keep the PC while the server is not prepared for it', () => {
+    for (const googleAppConnect of [false, undefined]) {
+      expect(instructions(true, googleAppConnect)).toContain(GMAIL_INSTRUCTIONS);
+      expect(instructions(true, googleAppConnect)).toContain(CALENDAR_INSTRUCTIONS);
+      expect(instructions(false, googleAppConnect)).toContain(GMAIL_UNAVAILABLE);
+      expect(instructions(false, googleAppConnect)).not.toContain('Réglages › Google');
+    }
+  });
+});

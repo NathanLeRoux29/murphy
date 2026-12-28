@@ -188,15 +188,29 @@ const organizeParameters = z
 
 type OrganizeArgs = z.output<typeof organizeParameters>;
 
+/**
+ * Gmail's access lost, for the model and the owner, when a card cannot be built: Google to
+ * connect again in Réglages › Google once the app can connect Google (`appConnect`, #570), else
+ * from the PC.
+ */
+function proposalDisconnected(appConnect: boolean): ProposalUnavailable {
+  return appConnect
+    ? new ProposalUnavailable(
+        "Not proposed: Murphy no longer has access to the owner's Gmail. Tell the owner to " +
+          'connect Google again in the app, in Réglages › Google; nothing was done.',
+        'Murphy n’a plus accès à Gmail : reconnecte Google dans Réglages › Google.',
+      )
+    : new ProposalUnavailable(
+        "Not proposed: Murphy no longer has access to the owner's Gmail. Tell the owner to " +
+          'connect Google again from the PC, with the setup guide; nothing was done.',
+        'Murphy n’a plus accès à Gmail : refais la connexion Google depuis le PC.',
+      );
+}
+
 // For the model, fixed: never a word of Gmail's answers, nor of the mails.
-const GMAIL_WRITE_DISCONNECTED =
-  "Not proposed: Murphy no longer has access to the owner's Gmail. Tell the owner to connect " +
-  'Google again from the PC, with the setup guide; nothing was done.';
 const GMAIL_WRITE_UNAVAILABLE =
   'Not proposed: Gmail does not answer. Nothing was done: tell the owner, and propose it again ' +
   'later.';
-const GMAIL_WRITE_DISCONNECTED_FOR_OWNER =
-  'Murphy n’a plus accès à Gmail : refais la connexion Google depuis le PC.';
 const GMAIL_WRITE_UNAVAILABLE_FOR_OWNER =
   'Gmail ne répond pas. Ta proposition est gardée, réessaie dans un instant.';
 const MAIL_GONE =
@@ -236,9 +250,14 @@ const ONE_CARD_PER_ACTION_FOR_OWNER = 'Cette réponse propose déjà ce rangemen
 
 // For the model and the card, once confirmed: fixed too.
 const NO_ACTION = 'Not carried out: no action to carry out.';
-const RUN_DISCONNECTED =
-  "Murphy no longer has access to the owner's Gmail: nothing was done. Tell the owner to " +
-  'connect Google again from the PC.';
+/** Gmail's access lost once confirmed, for the model and the card: where to connect again. */
+function runDisconnected(appConnect: boolean): string {
+  return appConnect
+    ? "Murphy no longer has access to the owner's Gmail: nothing was done. Tell the owner to " +
+        'connect Google again in the app, in Réglages › Google.'
+    : "Murphy no longer has access to the owner's Gmail: nothing was done. Tell the owner to " +
+        'connect Google again from the PC.';
+}
 const RUN_UNAVAILABLE =
   'Gmail did not answer: it may not be done. The owner may retry it from the card.';
 const RUN_GONE = 'A mail or the thread of the action is no longer in Gmail: nothing was done.';
@@ -259,12 +278,14 @@ export interface GmailWriteOptions {
   timers?: Timers;
   /** How long that wait lasts: a few seconds, unless a test makes it short. */
   recheckDelayMs?: number;
+  /** Google can be connected again from the app: Gmail's access lost says so (#570). */
+  appConnect?: boolean;
 }
 
 /** What the model and the owner read when Gmail cannot be read for the card. */
-function unavailableOf(error: unknown): ProposalUnavailable | ProposalGone {
+function unavailableOf(error: unknown, appConnect: boolean): ProposalUnavailable | ProposalGone {
   if (error instanceof GoogleError && error.reason === 'disconnected') {
-    return new ProposalUnavailable(GMAIL_WRITE_DISCONNECTED, GMAIL_WRITE_DISCONNECTED_FOR_OWNER);
+    return proposalDisconnected(appConnect);
   }
   if (error instanceof GoogleError && error.reason === 'notFound') {
     return new ProposalGone(MAIL_GONE, MAIL_GONE_FOR_OWNER);
@@ -273,11 +294,11 @@ function unavailableOf(error: unknown): ProposalUnavailable | ProposalGone {
 }
 
 /** Reads Gmail for a card: its failures as the refusals of a proposal, fixed. */
-async function reading<T>(read: () => Promise<T>): Promise<T> {
+async function reading<T>(read: () => Promise<T>, appConnect: boolean): Promise<T> {
   try {
     return await read();
   } catch (error) {
-    if (error instanceof GoogleError) throw unavailableOf(error);
+    if (error instanceof GoogleError) throw unavailableOf(error, appConnect);
     throw error;
   }
 }
@@ -511,12 +532,17 @@ async function underExecutionDeadline(
 }
 
 /** Why a write to Gmail failed, for the model and the card: fixed, never Gmail's own words. */
-function runFailureOf(error: unknown, signal: AbortSignal): ToolResult {
+function runFailureOf(error: unknown, signal: AbortSignal, appConnect: boolean): ToolResult {
   if (signal.aborted) throw error;
   if (error instanceof GoogleError) {
     switch (error.reason) {
       case 'disconnected':
-        return { ok: false, error: RUN_DISCONNECTED, outage: true, failure: 'disconnected' };
+        return {
+          ok: false,
+          error: runDisconnected(appConnect),
+          outage: true,
+          failure: 'disconnected',
+        };
       case 'notFound':
         return { ok: false, error: RUN_GONE, failure: 'gone' };
       case 'refused':
@@ -580,6 +606,7 @@ function createOutgoingTool(
     account: shared,
     timers = systemTimers,
     recheckDelayMs = RECHECK_DELAY_MS,
+    appConnect = false,
   }: GmailWriteOptions,
 ): ToolDefinition<typeof outgoingParameters> {
   /** The mail of the action among the latest mails sent: then it went. */
@@ -652,7 +679,7 @@ function createOutgoingTool(
         throw error;
       }
     } catch (error) {
-      return runFailureOf(error, signal);
+      return runFailureOf(error, signal, appConnect);
     }
   }
 
@@ -686,7 +713,7 @@ function createOutgoingTool(
       await gmail.createDraft(mailRaw(outgoingOf(mail, actionId)), mail.reply?.threadId, signal);
       return done;
     } catch (error) {
-      return runFailureOf(error, signal);
+      return runFailureOf(error, signal, appConnect);
     }
   }
 
@@ -719,7 +746,7 @@ function createOutgoingTool(
             account: emailAddress,
             ...(reply === undefined ? {} : { reply }),
           };
-        });
+        }, appConnect);
       },
     },
     // Asynchronous like any card: a refusal rejects, it never throws at the call.
@@ -805,6 +832,7 @@ function createOrganizeTool({
   gmail,
   timeZone = serverTimeZone(),
   timers = systemTimers,
+  appConnect = false,
 }: GmailWriteOptions): ToolDefinition<typeof organizeParameters> {
   const dayFormat = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', timeZone });
 
@@ -869,7 +897,7 @@ function createOrganizeTool({
           mails: read,
           label: { name: known?.name ?? args.label, create: known === undefined },
         };
-      });
+      }, appConnect);
       // Read from mails: one line of visible text each, as the card shows it.
       const listed = mails.map((mail) => ({
         from: shortened(
@@ -945,7 +973,7 @@ function createOrganizeTool({
               break;
           }
         } catch (error) {
-          const failure = runFailureOf(error, signal);
+          const failure = runFailureOf(error, signal, appConnect);
           return written && !failure.ok ? { ...failure, halfDone: true } : failure;
         }
         return { ok: true, value: { label: organizeDone(args.action, ids.length, label) } };

@@ -10,10 +10,6 @@ import type { JSONValue } from 'ai';
 import { z } from 'zod';
 
 import {
-  CALENDAR_WRITE_DISCONNECTED,
-  CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
-  CALENDAR_WRITE_UNAVAILABLE,
-  CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER,
   MAX_EVENT_DESCRIPTION_LENGTH,
   MAX_EVENT_DAYS,
   MAX_EVENT_LOCATION_LENGTH,
@@ -45,6 +41,7 @@ import {
   snapshotOf,
   stampOf,
   writableCalendarsOf,
+  proposalUnavailableOf,
   writeFailureOf,
   type CalendarSnapshot,
   type SnapshotEntry,
@@ -405,20 +402,6 @@ type UpdateArgs = z.output<typeof updateParameters>;
 type DeleteArgs = z.output<typeof deleteParameters>;
 type TargetServerArgs = z.output<typeof targetServerArgsSchema>;
 
-/**
- * What the model and the owner read when the card cannot be built, and when Google cannot be
- * reached: two distinct breakdowns, the connection lost and Google down.
- */
-function unavailableOf(error: unknown): ProposalUnavailable {
-  if (error instanceof GoogleError && error.reason === 'disconnected') {
-    return new ProposalUnavailable(
-      CALENDAR_WRITE_DISCONNECTED,
-      CALENDAR_WRITE_DISCONNECTED_FOR_OWNER,
-    );
-  }
-  return new ProposalUnavailable(CALENDAR_WRITE_UNAVAILABLE, CALENDAR_WRITE_UNAVAILABLE_FOR_OWNER);
-}
-
 /** The lists of the calendars the model may name, for a refusal that helps it back on its feet. */
 function writableList(snapshot: CalendarSnapshot): string {
   return snapshot.calendars
@@ -510,8 +493,11 @@ function createDetail(
  */
 export function createCalendarCreateTool({
   calendar,
+  appConnect = false,
 }: {
   calendar: WritableCalendarClient;
+  /** Google can be connected again from the app: the agenda lost says so (#570). */
+  appConnect?: boolean;
 }): ToolDefinition<typeof createParameters> {
   const definition: ToolDefinition<typeof createParameters> = {
     name: CALENDAR_CREATE_TOOL_NAME,
@@ -537,7 +523,7 @@ export function createCalendarCreateTool({
             calendarRefs(calendars.map(({ id }) => id)),
           ) as unknown as JSONValue;
         } catch (error) {
-          if (error instanceof GoogleError) throw unavailableOf(error);
+          if (error instanceof GoogleError) throw proposalUnavailableOf(error, appConnect);
           throw error;
         }
       },
@@ -579,7 +565,15 @@ export function createCalendarCreateTool({
         repeat === undefined
           ? [{ start: args.start, end: args.end }]
           : firstOccurrences(repeat, args, zone, REPEAT_OVERLAP_OCCURRENCES);
-      const found = await overlapsForSlots(calendar, snapshot, slots, args.allDay, {}, signal);
+      const found = await overlapsForSlots(
+        calendar,
+        snapshot,
+        slots,
+        args.allDay,
+        {},
+        signal,
+        appConnect,
+      );
       const unread = found.unchecked;
       const overlaps = withProposalOverlaps(
         found.overlaps,
@@ -685,10 +679,10 @@ export function createCalendarCreateTool({
             try {
               return doneCreate(await calendar.getEvent(entry.id, id, signal));
             } catch (readError) {
-              return writeFailureOf(readError, signal);
+              return writeFailureOf(readError, signal, appConnect);
             }
           }
-          return writeFailureOf(error, signal);
+          return writeFailureOf(error, signal, appConnect);
         }
       });
     },
@@ -732,6 +726,7 @@ async function collectTarget(
   modelArgs: unknown,
   /** Whether the action reads the occurrences from the cut on: a change does, a deletion does not — it cuts the series and needs no more. */
   occurrences: boolean,
+  appConnect: boolean,
 ): Promise<JSONValue> {
   const {
     calendar: ref,
@@ -1023,7 +1018,7 @@ async function collectTarget(
     } as unknown as JSONValue;
   } catch (error) {
     if (error instanceof ProposalRefusal || error instanceof ProposalUnavailable) throw error;
-    if (error instanceof GoogleError) throw unavailableOf(error);
+    if (error instanceof GoogleError) throw proposalUnavailableOf(error, appConnect);
     throw error;
   }
 }
@@ -1053,8 +1048,17 @@ async function overlapsForCard(
     seriesId?: string | undefined;
   },
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<SlotsOverlaps> {
-  return overlapsForSlots(calendar, snapshot, [{ start, end }], allDay, exclude, signal);
+  return overlapsForSlots(
+    calendar,
+    snapshot,
+    [{ start, end }],
+    allDay,
+    exclude,
+    signal,
+    appConnect,
+  );
 }
 
 /** The same, over several slots: the first occurrences of a new event that repeats. */
@@ -1065,6 +1069,7 @@ async function overlapsForSlots(
   allDay: boolean,
   exclude: Parameters<typeof overlapsOfSlots>[5],
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<SlotsOverlaps> {
   try {
     return await overlapsOfSlots(
@@ -1077,7 +1082,7 @@ async function overlapsForSlots(
       signal,
     );
   } catch (error) {
-    if (error instanceof GoogleError) throw unavailableOf(error);
+    if (error instanceof GoogleError) throw proposalUnavailableOf(error, appConnect);
     throw error;
   }
 }
@@ -1384,8 +1389,11 @@ function shortSpanOf(values: { start: string; end: string; allDay: boolean }): s
  */
 export function createCalendarUpdateTool({
   calendar,
+  appConnect = false,
 }: {
   calendar: WritableCalendarClient;
+  /** Google can be connected again from the app: the agenda lost says so (#570). */
+  appConnect?: boolean;
 }): ToolDefinition<typeof updateParameters> {
   const definition: ToolDefinition<typeof updateParameters> = {
     name: CALENDAR_UPDATE_TOOL_NAME,
@@ -1405,7 +1413,8 @@ export function createCalendarUpdateTool({
     labels: [],
     serverArgs: {
       key: SERVER_ARGS_KEY,
-      collect: (context, modelArgs) => collectTarget(calendar, context, modelArgs, true),
+      collect: (context, modelArgs) =>
+        collectTarget(calendar, context, modelArgs, true, appConnect),
     },
     proposal: async (rawArgs, context) => {
       const { signal } = context;
@@ -1448,6 +1457,7 @@ export function createCalendarUpdateTool({
         merged.allDay,
         { calendarId: snapshot.calendarId, eventId: snapshot.eventId, seriesId: series?.id },
         signal,
+        appConnect,
       );
       const unread = found.unchecked;
       // The other proposals of the reply count too, as the creation's do.
@@ -1538,7 +1548,7 @@ export function createCalendarUpdateTool({
       const { actionId } = context;
       if (actionId === undefined) return { ok: false, error: NO_ACTION };
       return underExecutionDeadline(context, async (signal) =>
-        runUpdate(calendar, args, actionId, signal),
+        runUpdate(calendar, args, actionId, signal, appConnect),
       );
     },
   };
@@ -1945,11 +1955,12 @@ async function shortenSeries(
   snapshot: TargetServerArgs,
   series: NonNullable<TargetServerArgs['series']>,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult | undefined> {
   try {
-    return await shortenSeriesWork(calendar, snapshot, series, signal);
+    return await shortenSeriesWork(calendar, snapshot, series, signal, appConnect);
   } catch (error) {
-    if (error instanceof GoogleError) return writeFailureOf(error, signal);
+    if (error instanceof GoogleError) return writeFailureOf(error, signal, appConnect);
     throw error;
   }
 }
@@ -1960,6 +1971,7 @@ async function shortenSeriesWork(
   snapshot: TargetServerArgs,
   series: NonNullable<TargetServerArgs['series']>,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult | undefined> {
   // The cut is set just before the occurrence, at the hour the rule gave it, in the zone the
   // series itself gives its wall times in.
@@ -2005,7 +2017,7 @@ async function shortenSeriesWork(
     if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
       return failureOfKind('gone');
     }
-    return writeFailureOf(error, signal);
+    return writeFailureOf(error, signal, appConnect);
   }
 }
 
@@ -2050,13 +2062,14 @@ async function followSeries(
   merged: ReturnType<typeof mergedValues>,
   actionId: string,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult> {
-  const cut = await shortenSeries(calendar, snapshot, series, signal);
+  const cut = await shortenSeries(calendar, snapshot, series, signal, appConnect);
   if (cut !== undefined) return cut;
   try {
-    return await followSeriesWork(calendar, snapshot, series, merged, actionId, signal);
+    return await followSeriesWork(calendar, snapshot, series, merged, actionId, signal, appConnect);
   } catch (error) {
-    if (error instanceof GoogleError) return halfDoneOf(writeFailureOf(error, signal));
+    if (error instanceof GoogleError) return halfDoneOf(writeFailureOf(error, signal, appConnect));
     throw error;
   }
 }
@@ -2069,6 +2082,7 @@ async function followSeriesWork(
   merged: ReturnType<typeof mergedValues>,
   actionId: string,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult> {
   const zone = snapshot.timeZone;
   const seriesZone = series.zone ?? zone;
@@ -2129,7 +2143,7 @@ async function followSeriesWork(
       // then says — `followSeries` marks the failure half done.
       return doneUpdate(await calendar.getEvent(snapshot.calendarId, id, signal));
     }
-    return halfDoneOf(writeFailureOf(error, signal));
+    return halfDoneOf(writeFailureOf(error, signal, appConnect));
   }
 }
 
@@ -2181,11 +2195,12 @@ async function runUpdate(
   args: UpdateArgs,
   actionId: string,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult> {
   try {
-    return await runUpdateWork(calendar, args, actionId, signal);
+    return await runUpdateWork(calendar, args, actionId, signal, appConnect);
   } catch (error) {
-    if (error instanceof GoogleError) return writeFailureOf(error, signal);
+    if (error instanceof GoogleError) return writeFailureOf(error, signal, appConnect);
     throw error;
   }
 }
@@ -2196,6 +2211,7 @@ async function runUpdateWork(
   args: UpdateArgs,
   actionId: string,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult> {
   const snapshot = args.google;
   if (snapshot === undefined) return { ok: false, error: NO_ACTION };
@@ -2219,7 +2235,7 @@ async function runUpdateWork(
 
   // An event that repeats, « following »: the series first, then the new one from the occurrence.
   if (scope === 'following' && series !== undefined) {
-    return followSeries(calendar, snapshot, series, merged, actionId, signal);
+    return followSeries(calendar, snapshot, series, merged, actionId, signal, appConnect);
   }
 
   // An earlier attempt may have moved the event already: look in the destination first.
@@ -2248,7 +2264,7 @@ async function runUpdateWork(
       } else if (error instanceof GoogleError && (error.status === 404 || error.status === 410)) {
         return failureOfKind('gone');
       } else {
-        return writeFailureOf(error, signal);
+        return writeFailureOf(error, signal, appConnect);
       }
     }
   } else {
@@ -2288,7 +2304,7 @@ async function runUpdateWork(
       if (moved !== undefined && matches(moved, requested, zone)) return doneUpdate(moved);
       return failureOfKind('gone');
     }
-    return writeFailureOf(error, signal);
+    return writeFailureOf(error, signal, appConnect);
   }
 }
 
@@ -2331,8 +2347,11 @@ function deleteDetail(
  */
 export function createCalendarDeleteTool({
   calendar,
+  appConnect = false,
 }: {
   calendar: WritableCalendarClient;
+  /** Google can be connected again from the app: the agenda lost says so (#570). */
+  appConnect?: boolean;
 }): ToolDefinition<typeof deleteParameters> {
   const definition: ToolDefinition<typeof deleteParameters> = {
     name: CALENDAR_DELETE_TOOL_NAME,
@@ -2350,7 +2369,8 @@ export function createCalendarDeleteTool({
     labels: [],
     serverArgs: {
       key: SERVER_ARGS_KEY,
-      collect: (context, modelArgs) => collectTarget(calendar, context, modelArgs, false),
+      collect: (context, modelArgs) =>
+        collectTarget(calendar, context, modelArgs, false, appConnect),
     },
     proposal: (rawArgs) => {
       const args = rawArgs as DeleteArgs;
@@ -2386,7 +2406,9 @@ export function createCalendarDeleteTool({
     execute: async (args, context): Promise<ToolResult> => {
       const { actionId } = context;
       if (actionId === undefined) return { ok: false, error: NO_ACTION };
-      return underExecutionDeadline(context, async (signal) => runDelete(calendar, args, signal));
+      return underExecutionDeadline(context, async (signal) =>
+        runDelete(calendar, args, signal, appConnect),
+      );
     },
   };
   return definition;
@@ -2397,6 +2419,7 @@ async function runDelete(
   calendar: WritableCalendarClient,
   args: DeleteArgs,
   signal: AbortSignal,
+  appConnect: boolean,
 ): Promise<ToolResult> {
   const snapshot = args.google;
   if (snapshot === undefined) return { ok: false, error: NO_ACTION };
@@ -2412,7 +2435,7 @@ async function runDelete(
   // The shortening is the same as for a change: the cut follows the hour the rule gave the
   // occurrence, and an attempt cut short is finished by the next one.
   if (scope === 'following' && series !== undefined) {
-    const shortened = await shortenSeries(calendar, snapshot, series, signal);
+    const shortened = await shortenSeries(calendar, snapshot, series, signal, appConnect);
     if (shortened === undefined) return done();
     // The series is no longer there, whatever brought it there: its occurrences are gone with
     // it, which is what was asked.
@@ -2435,6 +2458,6 @@ async function runDelete(
       return done();
     }
     if (error instanceof GoogleError && error.status === 412) return failureOfKind('changed');
-    return writeFailureOf(error, signal);
+    return writeFailureOf(error, signal, appConnect);
   }
 }

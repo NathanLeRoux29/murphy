@@ -14,6 +14,11 @@ const TITLES: Readonly<Record<CalendarStatusResponse['state'], string>> = Object
 export interface CalendarPanelProps {
   /** The state last read from the server; the panel mirrors it, nothing is sent from here. */
   status: CalendarStatusResponse;
+  /**
+   * The server is prepared for the connection from the app (`appConnect` of `/google/status`):
+   * the connection is made in Réglages › Google, else from the PC (#570).
+   */
+  appConnect: boolean;
   /** Android's back button, the screen readers' escape gesture, a press beside the panel, « Fermer ». */
   onClose: () => void;
 }
@@ -51,11 +56,11 @@ function calendarLine({
 
 /**
  * The detail of the Google Calendar, in a panel sliding up from the bottom (maquette de l'agenda,
- * partie 6) : where the connection was made (the PC, never here), the calendars read, the time
- * zone. « Agenda › » of Réglages › Google opens it (#442). The panel mirrors the state read; it
- * sends nothing.
+ * partie 6) : where the connection is made (Réglages › Google once the server is prepared for
+ * it, else the PC), the calendars read, the time zone. « Agenda › » of Réglages › Google opens it
+ * (#442). The panel mirrors the state read; it sends nothing.
  */
-export function CalendarPanel({ status, onClose }: CalendarPanelProps) {
+export function CalendarPanel({ status, appConnect, onClose }: CalendarPanelProps) {
   return (
     <BottomSheet
       testID={TEST_ID}
@@ -63,11 +68,11 @@ export function CalendarPanel({ status, onClose }: CalendarPanelProps) {
       onClose={onClose}
     >
       {status.state === 'connected' ? (
-        <ConnectedBody status={status} />
+        <ConnectedBody status={status} appConnect={appConnect} />
       ) : status.state === 'disconnected' ? (
-        <DisconnectedBody />
+        <DisconnectedBody appConnect={appConnect} />
       ) : (
-        <ExpiredBody />
+        <ExpiredBody appConnect={appConnect} />
       )}
       <SheetAction label="Fermer" onPress={onClose} testID={`${TEST_ID}-close`} />
     </BottomSheet>
@@ -76,8 +81,10 @@ export function CalendarPanel({ status, onClose }: CalendarPanelProps) {
 
 function ConnectedBody({
   status,
+  appConnect,
 }: {
   status: Extract<CalendarStatusResponse, { state: 'connected' }>;
+  appConnect: boolean;
 }) {
   return (
     <>
@@ -105,36 +112,55 @@ function ConnectedBody({
         </>
       )}
       <Text style={styles.meta}>
-        Pour changer de compte ou déconnecter : depuis le PC, avec le guide d’installation.
+        {appConnect
+          ? 'Pour changer de compte ou déconnecter : dans Réglages › Google.'
+          : 'Pour changer de compte ou déconnecter : depuis le PC, avec le guide d’installation.'}
       </Text>
     </>
   );
 }
 
-function DisconnectedBody() {
+function DisconnectedBody({ appConnect }: { appConnect: boolean }) {
   return (
     <>
       <Text style={sheetStyles.body}>Murphy n’a pas encore accès à ton agenda Google.</Text>
-      <Text style={sheetStyles.body}>
-        La connexion se fait <Text style={styles.strong}>une seule fois, depuis le PC</Text> : le
-        guide d’installation explique les étapes. Rien à faire dans l’appli : cette ligne passera à
-        « Connecté » toute seule.
-      </Text>
+      {appConnect ? (
+        <Text style={sheetStyles.body}>
+          La connexion se fait{' '}
+          <Text style={styles.strong}>une seule fois, dans Réglages › Google</Text> : « Connecter
+          Google » ouvre la page de Google, puis cette ligne passe à « Connecté ».
+        </Text>
+      ) : (
+        <Text style={sheetStyles.body}>
+          La connexion se fait <Text style={styles.strong}>une seule fois, depuis le PC</Text> : le
+          guide d’installation explique les étapes. Rien à faire dans l’appli : cette ligne passera
+          à « Connecté » toute seule.
+        </Text>
+      )}
     </>
   );
 }
 
-function ExpiredBody() {
+function ExpiredBody({ appConnect }: { appConnect: boolean }) {
   return (
     <>
       <Text style={sheetStyles.body}>
         Google a retiré l’accès de Murphy à ton agenda (mot de passe changé, accès retiré depuis ton
         compte Google, ou accès trop ancien).
       </Text>
-      <Text style={sheetStyles.body}>
-        <Text style={styles.strong}>Reconnecte l’agenda depuis le PC</Text>, avec le guide
-        d’installation. Les propositions en attente sont gardées : tu pourras les réessayer ensuite.
-      </Text>
+      {appConnect ? (
+        <Text style={sheetStyles.body}>
+          <Text style={styles.strong}>Reconnecte l’agenda dans Réglages › Google</Text>, avec «
+          Reconnecter Google ». Les propositions en attente sont gardées : tu pourras les réessayer
+          ensuite.
+        </Text>
+      ) : (
+        <Text style={sheetStyles.body}>
+          <Text style={styles.strong}>Reconnecte l’agenda depuis le PC</Text>, avec le guide
+          d’installation. Les propositions en attente sont gardées : tu pourras les réessayer
+          ensuite.
+        </Text>
+      )}
     </>
   );
 }

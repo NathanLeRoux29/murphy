@@ -4062,3 +4062,68 @@ describe('the tools of the calendar, a series continued, the cases seen again', 
     await expect(propose(tool, UPDATE_ARGS)).rejects.toThrow('The stub broke.');
   });
 });
+
+describe('the tools of the calendar, where to connect Google again (#570)', () => {
+  const IN_APP = 'Réglages › Google';
+
+  /** What the server arguments of a change throw when Google cannot be read. */
+  async function refusalOf(tool: ToolDefinition): Promise<unknown> {
+    try {
+      await tool.serverArgs?.collect(toolContext(), UPDATE_ARGS);
+    } catch (error) {
+      return error;
+    }
+    throw new Error('The card was built.');
+  }
+
+  /** What a disconnected run answers the model: the fixed text of the failure. */
+  async function runError(tool: ToolDefinition, args: unknown): Promise<string> {
+    const result = await tool.execute(args, toolContext({ actionId: ACTION_ID }));
+    expect(result).toMatchObject({ ok: false, failure: 'disconnected' });
+    return (result as { error: string }).error;
+  }
+
+  it('sends the owner to Réglages › Google when a card cannot be built', async () => {
+    const down = new StubCalendar();
+    down.scripted.push('throw-disconnected');
+    const tool = createCalendarUpdateTool({ calendar: down, appConnect: true });
+    const caught = await refusalOf(tool);
+    expect(caught).toBeInstanceOf(ProposalUnavailable);
+    expect(caught).toMatchObject({
+      forModel: expect.stringContaining(IN_APP) as unknown,
+      forOwner: "L'agenda est déconnecté : reconnecte-le dans Réglages › Google.",
+    });
+    expect((caught as ProposalUnavailable).forModel).not.toContain('PC');
+  });
+
+  it('keeps the PC while the app cannot connect Google', async () => {
+    const down = new StubCalendar();
+    down.scripted.push('throw-disconnected');
+    const tool = createCalendarUpdateTool({ calendar: down });
+    const caught = await refusalOf(tool);
+    expect(caught).toMatchObject({
+      forModel: expect.stringContaining('from the PC') as unknown,
+      forOwner: "L'agenda est déconnecté : reconnecte-le depuis le PC.",
+    });
+  });
+
+  it('says so on the run of a creation, a change and a deletion', async () => {
+    const created = dayCalendar();
+    const create = createCalendarCreateTool({ calendar: created, appConnect: true });
+    const { args: createArgs } = okOf(await propose(create, CREATE_ARGS));
+    created.scripted.push('throw-disconnected');
+    expect(await runError(create, createArgs)).toContain(IN_APP);
+
+    const changed = targetCalendar();
+    const update = createCalendarUpdateTool({ calendar: changed, appConnect: true });
+    const { args: updateArgs } = okOf(await propose(update, UPDATE_ARGS));
+    changed.scripted.push('throw-disconnected');
+    expect(await runError(update, updateArgs)).toContain(IN_APP);
+
+    const deleted = targetCalendar();
+    const remove = createCalendarDeleteTool({ calendar: deleted, appConnect: true });
+    const { args: deleteArgs } = okOf(await propose(remove, DELETE_ARGS));
+    deleted.scripted.push('throw-disconnected');
+    expect(await runError(remove, deleteArgs)).toContain(IN_APP);
+  });
+});

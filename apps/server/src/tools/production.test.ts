@@ -5,6 +5,7 @@ import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
 import type { GmailClient } from '../google/gmail.js';
+import { GoogleError } from '../google/http.js';
 import { createGmailAccount } from './gmailCommon.js';
 import type { CurrencyRatesService, RatesOutcome } from './currencyRates.js';
 import { createProductionTools } from './production.js';
@@ -99,6 +100,35 @@ describe('createProductionTools', () => {
         trainingSessionId: session,
       }),
     ).toMatchObject({ success: true, data: { trainingSessionId: session } });
+  });
+
+  it('gives the tools of Google where to connect it again (#570)', async () => {
+    const lost = () => Promise.reject(new GoogleError('disconnected'));
+    const calendar = { listCalendars: lost, listEvents: lost } as unknown as WritableCalendarClient;
+    const client = { search: lost } as unknown as GmailClient;
+    const gmail = {
+      client,
+      documents: { extract: () => Promise.reject(new Error('unused')) },
+      account: createGmailAccount(client),
+    };
+    const errors = async (googleAppConnect: boolean | undefined): Promise<string[]> => {
+      const tools = createProductionTools({
+        calendar,
+        gmail,
+        ...(googleAppConnect === undefined ? {} : { googleAppConnect }),
+      });
+      const named = (name: string) => tools.all().find((tool) => tool.name === name);
+      const results = [
+        await named('calendar_events')?.execute(
+          { from: '2026-12-08', to: '2026-12-08' },
+          toolContext(),
+        ),
+        await named('gmail_search')?.execute({ query: 'devis' }, toolContext()),
+      ];
+      return results.map((result) => (result?.ok === false ? result.error : ''));
+    };
+    for (const error of await errors(true)) expect(error).toContain('Réglages › Google');
+    for (const error of await errors(undefined)) expect(error).toContain('from the PC');
   });
 
   it('adds the tools of Gmail when it is given Gmail, after those of the agenda', () => {

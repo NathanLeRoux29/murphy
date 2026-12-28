@@ -229,6 +229,11 @@ export interface ReplySettings {
    * added to `tools`; none by default.
    */
   mcp?: McpTools | undefined;
+  /**
+   * Google can be connected again from the app (`appConnectReady`): the instructions send the
+   * owner to Réglages › Google when the access is lost, else to the PC (#570).
+   */
+  googleAppConnect?: boolean | undefined;
 }
 
 export interface ReplyContext extends ReplySettings {
@@ -620,6 +625,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
           memoryCard,
           calendar: offered(CALENDAR_EVENTS_TOOL_NAME),
           gmail: tools.some(({ name }) => isGmailTool(name)),
+          googleAppConnect: context.googleAppConnect,
           gmailWrite: offered(GMAIL_SEND_TOOL_NAME),
           reportIssue: offered(REPORT_ISSUE_TOOL_NAME),
           photos: holdsPhotos,

@@ -85,7 +85,7 @@ describe('gmailFailure', () => {
   const signal = new AbortController().signal;
 
   it('says Gmail is disconnected, without anything of the error', () => {
-    const result = gmailFailure(new GoogleError('disconnected', 400), signal);
+    const result = gmailFailure(new GoogleError('disconnected', 400), signal, false);
     expect(result).toEqual({
       ok: false,
       error: expect.stringContaining('expired') as unknown,
@@ -93,15 +93,23 @@ describe('gmailFailure', () => {
     });
   });
 
+  it('sends the owner to Réglages › Google once the app can connect Google (#570)', () => {
+    const fromApp = gmailFailure(new GoogleError('disconnected', 400), signal, true);
+    expect(!fromApp.ok && fromApp.error).toContain('Réglages › Google');
+    expect(!fromApp.ok && fromApp.error).not.toContain('PC');
+    const fromPc = gmailFailure(new GoogleError('disconnected', 400), signal, false);
+    expect(!fromPc.ok && fromPc.error).toContain('from the PC');
+  });
+
   it('says a mail is gone, as a refusal and not a breakdown', () => {
-    const result = gmailFailure(new GoogleError('notFound', 404), signal);
+    const result = gmailFailure(new GoogleError('notFound', 404), signal, false);
     expect(result.ok).toBe(false);
     expect(result).not.toHaveProperty('outage');
   });
 
   it('says Gmail is unavailable on any other failure of Google', () => {
     for (const reason of ['unavailable', 'unreadable', 'refused'] as const) {
-      expect(gmailFailure(new GoogleError(reason, 500), signal)).toMatchObject({
+      expect(gmailFailure(new GoogleError(reason, 500), signal, false)).toMatchObject({
         ok: false,
         outage: true,
       });
@@ -109,9 +117,9 @@ describe('gmailFailure', () => {
   });
 
   it('throws what is not a failure of Google, and anything once the reply is aborted', () => {
-    expect(() => gmailFailure(new Error('bug'), signal)).toThrow('bug');
+    expect(() => gmailFailure(new Error('bug'), signal, false)).toThrow('bug');
     const aborted = AbortSignal.abort();
-    expect(() => gmailFailure(new GoogleError('unavailable'), aborted)).toThrow();
+    expect(() => gmailFailure(new GoogleError('unavailable'), aborted, false)).toThrow();
   });
 });
 
