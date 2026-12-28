@@ -545,7 +545,7 @@ describe('createListsTool: adding items', () => {
   it('refuses an addition past the ceiling of a list, entirely', async () => {
     seedList(
       'Courses',
-      Array.from({ length: MAX_LIST_ITEMS_PER_LIST }, () => 'x'),
+      Array.from({ length: MAX_LIST_ITEMS_PER_LIST }, (_, index) => `x${String(index)}`),
     );
     const error = await refusal({ action: 'add', list: 'Courses', items: ['Du lait'] });
     expect(error).toContain(String(MAX_LIST_ITEMS_PER_LIST));
@@ -555,7 +555,7 @@ describe('createListsTool: adding items', () => {
   it('tells an addition that would overflow apart from a list already full', async () => {
     seedList(
       'Courses',
-      Array.from({ length: MAX_LIST_ITEMS_PER_LIST - 1 }, () => 'x'),
+      Array.from({ length: MAX_LIST_ITEMS_PER_LIST - 1 }, (_, index) => `x${String(index)}`),
     );
     const error = await refusal({
       action: 'add',
@@ -628,7 +628,9 @@ describe('createListsTool: checking, unchecking and removing an item', () => {
 
   it('says when several items match the text, and changes none of them', async () => {
     const id = seed();
-    db.lists.addItems(id, ['Lait', 'Lait']);
+    // Two items still to do of the same text: one added, the other rewritten into it.
+    const [, other] = db.lists.addItems(id, ['Lait', 'Lait entier']);
+    db.lists.setItemText(id, other?.id ?? '', 'Lait');
     expect(await refusal({ action: 'check', list: 'Courses', itemText: 'lait' })).toBe(
       LIST_ITEM_AMBIGUOUS,
     );

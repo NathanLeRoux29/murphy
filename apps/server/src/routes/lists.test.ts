@@ -346,6 +346,26 @@ describe('lists routes', () => {
       expect(detail.items.map((item) => item.text)).toEqual(['Du lait', '6 œufs', 'Pain']);
     });
 
+    it('gives back the item still to do instead of a second copy: a retry adds nothing twice (#538)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const add = async (text: string) => {
+        const response = await app.inject({
+          method: 'POST',
+          url: `/lists/${list.id}/items`,
+          headers: authHeaders,
+          payload: { items: [text] },
+        });
+        expect(response.statusCode).toBe(201);
+        return listItemsAddResponseSchema.parse(response.json()).items;
+      };
+      // Saved, but its answer came too late: « Réessayer » sends it again.
+      const [first] = await add('Du lait');
+      const [again] = await add(' du  LAIT ');
+      expect(again).toEqual(first);
+      expect(db.lists.get(list.id)?.items).toHaveLength(1);
+    });
+
     it('refuses a body without a text (400)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');

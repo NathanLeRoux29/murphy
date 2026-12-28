@@ -316,6 +316,42 @@ describe('ListStore', () => {
       expect(db.lists.addItems(id, ['Beurre'])).toHaveLength(1);
     });
 
+    it('never adds a second copy of an item still to do, whatever its case, accents or spaces (#538)', () => {
+      const { id } = seedList('Courses', ['Du lait', 'Pain']);
+      const [lait] = db.lists.get(id)?.items ?? [];
+      const added = db.lists.addItems(id, ['  DU   LAÎT ', 'Beurre', 'beurre']);
+      // One item per distinct text, in the order given: the one already there, or the new one.
+      expect(added.map((item) => item.text)).toEqual(['Du lait', 'Beurre']);
+      expect(added[0]).toEqual(lait);
+      expect(db.lists.get(id)?.items.map((item) => item.text)).toEqual([
+        'Du lait',
+        'Pain',
+        'Beurre',
+      ]);
+    });
+
+    it('adds again an item only checked, as a new one to do (#538)', () => {
+      const { id } = seedList('Courses', ['Du lait']);
+      const lait = nth(db.lists.get(id)?.items ?? [], 0);
+      db.lists.setItemChecked(id, lait.id, true);
+      const [again] = db.lists.addItems(id, ['Du lait']);
+      expect(again?.id).not.toBe(lait.id);
+      expect(db.lists.get(id)?.items.map(({ text, checked }) => [text, checked])).toEqual([
+        ['Du lait', false],
+        ['Du lait', true],
+      ]);
+    });
+
+    it('counts only the new items against the ceiling (#538)', () => {
+      const texts = Array.from(
+        { length: MAX_LIST_ITEMS_PER_LIST },
+        (_, index) => `x${String(index)}`,
+      );
+      const { id } = seedList('Courses', texts);
+      expect(db.lists.addItems(id, ['x0']).map((item) => item.text)).toEqual(['x0']);
+      expect(refusal(() => db.lists.addItems(id, ['x0', 'Pain']))).toBe('items_full');
+    });
+
     it('refuses an addition to an unknown list', () => {
       expect(refusal(() => db.lists.addItems('00000000-0000-4000-8000-0000000000ff', ['X']))).toBe(
         'list_not_found',

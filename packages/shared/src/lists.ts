@@ -98,7 +98,11 @@ export const listItemTextRequestSchema = z.object({ text: listItemTextSchema });
 /** The body of a check or an uncheck (`PATCH /lists/:listId/items/:itemId/checked`). */
 export const listItemCheckedRequestSchema = z.object({ checked: z.boolean() });
 
-/** The answer of an addition of items, in the order the body gave them. */
+/**
+ * The answer of an addition of items, in the order the body gave them: one per distinct text, the
+ * item still to do of the same text when there is one (never a second copy, #538), else the new
+ * one.
+ */
 export const listItemsAddResponseSchema = z.object({
   items: z.array(listItemSchema).min(1),
 });
