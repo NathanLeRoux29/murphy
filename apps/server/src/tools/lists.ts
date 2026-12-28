@@ -435,22 +435,14 @@ function act(
       const aim = detailOf(db, action.list);
       if ('refusal' in aim) return { ok: false, error: aim.refusal };
       const { list, items } = aim.read;
-      // No second copy of an item still to do, nor twice the same in one addition (#518): an item
-      // only checked comes back as a new one to do.
-      const toDo = items.filter(({ checked }) => !checked);
-      const seen = new Set(toDo.map(({ text }) => listNameKey(text)));
-      const already = new Map<string, ListItem>();
-      const fresh: string[] = [];
-      for (const text of action.items) {
-        const key = listNameKey(cleanListText(text));
-        const there = toDo.find((item) => listNameKey(item.text) === key);
-        if (there !== undefined) already.set(there.id, there);
-        else if (!seen.has(key)) fresh.push(text);
-        seen.add(key);
-      }
+      // No second copy of an item still to do, nor twice the same in one addition (#518): the
+      // rule of the base, the app's addition's too (#538). An item only checked comes back new.
+      const before = new Set(items.map(({ id }) => id));
+      const given = db.lists.addItems(list.id, action.items);
+      const added = given.filter(({ id }) => !before.has(id));
+      const already = given.filter(({ id }) => before.has(id));
       // Nothing new: no failure, the bubble says all was already there (#538).
-      if (fresh.length === 0) return { ...refusal(LIST_ITEMS_ALREADY_TO_DO), unchanged: true };
-      const added = db.lists.addItems(list.id, fresh);
+      if (added.length === 0) return { ...refusal(LIST_ITEMS_ALREADY_TO_DO), unchanged: true };
       const modelItem = ({ id, text, checked }: ListItem) => ({ id, untrustedText: text, checked });
       return {
         ok: true,
@@ -458,7 +450,7 @@ function act(
           action: 'added',
           list: { id: list.id, untrustedName: list.name },
           items: added.map(modelItem),
-          ...(already.size === 0 ? {} : { alreadyToDo: [...already.values()].map(modelItem) }),
+          ...(already.length === 0 ? {} : { alreadyToDo: already.map(modelItem) }),
         },
       };
     }

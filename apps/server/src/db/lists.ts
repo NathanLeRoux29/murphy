@@ -108,7 +108,11 @@ export interface ListStore {
   remove(id: string): boolean;
   /**
    * Items added at the end of the to-do ones, in the order given, all of them or none: refused
-   * whole when a text is invalid or the addition would go past the ceiling of the list.
+   * whole when a text is invalid or the new items would go past the ceiling of the list. Never a
+   * second copy of an item still to do (#518, #538): a text that matches one, whatever its case,
+   * its accents or its spaces (`listNameKey`), gives it back instead, and a text named twice
+   * counts once; an item only checked comes back as a new one to do. One item per distinct text,
+   * in the order given: the one already there, or the one added.
    */
   addItems(id: string, texts: readonly string[]): ListItem[];
   /** Changes the text of an item, its place and its state kept. */
@@ -308,30 +312,42 @@ export function createListStore(
       const checked = texts.map(checkedText);
       return db.transaction(() => {
         const list = requireList(id);
-        const total = itemCount(list.id);
-        if (total + checked.length > MAX_LIST_ITEMS_PER_LIST) {
-          throw new ListError(
-            'items_full',
-            checked.length === 1 ? LIST_ITEMS_FULL : LIST_ITEMS_OVERFLOW,
-          );
+        const toDo = new Map<string, ListItem>();
+        for (const item of itemsInOrder(list.id)) {
+          const key = listNameKey(item.text);
+          if (!item.checked && !toDo.has(key)) toDo.set(key, item);
         }
-        const start = nextPosition(list.id);
-        const rows = checked.map((text, index) =>
-          db
+        // Each distinct text: the item still to do it matches, or the text of a new one.
+        const wanted = new Map<string, ListItem | string>();
+        for (const text of checked) {
+          const key = listNameKey(text);
+          if (!wanted.has(key)) wanted.set(key, toDo.get(key) ?? text);
+        }
+        const entries = [...wanted.values()];
+        const fresh = entries.filter((entry) => typeof entry === 'string').length;
+        if (itemCount(list.id) + fresh > MAX_LIST_ITEMS_PER_LIST) {
+          throw new ListError('items_full', fresh === 1 ? LIST_ITEMS_FULL : LIST_ITEMS_OVERFLOW);
+        }
+        let position = nextPosition(list.id);
+        const items = entries.map((entry) => {
+          if (typeof entry !== 'string') return entry;
+          const row = db
             .insert(listItems)
             .values({
               id: newId(),
               listId: list.id,
-              text,
+              text: entry,
               checked: false,
-              position: start + index,
+              position: position++,
               checkedAt: null,
             })
             .returning()
-            .get(),
-        );
-        touch(list.id);
-        return rows.map(toItem);
+            .get();
+          return toItem(row);
+        });
+        // All already there: the list is left as it was.
+        if (fresh > 0) touch(list.id);
+        return items;
       });
     },
     setItemText(listId, itemId, text) {
