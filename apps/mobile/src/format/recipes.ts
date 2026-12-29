@@ -149,6 +149,9 @@ export function recipeSourceLabel(
   return `${origin} · gardée le ${dayLabel(createdAt, now)}`;
 }
 
+/** Said when an address names no recipe (the recipe's screen, its form), as the server says it. */
+export const RECIPE_NOT_FOUND = 'Recette introuvable.';
+
 /** The fields of the form of a recipe (`/recipes/edit`), as written: the lines and the numbers. */
 export interface RecipeForm {
   title: string;
@@ -188,7 +191,7 @@ export function recipeFormOf(recipe: Recipe): RecipeForm {
 }
 
 /** The lines of a field that hold something, trimmed. */
-export function formLines(text: string): string[] {
+function formLines(text: string): string[] {
   return text
     .split(/\r\n|\r|\n/u)
     .map((line) => line.trim())
@@ -208,12 +211,48 @@ function minutes(text: string): number | null {
 }
 
 /**
- * Takes the first item of `kept` that `matches`, removed from it: a line left as it was keeps
- * the ingredient or the step it came from, a detail or a duration given by Murphy included.
+ * The items of the lines of a field, each line left as it was keeping the item of `original` it
+ * came from (a detail or a duration given by Murphy included), the others made anew. A line still
+ * at its place keeps the item of that place, so that of two lines alike, the one changed does not
+ * take what the other had; a line moved keeps the first item alike not kept yet.
  */
-function takeKept<T>(kept: T[], matches: (item: T) => boolean): T | undefined {
-  const index = kept.findIndex(matches);
-  return index === -1 ? undefined : kept.splice(index, 1)[0];
+function keptItems<T>(
+  lines: readonly string[],
+  original: readonly T[],
+  lineOf: (item: T) => string,
+  make: (line: string) => T,
+): T[] {
+  const atPlace = original.map((item, index) => lines[index] === lineOf(item));
+  const taken = [...atPlace];
+  return lines.map((line, index) => {
+    const there = original[index];
+    if (there !== undefined && atPlace[index] === true) return there;
+    const found = original.findIndex(
+      (item, other) => taken[other] !== true && lineOf(item) === line,
+    );
+    const kept = original[found];
+    if (kept === undefined) return make(line);
+    taken[found] = true;
+    return kept;
+  });
+}
+
+/** The ingredients of the field, as `readRecipeForm` sends them and the line « Compris » shows. */
+export function formIngredients(
+  text: string,
+  original: readonly RecipeIngredient[] = [],
+): RecipeIngredient[] {
+  return keptItems(formLines(text), original, ingredientLine, parseIngredientLine);
+}
+
+/** The steps of the field, with their durations, as `readRecipeForm` sends them. */
+export function formSteps(text: string, original: readonly RecipeStep[] = []): RecipeStep[] {
+  return keptItems(
+    formLines(text),
+    original,
+    (step) => step.text,
+    (line) => ({ text: line, durationSeconds: stepDuration(line) }),
+  );
 }
 
 /** What the form gives: the recipe to send, or why it cannot be kept yet, in French. */
@@ -253,20 +292,8 @@ export function readRecipeForm(form: RecipeForm, original?: Recipe): RecipeFormR
   if (stepLines.length > MAX_RECIPE_STEPS) {
     return refuse(`Une recette a ${String(MAX_RECIPE_STEPS)} étapes au plus.`);
   }
-  const keptIngredients = [...(original?.ingredients ?? [])];
-  const keptSteps = [...(original?.steps ?? [])];
-  const ingredients: RecipeIngredient[] = ingredientLines.map(
-    (line) =>
-      takeKept(keptIngredients, (ingredient) => ingredientLine(ingredient) === line) ??
-      parseIngredientLine(line),
-  );
-  const steps: RecipeStep[] = stepLines.map(
-    (line) =>
-      takeKept(keptSteps, (step) => step.text === line) ?? {
-        text: line,
-        durationSeconds: stepDuration(line),
-      },
-  );
+  const ingredients = formIngredients(form.ingredients, original?.ingredients);
+  const steps = formSteps(form.steps, original?.steps);
   const parsed = recipeContentSchema.safeParse({
     title,
     servings,

@@ -9,7 +9,7 @@ import {
   type RecipeSummary,
 } from '@murphy/shared';
 
-import { createRequester, validate, type ApiClientDeps } from './client';
+import { createRequester, PHOTO_UPLOAD_TIMEOUT_MS, validate, type ApiClientDeps } from './client';
 
 /**
  * The client of the notebook's routes (`/recipes`, #586): the Cuisine page, a recipe's screen, its
@@ -34,9 +34,6 @@ export interface RecipesClient {
   setRecipePhoto(id: string, jpeg: Uint8Array<ArrayBuffer>): Promise<Recipe>;
   removeRecipePhoto(id: string): Promise<void>;
 }
-
-/** A photo weighs up to 2 MiB once prepared: its upload gets more time than the other requests. */
-const PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
 
 /** `/recipes/:id`, with the id encoded: it is appended to the server address as is. */
 function recipePath(id: string): string {

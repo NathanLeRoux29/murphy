@@ -27,6 +27,7 @@ export function RecipePhoto({
   id,
   hasPhoto,
   version,
+  attempt = 0,
   size,
   iconSize,
   testID,
@@ -35,6 +36,8 @@ export function RecipePhoto({
   hasPhoto: boolean;
   /** The recipe's `updatedAt`, when known; else the one noted on this phone, if any. */
   version?: string;
+  /** Changes at each read of the page or the screen: a photo that failed is tried again. */
+  attempt?: number;
   /** A square of this side, or the whole width when `undefined`. */
   size?: number;
   iconSize: number;
@@ -45,7 +48,8 @@ export function RecipePhoto({
   const shownVersion = version ?? photoVersions.get(id);
   const source = settings == null ? null : recipePhotoSource(settings, id, shownVersion);
   const frame = size === undefined ? styles.wide : { width: size, height: size };
-  if (!hasPhoto || source === null || failed === source.uri) {
+  const tried = source === null ? null : `${source.uri}#${String(attempt)}`;
+  if (!hasPhoto || source === null || failed === tried) {
     return (
       <View
         testID={testID === undefined ? undefined : `${testID}-none`}
@@ -63,7 +67,7 @@ export function RecipePhoto({
       resizeMode="cover"
       style={[styles.frame, frame]}
       onError={() => {
-        setFailed(source.uri);
+        setFailed(tried);
       }}
     />
   );

@@ -1,9 +1,7 @@
 import {
   MAX_RECIPE_TITLE_LENGTH,
-  parseIngredientLine,
   RECIPE_CATEGORIES,
   RECIPE_CATEGORY_LABELS,
-  stepDuration,
   type Recipe,
 } from '@murphy/shared';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -26,18 +24,17 @@ import { Icon } from '../../components/Icon';
 import { X } from '../../components/icons';
 import {
   EMPTY_RECIPE_FORM,
-  formLines,
+  formIngredients,
+  formSteps,
   parsedIngredientLabel,
   readRecipeForm,
   recipeFormOf,
   stepDurationLabel,
   type RecipeForm,
+  RECIPE_NOT_FOUND,
 } from '../../format/recipes';
 import { uuidParam } from '../../navigation/params';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
-
-/** Said when the address names no recipe, as the server says it of one gone. */
-const NOT_FOUND = 'Recette introuvable.';
 
 /** How the recipe to modify stands; a new one is ready at once. */
 type Load = { stage: 'loading' } | { stage: 'failed'; message: string } | { stage: 'ready' };
@@ -56,7 +53,7 @@ export default function RecipeEditScreen() {
   const id = uuidParam(params.id);
   const [load, setLoad] = useState<Load>(() => {
     if (!editing) return { stage: 'ready' };
-    return id === undefined ? { stage: 'failed', message: NOT_FOUND } : { stage: 'loading' };
+    return id === undefined ? { stage: 'failed', message: RECIPE_NOT_FOUND } : { stage: 'loading' };
   });
   const [original, setOriginal] = useState<Recipe | null>(null);
   const [form, setForm] = useState<RecipeForm>(EMPTY_RECIPE_FORM);
@@ -111,13 +108,15 @@ export default function RecipeEditScreen() {
     }
   }
 
-  const parsed = formLines(form.ingredients).map((line) =>
-    parsedIngredientLabel(parseIngredientLine(line)),
+  // What « Garder » would send: a line left as it was shows what it keeps of the recipe.
+  const parsed = formIngredients(form.ingredients, original?.ingredients).map(
+    parsedIngredientLabel,
   );
-  const timers = formLines(form.steps).flatMap((line, index) => {
-    const seconds = stepDuration(line);
-    return seconds === null ? [] : [`étape ${String(index + 1)} · ${stepDurationLabel(seconds)}`];
-  });
+  const timers = formSteps(form.steps, original?.steps).flatMap(({ durationSeconds }, index) =>
+    durationSeconds === null
+      ? []
+      : [`étape ${String(index + 1)} · ${stepDurationLabel(durationSeconds)}`],
+  );
 
   return (
     <KeyboardAvoidingView testID="recipe-edit-screen" behavior="padding" style={styles.screen}>

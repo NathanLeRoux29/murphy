@@ -3,7 +3,7 @@ import type { Recipe, RecipeContent, RecipeSummary } from '@murphy/shared';
 import { ApiError, type ApiFailure } from '../../src/api/errors';
 import { recipePhotoSource } from '../../src/api/photos';
 import { createRecipesClient, type RecipesClient } from '../../src/api/recipes';
-import { manualTimers } from '../timers';
+import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
 const BASE = 'http://h:3000';
@@ -58,8 +58,13 @@ interface Call {
   init: RequestInit;
 }
 
-function setup(respond: (call: Call) => Response): { client: RecipesClient; calls: Call[] } {
+function setup(respond: (call: Call) => Response | Promise<Response>): {
+  client: RecipesClient;
+  calls: Call[];
+  timers: ManualTimers;
+} {
   const calls: Call[] = [];
+  const timers = manualTimers();
   const fakeFetch: typeof fetch = async (input, init = {}) => {
     const call = { url: input as string, init };
     calls.push(call);
@@ -69,9 +74,28 @@ function setup(respond: (call: Call) => Response): { client: RecipesClient; call
   const client = createRecipesClient({
     getSettings: () => ({ serverUrl: BASE, accessToken: TOKEN }),
     fetch: fakeFetch,
-    timers: manualTimers(),
+    timers,
   });
-  return { client, calls };
+  return { client, calls, timers };
+}
+
+/** A server that never answers: the request ends only when the client gives up. */
+function hangUntilAborted({ init }: Call): Promise<Response> {
+  return new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => {
+      reject(init.signal?.reason as Error);
+    });
+  });
+}
+
+async function isSettled(promise: Promise<unknown>): Promise<boolean> {
+  let settled = false;
+  promise.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  return settled;
 }
 
 async function expectFailure(promise: Promise<unknown>, failure: ApiFailure): Promise<void> {
@@ -258,6 +282,36 @@ describe('setRecipePhoto', () => {
 
     expect((calls[0]?.init.headers as Record<string, string>)['content-type']).toBe('image/jpeg');
     expect(calls[0]?.init.body).toBe(JPEG);
+  });
+
+  it('laisse une minute à l’envoi de la photo, contre 15 s aux autres requêtes', async () => {
+    const { client, calls, timers } = setup(hangUntilAborted);
+
+    const promise = client.setRecipePhoto(RECIPE_ID, JPEG);
+    await Promise.resolve();
+    timers.advance(59_999);
+
+    expect(await isSettled(promise)).toBe(false);
+    expect(calls[0]?.init.signal?.aborted).toBe(false);
+
+    timers.advance(1);
+
+    await expectFailure(promise, { kind: 'offline' });
+    expect(calls[0]?.init.signal?.aborted).toBe(true);
+  });
+});
+
+describe('statut de succès inattendu', () => {
+  it('refuse une recette créée qui revient en 200 au lieu de 201', async () => {
+    const { client } = setup(() => json(recipe, 200));
+
+    await expectFailure(client.createRecipe(content), { kind: 'invalid-response' });
+  });
+
+  it('refuse une suppression qui revient en 200 au lieu de 204', async () => {
+    const { client } = setup(() => json(recipe, 200));
+
+    await expectFailure(client.deleteRecipe(RECIPE_ID), { kind: 'invalid-response' });
   });
 });
 

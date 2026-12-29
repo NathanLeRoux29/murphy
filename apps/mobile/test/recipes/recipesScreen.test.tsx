@@ -136,6 +136,21 @@ describe('page Cuisine', () => {
     ).toHaveLength(3);
   });
 
+  it('réessaie une photo en échec quand la page est relue', async () => {
+    await openPage(recipesState([{ ...CURRY, hasPhoto: true }]));
+    const photo = await screen.findByTestId('recipes-row-photo', { includeHiddenElements: true });
+
+    await fireEvent(photo, 'error');
+    expect(
+      screen.getByTestId('recipes-row-photo-none', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
+
+    await press('Favoris');
+    expect(
+      await screen.findByTestId('recipes-row-photo', { includeHiddenElements: true }),
+    ).toBeOnTheScreen();
+  });
+
   it('cherche dans le carnet 300 ms après la dernière frappe', async () => {
     const requests = await openPage();
     await screen.findAllByTestId('recipes-row');
@@ -295,6 +310,18 @@ describe('page Cuisine', () => {
     await press('Prendre une photo');
 
     expect(await screen.findByText('Murphy n’a pas accès à l’appareil photo.')).toBeOnTheScreen();
+    expect(useSharedFilesStore.getState().pending).toBeNull();
+  });
+
+  it('dit l’échec de l’appareil photo, sans ouvrir de discussion', async () => {
+    jest.mocked(takePhoto).mockRejectedValue(new Error('caméra indisponible'));
+    await openPage();
+
+    await press('Ajouter une recette');
+    await press('Depuis une photo');
+    await press('Prendre une photo');
+
+    expect(await screen.findByText('Cette photo n’a pas pu être préparée.')).toBeOnTheScreen();
     expect(useSharedFilesStore.getState().pending).toBeNull();
   });
 

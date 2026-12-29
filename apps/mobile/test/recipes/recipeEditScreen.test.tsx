@@ -183,6 +183,20 @@ describe('formulaire d’une recette à modifier', () => {
     ]);
   });
 
+  it('montre ce qui sera gardé des lignes inchangées, pas une nouvelle lecture', async () => {
+    await open(`/recipes/edit?id=${CURRY.id}`);
+    await waitFor(() => {
+      expect(screen.getByLabelText('Titre')).toHaveDisplayValue(CURRY.title);
+    });
+
+    expect(screen.getByTestId('recipe-edit-parsed')).toHaveTextContent(
+      /, sel, poivre · selon ton goût$/u,
+    );
+    expect(screen.getByTestId('recipe-edit-timers')).toHaveTextContent(
+      'Minuteurs : étape 2 · 5 min, étape 3 · 20 min',
+    );
+  });
+
   it('dit qu’une recette à modifier est introuvable', async () => {
     await open(`/recipes/edit?id=${recipe(9).id}`);
 

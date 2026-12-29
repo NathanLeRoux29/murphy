@@ -147,6 +147,26 @@ describe('écran d’une recette', () => {
     expect(writes(requests)).toEqual([]);
   });
 
+  it('ne met en violet que les quantités qui changent une fois arrondies', async () => {
+    await openRecipe(
+      recipesState([
+        recipe(1, {
+          ingredients: [
+            { quantity: 1, unit: 'c. à s.', name: 'curry en poudre', detail: null },
+            { quantity: 600, unit: 'g', name: 'blancs de poulet', detail: null },
+          ],
+        }),
+      ]),
+    );
+
+    await press('Une part de moins');
+
+    expect(quantities()).toEqual(['1 c. à s.', '450 g']);
+    const [curry, poulet] = screen.getAllByTestId('recipe-quantity');
+    expect(colorOf(curry)).not.toBe(colors.accent);
+    expect(colorOf(poulet)).toBe(colors.accent);
+  });
+
   it('garde les parts entre 1 et 50', async () => {
     await openRecipe(recipesState([recipe(1, { servings: 1 })]));
 
@@ -249,6 +269,17 @@ describe('écran d’une recette', () => {
     await press('Prendre une photo');
 
     expect(await screen.findByText('Murphy n’a pas accès à l’appareil photo.')).toBeOnTheScreen();
+  });
+
+  it('« Ta photo » dit l’échec de la galerie', async () => {
+    jest.mocked(pickFromGallery).mockRejectedValue(new Error('galerie indisponible'));
+    await openRecipe();
+
+    await press('Ta photo');
+    await press('Choisir dans la galerie');
+
+    expect(await screen.findByText('Cette photo n’a pas pu être préparée.')).toBeOnTheScreen();
+    expect(screen.getByTestId('recipe-photo-sheet')).toBeOnTheScreen();
   });
 
   it('retire la photo du plat', async () => {

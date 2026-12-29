@@ -37,6 +37,7 @@ import {
   recipeTimesLabel,
   servingsLabel,
   stepDurationLabel,
+  RECIPE_NOT_FOUND,
 } from '../../format/recipes';
 import { uuidParam } from '../../navigation/params';
 import { deletePhotoFile, readPhotoBytes } from '../../photos/files';
@@ -53,9 +54,6 @@ import {
   recipeColors,
   spacing,
 } from '../../theme';
-
-/** Said when the address names no recipe, as the server says it of one gone. */
-const NOT_FOUND = 'Recette introuvable.';
 
 /** How the screen's read stands: redone each time the screen comes on focus. */
 type Load =
@@ -97,7 +95,7 @@ export default function RecipeScreen() {
   useFocusEffect(
     useCallback(() => {
       if (id === undefined) {
-        setLoad({ stage: 'failed', message: NOT_FOUND });
+        setLoad({ stage: 'failed', message: RECIPE_NOT_FOUND });
         return undefined;
       }
       let current = true;
@@ -149,7 +147,13 @@ export default function RecipeScreen() {
 
   async function changePhoto(source: RecipePhotoSource): Promise<void> {
     setPhotoError(null);
-    const picked = source === 'camera' ? await takePhoto() : await pickFromGallery(1);
+    let picked: Awaited<ReturnType<typeof takePhoto>>;
+    try {
+      picked = source === 'camera' ? await takePhoto() : await pickFromGallery(1);
+    } catch {
+      setPhotoError(PHOTO_UNPREPARED);
+      return;
+    }
     if (picked.kind === 'denied') {
       setPhotoError(CAMERA_DENIED);
       return;
@@ -323,7 +327,9 @@ export default function RecipeScreen() {
               recipe.servings,
               servings,
             );
-            const changed = ingredient.quantity !== null && servings !== recipe.servings;
+            const shown = ingredientQuantityLabel(quantity, ingredient.unit);
+            // En violet ce qui se lit autrement que dans la recette, une fois arrondi.
+            const changed = shown !== ingredientQuantityLabel(ingredient.quantity, ingredient.unit);
             return (
               <View
                 // Les ingrédients n'ont pas d'identifiant : leur place les distingue.
@@ -334,7 +340,7 @@ export default function RecipeScreen() {
                   testID="recipe-quantity"
                   style={[styles.quantity, changed && styles.quantityChanged]}
                 >
-                  {ingredientQuantityLabel(quantity, ingredient.unit)}
+                  {shown}
                 </Text>
                 <Text style={styles.ingredientName}>
                   {ingredient.name}

@@ -1,7 +1,9 @@
-import type { Recipe } from '@murphy/shared';
+import { parseIngredientLine, type Recipe } from '@murphy/shared';
 
 import {
   EMPTY_RECIPE_FORM,
+  formIngredients,
+  formSteps,
   ingredientLine,
   ingredientQuantityLabel,
   minutesLabel,
@@ -261,5 +263,68 @@ describe('formulaire d’une recette', () => {
         steps: recipe.steps,
       },
     });
+  });
+});
+
+describe('lignes gardées d’une recette modifiée', () => {
+  const ingredients = [
+    { quantity: 0.5, unit: 'c. à s.', name: 'curry', detail: null },
+    { quantity: 500, unit: 'g', name: 'tomates', detail: 'en dés' },
+    { quantity: null, unit: null, name: 'sel, poivre', detail: 'selon ton goût' },
+  ];
+  // Deux étapes de même texte, avec des durées données par Murphy que le texte ne dit pas.
+  const steps = [
+    { text: 'Remuer.', durationSeconds: 60 },
+    { text: 'Laisser reposer.', durationSeconds: null },
+    { text: 'Remuer.', durationSeconds: 600 },
+  ];
+
+  it('une ligne inchangée garde l’ingrédient d’origine, que la relecture ne retrouverait pas', () => {
+    expect(
+      formIngredients(
+        '½ c. à s. curry\n500 g tomates, en dés\nsel, poivre, selon ton goût',
+        ingredients,
+      ),
+    ).toEqual(ingredients);
+    expect(formIngredients('sel, poivre, selon ton goût')).toEqual([
+      parseIngredientLine('sel, poivre, selon ton goût'),
+    ]);
+  });
+
+  it('relit une ligne dont la quantité change, et garde les autres', () => {
+    expect(
+      formIngredients(
+        '1 c. à s. curry\n500 g tomates, en dés\nsel, poivre, selon ton goût',
+        ingredients,
+      ),
+    ).toEqual([parseIngredientLine('1 c. à s. curry'), ingredients[1], ingredients[2]]);
+  });
+
+  it('garde chaque ligne déplacée avec ce qu’elle avait', () => {
+    expect(formSteps('Remuer.\nLaisser reposer.\nRemuer.', steps)).toEqual(steps);
+    expect(
+      formIngredients(
+        'sel, poivre, selon ton goût\n½ c. à s. curry\n500 g tomates, en dés',
+        ingredients,
+      ),
+    ).toEqual([ingredients[2], ingredients[0], ingredients[1]]);
+    expect(formSteps('Laisser reposer.\nRemuer.\nRemuer.', steps)).toEqual([
+      steps[1],
+      steps[0],
+      steps[2],
+    ]);
+  });
+
+  it('de deux lignes jumelles, celle qui change ne prend pas la durée de l’autre', () => {
+    expect(formSteps('Remuer 2 min.\nLaisser reposer.\nRemuer.', steps)).toEqual([
+      { text: 'Remuer 2 min.', durationSeconds: 120 },
+      steps[1],
+      steps[2],
+    ]);
+    expect(formSteps('Remuer.\nLaisser reposer.\nRemuer bien.', steps)).toEqual([
+      steps[0],
+      steps[1],
+      { text: 'Remuer bien.', durationSeconds: null },
+    ]);
   });
 });

@@ -6,7 +6,7 @@ import {
   type RecipeSummary,
 } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -32,7 +32,7 @@ import {
   recipeTotalMinutes,
   servingsLabel,
 } from '../../format/recipes';
-import { CAMERA_DENIED } from '../../photos/notices';
+import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../../photos/notices';
 import { pickFromGallery, takePhoto } from '../../photos/picker';
 import { useSharedFilesStore } from '../../share/store';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
@@ -60,7 +60,8 @@ const NO_CHIPS: Chips = { favorites: false, again: false, quick: false, category
 type Load =
   | { stage: 'loading' }
   | { stage: 'failed'; message: string }
-  | { stage: 'ready'; recipes: RecipeSummary[] };
+  /** `read` counts the reads: a photo that failed is tried again at each one. */
+  | { stage: 'ready'; recipes: RecipeSummary[]; read: number };
 
 /** The filters of the listing (`GET /recipes`) from the search and the chips. */
 function filtersOf(search: string, chips: Chips): RecipeFilters {
@@ -100,6 +101,9 @@ export default function RecipesScreen() {
   const [search, setSearch] = useState('');
   const [chips, setChips] = useState<Chips>(NO_CHIPS);
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
+  /** The presses of « Réessayer »: each one reads the page again. */
+  const [retries, setRetries] = useState(0);
+  const reads = useRef(0);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -113,15 +117,21 @@ export default function RecipesScreen() {
     };
   }, [query]);
 
-  const filters = useMemo(() => filtersOf(search, chips), [search, chips]);
-  const filtered = Object.keys(filters).length > 0;
+  // A read of the page: its filters, and the presses of « Réessayer », that each make a new one.
+  const read = useMemo(
+    () => ({ filters: filtersOf(search, chips), retries }),
+    [search, chips, retries],
+  );
+  const filtered = Object.keys(read.filters).length > 0;
 
   useFocusEffect(
     useCallback(() => {
       let current = true;
-      recipesApi.listRecipes(filters).then(
+      recipesApi.listRecipes(read.filters).then(
         (recipes) => {
-          if (current) setLoad({ stage: 'ready', recipes });
+          if (!current) return;
+          reads.current += 1;
+          setLoad({ stage: 'ready', recipes, read: reads.current });
         },
         (error: unknown) => {
           if (current) setLoad({ stage: 'failed', message: failureMessage(failureOf(error)) });
@@ -130,18 +140,23 @@ export default function RecipesScreen() {
       return () => {
         current = false;
       };
-    }, [filters]),
+    }, [read]),
   );
 
-  /** « Réessayer »: the same filters, as a new object, make a new read. */
   function retry(): void {
     setLoad({ stage: 'loading' });
-    setChips((shown) => ({ ...shown }));
+    setRetries((count) => count + 1);
   }
 
   async function fromPhoto(source: RecipePhotoSource): Promise<void> {
     setAdding(false);
-    const picked = source === 'camera' ? await takePhoto() : await pickFromGallery(1);
+    let picked: Awaited<ReturnType<typeof takePhoto>>;
+    try {
+      picked = source === 'camera' ? await takePhoto() : await pickFromGallery(1);
+    } catch {
+      setNotice(PHOTO_UNPREPARED);
+      return;
+    }
     if (picked.kind === 'denied') {
       setNotice(CAMERA_DENIED);
       return;
@@ -150,7 +165,10 @@ export default function RecipesScreen() {
     if (uri !== undefined) startRecipeDiscussion(RECIPE_PHOTO_MESSAGE, uri);
   }
 
-  const renderRow: ListRenderItem<RecipeSummary> = ({ item }) => <RecipeRow summary={item} />;
+  const readCount = load.stage === 'ready' ? load.read : 0;
+  const renderRow: ListRenderItem<RecipeSummary> = ({ item }) => (
+    <RecipeRow summary={item} read={readCount} />
+  );
 
   return (
     <View testID="recipes-screen" style={styles.screen}>
@@ -354,7 +372,7 @@ function rowLabel(summary: RecipeSummary, total: number | null): string {
  * A recipe of the page: its photo or the book, its title, its time, its servings, its stars (or
  * its kind of dish before any), and « À refaire ». It opens the recipe.
  */
-function RecipeRow({ summary }: { summary: RecipeSummary }) {
+function RecipeRow({ summary, read }: { summary: RecipeSummary; read: number }) {
   const total = recipeTotalMinutes(summary);
   return (
     <Pressable
@@ -369,6 +387,7 @@ function RecipeRow({ summary }: { summary: RecipeSummary }) {
       <RecipePhoto
         id={summary.id}
         hasPhoto={summary.hasPhoto}
+        attempt={read}
         size={60}
         iconSize={24}
         testID="recipes-row-photo"
