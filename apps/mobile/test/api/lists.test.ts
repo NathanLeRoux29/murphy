@@ -24,6 +24,7 @@ const toDoItem: ListItem = {
   text: 'Lait',
   checked: false,
   checkedAt: null,
+  aisle: null,
 };
 const checkedItem: ListItem = {
   id: OTHER_ITEM_ID,
@@ -31,6 +32,7 @@ const checkedItem: ListItem = {
   text: 'Café',
   checked: true,
   checkedAt: '2026-12-08T11:00:00.000Z',
+  aisle: null,
 };
 const detail: ListDetailResponse = { list, items: [toDoItem, checkedItem] };
 

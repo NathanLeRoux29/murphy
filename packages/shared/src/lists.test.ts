@@ -6,7 +6,7 @@ import {
   listDetailResponseSchema,
   listItemCheckedRequestSchema,
   listItemSchema,
-  listItemTextRequestSchema,
+  listItemUpdateRequestSchema,
   listItemTextSchema,
   listItemsAddRequestSchema,
   listItemsAddResponseSchema,
@@ -126,6 +126,7 @@ describe('the schemas of the routes', () => {
     text: 'Du lait',
     checked: false,
     checkedAt: null,
+    aisle: null,
   };
 
   it('reads whether a list is the fixed one « À faire », a mark every list carries', () => {
@@ -155,6 +156,12 @@ describe('the schemas of the routes', () => {
     });
     expect(listItemSchema.safeParse({ ...item, checked: true }).success).toBe(false);
     expect(listItemSchema.safeParse({ ...item, checkedAt: 'demain' }).success).toBe(false);
+  });
+
+  it('reads the aisle of an item: one of the aisles, or none', () => {
+    expect(listItemSchema.parse({ ...item, aisle: 'dairy' })).toMatchObject({ aisle: 'dairy' });
+    expect(listItemSchema.safeParse({ ...item, aisle: 'rayon' }).success).toBe(false);
+    expect(listItemSchema.safeParse({ ...item, aisle: undefined }).success).toBe(false);
   });
 
   it('reads the detail of a list: the list, then its items in order', () => {
@@ -194,9 +201,17 @@ describe('the schemas of the routes', () => {
     expect(listItemsAddRequestSchema.safeParse({ items: at }).success).toBe(true);
   });
 
-  it('reads the body of a text change and of a check', () => {
-    expect(listItemTextRequestSchema.parse({ text: ' 6 œufs ' })).toEqual({ text: '6 œufs' });
-    expect(listItemTextRequestSchema.safeParse({}).success).toBe(false);
+  it('reads the body of a change of an item: its text, its aisle or both, and of a check', () => {
+    expect(listItemUpdateRequestSchema.parse({ text: ' 6 œufs ' })).toEqual({ text: '6 œufs' });
+    expect(listItemUpdateRequestSchema.parse({ aisle: 'dairy' })).toEqual({ aisle: 'dairy' });
+    expect(listItemUpdateRequestSchema.parse({ aisle: null })).toEqual({ aisle: null });
+    expect(listItemUpdateRequestSchema.parse({ text: 'Lait', aisle: 'dairy' })).toEqual({
+      text: 'Lait',
+      aisle: 'dairy',
+    });
+    expect(listItemUpdateRequestSchema.safeParse({}).success).toBe(false);
+    expect(listItemUpdateRequestSchema.safeParse({ aisle: 'rayon' }).success).toBe(false);
+    expect(listItemUpdateRequestSchema.safeParse({ text: '' }).success).toBe(false);
     expect(listItemCheckedRequestSchema.parse({ checked: true })).toEqual({ checked: true });
     expect(listItemCheckedRequestSchema.safeParse({ checked: 'oui' }).success).toBe(false);
   });

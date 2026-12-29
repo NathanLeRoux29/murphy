@@ -671,6 +671,74 @@ describe('the upgrade to the actions Gmail refuses', () => {
   });
 });
 
+describe('the upgrade to the meals and the aisles (#598)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murphy-db-'));
+  });
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('keeps the items of the lists, without an aisle, and checks the aisle from then on', () => {
+    const file = path.join(dir, 'upgrade.sqlite');
+    const before = new Database(file);
+    for (const name of fs
+      .readdirSync(migrationsFolder)
+      .filter((name) => name.endsWith('.sql') && name < '0038')
+      .sort()) {
+      before.exec(fs.readFileSync(path.join(migrationsFolder, name), 'utf8'));
+    }
+    before.exec(
+      "INSERT INTO lists (id, name, name_key, fixed, created_at, updated_at) VALUES ('l1', 'Courses', 'courses', 0, 0, 0)",
+    );
+    before.exec(
+      'INSERT INTO list_items (id, list_id, text, checked, position, checked_at) VALUES ' +
+        "('i1', 'l1', 'Du lait', 0, 1, NULL), ('i2', 'l1', 'Pain', 1, 2, 7)",
+    );
+    before.close();
+
+    // As the migrator runs it: in one transaction, the foreign keys on.
+    const upgraded = new Database(file);
+    upgraded.pragma('foreign_keys = ON');
+    upgraded.exec('BEGIN');
+    upgraded.exec(fs.readFileSync(path.join(migrationsFolder, '0038_meals.sql'), 'utf8'));
+    upgraded.exec('COMMIT');
+    expect(upgraded.prepare('SELECT * FROM list_items ORDER BY position').all()).toEqual([
+      {
+        id: 'i1',
+        list_id: 'l1',
+        text: 'Du lait',
+        checked: 0,
+        position: 1,
+        checked_at: null,
+        aisle: null,
+      },
+      {
+        id: 'i2',
+        list_id: 'l1',
+        text: 'Pain',
+        checked: 1,
+        position: 2,
+        checked_at: 7,
+        aisle: null,
+      },
+    ]);
+    expect(upgraded.pragma('foreign_key_check')).toEqual([]);
+    expect(() =>
+      upgraded.prepare("UPDATE list_items SET aisle = 'dairy' WHERE id = 'i1'").run(),
+    ).not.toThrow();
+    expect(() =>
+      upgraded.prepare("UPDATE list_items SET aisle = 'rayon' WHERE id = 'i1'").run(),
+    ).toThrow(/CHECK/);
+    // Its list gone, its items go with it, as before.
+    upgraded.exec("DELETE FROM lists WHERE id = 'l1'");
+    expect(upgraded.prepare('SELECT id FROM list_items').all()).toEqual([]);
+    upgraded.close();
+  });
+});
+
 describe('Db.transaction', () => {
   function seed() {
     const db = createDb(':memory:', { migrationsFolder, now: () => 1_000, newId: makeIds() });

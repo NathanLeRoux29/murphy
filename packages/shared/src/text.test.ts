@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cleanLine, cleanLineSchema, isVisibleText, withoutHiddenCharacters } from './text';
+import {
+  cleanLine,
+  cleanLineSchema,
+  isVisibleText,
+  shortenedLine,
+  withoutHiddenCharacters,
+} from './text';
 
 /** Kept: the joiners of Persian, Indic scripts and emoji, and the emoji variation selector. */
 const KEPT = new Set([0x200c, 0x200d, 0xfe0f]);
@@ -87,5 +93,17 @@ describe('cleanLineSchema', () => {
 
   it('refuses a text empty once cleaned', () => {
     expect(cleanLineSchema(5).safeParse(' \u200B\n ').success).toBe(false);
+  });
+});
+
+describe('shortenedLine', () => {
+  it('gives back a line that fits, as it is', () => {
+    expect(shortenedLine('Faire mariner', 13)).toBe('Faire mariner');
+  });
+
+  it('cuts a longer line by code points, an ellipsis ending it, no blank before', () => {
+    expect(shortenedLine('Faire mariner le poulet', 14)).toBe('Faire mariner…');
+    expect(shortenedLine('ééééé', 3)).toBe('éé…');
+    expect(Array.from(shortenedLine('😀'.repeat(10), 5))).toHaveLength(5);
   });
 });

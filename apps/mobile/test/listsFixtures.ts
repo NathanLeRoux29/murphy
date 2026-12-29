@@ -31,7 +31,7 @@ export function item(
   checked = false,
   checkedAt: string | null = null,
 ): ListItem {
-  return { id: id(n), listId, text, checked, checkedAt };
+  return { id: id(n), listId, text, checked, checkedAt, aisle: null };
 }
 
 /**

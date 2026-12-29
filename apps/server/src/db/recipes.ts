@@ -26,7 +26,7 @@ import {
 import { and, asc, count, desc, eq, gte, isNotNull, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { DrizzleDb } from './client';
-import { recipeIngredients, recipes, recipeSteps } from './schema';
+import { mealSlots, recipeIngredients, recipes, recipeSteps } from './schema';
 
 /**
  * Why the notebook refused a write: a recipe or a change it does not take (`invalid`), a full
@@ -142,7 +142,8 @@ export interface RecipeStore {
   cooked(id: string): Recipe;
   /**
    * Removes a recipe, its ingredients and its steps: the name of its photo, whose file is the
-   * caller's to erase, or `undefined` when there was none.
+   * caller's to erase, or `undefined` when there was none. The slots of the week that hold it keep
+   * its title as their text (#598), their leftovers kept, in the same transaction.
    */
   remove(id: string): { photo: string | null } | undefined;
   /** Sets the name of the file of the photo: the recipe, and the name it replaced. */
@@ -354,6 +355,16 @@ export function createRecipeStore(
       const removed = db.transaction(() => {
         const row = findRow(id);
         if (row === undefined) return undefined;
+        db.update(mealSlots)
+          .set({
+            recipeId: null,
+            text: row.title,
+            servings: null,
+            leftoverServings: 0,
+            updatedAt: now(),
+          })
+          .where(eq(mealSlots.recipeId, id))
+          .run();
         db.delete(recipes).where(eq(recipes.id, id)).run();
         return { photo: row.photo };
       });

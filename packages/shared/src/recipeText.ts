@@ -215,6 +215,19 @@ function singularWords(text: string): string[] {
     .map((word) => (word.length > 2 ? word.replace(/[sx]$/u, '') : word));
 }
 
+/**
+ * The words of the name of an ingredient as they are compared, without case, accents nor simple
+ * plural (`singularWords`): « Pommes de terre » and « pomme de terre » give the same ones.
+ */
+export function ingredientWords(name: string): string[] {
+  return singularWords(name);
+}
+
+/** The name of an ingredient as two recipes or a list are compared: its words, one space apart. */
+export function ingredientNameKey(name: string): string {
+  return singularWords(name).join(' ');
+}
+
 /** Whether `words` holds `name`, its words in a row. */
 function holds(words: readonly string[], name: readonly string[]): boolean {
   if (name.length === 0) return false;

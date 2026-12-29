@@ -63,6 +63,7 @@ const LIST_OVERFLOW =
 export const FIXED_LIST_REFUSAL = `${FIXED_LIST} Rien n'a été fait : dis-le au propriétaire.`;
 const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
 const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
+const INVALID_AISLE = 'Unknown aisle: nothing was done.';
 
 /**
  * A name of list the model sends (`list`, or `name` of a rename): one line of visible text, as
@@ -152,6 +153,8 @@ function refusalOf(error: ListError): { ok: false; error: string } {
       return refusal(INVALID_NAME);
     case 'invalid_text':
       return refusal(INVALID_ITEM);
+    case 'invalid_aisle':
+      return refusal(INVALID_AISLE);
     case 'name_taken':
       return refusal(NAME_TAKEN);
     case 'lists_full':
