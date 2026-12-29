@@ -152,11 +152,14 @@ export const DEFAULT_MEAL_SETTINGS: MealSettings = {
 /** The longest line `advancePrep` gives, in code points. */
 const MAX_PREP_LINE_LENGTH = 160;
 
-/** The words, folded, of what is prepared ahead: never a part of another word (« romarin »). */
+/**
+ * The words, folded, of what is prepared ahead, bounded on both sides: never a part of another word
+ * (« romarin », « trempette »), nor a word alone that says something else (« marin », « trempe »).
+ */
 const AHEAD = [
   /(?<!\p{L})decongel/u,
-  /(?<!\p{L})marin(?:e|er|ez|es|ee|ees|ade|ades)?(?!\p{L})/u,
-  /(?<!\p{L})tremp/u,
+  /(?<!\p{L})marin(?:er|ez|ades?|ee?s?)(?!\p{L})/u,
+  /(?<!\p{L})tremp(?:er|ez|age|es|ees?)(?!\p{L})/u,
   /(?<!\p{L})(?:la veille|une nuit|la nuit)(?!\p{L})/u,
 ];
 

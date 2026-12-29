@@ -2,7 +2,8 @@ import { listNameSchema } from '@murphy/shared';
 import { z } from 'zod';
 
 import { FIXED_LIST } from '../db/lists.js';
-import { ambiguousRefusal, FIXED_LIST_REFUSAL, listByName } from './lists.js';
+import { listByName } from '../db/lists.js';
+import { ambiguousRefusal, FIXED_LIST_REFUSAL } from './lists.js';
 import { ProposalGone } from './proposeAction.js';
 import type { ToolDefinition, ToolResult } from './registry.js';
 
@@ -97,7 +98,7 @@ export function createListsDeleteTool(): ToolDefinition<typeof deleteParameters>
       key: SERVER_ARGS_KEY,
       collect: (context, modelArgs) => {
         const { list } = modelArgs as { list: string };
-        const aimed = listByName(context.db, list);
+        const aimed = listByName(context.db.lists, list);
         if ('matches' in aimed) {
           // Several lists meet the name once the articles are dropped: the tool never chooses
           // which to delete, the model names one exactly.

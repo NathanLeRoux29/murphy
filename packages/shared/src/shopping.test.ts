@@ -276,6 +276,9 @@ describe('pantryStaple', () => {
     [ingredient(1, null, 'poivre noir'), true],
     [ingredient(200, 'g', 'beurre demi-sel'), false],
     [ingredient(1, null, 'poivron'), false],
+    // Of the aisle « Maison »: no staple of the cupboard.
+    [ingredient(1, 'kg', 'sel régénérant'), false],
+    [ingredient(null, null, 'sel régénérant'), false],
     [ingredient(300, 'g', 'farine'), false],
   ])('%j → %s', (need, staple) => {
     expect(pantryStaple(need)).toBe(staple);
@@ -318,6 +321,12 @@ describe('mergeShoppingItem', () => {
     ['25 cl lait', { quantity: 100, unit: 'ml', name: 'lait' }, '35 cl lait'],
     // A unit written otherwise.
     ['200 grammes de farine', { quantity: 300, unit: 'G', name: 'farine' }, '500 g farine'],
+    // Milligrams and grams.
+    ['500 mg safran', { quantity: 1, unit: 'g', name: 'safran' }, '1,5 g safran'],
+    // Spoons, however written.
+    ['1 c. à s. huile', { quantity: 1, unit: 'cs', name: 'huile' }, '2 c. à s. huile'],
+    ['1 c. à s. huile', { quantity: 1, unit: 'c à s', name: 'huile' }, '2 c. à s. huile'],
+    ['1 cc sel', { quantity: 2, unit: 'c a c', name: 'sel' }, '3 c. à c. sel'],
     // Pieces, a plural.
     ['2 oignons', { quantity: 1, unit: null, name: 'oignon' }, '3 oignons'],
     // Nothing to add to an item without a quantity.

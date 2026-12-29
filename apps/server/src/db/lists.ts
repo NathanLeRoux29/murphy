@@ -1,5 +1,6 @@
 import {
   aisleSchema,
+  cleanListText,
   MAX_LISTS,
   MAX_LIST_ITEM_LENGTH,
   MAX_LIST_ITEMS_PER_LIST,
@@ -461,4 +462,72 @@ export function createListStore(
       return removed;
     },
   };
+}
+
+/** The articles and possessives of French a name of list may begin with, dropped once by the search. */
+const LEADING_ARTICLES = [
+  'le',
+  'la',
+  'les',
+  'mon',
+  'ma',
+  'mes',
+  'ton',
+  'ta',
+  'tes',
+  'notre',
+  'nos',
+];
+
+/**
+ * The key of a name without the article or the possessive of French it begins with, when it
+ * carries one; `undefined` when it does not, or when nothing is left. Both apostrophes stand
+ * for « l' »: the straight one a keyboard types, and the typographic one (U+2019) a text may
+ * carry.
+ */
+function withoutLeadingArticle(key: string): string | undefined {
+  const withoutL =
+    key.startsWith("l'") || key.startsWith('l’') ? key.slice("l'".length).trim() : '';
+  if (withoutL !== '') return withoutL;
+  for (const article of LEADING_ARTICLES) {
+    const rest = key.startsWith(`${article} `) ? key.slice(article.length + 1).trim() : '';
+    if (rest !== '') return rest;
+  }
+  return undefined;
+}
+
+/**
+ * The lists of the owner the name may name, whatever the case or the accents of it, with what
+ * the listing of the lists says of them. The one its exact name names first: two lists cannot
+ * share a name, the base holding the names unique without case nor accents, and a list really
+ * named with an article answers to its exact name (« Les Misérables »). Once nothing matches, a
+ * leading article or possessive of French is dropped from the name — « les courses » aims at
+ * « Courses » — and the lists are then compared by their names without their own: « mes courses »
+ * may meet both « Courses » and « Les courses », and choosing for the model is not the tool's to
+ * do. One match at most, then, or several for the caller to refuse as ambiguous.
+ */
+function listMatches(store: ListStore, name: string): ListSummary[] {
+  const key = listNameKey(cleanListText(name));
+  const lists = store.list();
+  const exact = lists.find((list) => listNameKey(list.name) === key);
+  if (exact !== undefined) return [exact];
+  const bare = withoutLeadingArticle(key);
+  if (bare === undefined) return [];
+  return lists.filter(
+    (list) => (withoutLeadingArticle(listNameKey(list.name)) ?? listNameKey(list.name)) === bare,
+  );
+}
+
+/**
+ * The list of the owner its name names, when exactly one does; otherwise the lists it may name:
+ * none, or several once the articles are dropped, which the caller refuses without choosing. The
+ * one search by name, the tools' and the shopping's (`POST /meals/shopping`).
+ */
+export function listByName(
+  store: ListStore,
+  name: string,
+): { list: ListSummary } | { matches: ListSummary[] } {
+  const matches = listMatches(store, name);
+  const [only] = matches;
+  return matches.length === 1 && only !== undefined ? { list: only } : { matches };
 }

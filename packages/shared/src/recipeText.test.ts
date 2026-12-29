@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { RecipeIngredient } from './recipes';
 import {
+  canonicalUnit,
   cookingCommand,
   parseIngredientLine,
   recipeSearchKey,
@@ -21,6 +22,10 @@ describe('parseIngredientLine', () => {
   it.each([
     // Units and their plurals.
     ['250 g de farine', ingredient(250, 'g', 'farine')],
+    // Spoons written short.
+    ["2 cs d'huile", ingredient(2, 'c. à s.', 'huile')],
+    ['1 cc de sel', ingredient(1, 'c. à c.', 'sel')],
+    ['1 c à s de miel', ingredient(1, 'c. à s.', 'miel')],
     ['250g de farine', ingredient(250, 'g', 'farine')],
     ['1 kg de pommes de terre', ingredient(1, 'kg', 'pommes de terre')],
     ['500 mg de safran', ingredient(500, 'mg', 'safran')],
@@ -98,6 +103,31 @@ describe('parseIngredientLine', () => {
 
   it('takes the unit for the name when nothing follows it', () => {
     expect(parseIngredientLine('2 c. à s. de')).toEqual(ingredient(2, null, 'c. à s. de'));
+  });
+});
+
+describe('canonicalUnit', () => {
+  it.each([
+    ['g', 'g'],
+    ['G', 'g'],
+    ['grammes', 'g'],
+    ['kilos', 'kg'],
+    ['mg', 'mg'],
+    ['cl', 'cl'],
+    ['litre', 'l'],
+    ['cs', 'c. à s.'],
+    ['c. à s.', 'c. à s.'],
+    ['c a s', 'c. à s.'],
+    ['cuillères à soupe', 'c. à s.'],
+    ['cc', 'c. à c.'],
+    ['c à c', 'c. à c.'],
+    ['pots', 'pot'],
+  ])('%s → %s', (unit, canonical) => {
+    expect(canonicalUnit(unit)).toBe(canonical);
+  });
+
+  it.each([['botte de'], ['cuillère'], ['truc'], ['']])('%s → null', (unit) => {
+    expect(canonicalUnit(unit)).toBeNull();
   });
 });
 

@@ -7,7 +7,7 @@ import {
   type ShoppingItemRequest,
 } from '@murphy/shared';
 import type { Db } from '../db/client.js';
-import { listByName } from '../tools/lists.js';
+import { listByName } from '../db/lists.js';
 
 /** An item of the list « Courses » as the additions change it. */
 interface Pending {
@@ -17,7 +17,8 @@ interface Pending {
 
 /**
  * Adds the ingredients the owner kept checked to the list « Courses » (#598), in one transaction:
- * the list is found by its name as the tool `lists` finds it, without case, accents nor article,
+ * the list is found by its name as the tool `lists` finds it (`listByName`), without case,
+ * accents nor article,
  * and created when there is none — the gesture of the owner asks for it. Each ingredient joins an
  * item still to do it goes with (`mergeShoppingItem`: « 200 g farine » and 300 g make « 500 g
  * farine »), the checked ones being bought already; otherwise it is a new item, with its aisle.
@@ -29,7 +30,7 @@ export function addShoppingItems(
   items: readonly ShoppingItemRequest[],
 ): MealShoppingAddResponse {
   return db.transaction(() => {
-    const found = listByName(db, SHOPPING_LIST_NAME);
+    const found = listByName(db.lists, SHOPPING_LIST_NAME);
     const list = 'list' in found ? found.list : db.lists.create(SHOPPING_LIST_NAME);
     const toDo = (db.lists.get(list.id)?.items ?? []).filter((item) => !item.checked);
     const kept = toDo.map((item) => ({ id: item.id, text: item.text, aisle: item.aisle }));

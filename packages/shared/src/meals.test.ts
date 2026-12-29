@@ -199,6 +199,33 @@ describe('advancePrep', () => {
     ).toEqual([]);
   });
 
+  it.each([
+    // Each word bounded on the right: none of these is something to prepare ahead.
+    ['Servir avec une trempette.'],
+    ['Une bonne trempe.'],
+    ['Un marin pêcheur.'],
+    ['Saupoudrer de romarin.'],
+    ['Congeler le reste.'],
+    ['Allumer la veilleuse.'],
+    ['Une nuitée au gîte.'],
+  ])('finds nothing in « %s »', (text) => {
+    expect(advancePrep({ ingredients: [], steps: [step(text)], note: null })).toEqual([]);
+  });
+
+  it.each([
+    ['Tremper les pois chiches.'],
+    ['Trempez les haricots.'],
+    ['Lentilles trempées.'],
+    ['Mariner le poulet.'],
+    ['Marinez 2 h.'],
+    ['Préparer la marinade.'],
+    ['Poulet mariné.'],
+    ['Cuisses marinées.'],
+    ['Décongeler les crevettes.'],
+  ])('finds « %s »', (text) => {
+    expect(advancePrep({ ingredients: [], steps: [step(text)], note: null })).toEqual([text]);
+  });
+
   it('shortens a long step', () => {
     const [line] = advancePrep({
       ingredients: [ingredient('poulet')],

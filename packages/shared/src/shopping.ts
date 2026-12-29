@@ -6,6 +6,7 @@ import { MAX_LIST_ITEM_LENGTH, MAX_LIST_ITEMS_PER_LIST } from './lists';
 import { MEALS, type MealSlot } from './meals';
 import { formatQuantity, scaleQuantity } from './recipeQuantities';
 import {
+  canonicalUnit,
   ingredientNameKey,
   ingredientWords,
   parseIngredientLine,
@@ -44,33 +45,6 @@ export interface ShoppingNeed extends Amount {
   from: string[];
 }
 
-/** The ways a unit of weight or volume is written, folded, and the unit they stand for. */
-const UNIT_ALIASES: ReadonlyMap<string, string> = new Map(
-  Object.entries({
-    g: 'g',
-    gr: 'g',
-    gramme: 'g',
-    grammes: 'g',
-    kg: 'kg',
-    kilo: 'kg',
-    kilos: 'kg',
-    kilogramme: 'kg',
-    kilogrammes: 'kg',
-    ml: 'ml',
-    millilitre: 'ml',
-    millilitres: 'ml',
-    cl: 'cl',
-    centilitre: 'cl',
-    centilitres: 'cl',
-    dl: 'dl',
-    decilitre: 'dl',
-    decilitres: 'dl',
-    l: 'l',
-    litre: 'l',
-    litres: 'l',
-  }),
-);
-
 interface Measure {
   unit: string;
   family: 'mass' | 'volume';
@@ -78,9 +52,13 @@ interface Measure {
   factor: number;
 }
 
-/** The units that add up although they differ: grams and kilograms, the litre and its parts. */
+/**
+ * The units that add up although they differ, keyed as `canonicalUnit` writes them: the gram and
+ * its multiples, the litre and its parts.
+ */
 const MEASURES: ReadonlyMap<string, Measure> = new Map(
   Object.entries({
+    mg: { unit: 'mg', family: 'mass', factor: 0.001 },
     g: { unit: 'g', family: 'mass', factor: 1 },
     kg: { unit: 'kg', family: 'mass', factor: 1000 },
     ml: { unit: 'ml', family: 'volume', factor: 1 },
@@ -90,11 +68,13 @@ const MEASURES: ReadonlyMap<string, Measure> = new Map(
   } satisfies Record<string, Measure>),
 );
 
-/** A unit as two are compared: folded, without a final point, its usual spellings one. */
+/**
+ * A unit as two are compared: as `parseIngredientLine` writes it back (`canonicalUnit`, the one
+ * table of the units), else folded.
+ */
 function unitKey(unit: string | null): string | null {
   if (unit === null) return null;
-  const folded = recipeSearchKey(unit).replace(/\.$/u, '');
-  return UNIT_ALIASES.get(folded) ?? folded;
+  return canonicalUnit(unit) ?? recipeSearchKey(unit);
 }
 
 /** A sum without the noise of the floating point. */
@@ -255,9 +235,13 @@ const STAPLES = [
 
 /**
  * Whether an ingredient comes unchecked in « Faire les courses », as what one usually has: one
- * without a quantity (« sel, poivre »), salt, pepper, oil, vinegar and the spices.
+ * without a quantity (« sel, poivre »), salt, pepper, oil, vinegar and the spices; never one of
+ * the aisles of the house or of the bathroom.
  */
 export function pantryStaple(ingredient: { quantity: number | null; name: string }): boolean {
+  // Never what the house or the bathroom asks (« sel régénérant »).
+  const aisle = guessAisle(ingredient.name);
+  if (aisle === 'home' || aisle === 'hygiene') return false;
   if (ingredient.quantity === null) return true;
   const key = ingredientNameKey(ingredient.name);
   return STAPLES.some((staple) => key === staple || key.startsWith(`${staple} `));

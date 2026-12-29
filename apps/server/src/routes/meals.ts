@@ -1,5 +1,6 @@
 import {
   addDays,
+  calendarDaySchema,
   DAYS_IN_A_WEEK,
   MAX_LIST_ITEMS_PER_LIST,
   MEAL_HISTORY_DAYS,
@@ -87,6 +88,13 @@ export function purgeOldMeals(db: Db): void {
   db.meals.purge(addDays(today(db), -MEAL_HISTORY_DAYS));
 }
 
+/** The Monday of the week of `day`, refused when it falls before the first day of the calendar. */
+function mondayOf(day: string): string {
+  const monday = weekStart(day);
+  if (!calendarDaySchema.safeParse(monday).success) throw invalidRequest(INVALID_WEEK_DAY);
+  return monday;
+}
+
 /** The slot of the route, or the refusal of a day or a meal it cannot read. */
 function slotParams(params: unknown): MealSlotParams {
   const parsed = mealSlotParamsSchema.safeParse(params);
@@ -105,7 +113,7 @@ export const mealRoutes: FastifyPluginCallback<MealRoutesOptions> = (app, { db }
   app.get('/meals/week', (request): MealWeek => {
     const query = mealWeekQuerySchema.safeParse(request.query);
     if (!query.success) throw invalidRequest(INVALID_WEEK_DAY);
-    return db.meals.week(weekStart(query.data.start ?? today(db)));
+    return db.meals.week(mondayOf(query.data.start ?? today(db)));
   });
 
   app.put('/meals/slots/:date/:meal', (request): MealSlot => {
@@ -142,7 +150,7 @@ export const mealRoutes: FastifyPluginCallback<MealRoutesOptions> = (app, { db }
     const query = mealShoppingQuerySchema.safeParse(request.query);
     if (!query.success) throw invalidRequest(INVALID_WEEK_DAY);
     const current = today(db);
-    const start = weekStart(query.data.start ?? current);
+    const start = mondayOf(query.data.start ?? current);
     const asked = query.data.from ?? current;
     const from = asked < start ? start : asked;
     const { slots } = db.meals.week(start);

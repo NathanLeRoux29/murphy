@@ -93,6 +93,22 @@ describe('meals routes', () => {
       expect(mealWeekSchema.parse(next.json())).toEqual({ start: addDays(MONDAY, 7), slots: [] });
     });
 
+    it('refuses a week whose Monday falls before 1970 (400)', async () => {
+      const { app: server, authHeaders } = await app();
+      // Thursday 1 January 1970: its Monday is in 1969.
+      for (const url of ['/meals/week?start=1970-01-01', '/meals/shopping?start=1970-01-01']) {
+        const response = await server.inject({ method: 'GET', url, headers: authHeaders });
+        expect(response.statusCode).toBe(400);
+        expectError(response.json(), 'invalid_request', 'Le jour doit être une date AAAA-MM-JJ.');
+      }
+      const first = await server.inject({
+        method: 'GET',
+        url: '/meals/week?start=1970-01-05',
+        headers: authHeaders,
+      });
+      expect(mealWeekSchema.parse(first.json()).start).toBe('1970-01-05');
+    });
+
     it('refuses a day it cannot read (400)', async () => {
       const { app: server, authHeaders } = await app();
       const response = await server.inject({
