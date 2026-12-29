@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { RecipeIngredient } from './recipes';
-import { cookingCommand, parseIngredientLine, stepDuration, stepIngredients } from './recipeText';
+import {
+  cookingCommand,
+  parseIngredientLine,
+  recipeSearchKey,
+  stepDuration,
+  stepIngredients,
+} from './recipeText';
 
 function ingredient(
   quantity: number | null,
@@ -203,5 +209,16 @@ describe('cookingCommand', () => {
     'suivant ou précédent',
   ])('%j → null', (text) => {
     expect(cookingCommand(text)).toBeNull();
+  });
+});
+
+describe('recipeSearchKey', () => {
+  it.each([
+    ['Crème Brûlée', 'creme brulee'],
+    ['  Œufs   mimosa\n', 'oeufs mimosa'],
+    ['L’huile', "l'huile"],
+    ['', ''],
+  ])('%j → %j', (text, key) => {
+    expect(recipeSearchKey(text)).toBe(key);
   });
 });

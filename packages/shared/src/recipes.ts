@@ -213,6 +213,15 @@ export const recipeSummarySchema = recipeSchema.pick({
 
 const flagSchema = z.enum(['true', 'false']).transform((value) => value === 'true');
 
+/** The filters of the listing, as the store reads them. */
+export interface RecipeFilters {
+  query?: string | undefined;
+  category?: RecipeCategory | undefined;
+  favorites?: boolean | undefined;
+  again?: boolean | undefined;
+  maxMinutes?: number | undefined;
+}
+
 /**
  * The filters of the listing (`GET /recipes`), from the query string: a search in the titles and
  * the names of the ingredients, a kind of dish, the favorites (4 or 5 stars), « à refaire », and
@@ -236,7 +245,7 @@ export const recipeListQuerySchema = z
       )
       .optional(),
   })
-  .transform(({ query, ...filters }) =>
+  .transform(({ query, ...filters }): RecipeFilters =>
     query === undefined || query === '' ? filters : { query, ...filters },
   );
 

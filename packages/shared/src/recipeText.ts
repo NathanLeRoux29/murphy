@@ -30,6 +30,14 @@ function foldKey(text: string): string {
     .replace(APOSTROPHES, "'");
 }
 
+/**
+ * A text of a recipe as the search compares it (`GET /recipes?query`): one line, lowercase,
+ * without accents, `œ` and `æ` spelled out, the apostrophes straight.
+ */
+export function recipeSearchKey(text: string): string {
+  return foldKey(cleanLine(text));
+}
+
 const VULGAR_FRACTIONS: Readonly<Record<string, number>> = {
   '¼': 1 / 4,
   '½': 1 / 2,
