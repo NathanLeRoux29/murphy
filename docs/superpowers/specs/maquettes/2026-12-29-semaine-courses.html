@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuisine B — repas de la semaine et courses : maquette</title>
+<!-- Maquette de l'étape Cuisine, sous-étape B (repas de la semaine et liste de courses), issue #596, à valider par le propriétaire.
+     Décidé le 2026-12-29 : onglet Semaine dans la page Cuisine ; cases midi et soir au choix ; recette du carnet ou texte libre ;
+     parts par repas et restes ; semaine lundi–dimanche (en cours, suivante, historique) ; Murphy propose avec une carte
+     (carnet d'abord, idées nouvelles, contraintes, saison) ; liste « Courses » des Listes avec rayon, quantités additionnées,
+     « Faire les courses » en décochant ce qu'on a ; briefing, notifications « préparer la semaine » et « avant de cuisiner ».
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG. Couleurs d'après apps/mobile/src/theme.ts.
+     Recettes et contenus inventés ; les photos sont des aplats de couleur. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--bad-line:#4A1D1D;--bad-line2:#5A2323;--ok:#86EFAC;--ok-bg:#052E16;--warn:#FCD34D;--warn-bg:#2A2206}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:640px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em;flex:none}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* menu des outils (ToolsDrawer.tsx) */
+.drawer{background:var(--surface);margin:-18px -16px;padding:18px 12px;min-height:640px;display:flex;flex-direction:column;gap:2px;width:100%}
+.dh{padding:4px 12px 12px;font-weight:800;font-size:20px;color:var(--strong)}
+.entry{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;border-radius:10px;color:var(--ink);font-size:16px;font-weight:600}
+.entry .i{width:20px;height:20px;color:var(--muted)}
+.entry .ct{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}
+.entry.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+.entry.new .i{color:var(--accent)}
+/* page Cuisine */
+.search{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--muted);font-size:15px}
+.search .i{width:18px;height:18px}
+.chips{display:flex;gap:6px;overflow:hidden;flex-wrap:nowrap}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;font-size:13px;font-weight:600;color:var(--ink)}
+.chip.on{background:var(--accent-dim);border-color:#3b2f5c;color:var(--accent)}
+.chip .i{width:14px;height:14px}
+.rc{display:flex;gap:12px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-height:76px}
+.ph{width:60px;height:60px;border-radius:8px;flex:none;display:grid;place-items:center;color:#0008}
+.ph .i{width:24px;height:24px}
+.ph.a{background:linear-gradient(135deg,#d97706,#facc15)}
+.ph.b{background:linear-gradient(135deg,#fde68a,#b45309)}
+.ph.c{background:linear-gradient(135deg,#16a34a,#a3e635)}
+.ph.d{background:linear-gradient(135deg,#f9a8d4,#fef3c7)}
+.ph.none{background:var(--bubble);color:var(--muted)}
+.rc .tx{flex:1;min-width:0}
+.rc .n{font-size:16px;font-weight:700;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc .m{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-top:2px;flex-wrap:wrap}
+.rc .m .i{width:13px;height:13px}
+.rc .m span{display:inline-flex;align-items:center;gap:4px}
+.stars{color:var(--warn);letter-spacing:1px;font-size:13px}
+.again{color:var(--accent);font-weight:600}
+.fab{position:absolute;right:16px;bottom:18px;width:56px;height:56px;border-radius:16px;background:#fff;color:#000;display:grid;place-items:center;box-shadow:0 4px 16px #0008}
+.fab .i{width:24px;height:24px}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;color:var(--muted);padding:20px}
+.empty .i{width:40px;height:40px;color:var(--accent)}
+.empty b{color:var(--strong);font-size:17px}
+/* recette */
+.hero{height:150px;border-radius:12px;margin:0 -4px;display:flex;align-items:flex-end;justify-content:flex-end;padding:8px;color:#000a}
+.hero.a{background:linear-gradient(135deg,#d97706,#facc15)}
+.hero .pbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border-radius:999px;background:#000a;color:#fff;font-size:13px;font-weight:600}
+.hero .pbtn .i{width:14px;height:14px}
+.rt{font-size:22px;font-weight:800;color:var(--strong);line-height:1.2;margin:4px 0 0}
+.meta{display:flex;flex-wrap:wrap;gap:12px;font-size:14px;color:var(--muted)}
+.meta span{display:inline-flex;align-items:center;gap:5px}
+.meta .i{width:15px;height:15px}
+.src{font-size:13px;color:var(--muted)}
+.src u{color:var(--accent);text-decoration:none}
+.rate{display:flex;align-items:center;gap:8px}
+.rate .st{display:flex;gap:2px}
+.rate .st .i{width:22px;height:22px;color:var(--warn)}
+.rate .st .i.f{fill:var(--warn)}
+.rate .st .i.e{color:#5c5c5c}
+.tog{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid #3b2f5c;background:var(--accent-dim);color:var(--accent);font-size:13px;font-weight:700}
+.tog .i{width:14px;height:14px}
+.sect{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:var(--muted);margin-top:4px}
+.parts{display:flex;align-items:center;gap:4px}
+.parts .b{width:36px;height:36px;border:1px solid var(--line2);border-radius:8px;display:grid;place-items:center;color:var(--strong);font-size:18px;font-weight:700}
+.parts .v{min-width:70px;text-align:center;color:var(--strong);font-size:14px;font-weight:700}
+.ings{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.ings li{display:flex;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px}
+.ings li:first-child{border-top:0}
+.ings .q{width:74px;flex:none;color:var(--strong);font-weight:700;text-align:right}
+.ings .q.chg{color:var(--accent)}
+.ings .nm{color:var(--ink)}
+.ings .nm small{color:var(--muted)}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.steps li{display:flex;gap:10px;font-size:15px;line-height:1.45}
+.steps .k{width:24px;height:24px;border-radius:50%;background:var(--bubble);color:var(--strong);display:grid;place-items:center;font-size:13px;font-weight:700;flex:none}
+.steps .tm{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-weight:600;font-size:13px}
+.steps .tm .i{width:13px;height:13px}
+.mynote{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:14px;color:var(--ink);background:var(--surface)}
+.mynote b{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
+.cook{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;background:#fff;color:#000;font-weight:800;font-size:17px}
+.cook .i{width:20px;height:20px}
+.fade{position:relative}
+.fade::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,var(--bg))}
+/* mode cuisine */
+.ck{flex:1;display:flex;flex-direction:column;gap:14px}
+.prog{display:flex;gap:4px}
+.prog span{flex:1;height:4px;border-radius:2px;background:var(--line2)}
+.prog span.on{background:var(--accent)}
+.ckn{font-size:14px;font-weight:700;color:var(--muted)}
+.ckt{font-size:26px;line-height:1.3;color:var(--strong);font-weight:600}
+.ckt b{color:var(--accent)}
+.ckuse{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:15px;background:var(--surface)}
+.ckuse b{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.tbtn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;border:1px solid #3b2f5c;background:var(--accent-dim);color:var(--accent);font-weight:700;font-size:17px}
+.tbtn .i{width:20px;height:20px}
+.trun{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 14px;border-radius:12px;background:var(--accent-dim);border:1px solid #3b2f5c;color:var(--strong)}
+.trun .big{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--accent)}
+.trun .i{width:18px;height:18px;color:var(--accent)}
+.trun .x{margin-left:auto;color:var(--muted);font-size:14px;font-weight:600}
+.cknav{margin-top:auto;display:flex;gap:10px}
+.cknav div{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:56px;border-radius:12px;font-weight:700;font-size:17px}
+.cknav .pv{border:1px solid var(--line2);color:var(--strong)}
+.cknav .nx{background:#fff;color:#000}
+.cknav .i{width:20px;height:20px}
+.voice{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line2);font-size:14px;color:var(--muted)}
+.voice .i{width:18px;height:18px;color:var(--accent)}
+.voice b{color:var(--strong)}
+.voice .dot{width:10px;height:10px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 4px #f8717133;flex:none}
+.heard{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:6px 10px;font-size:14px;color:var(--ink)}
+.said{font-size:14px;color:var(--ink);padding:2px 4px}
+.said b{color:var(--accent)}
+/* discussion */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:15px;line-height:22px;color:var(--ink);overflow-wrap:anywhere}
+.reply{padding:4px 4px;display:flex;flex-direction:column;gap:8px;font-size:15px;line-height:1.45}
+.reply p{margin:0}
+.bub{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-height:32px}
+.bub .i{width:14px;height:14px;color:var(--accent)}
+.bub b{color:var(--ink);font-weight:600}
+.ac{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.ac.danger{border-color:var(--bad-line)}
+.ac .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--muted)}
+.ac .hd .i{width:16px;height:16px;color:var(--accent)}
+.ac.danger .hd .i{color:var(--danger)}
+.ac .hd.ok,.ac .hd.ok .i{color:var(--ok)}
+.ac .ttl{display:flex;gap:10px;align-items:center}
+.ac .ttl .ph{width:48px;height:48px}
+.ac .ttl b{font-size:16px;color:var(--strong);display:block}
+.ac .ttl small{font-size:13px;color:var(--muted)}
+.ac .mini{font-size:13px;color:var(--ink);line-height:1.5}
+.ac .mini b{color:var(--muted);font-weight:600}
+.ac .warnl{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--warn);font-weight:600}
+.ac .warnl .i{width:14px;height:14px;margin-top:3px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.bt{min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 14px;border-radius:8px;font-weight:600;font-size:16px}
+.bt.p{flex-grow:1;background:#fff;color:#000}
+.bt.s{border:1px solid var(--line2);color:var(--strong)}
+.bt.q{color:var(--muted)}
+.bt.d{flex-grow:1;background:var(--bad-bg);border:1px solid var(--bad-line2);color:var(--bad-soft)}
+.bt .i{width:16px;height:16px}
+.composer{margin-top:auto;display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);color:var(--muted);font-size:15px;min-height:60px}
+.composer .i{width:22px;height:22px;color:var(--ink)}
+.composer span{flex:1}
+.thumb{align-self:flex-end;width:150px;height:110px;border-radius:10px;background:repeating-linear-gradient(0deg,#e7dcc6 0 14px,#d8ccb3 14px 15px);position:relative}
+.thumb::after{content:"Gâteau de mamie — 3 œufs, 100 g de sucre…";position:absolute;inset:10px;font:italic 11px/1.5 Georgia,serif;color:#5b4a2e}
+/* formulaire */
+.lbl{font-size:13px;color:var(--muted);font-weight:600;margin-top:2px}
+.field{min-height:44px;padding:10px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-size:15px;color:var(--ink);line-height:1.5}
+.field.area{min-height:96px}
+.field.focus{border-color:var(--accent)}
+.parsed{display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--muted);padding:0 4px}
+.parsed span b{color:var(--ink);font-weight:600}
+.two{display:flex;gap:8px}
+.two>div{flex:1}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.safe{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:14px 18px;border:1px solid #14532D;border-radius:12px;background:var(--ok-bg);color:var(--ok);max-width:900px;font-weight:600}
+.safe .i{width:22px;height:22px;flex:none;margin-top:1px}
+/* partie B */
+.tabs{display:flex;border:1px solid var(--line2);border-radius:10px;padding:3px;gap:3px}
+.tabs span{flex:1;text-align:center;min-height:38px;display:grid;place-items:center;border-radius:8px;font-weight:700;font-size:14px;color:var(--muted)}
+.tabs span.on{background:var(--accent-dim);color:var(--accent)}
+.wk{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--strong)}
+.wk b{flex:1;text-align:center}
+.wk .ar{width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--line2);border-radius:10px;color:var(--ink)}
+.wk .ar.off{opacity:.35}
+.wk .ar .i{width:18px;height:18px}
+.grid{display:grid;grid-template-columns:44px 1fr 1fr;gap:4px}
+.gh{font-size:12px;font-weight:700;color:var(--muted);text-align:center}
+.grid .d{font-size:13px;font-weight:700;color:var(--ink);display:flex;flex-direction:column;justify-content:center;line-height:1.1}
+.grid .d small{color:var(--muted);font-weight:400}
+.grid .d.today{color:var(--accent)}
+.grid .d.today small{color:var(--accent)}
+.c{min-height:50px;border-radius:8px;background:var(--surface);border:1px solid var(--line);padding:6px 8px;font-size:13px;line-height:1.25;color:var(--strong);display:flex;flex-direction:column;justify-content:center;position:relative}
+.c small{color:var(--muted);font-size:11px}
+.c.r{padding-left:16px}
+.c .dot{position:absolute;left:6px;top:8px;bottom:8px;width:4px;border-radius:2px}
+.dot.k1{background:#facc15}.dot.k2{background:#d97706}.dot.k3{background:#a3e635}.dot.k4{background:#f9a8d4}
+.c.free{font-style:italic;color:var(--ink)}
+.c.lo{flex-direction:row;align-items:center;gap:5px;color:var(--ink)}
+.c.lo .i{width:14px;height:14px;color:var(--accent);flex:none}
+.c.empty2{color:#5c5c5c;font-size:18px;align-items:center;border-style:dashed;border-color:var(--line2)}
+.c.past{opacity:.5}
+.c.on{border-color:#3b2f5c;background:#120e1f}
+.phone.dim{background:linear-gradient(#0008,#0008),var(--bg);justify-content:flex-end}
+.sheet{background:var(--surface);border-radius:18px 18px 0 0;margin:0 -16px -18px;padding:10px 16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 -1px 0 #ffffff1f}
+.grab{width:40px;height:4px;border-radius:2px;background:var(--line2);align-self:center}
+.sh-t{font-size:17px;font-weight:800;color:var(--strong)}
+.rc.sm{min-height:56px;padding:6px}
+.rc.sm .ph{width:40px;height:40px}
+.opt{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;font-size:15px;color:var(--ink);font-weight:600}
+.opt .i{width:18px;height:18px;color:var(--accent)}
+.opt .dot{width:4px;height:22px;border-radius:2px}
+.opt.on{border-color:#3b2f5c;background:#120e1f}
+.opt .ok{margin-left:auto;color:var(--accent)}
+.hint{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);padding:2px 2px}
+.hint b{color:var(--ink)}
+.hint .i{width:15px;height:15px;color:var(--accent);margin-top:2px}
+.hint.warn{color:var(--warn);font-weight:600}
+.hint.warn .i{color:var(--warn)}
+.aisle{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+.ck2,.li{display:flex;align-items:center;gap:10px;min-height:40px;font-size:15px;color:var(--ink)}
+.ck2 b{color:var(--strong)}
+.ck2 small{margin-left:auto;color:var(--muted);font-size:12px}
+.bx{width:20px;height:20px;border-radius:5px;border:2px solid var(--line2);flex:none;position:relative}
+.ck2.on .bx{background:var(--accent);border-color:var(--accent)}
+.ck2.on .bx::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #000;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ck2:not(.on){color:var(--muted)}
+.li.done{color:var(--muted);text-decoration:line-through}
+.li.done .bx{background:var(--line2)}
+.chips.wrap{flex-wrap:wrap}
+.pl{display:grid;grid-template-columns:34px 34px 1fr 22px;align-items:center;gap:4px;font-size:13px;min-height:36px;border-top:1px solid var(--line)}
+.pl .pd{font-weight:700;color:var(--strong)}
+.pl .pm{color:var(--muted)}
+.pl .pn{color:var(--ink);line-height:1.3}
+.pl .pn small{color:var(--muted);display:block;font-size:11px}
+.pl .nw{width:12px;height:12px;color:var(--accent)}
+.pk{width:20px;height:20px;border-radius:5px;border:2px solid var(--line2);position:relative}
+.pk.on{background:var(--accent);border-color:var(--accent)}
+.pk.on::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #000;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.pl.more{display:block;color:var(--muted);padding-top:8px}
+.notif{background:#1c1c1e;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;font-size:14px;color:var(--ink)}
+.notif .nh{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.notif .nh .i{width:14px;height:14px;color:var(--accent)}
+.notif b{color:var(--strong)}
+.notif .na{display:flex;gap:18px;margin-top:6px;color:var(--accent);font-weight:700;font-size:13px}
+.set{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:56px;border-bottom:1px solid var(--line);font-size:15px}
+.set small{display:block;color:var(--muted);font-size:12px}
+.set b{color:var(--strong)}
+.set.sub{min-height:44px;padding-left:14px;color:var(--muted)}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--line2);position:relative;flex:none}
+.sw.on{background:var(--accent)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff}
+.sw.on::after{left:21px}
+.offline{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:8px 10px}
+.offline .i{width:15px;height:15px}
+.hint span,.bub span{min-width:0}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="chef" viewBox="0 0 24 24"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+<symbol id="timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="M12 14l3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+<symbol id="volume" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+<symbol id="pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></symbol>
+<symbol id="bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+<symbol id="again" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+<symbol id="dumbbell" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="send" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+<symbol id="cal" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></symbol>
+<symbol id="swap" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="snow" viewBox="0 0 24 24"><path d="M2 12h20"/><path d="M12 2v20"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 2.004 0L20.7 7"/></symbol>
+<symbol id="text" viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></symbol>
+<symbol id="wifioff" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Les repas de la semaine et les courses</h1>
+<p class="lead">Maquette de l’étape <b>Cuisine</b>, sous-étape <b>B</b> (#596). La page Cuisine gagne un onglet <b>Semaine</b> : midi et soir, du lundi au dimanche, avec une recette du carnet ou un simple texte. Murphy peut <b>proposer la semaine</b>, et un appui envoie ce qui manque dans ta liste <b>Courses</b>, rangée par rayon. Recettes et contenus inventés ; les photos sont des aplats de couleur.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Où</b> : un onglet « Semaine » dans la page Cuisine (Carnet | Semaine). L’agenda ne reçoit pas les repas.</li>
+<li><b>Quoi</b> : deux cases par jour, <b>midi et soir</b>, remplies seulement si tu veux. Une case contient une recette du carnet <b>ou un texte libre</b> (« resto », « pâtes au pesto »), avec un nombre de parts, ou « restes de … ».</li>
+<li><b>Période</b> : semaine du lundi au dimanche ; la semaine en cours et la suivante, et l’historique des semaines passées, gardé pour varier.</li>
+<li><b>Murphy propose, tu valides</b> : une carte pour la semaine entière ; il part du carnet (favoris, « à refaire », recettes oubliées), ajoute une ou deux idées nouvelles, tient compte de tes contraintes et de la saison. Tu peux aussi remplir une case toi-même.</li>
+<li><b>Courses</b> : la liste « Courses » de tes Listes. Les ingrédients de la semaine sont additionnés ; tu décoches ce que tu as déjà ; le reste part dans la liste, <b>rangée par rayon</b>.</li>
+<li><b>Rappels</b> : les repas du jour dans le briefing ; « préparer la semaine » un jour choisi ; « avant de cuisiner » à l’heure choisie.</li>
+<li><b>Plus tard</b> : C — le frigo et le placard, qui pourra décocher tout seul ce que tu as déjà. Ni nutrition, ni prix, ni magasins.</li>
+</ul>
+</div>
+
+<div class="safe"><svg class="i" aria-hidden="true"><use href="#shield"/></svg><span>Rien n’entre dans ta semaine ni dans tes courses sans ta carte ou ton geste ; seul le changement d’une case que tu demandes se fait directement, avec une bulle.</span></div>
+
+<ul class="toc">
+<li><a href="#semaine">1. L’onglet Semaine</a></li>
+<li><a href="#case">2. Une case</a></li>
+<li><a href="#courses">3. Faire les courses</a></li>
+<li><a href="#murphy">4. Murphy et la semaine</a></li>
+<li><a href="#rappels">5. Rappels et réglages</a></li>
+<li><a href="#cas">6. Cas particuliers</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. SEMAINE ======================= -->
+<h2 id="semaine">1. L’onglet Semaine</h2>
+<p class="lead">La page Cuisine garde son entrée dans le menu des outils ; le compteur dit le repas du soir quand il y en a un.</p>
+<div class="row">
+
+<div><h3>Le menu des outils</h3>
+<div class="phone"><div class="drawer">
+<div class="dh">Outils</div>
+<div class="entry"><svg class="i"><use href="#sun"/></svg>Briefing du jour</div>
+<div class="entry"><svg class="i"><use href="#list"/></svg>Listes<span class="ct">4 à faire</span></div>
+<div class="entry"><svg class="i"><use href="#bell"/></svg>Rappels<span class="ct">2</span></div>
+<div class="entry"><svg class="i"><use href="#dumbbell"/></svg>Entraînement<span class="ct">séance aujourd’hui</span></div>
+<div class="entry new"><svg class="i"><use href="#chef"/></svg>Cuisine<span class="ct">ce soir : curry</span></div>
+</div></div>
+<p class="note">Sans repas prévu ce soir, le compteur reste « 12 recettes » comme aujourd’hui.</p>
+</div>
+
+<div><h3>La semaine <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Cuisine</span><span class="ic right"><svg class="i"><use href="#sliders"/></svg></span></div>
+<div class="tabs"><span>Carnet</span><span class="on">Semaine</span></div>
+<div class="wk"><span class="ar"><svg class="i"><use href="#back"/></svg></span><b>Cette semaine · 28 déc. – 3 janv.</b><span class="ar"><svg class="i"><use href="#chev-r"/></svg></span></div>
+<div class="grid">
+<div class="gh"></div><div class="gh">Midi</div><div class="gh">Soir</div>
+<div class="d">Lun.<small>28</small></div><div class="c past">Resto</div><div class="c past r"><span class="dot k1"></span>Gratin dauphinois</div>
+<div class="d today">Mar.<small>29</small></div><div class="c free">Cantine</div><div class="c r on"><span class="dot k2"></span>Curry de poulet<small>4 parts</small></div>
+<div class="d">Mer.<small>30</small></div><div class="c lo"><svg class="i"><use href="#box"/></svg>Restes du curry</div><div class="c r"><span class="dot k3"></span>Pâtes au pesto</div>
+<div class="d">Jeu.<small>31</small></div><div class="c empty2">+</div><div class="c free">Réveillon</div>
+<div class="d">Ven.<small>1</small></div><div class="c empty2">+</div><div class="c empty2">+</div>
+<div class="d">Sam.<small>2</small></div><div class="c r"><span class="dot k4"></span>Quiche lorraine</div><div class="c empty2">+</div>
+<div class="d">Dim.<small>3</small></div><div class="c lo"><svg class="i"><use href="#box"/></svg>Restes de la quiche</div><div class="c empty2">+</div>
+</div>
+<div class="btns" style="margin-top:auto"><div class="bt p"><svg class="i"><use href="#cart"/></svg>Faire les courses</div><div class="bt s"><svg class="i"><use href="#spark"/></svg>Proposer</div></div>
+</div>
+<p class="note">Aujourd’hui est souligné ; les jours passés sont estompés mais restent modifiables. Une case vide (+) veut dire « rien de prévu ». Une recette porte la couleur de sa photo ; un <b>texte libre</b> est en italique ; les <b>restes</b> ont l’icône de boîte. « Proposer » ouvre une discussion avec « Prépare ma semaine » (partie 4). Les flèches vont aux semaines passées et à la suivante.</p>
+</div>
+
+<div><h3>La semaine suivante, vide</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Cuisine</span><span class="ic right"><svg class="i"><use href="#sliders"/></svg></span></div>
+<div class="tabs"><span>Carnet</span><span class="on">Semaine</span></div>
+<div class="wk"><span class="ar"><svg class="i"><use href="#back"/></svg></span><b>Semaine prochaine · 4 – 10 janv.</b><span class="ar off"><svg class="i"><use href="#chev-r"/></svg></span></div>
+<div class="empty">
+<svg class="i"><use href="#cal"/></svg>
+<b>Rien de prévu</b>
+<span>Touche une case pour y mettre une recette, ou laisse Murphy te proposer la semaine à partir de ton carnet.</span>
+<div class="bt p" style="margin-top:8px;align-self:stretch;flex-grow:0"><svg class="i"><use href="#spark"/></svg>Proposer la semaine</div>
+<div class="bt q">Voir les cases</div>
+</div>
+</div>
+<p class="note">On ne va pas au-delà de la semaine suivante. Les semaines passées s’ouvrent en lecture et en modification.</p>
+</div>
+
+</div>
+
+<!-- ======================= 2. UNE CASE ======================= -->
+<h2 id="case">2. Une case</h2>
+<p class="lead">Toucher une case ouvre une feuille en bas de l’écran.</p>
+<div class="row">
+
+<div><h3>Case vide : choisir</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Vendredi 1<sup>er</sup> · soir</div>
+<div class="search"><svg class="i"><use href="#search"/></svg>Chercher dans le carnet…</div>
+<div class="chips"><span class="chip on"><svg class="i"><use href="#again"/></svg>À refaire</span><span class="chip"><svg class="i"><use href="#star"/></svg>Favoris</span><span class="chip"><svg class="i"><use href="#clock"/></svg>≤ 30 min</span></div>
+<div class="rc sm"><div class="ph b"></div><div class="tx"><div class="n">Gratin dauphinois</div><div class="m"><span>1 h 20</span><span class="again">À refaire</span></div></div></div>
+<div class="rc sm"><div class="ph c"></div><div class="tx"><div class="n">Soupe de potiron</div><div class="m"><span>40 min</span><span>pas faite depuis 2 mois</span></div></div></div>
+<div class="opt"><svg class="i"><use href="#text"/></svg>Écrire un repas sans recette</div>
+<div class="opt"><svg class="i"><use href="#box"/></svg>Restes d’un autre repas</div>
+</div>
+</div>
+<p class="note">Les suggestions mettent d’abord « à refaire », puis ce qui n’a pas été cuisiné depuis longtemps. « Écrire un repas » donne un champ texte (« resto », « pizza maison »). « Restes » liste les repas des trois jours d’avant.</p>
+</div>
+
+<div><h3>Case remplie</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Mardi 29 · soir</div>
+<div class="rc"><div class="ph a"><svg class="i"><use href="#chef"/></svg></div><div class="tx"><div class="n">Curry de poulet au lait de coco</div><div class="m"><span><svg class="i"><use href="#clock"/></svg>35 min</span><span class="stars">★★★★★</span></div></div></div>
+<div class="sect">Parts<span class="parts"><span class="b">−</span><span class="v">4 parts</span><span class="b">+</span></span></div>
+<div class="hint"><svg class="i"><use href="#box"/></svg><span>2 parts serviront aux <b>restes de mercredi midi</b>.</span></div>
+<div class="cook"><svg class="i"><use href="#chef"/></svg>Cuisiner</div>
+<div class="btns"><div class="bt s">Ouvrir la recette</div><div class="bt s"><svg class="i"><use href="#swap"/></svg>Changer</div><div class="bt q" style="color:var(--danger)">Vider</div></div>
+</div>
+</div>
+<p class="note">Les parts comptent pour les courses (2 parts pour ce soir + 2 pour les restes = 4). « Cuisiner » ouvre le mode cuisine avec ces parts. « Vider » libère la case (et ses restes, après confirmation).</p>
+</div>
+
+<div><h3>Restes</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Mercredi 30 · midi</div>
+<div class="sect" style="margin-top:0">Restes de…</div>
+<div class="opt on"><span class="dot k1"></span>Curry de poulet · mardi soir<span class="ok"><svg class="i"><use href="#check"/></svg></span></div>
+<div class="opt"><span class="dot k2"></span>Gratin dauphinois · lundi soir</div>
+<div class="hint"><svg class="i"><use href="#cart"/></svg><span>Rien de plus dans les courses : le curry de mardi passe de 2 à <b>4 parts</b>.</span></div>
+<div class="bt p">Mettre les restes</div>
+</div>
+</div>
+<p class="note">Choisir des restes <b>ajoute des parts au repas d’origine</b>, au lieu de compter les ingrédients deux fois. Un repas sans recette (« pizza ») peut aussi avoir ses restes ; il n’ajoute rien aux courses.</p>
+</div>
+
+</div>
+
+<!-- ======================= 3. COURSES ======================= -->
+<h2 id="courses">3. Faire les courses</h2>
+<p class="lead">Les ingrédients des repas à venir de la semaine affichée, additionnés et rangés par rayon.</p>
+<div class="row">
+
+<div><h3>Ce qu’il faut acheter</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t">Faire les courses</span></div>
+<div class="src">5 repas, du mardi 29 au samedi 2 · décoche ce que tu as déjà</div>
+<div class="aisle">Fruits et légumes</div>
+<div class="ck2 on"><span class="bx"></span><b>3</b> oignons<small>curry, quiche</small></div>
+<div class="ck2 on"><span class="bx"></span><b>120 g</b> roquette<small>pesto</small></div>
+<div class="aisle">Boucherie</div>
+<div class="ck2 on"><span class="bx"></span><b>600 g</b> blancs de poulet</div>
+<div class="ck2 on"><span class="bx"></span><b>200 g</b> lardons</div>
+<div class="aisle">Crèmerie</div>
+<div class="ck2 on"><span class="bx"></span><b>4</b> œufs</div>
+<div class="ck2 on"><span class="bx"></span><b>45 cl</b> crème fraîche<small>20 cl + 25 cl</small></div>
+<div class="aisle">Épicerie</div>
+<div class="ck2"><span class="bx"></span><b>1 c. à s.</b> curry en poudre</div>
+<div class="ck2"><span class="bx"></span>sel, poivre</div>
+<div class="bt p" style="margin-top:auto"><svg class="i"><use href="#cart"/></svg>Ajouter 6 éléments aux courses</div>
+</div>
+<p class="note">Les quantités sont <b>additionnées</b> (20 cl + 25 cl = 45 cl ; 300 g + 0,3 kg = 600 g) et la ligne grise dit d’où elles viennent. Ce qui n’a pas de quantité (sel, poivre) et les épices arrivent <b>décochés</b>. Les jours passés et les restes ne comptent pas.</p>
+</div>
+
+<div><h3>La liste Courses, par rayon</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Courses</span></div>
+<div class="aisle">Fruits et légumes</div>
+<div class="li"><span class="bx"></span>3 oignons</div>
+<div class="li"><span class="bx"></span>120 g roquette</div>
+<div class="li"><span class="bx"></span>Bananes</div>
+<div class="aisle">Boucherie</div>
+<div class="li"><span class="bx"></span>600 g blancs de poulet</div>
+<div class="li"><span class="bx"></span>200 g lardons</div>
+<div class="aisle">Crèmerie</div>
+<div class="li"><span class="bx"></span>4 œufs</div>
+<div class="li"><span class="bx"></span>45 cl crème fraîche</div>
+<div class="aisle">Hygiène</div>
+<div class="li"><span class="bx"></span>Dentifrice</div>
+<div class="aisle">Sans rayon</div>
+<div class="li done"><span class="bx"></span>Piles AA</div>
+</div>
+<p class="note">Seule la liste « Courses » est rangée par rayon ; les autres listes ne changent pas. Ce que tu ajoutes à la main (bananes, dentifrice) reçoit aussi un rayon, deviné par Murphy quand c’est lui qui l’ajoute, sinon « Sans rayon ». Les éléments cochés descendent en bas comme aujourd’hui.</p>
+</div>
+
+<div><h3>Changer le rayon</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Bananes</div>
+<div class="field">Bananes</div>
+<div class="sect" style="margin-top:0">Rayon</div>
+<div class="chips wrap"><span class="chip on">Fruits et légumes</span><span class="chip">Boucherie</span><span class="chip">Poissonnerie</span><span class="chip">Crèmerie</span><span class="chip">Boulangerie</span><span class="chip">Épicerie</span><span class="chip">Surgelés</span><span class="chip">Boissons</span><span class="chip">Hygiène</span><span class="chip">Maison</span><span class="chip">Sans rayon</span></div>
+<div class="bt p">Enregistrer</div>
+</div>
+</div>
+<p class="note">Une liste fixe de rayons, dans l’ordre d’un magasin. Un élément déjà dans la liste n’est pas ajouté deux fois : « 200 g farine » + « 300 g farine » devient « 500 g farine ».</p>
+</div>
+
+</div>
+
+<!-- ======================= 4. MURPHY ======================= -->
+<h2 id="murphy">4. Murphy et la semaine</h2>
+<div class="row">
+
+<div><h3>« Prépare ma semaine »</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">Prépare-moi la semaine prochaine, rapide en semaine</div>
+<div class="reply">
+<div class="bub"><svg class="i"><use href="#book"/></svg><span>A regardé <b>ton carnet</b> et <b>ton agenda</b></span></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#cal"/></svg>Remplir la semaine du 4 janv. ?</div>
+<div class="pl"><span class="pd">Lun.</span><span class="pm">soir</span><span class="pn">Pâtes au pesto <small>15 min</small></span><span class="pk on"></span></div>
+<div class="pl"><span class="pd">Mar.</span><span class="pm">soir</span><span class="pn">Soupe de potiron <small>40 min</small></span><span class="pk on"></span></div>
+<div class="pl"><span class="pd">Mer.</span><span class="pm">midi</span><span class="pn"><i>Restes de la soupe</i></span><span class="pk on"></span></div>
+<div class="pl"><span class="pd">Mer.</span><span class="pm">soir</span><span class="pn"><svg class="i nw"><use href="#spark"/></svg>Poêlée de chou kale au chorizo <small>nouvelle · 25 min</small></span><span class="pk"></span></div>
+<div class="pl"><span class="pd">Jeu.</span><span class="pm">soir</span><span class="pn">— <small>séance à 19 h, rien de prévu</small></span><span class="pk"></span></div>
+<div class="pl more">+ 4 repas le week-end</div>
+<div class="btns"><div class="bt p">Remplir 7 cases</div><div class="bt s">Voir tout</div><div class="bt q">Non</div></div>
+</div>
+</div>
+</div>
+<div class="composer"><span>Écrire à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">Chaque ligne a sa case à cocher : décocher une ligne la laisse vide. Une <b>recette nouvelle</b> (étincelle) entre aussi dans le carnet si tu la gardes. Murphy ne touche jamais une case déjà remplie sans le dire ; il laisse libres les soirs pris dans l’agenda ou par une séance, et privilégie la saison (potiron, chou kale en janvier).</p>
+</div>
+
+<div><h3>Changer une case directement</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">Mets plutôt le gratin mardi soir</div>
+<div class="reply">
+<div class="bub"><svg class="i"><use href="#swap"/></svg><span>A changé <b>mardi soir</b> : Soupe de potiron → <b>Gratin dauphinois</b></span></div>
+<p>C’est fait. La soupe est retirée, et ses restes de mercredi midi aussi : veux-tu que j’y mette les restes du gratin ?</p>
+</div>
+<div class="me">Oui</div>
+<div class="reply">
+<div class="bub"><svg class="i"><use href="#swap"/></svg><span>A changé <b>mercredi midi</b> : — → <b>Restes du gratin</b></span></div>
+</div>
+</div>
+<div class="composer"><span>Écrire à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">Un changement d’<b>une case</b> que tu demandes se fait sans carte, avec une bulle avant → après (comme les petits changements du carnet). Remplir plusieurs cases passe toujours par une carte.</p>
+</div>
+
+<div><h3>« Mets ça dans les courses »</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">Ajoute du lait et du PQ aux courses</div>
+<div class="reply">
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#cart"/></svg>Ajouter à « Courses » ?</div>
+<div class="mini"><b>Crèmerie</b> · Lait<br><b>Hygiène</b> · Papier toilette</div>
+<div class="btns"><div class="bt p">Ajouter</div><div class="bt q">Non</div></div>
+</div>
+</div>
+<div class="me">Et fais les courses de la semaine</div>
+<div class="reply">
+<p>Il te faut 9 ingrédients pour les 5 repas de cette semaine. Je t’ouvre la liste pour que tu décoches ce que tu as déjà.</p>
+<div class="bt s"><svg class="i"><use href="#cart"/></svg>Faire les courses</div>
+</div>
+</div>
+<div class="composer"><span>Écrire à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">Les ajouts à la liste gardent la carte d’aujourd’hui, avec le rayon deviné. Pour les courses de la semaine, Murphy ne devine pas ce que tu as : il ouvre l’écran « Faire les courses » (partie 3).</p>
+</div>
+
+</div>
+
+<!-- ======================= 5. RAPPELS ======================= -->
+<h2 id="rappels">5. Rappels et réglages</h2>
+<div class="row">
+
+<div><h3>Dans le briefing du matin</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Briefing du jour</span></div>
+<div class="reply">
+<p><b>Mardi 29 décembre.</b> 4 °C, pluie l’après-midi.</p>
+<p><b>Agenda</b> : dentiste à 10 h 30.</p>
+<p><b>Repas</b> : cantine à midi ; ce soir, <b>curry de poulet</b> (35 min, 4 parts, dont les restes de demain).</p>
+<div class="hint warn"><svg class="i"><use href="#snow"/></svg><span>Sors le poulet du congélateur ce matin.</span></div>
+<p><b>Entraînement</b> : repos.</p>
+</div>
+</div>
+<p class="note">Le briefing dit les repas du jour et prévient pour ce qui se prépare à l’avance (décongeler, faire mariner, faire tremper), d’après les étapes de la recette ou ta remarque.</p>
+</div>
+
+<div><h3>Les deux notifications</h3>
+<div class="phone">
+<div class="notif"><div class="nh"><svg class="i"><use href="#chef"/></svg>Murphy · dim. 10:00</div><b>Je te prépare la semaine ?</b><span>Rien n’est prévu du 4 au 10 janvier.</span><div class="na"><span>Proposer</span><span>Plus tard</span></div></div>
+<div class="notif"><div class="nh"><svg class="i"><use href="#chef"/></svg>Murphy · 18:30</div><b>Ce soir : curry de poulet</b><span>35 min, 4 parts.</span><div class="na"><span>Cuisiner</span><span>Voir la semaine</span></div></div>
+<p class="note" style="max-width:none">« Je te prépare la semaine ? » ne vient <b>que si la semaine suivante est vide</b> ; « Proposer » ouvre la discussion avec la demande prête. « Ce soir » ne vient que s’il y a un repas avec recette ; « Cuisiner » ouvre le mode cuisine avec les bonnes parts.</p>
+</div>
+</div>
+
+<div><h3>Réglages de la Cuisine</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Réglages de la Cuisine</span></div>
+<div class="set"><div><b>Préparer la semaine</b><small>si la semaine suivante est vide</small></div><span class="sw on"></span></div>
+<div class="set sub"><span>Jour</span><b>Dimanche</b></div>
+<div class="set sub"><span>Heure</span><b>10:00</b></div>
+<div class="set"><div><b>Avant de cuisiner</b><small>le repas du soir et « Cuisiner »</small></div><span class="sw on"></span></div>
+<div class="set sub"><span>Heure</span><b>18:30</b></div>
+<div class="set"><div><b>Parts par défaut</b><small>pour un repas posé dans une case</small></div><b>2</b></div>
+</div>
+<p class="note">Le bouton de réglages en haut de l’onglet Semaine mène ici. Les deux notifications sont <b>coupées au départ</b> ; c’est toi qui les allumes. Le briefing, lui, suit ses propres réglages.</p>
+</div>
+
+</div>
+
+<!-- ======================= 6. CAS ======================= -->
+<h2 id="cas">6. Cas particuliers</h2>
+<div class="row">
+
+<div><h3>Recette supprimée du carnet</h3>
+<div class="phone">
+<div class="grid">
+<div class="gh"></div><div class="gh">Midi</div><div class="gh">Soir</div>
+<div class="d">Sam.<small>2</small></div><div class="c free">Quiche lorraine</div><div class="c empty2">+</div>
+</div>
+<p class="note" style="max-width:none">La case garde le <b>titre en texte libre</b> : la semaine ne perd rien, mais ce repas n’ajoute plus rien aux courses. La carte « Supprimer du carnet ? » le dit : « elle est prévue samedi midi ».</p>
+</div>
+</div>
+
+<div><h3>Ce qui ne s’additionne pas</h3>
+<div class="phone">
+<div class="aisle" style="margin-top:0">Fruits et légumes</div>
+<div class="ck2 on"><span class="bx"></span><b>2</b> oignons</div>
+<div class="ck2 on"><span class="bx"></span><b>1</b> oignon rouge</div>
+<div class="ck2 on"><span class="bx"></span><b>1</b> botte de persil</div>
+<div class="ck2 on"><span class="bx"></span><b>20 g</b> persil</div>
+<p class="note" style="max-width:none">Seuls les ingrédients de <b>même nom</b> et d’unités <b>compatibles</b> (g/kg, ml/cl/l, ou sans unité) s’additionnent. Sinon, deux lignes ; tu ajustes en décochant.</p>
+</div>
+</div>
+
+<div><h3>Sans réseau</h3>
+<div class="phone">
+<div class="offline"><svg class="i"><use href="#wifioff"/></svg>Sans réseau · la semaine affichée est celle d’il y a 2 h</div>
+<div class="grid">
+<div class="gh"></div><div class="gh">Midi</div><div class="gh">Soir</div>
+<div class="d today">Mar.<small>29</small></div><div class="c free">Cantine</div><div class="c r on"><span class="dot k2"></span>Curry de poulet<small>4 parts</small></div>
+</div>
+<p class="note" style="max-width:none">La semaine et la liste Courses gardent leur dernière copie pour se lire hors connexion (le magasin capte mal). Modifier une case ou cocher un élément demande le réseau.</p>
+</div>
+</div>
+
+</div>
+
+<div class="note2" id="valider">
+<h2>Points à valider</h2>
+<ul>
+<li><b>La grille</b> : jours en lignes, midi et soir en colonnes ; aujourd’hui souligné ; semaines passées et suivante seulement.</li>
+<li><b>Les restes</b> ajoutent des parts au repas d’origine (pas de double comptage) ; proposés sur les 3 jours d’avant.</li>
+<li><b>Faire les courses</b> : les repas <b>à venir</b> de la semaine affichée ; sel, poivre et épices décochés d’office ; quantités additionnées seulement si le nom et l’unité vont ensemble.</li>
+<li><b>Les rayons</b> : une liste fixe de 11 rayons, seulement pour la liste « Courses ».</li>
+<li><b>La carte de la semaine</b> : une case à cocher par repas ; une recette nouvelle entre dans le carnet si tu la gardes.</li>
+<li><b>Un seul changement de case</b> se fait directement, avec une bulle ; plusieurs cases passent par une carte.</li>
+<li><b>Notifications</b> coupées au départ ; « préparer la semaine » seulement si la suivante est vide.</li>
+<li><b>Recette supprimée</b> : la case garde son titre en texte.</li>
+<li><b>Sans réseau</b> : la semaine et la liste Courses se lisent depuis leur dernière copie.</li>
+</ul>
+</div>
+</main>
+</body>
+</html>
