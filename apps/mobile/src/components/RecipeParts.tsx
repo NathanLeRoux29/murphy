@@ -19,6 +19,19 @@ export function rememberPhotoVersion(id: string, version: string): void {
   photoVersions.set(id, version);
 }
 
+/** The recipes just cooked (« Terminé » of the cooking mode, #588), whose screen asks for stars. */
+const ratingAsks = new Set<string>();
+
+/** « Terminé »: the recipe's screen, shown again, proposes to rate it. */
+export function askRating(id: string): void {
+  ratingAsks.add(id);
+}
+
+/** Whether the recipe's screen should propose to rate it now; asked once. */
+export function takeRatingAsk(id: string): boolean {
+  return ratingAsks.delete(id);
+}
+
 /**
  * The photo of a dish, or the open book when it has none, cannot be loaded, or the settings are
  * not there (#586, mockup, sections 1 and 2). Decorative: the row or the screen says the recipe.

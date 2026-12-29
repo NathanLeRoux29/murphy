@@ -19,7 +19,7 @@
     "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier",
     "services": "Serveurs MCP : Réglages › Services (ligne, liste vide, ajout refusé en http://, « Notes de test » en ligne, ses outils et badges, « Demander une validation » coupée, serveur local arrêté au démarrage avec sa dernière ligne puis connecté), outils d’un service dans la discussion (étape sans validation et ses arguments, carte, « Voir tel quel », « Fait », « Annulé », « Échec » sans « Réessayer »), description changée, « J’ai lu », retrait du serveur",
     "mises-a-jour": "Mises à jour de l’appli : Réglages › Application « À jour », nouvelle version téléchargée par « Vérifier maintenant » puis « Installer la version … », bandeau de l’accueil, explication de l’autorisation et « Pas maintenant », croix du bandeau",
-    "cuisine": "Cuisine : entrée « Cuisine » du menu des outils et son compteur, page Cuisine, « + » et « À la main », formulaire et sa ligne « Compris », écran d’une recette (parts recalculées), suppression confirmée"
+    "cuisine": "Cuisine : entrée « Cuisine » du menu des outils et son compteur, page Cuisine, « + » et « À la main », formulaire et sa ligne « Compris », écran d’une recette (parts recalculées), mode cuisine (étapes, glisser, « Pour cette étape », minuteur lancé et arrêté, « Terminé » et ses étoiles), suppression confirmée"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -188,7 +188,8 @@
       "listes",
       "reglages",
       "entrainement",
-      "voix"
+      "voix",
+      "cuisine"
     ],
     "apps/mobile/src/components/AssistantMessage.tsx": [
       "discussion",
@@ -311,11 +312,12 @@
       "gmail",
       "hors-ligne",
       "voix",
-      "reglages"
+      "reglages",
+      "cuisine"
     ],
-    "apps/mobile/src/voice/answers.ts": ["voix"],
-    "apps/mobile/src/voice/handsFree.ts": ["voix"],
-    "apps/mobile/src/voice/silence.ts": ["voix"],
+    "apps/mobile/src/voice/answers.ts": ["voix", "cuisine"],
+    "apps/mobile/src/voice/handsFree.ts": ["voix", "cuisine"],
+    "apps/mobile/src/voice/silence.ts": ["voix", "cuisine"],
     "apps/mobile/src/voice/useHandsFree.ts": ["voix"],
     "apps/mobile/src/voice/useSpeechMouth.ts": ["voix"],
     "apps/mobile/src/voice/useVoiceRecorder.ts": ["*"],
@@ -901,6 +903,10 @@
     "apps/mobile/src/app/recipes/": ["cuisine"],
     "apps/mobile/src/components/RecipeParts.tsx": ["cuisine"],
     "apps/mobile/src/components/RecipeSheets.tsx": ["cuisine"],
+    "apps/mobile/src/components/CookingParts.tsx": ["cuisine"],
+    "apps/mobile/src/format/cooking.ts": ["cuisine"],
+    "apps/mobile/src/voice/cookingVoice.ts": ["cuisine"],
+    "apps/mobile/src/voice/useCookingVoice.ts": ["cuisine"],
     "apps/mobile/src/format/lists.ts": [
       "discussion",
       "sources",
@@ -920,7 +926,7 @@
     "apps/mobile/src/format/training.ts": ["*"],
     "apps/mobile/src/app/(drawer)/training.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/LineChart.tsx": ["listes", "entrainement"],
-    "apps/mobile/src/components/StartDiscussionButton.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/StartDiscussionButton.tsx": ["listes", "entrainement", "cuisine"],
     "apps/mobile/src/components/TrainingHistory.tsx": ["listes", "entrainement"],
     "apps/mobile/src/app/progress/": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingProgress.tsx": ["listes", "entrainement"],
@@ -1007,7 +1013,7 @@
     "agenda-supprimer.yaml": 65,
     "briefing.yaml": 90,
     "conversation.yaml": 95,
-    "cuisine.yaml": 140,
+    "cuisine.yaml": 200,
     "dicter.yaml": 45,
     "documents.yaml": 80,
     "ecouter.yaml": 60,

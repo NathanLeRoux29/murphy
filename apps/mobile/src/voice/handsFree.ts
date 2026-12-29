@@ -13,7 +13,7 @@ import {
 } from './notices';
 import { MAX_DICTATION_MS } from './recording';
 import { createSilenceDetector } from './silence';
-import { SPEECH_FAILED } from './speech';
+import { SPEECH_FAILED, type SpeakOutcome } from './speech';
 import { LEVEL_POLL_MS, type VoiceRecorder } from './useVoiceRecorder';
 
 /** What Murphy says once a card is confirmed aloud (mockup, section 4). */
@@ -126,8 +126,8 @@ export type ReplyOutcome =
   | { kind: 'stopped' }
   | { kind: 'failed'; notice: string; reading?: Promise<SpeakOutcome> | undefined };
 
-/** How a reading aloud ended. */
-export type SpeakOutcome = 'done' | 'stopped' | 'failed';
+/** How a reading aloud ended (`speech.ts`). */
+export type { SpeakOutcome } from './speech';
 
 /**
  * How a decision said aloud ended: `decided` as said, `elsewhere` when the cards turned out

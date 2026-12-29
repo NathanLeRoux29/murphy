@@ -1,11 +1,11 @@
 import type { LucideIcon } from 'lucide-react-native';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, spacing } from '../theme';
-import { BottomSheet, SheetAction, SheetError } from './BottomSheet';
+import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, recipeColors, spacing } from '../theme';
+import { BottomSheet, SheetAction, SheetError, sheetStyles } from './BottomSheet';
 import { Icon } from './Icon';
-import { Camera, ImageIcon, Link, Pencil, Trash2 } from './icons';
+import { Camera, ImageIcon, Link, Pencil, Star, Trash2 } from './icons';
 
 /** Where a photo comes from: the camera, or the phone's photo picker. */
 export type RecipePhotoSource = 'camera' | 'gallery';
@@ -159,7 +159,64 @@ export function RecipePhotoSheet({
   );
 }
 
+export interface RecipeRateSheetProps {
+  /** The stars already given, if any. */
+  rating: number | null;
+  /** The stars are on their way: the choices wait. */
+  busy: boolean;
+  error: string | null;
+  onRate: (rating: number) => void;
+  onClose: () => void;
+}
+
+/**
+ * The proposal to rate a recipe just cooked (#588, design: « Terminé » proposes to rate it): five
+ * stars, one touch, or « Plus tard ».
+ */
+export function RecipeRateSheet({ rating, busy, error, onRate, onClose }: RecipeRateSheetProps) {
+  return (
+    <BottomSheet
+      testID="recipe-rate-sheet"
+      title="Bon appétit !"
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <Text style={sheetStyles.body}>Comment c’était ? Tes étoiles aideront à la retrouver.</Text>
+      <View style={styles.stars}>
+        {[1, 2, 3, 4, 5].map((star) => {
+          const filled = rating !== null && star <= rating;
+          return (
+            <Pressable
+              key={star}
+              accessibilityRole="button"
+              accessibilityLabel={star === 1 ? '1 étoile sur 5' : `${String(star)} étoiles sur 5`}
+              accessibilityState={{ disabled: busy, selected: rating === star }}
+              disabled={busy}
+              style={styles.star}
+              onPress={() => {
+                onRate(star);
+              }}
+            >
+              <Icon
+                icon={Star}
+                size={32}
+                color={filled ? recipeColors.star : recipeColors.starEmpty}
+                fill={filled ? recipeColors.star : 'none'}
+              />
+            </Pressable>
+          );
+        })}
+      </View>
+      <SheetError message={error} />
+      <SheetAction label="Plus tard" disabled={busy} onPress={onClose} />
+    </BottomSheet>
+  );
+}
+
 const styles = StyleSheet.create({
+  stars: { flexDirection: 'row', justifyContent: 'center' },
+  star: { minWidth: 52, minHeight: 52, alignItems: 'center', justifyContent: 'center' },
   meta: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,

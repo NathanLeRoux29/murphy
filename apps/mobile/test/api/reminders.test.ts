@@ -133,6 +133,22 @@ describe('les annulations', () => {
     expect(callAt(calls, 0).init.body).toBeUndefined();
   });
 
+  it('lance un minuteur par POST /timers, avec son libellé et sa durée (#588)', async () => {
+    const { client, calls } = setup(() => json(timer, 201));
+    const created = await client.createTimer({ label: 'Pâtes', durationMs: 300_000 });
+    expect(created).toEqual(timer);
+    expect(callAt(calls, 0).init.method).toBe('POST');
+    expect(pathOf(callAt(calls, 0))).toBe('/timers');
+    expect(bodyOf(callAt(calls, 0))).toEqual({ label: 'Pâtes', durationMs: 300_000 });
+  });
+
+  it('refuse un minuteur lancé qui revient en 200 au lieu de 201', async () => {
+    const { client } = setup(() => json(timer));
+    await expect(client.createTimer({ label: 'Pâtes', durationMs: 300_000 })).rejects.toThrow(
+      ApiError,
+    );
+  });
+
   it('arrête un minuteur sans corps', async () => {
     const { client, calls } = setup(() => json(timer));
     await client.cancelTimer(TIMER_ID);

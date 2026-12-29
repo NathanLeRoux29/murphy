@@ -1,8 +1,10 @@
 # La page Cuisine, à la main (#586) : le menu des outils ouvre la Cuisine ; le « + » et « À la
 # main » ouvrent le formulaire, dont la ligne « Compris » montre comment chaque ingrédient est
 # lu ; « Garder » ouvre la recette, dont les quantités se recalculent pour 2 parts sans toucher à
-# la recette gardée ; la page la montre, le compteur du menu des outils la compte, puis elle est
-# supprimée après confirmation. Le mode cuisine viendra avec #588 ; les cartes de Murphy avec #587.
+# la recette gardée ; « Cuisiner » ouvre le mode cuisine pour ces 2 parts (#588) : une étape par
+# écran, le glissement, « Pour cette étape », un minuteur lancé puis arrêté, « Terminé » et ses
+# étoiles ; la page la montre, le compteur du menu des outils la compte, puis elle est supprimée
+# après confirmation. La voix ne se teste pas ici ; les cartes de Murphy viendront avec #587.
 # Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
 appId: dev.murphy.app
 name: Cuisine
@@ -95,6 +97,69 @@ env:
 - assertVisible: 125 g
 - assertVisible: 25 cl
 - takeScreenshot: cuisine-recette-2-parts
+
+# « Cuisiner » : le mode cuisine, pour les 2 parts choisies, une étape par écran.
+- tapOn: Cuisiner
+- extendedWaitUntil:
+    visible:
+      id: cook-step
+    timeout: 10000
+- assertVisible: Pancakes de test · 2 parts
+- assertVisible: Étape 1 sur 2
+- assertVisible: Melanger la farine et les oeufs\.
+- assertVisible: Pour cette étape
+- assertVisible: 125 g de farine
+- assertVisible: 2 oeufs
+- takeScreenshot: cuisine-mode-etape-1
+
+# Un glissement vers la gauche passe à l'étape suivante, « Précédent » revient.
+- swipe:
+    from:
+      id: cook-step
+    direction: LEFT
+- extendedWaitUntil:
+    visible: Étape 2 sur 2
+    timeout: 10000
+- tapOn: Précédent
+- extendedWaitUntil:
+    visible: Étape 1 sur 2
+    timeout: 10000
+- tapOn: Suivant
+- extendedWaitUntil:
+    visible: Étape 2 sur 2
+    timeout: 10000
+- assertVisible: Cuire 2 min de chaque cote\.
+
+# Le minuteur de l'étape : lancé, son compte à rebours, puis arrêté.
+- tapOn: Lancer 2 min
+- extendedWaitUntil:
+    visible:
+      id: cook-timer
+    timeout: 10000
+- assertVisible:
+    id: cook-timer-countdown
+    text: '0[12]:\d\d'
+- takeScreenshot: cuisine-mode-minuteur
+- tapOn: Arrêter
+- extendedWaitUntil:
+    notVisible:
+      id: cook-timer
+    timeout: 10000
+
+# « Terminé » ferme le mode cuisine, et la recette propose ses étoiles.
+- tapOn: Terminé
+- extendedWaitUntil:
+    visible:
+      id: recipe-rate-sheet
+    timeout: 15000
+- takeScreenshot: cuisine-mode-etoiles
+- tapOn: 4 étoiles sur 5
+- extendedWaitUntil:
+    notVisible:
+      id: recipe-rate-sheet
+    timeout: 10000
+- assertVisible:
+    id: recipe-content
 
 # La page montre la recette, et le menu des outils la compte.
 - tapOn: Retour à la Cuisine

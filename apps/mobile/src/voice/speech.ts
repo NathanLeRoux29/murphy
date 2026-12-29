@@ -6,6 +6,9 @@ import { create } from 'zustand';
 import { currentSettings } from '../api';
 import { speechSource, type SpeechSource } from '../api/voice';
 
+/** How a reading aloud ended. */
+export type SpeakOutcome = 'done' | 'stopped' | 'failed';
+
 /** A reply the voice could not read: said under the field (#414). */
 export const SPEECH_FAILED = 'Murphy ne peut pas lire cette réponse à voix haute pour l’instant.';
 
@@ -260,3 +263,38 @@ export const useSpeechStore = createSpeechStore({
   source: (text, voice) => speechSource(currentSettings(), text, voice),
   appState: AppState,
 });
+
+/** How many readings the voice modes asked for (hands-free, cooking): each one has its own key. */
+let readings = 0;
+
+/** A new key for a reading of a voice mode. */
+export function readingKey(): string {
+  readings += 1;
+  return `voice-${String(readings)}`;
+}
+
+/** Resolves once the reading `key` is over: read to its end, stopped, or failed. */
+export function whenRead(key: string): Promise<SpeakOutcome> {
+  const outcome = (state: { reading: string | null; notice: string | null }): SpeakOutcome =>
+    state.notice !== null ? 'failed' : state.reading === null ? 'done' : 'stopped';
+  if (useSpeechStore.getState().reading !== key) {
+    return Promise.resolve(outcome(useSpeechStore.getState()));
+  }
+  return new Promise((resolve) => {
+    const unsubscribe = useSpeechStore.subscribe((state) => {
+      if (state.reading === key) return;
+      unsubscribe();
+      resolve(outcome(state));
+    });
+  });
+}
+
+/**
+ * Reads `text` aloud with the voice of the app, and resolves at its end: the hands-free mode
+ * (#415) and the cooking mode (#588) speak this way.
+ */
+export function speak(text: string): Promise<SpeakOutcome> {
+  const key = readingKey();
+  useSpeechStore.getState().read(key, text);
+  return whenRead(key);
+}

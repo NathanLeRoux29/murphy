@@ -127,10 +127,17 @@ describe('écran d’une recette', () => {
     ).toBeOnTheScreen();
   });
 
-  it('n’a pas encore de bouton « Cuisiner » : le mode cuisine viendra avec #588', async () => {
+  it('garde « Cuisiner » en bas de l’écran, qui ouvre le mode cuisine aux parts choisies (#588)', async () => {
     await openRecipe();
+    // Hors de la liste qui défile : toujours visible.
+    expect(
+      within(screen.getByTestId('recipe-content')).queryByRole('button', { name: 'Cuisiner' }),
+    ).toBeNull();
 
-    expect(screen.queryByRole('button', { name: 'Cuisiner' })).toBeNull();
+    await press('Une part de moins');
+    await press('Cuisiner');
+
+    expect(await screen.findByText(`${CURRY.title} · 3 parts`)).toBeOnTheScreen();
   });
 
   it('recalcule les quantités pour les parts choisies, en violet, sans toucher à la recette', async () => {

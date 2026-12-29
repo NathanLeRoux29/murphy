@@ -242,6 +242,11 @@ export default function RootLayout() {
             options={{ headerShown: false }}
           />
           <Stack.Screen
+            name="recipes/[id]/cook"
+            // Le mode cuisine dessine son en-tête : la croix, le titre et les parts, le haut-parleur.
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="recipes/edit"
             // Le formulaire dessine son en-tête : la croix, son titre et « Garder ».
             options={{ headerShown: false }}
