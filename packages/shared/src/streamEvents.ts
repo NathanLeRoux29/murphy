@@ -4,6 +4,7 @@ import { displayTextSchema, toolNameSchema } from './display';
 import { isKnownMemoryEventKind, memoryEventSchema } from './memory';
 import { isVisibleText } from './text';
 import { listToolResultSchema } from './lists';
+import { recipeToolResultSchema } from './recipeCards';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
 import { activityDetailSchema } from './mcp';
@@ -73,12 +74,14 @@ const toolResultEventSchema = z.object({
    * without such a result, and read as absent from a card this version cannot read — one a
    * newer server sends, say. The bubble survives it. `reminder` and `timer` hold the cards of
    * the reminders and the timers (`reminderToolResultSchema`, `timerToolResultSchema`) the same
-   * way, and `mail` the card of the mails Murphy shows (`mailCardResultSchema`).
+   * way, `mail` the card of the mails Murphy shows (`mailCardResultSchema`), and `recipe` the card
+   * of Murphy's tool of the notebook of recipes (`recipeToolResultSchema`).
    */
   list: listToolResultSchema.optional().catch(undefined),
   reminder: reminderToolResultSchema.optional().catch(undefined),
   timer: timerToolResultSchema.optional().catch(undefined),
   mail: mailCardResultSchema.optional().catch(undefined),
+  recipe: recipeToolResultSchema.optional().catch(undefined),
   /** The line under the bubble (`activityEntrySchema`), read with tolerance. */
   detail: activityDetailSchema.optional().catch(undefined),
 });

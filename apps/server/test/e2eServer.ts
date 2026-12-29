@@ -63,6 +63,7 @@ import {
   type StreamScenario,
 } from './fakeLlm.js';
 import { fakePageReader } from './fakePageReader.js';
+import { fakeRecipeReader } from './fakeRecipeReader.js';
 import { type FakeRunner, startFakeRunner } from './fakeRunner.js';
 import { e2eAppUpdateRoutes } from './e2eAppUpdates.js';
 import { gmailReadScenario, gmailWriteScenario, joinDevisPdf } from './e2eGmail.js';
@@ -1599,11 +1600,12 @@ export async function startE2eServer({
         MCP_RUNNER_TOKEN: runner.token,
         APP_UPDATES_DIR: appUpdatesDir,
       },
-      // The web, GitHub, Google and the daily rates come from fakes too: the flows never reach
-      // SearXNG, any web page, GitHub, Google nor the site of the ECB. The test write tool
-      // covers the confirmation of an action; never offered in production.
+      // The web, the recipes of pages, GitHub, Google and the daily rates come from fakes too: the
+      // flows never reach SearXNG, any web page or photo, GitHub, Google nor the site of the ECB.
+      // The test write tool covers the confirmation of an action; never offered in production.
       {
         web: { search: e2eSearch(searchDelayMs), reader: fakePageReader().reader },
+        recipeReader: fakeRecipeReader().reader,
         githubApiUrl: github.url,
         googleOAuthUrl: google.oauthUrl,
         googleApiUrl: google.apiUrl,

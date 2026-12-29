@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakePageReader } from '../../test/fakePageReader.js';
+import { fakeRecipeReader } from '../../test/fakeRecipeReader.js';
 import { FAKE_SEARCH_RESULTS, fakeSearxng } from '../../test/fakeSearxng.js';
 import { toolContext } from '../../test/toolContext.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
@@ -183,6 +184,28 @@ describe('createProductionTools', () => {
       'training_pain_update',
       'report_issue',
     ]);
+  });
+
+  it('adds the three tools of the notebook of recipes, after the training, when given their services', () => {
+    const recipes = {
+      reader: fakeRecipeReader().reader,
+      photos: { save: vi.fn(), removeRecipe: vi.fn() },
+      log: { warn: vi.fn() },
+    };
+    const names = createProductionTools({ recipes })
+      .all()
+      .map((tool) => tool.name);
+    expect(names.slice(names.indexOf('training_pain_update'))).toEqual([
+      'training_pain_update',
+      'recipes',
+      'recipes_save',
+      'recipes_delete',
+    ]);
+    expect(
+      createProductionTools({})
+        .all()
+        .map((tool) => tool.name),
+    ).not.toContain('recipes');
   });
 
   it('adds the web tools when they are given their services, and runs them on them', async () => {

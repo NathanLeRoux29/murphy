@@ -448,8 +448,10 @@ async function proposeInTurn(
   } catch {
     // The stream is broken: nothing listens any more. The card shows on reload.
   }
+  // A note without any key has nothing to say: the model reads the proposal alone.
+  const said = note !== undefined && Object.keys(note as object).length > 0;
   return {
     ok: true,
-    value: note === undefined ? ACTION_PROPOSED : `${ACTION_PROPOSED} ${JSON.stringify(note)}`,
+    value: said ? `${ACTION_PROPOSED} ${JSON.stringify(note)}` : ACTION_PROPOSED,
   };
 }

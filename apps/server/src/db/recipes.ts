@@ -125,6 +125,11 @@ export interface RecipeStore {
    */
   list(filters: RecipeListQuery): RecipeSummary[];
   count(): number;
+  /**
+   * The title, the address of the page (`null` but for a link) and the date of every recipe, in
+   * the order they were added: what Murphy compares a recipe to keep with (« Déjà dans le carnet »).
+   */
+  origins(): { id: string; title: string; url: string | null; createdAt: string }[];
   /** A recipe, whole; `undefined` when there is none. */
   get(id: string): Recipe | undefined;
   /** A recipe created, checked by the shared schemas; refused when the notebook is full. */
@@ -266,6 +271,19 @@ export function createRecipeStore(
         .map(toSummary);
     },
     count: recipeCount,
+    origins() {
+      return db
+        .select({
+          id: recipes.id,
+          title: recipes.title,
+          url: recipes.sourceUrl,
+          createdAt: recipes.createdAt,
+        })
+        .from(recipes)
+        .orderBy(asc(recipes.createdAt), asc(recipes.id))
+        .all()
+        .map((row) => ({ ...row, createdAt: iso(row.createdAt) }));
+    },
     get(id) {
       const row = findRow(id);
       return row === undefined ? undefined : toRecipe(row);

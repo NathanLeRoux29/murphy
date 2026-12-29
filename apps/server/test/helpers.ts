@@ -16,6 +16,12 @@ import { createProductionTools } from '../src/tools/production.js';
 import { createToolRegistry, type ToolDefinition } from '../src/tools/registry.js';
 import type { WebSearchServices } from '../src/tools/webSearch.js';
 import type { Network } from '../src/web/network.js';
+import type { RecipeReader } from '../src/web/recipe.js';
+import {
+  createRecipePhotoFiles,
+  createRecipePhotos,
+  type RecipePhotos,
+} from '../src/recipes/photos.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
@@ -48,6 +54,13 @@ export interface TestAppOverrides {
   documentTimers?: Timers;
   /** The services of web search, fakes only: given, the model is offered `web_search`. */
   web?: WebSearchServices;
+  /**
+   * The reader of the recipes of pages, a fake only: given, the model is offered the tools of the
+   * notebook of recipes, their photos kept in `recipePhotosDir`.
+   */
+  recipeReader?: RecipeReader;
+  /** The photos of the dishes, shared by the routes and the tools; by default made on `recipePhotosDir`. */
+  recipePhotos?: RecipePhotos;
   /** Tools offered besides those of production: the test write tool, say. */
   extraTools?: readonly ToolDefinition[];
   /**
@@ -133,8 +146,21 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   const documentsDir = overrides.documentsDir ?? temporaryAttachmentsDir('documents');
   const recipePhotosDir = overrides.recipePhotosDir ?? temporaryAttachmentsDir('recipes');
   const dataDir = overrides.dataDir ?? temporaryDataDir();
-  // The calendar reports in the app's log, which comes with the app: nothing is read before.
+  // The calendar and the photos of the dishes report in the app's log, which comes with the app:
+  // nothing is read before.
   const built: { app?: FastifyInstance } = {};
+  const appLog = {
+    warn: (details: object, message: string) => built.app?.log.warn(details, message),
+    info: (details: object, message: string) => built.app?.log.info(details, message),
+  };
+  // One pair of rows and files for the photos of the dishes: the routes' and the tools'.
+  const recipePhotos =
+    overrides.recipePhotos ??
+    createRecipePhotos({
+      db,
+      files: createRecipePhotoFiles(recipePhotosDir, { log: appLog }),
+      log: appLog,
+    });
   const calendar =
     config.google === null || overrides.google === undefined
       ? undefined
@@ -153,11 +179,21 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     db,
     photosDir,
     documentsDir,
-    recipePhotosDir,
+    recipePhotos,
     dataDir,
     llm: overrides.llm ?? stubLlm(),
     tools: createToolRegistry([
-      ...createProductionTools({ web: overrides.web }).all(),
+      ...createProductionTools({
+        web: overrides.web,
+        recipes:
+          overrides.recipeReader === undefined
+            ? undefined
+            : {
+                reader: overrides.recipeReader,
+                photos: recipePhotos,
+                log: appLog,
+              },
+      }).all(),
       ...(overrides.extraTools ?? []),
     ]),
     ...(calendar === undefined ? {} : { calendar }),

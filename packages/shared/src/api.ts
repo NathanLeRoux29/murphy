@@ -6,6 +6,7 @@ import { documentSchema, MAX_ATTACHMENTS_PER_MESSAGE } from './documents';
 import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
+import { recipeToolResultSchema } from './recipeCards';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
 import { activityDetailSchema, MAX_MCP_LAST_LINE_LENGTH } from './mcp';
@@ -38,13 +39,15 @@ export const activityEntrySchema = z.object({
    * from a bubble without such a result, and read as absent from a card this version cannot
    * read — one a newer server saved, say. Like `memory`, the bubble survives it. `reminder` and
    * `timer` keep the cards of the reminders and the timers (`reminderToolResultSchema`,
-   * `timerToolResultSchema`) the same way, and `mail` the card of the mails Murphy shows
-   * (`mailCardResultSchema`).
+   * `timerToolResultSchema`) the same way, `mail` the card of the mails Murphy shows
+   * (`mailCardResultSchema`), and `recipe` the card of Murphy's tool of the notebook of recipes
+   * (`recipeToolResultSchema`).
    */
   list: listToolResultSchema.optional().catch(undefined),
   reminder: reminderToolResultSchema.optional().catch(undefined),
   timer: timerToolResultSchema.optional().catch(undefined),
   mail: mailCardResultSchema.optional().catch(undefined),
+  recipe: recipeToolResultSchema.optional().catch(undefined),
   /**
    * A short line under the bubble: the arguments of a tool of a service, in one line (« query :
    * vélo »). Read with tolerance: one this version cannot read reads as none.

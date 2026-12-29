@@ -158,7 +158,7 @@ describe('the events of the sessions of the training (#337)', () => {
 
     it('ties the event created to its session, once, whatever the attempts', async () => {
       const { result, action } = await bench.call(creation(gymId));
-      expect(result).toEqual({ ok: true, value: `${ACTION_PROPOSED} {}` });
+      expect(result).toEqual({ ok: true, value: ACTION_PROPOSED });
       expect(await bench.confirm(action)).toMatchObject({ ok: true });
       const eventId = eventIdForAction(action?.id ?? '');
       expect(bench.db.training.getSession(gymId)?.calendarEventId).toBe(eventId);

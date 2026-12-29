@@ -24,7 +24,7 @@ import { greetingRoutes } from './routes/greetings.js';
 import { healthRoutes } from './routes/health.js';
 import { listRoutes } from './routes/lists.js';
 import { recipeRoutes } from './routes/recipes.js';
-import { createRecipePhotoFiles, createRecipePhotos } from './recipes/photos.js';
+import type { RecipePhotos } from './recipes/photos.js';
 import { mailAlertRoutes } from './routes/mailAlerts.js';
 import { mcpRoutes } from './routes/mcp.js';
 import { createRunnerClient } from './mcp/runnerClient.js';
@@ -95,10 +95,11 @@ export interface AppDeps {
    */
   documentsDir: string;
   /**
-   * The folder of the photos of the dishes (`murphy.recipes/` next to `murphy.sqlite` in
-   * production): created at startup, readable by the server alone.
+   * The photos of the dishes (files in `murphy.recipes/` next to `murphy.sqlite` in production),
+   * one pair of rows and files that the routes share with the tools of the notebook: the folder is
+   * prepared at startup, readable by the server alone.
    */
-  recipePhotosDir: string;
+  recipePhotos: RecipePhotos;
   /**
    * The data folder of the server, the folder of the base (`/data` in the image): the drawings of
    * the catalog lie in its `exercises/`, written by `exercises:import`.
@@ -241,11 +242,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     timers: deps.documentTimers ?? systemTimers,
     log: app.log,
   });
-  const recipePhotos = createRecipePhotos({
-    db: deps.db,
-    files: createRecipePhotoFiles(deps.recipePhotosDir, { log: app.log }),
-    log: app.log,
-  });
+  const { recipePhotos } = deps;
   const activeReplies = new ActiveReplies();
   // A reply frees its lock at `done`, before its title is generated: the titles have their own registry.
   const titles = new TitleGenerations();

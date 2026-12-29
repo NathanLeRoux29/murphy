@@ -4,6 +4,7 @@ import {
   type ActivityEntry,
   type ListToolResult,
   type MailCardResult,
+  type RecipeToolResult,
   type ReminderToolResult,
   type TimerToolResult,
   type ToolResultState,
@@ -17,6 +18,7 @@ interface ToolResultCards {
   reminder?: ReminderToolResult;
   timer?: TimerToolResult;
   mail?: MailCardResult;
+  recipe?: RecipeToolResult;
 }
 
 /** The bubble texts when a tool's wording gives nothing to show. */
@@ -94,6 +96,7 @@ export class ReplyActivity {
     if (cards?.reminder !== undefined) entry.reminder = cards.reminder;
     if (cards?.timer !== undefined) entry.timer = cards.timer;
     if (cards?.mail !== undefined) entry.mail = cards.mail;
+    if (cards?.recipe !== undefined) entry.recipe = cards.recipe;
     return entry.label;
   }
 

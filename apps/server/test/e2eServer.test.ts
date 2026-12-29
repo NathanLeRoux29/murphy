@@ -534,6 +534,9 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'timers',
       // The others of the training wait for its reading (#524).
       'training_read',
+      'recipes',
+      'recipes_save',
+      'recipes_delete',
       'calendar_events',
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,
