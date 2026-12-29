@@ -4,6 +4,7 @@ import { displayTextSchema, toolNameSchema } from './display';
 import { mailCardSchema } from './mailActionCards';
 import { mcpCardSchema, mcpServiceErrorSchema } from './mcp';
 import { readEach } from './readEach';
+import { recipeActionCardSchema } from './recipeCards';
 import { trainingCardSchema } from './trainingCards';
 
 /**
@@ -58,7 +59,8 @@ const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
  * owner's agenda comes with `calendar`, the part of the card that says what will change (a
  * `calendarCardSchema`); an app that does not know it reads the detail alone, which stays
  * complete. A write of the training comes with `training`, the same way (a `trainingCardSchema`),
- * and a write in Gmail with `mail` (a `mailCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
+ * a write in Gmail with `mail` (a `mailCardSchema`), and a write in the notebook of recipes with
+ * `recipe` (a `recipeActionCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
  */
 export const actionProposalSchema = z.object({
   title: displayTextSchema,
@@ -68,6 +70,8 @@ export const actionProposalSchema = z.object({
   mail: mailCardSchema.optional(),
   /** The card of a tool of a service the owner plugged in (MCP), `mcpCardSchema`. */
   mcp: mcpCardSchema.optional(),
+  /** The card of a write in the notebook of recipes, `recipeActionCardSchema`. */
+  recipe: recipeActionCardSchema.optional(),
 });
 
 /**
@@ -79,11 +83,16 @@ const actionProposalReadSchema = actionProposalSchema.extend({
   training: trainingCardSchema.optional().catch(undefined),
   mail: mailCardSchema.optional().catch(undefined),
   mcp: mcpCardSchema.optional().catch(undefined),
+  recipe: recipeActionCardSchema.optional().catch(undefined),
 });
 
-/** What an action carried out left, for the app: « Issue #182 », and where to see it. */
+/**
+ * What an action carried out left, for the app: « Issue #182 », and where to see it; for a recipe
+ * kept in the notebook, its identifier (`recipeId`), which « Gardée dans le carnet › » opens.
+ */
 export const actionResultSchema = z.object({
   label: displayTextSchema,
+  recipeId: z.uuid().optional(),
   url: z
     .url({ protocol: /^https$/ })
     .max(MAX_ACTION_URL_LENGTH)

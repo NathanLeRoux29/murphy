@@ -9,7 +9,11 @@ import { createGoogleClients } from './google/clients.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import { documentsDirFor } from './documents/service.js';
-import { recipePhotosDirFor } from './recipes/photos.js';
+import {
+  createRecipePhotoFiles,
+  createRecipePhotos,
+  recipePhotosDirFor,
+} from './recipes/photos.js';
 import { createDocumentExtractor } from './documents/extraction.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
@@ -25,6 +29,7 @@ import { createSearxngClient } from './tools/searxng.js';
 import type { WebSearchServices } from './tools/webSearch.js';
 import { createExtractor, type ExtractionLog } from './web/extraction.js';
 import { createPageReader } from './web/pageReader.js';
+import { createRecipeReader, type RecipeReader } from './web/recipe.js';
 
 interface StopResult {
   /** The shutdown deadline was reached: some replies had not ended when the database closed. */
@@ -47,13 +52,15 @@ export interface StartOptions {
    * `report_issue` still needs `GITHUB_TOKEN` and `GITHUB_REPO`), the addresses of Google's OAuth
    * endpoints, calendar API and Gmail API (a fake Google; both still need `GOOGLE_CLIENT_ID` and
    * `GOOGLE_CLIENT_SECRET`), the daily rates of the ECB (a fake bank; the real one is the
-   * default), tools offered besides those of production (the test write tool of the end-to-end
+   * default), the reader of the recipes of pages and of their photos (a fake one; the real one is
+   * the default), tools offered besides those of production (the test write tool of the end-to-end
    * server), routes besides those of production (the test routes of the end-to-end server), and
    * the app's default options.
    */
   llm?: LlmClient;
   web?: WebSearchServices;
   rates?: CurrencyRatesService;
+  recipeReader?: RecipeReader;
   githubApiUrl?: string;
   googleOAuthUrl?: string;
   googleApiUrl?: string;
@@ -133,6 +140,24 @@ export async function startServer(
           documents: createDocumentExtractor(log),
           account: createGmailAccount(google.gmail),
         };
+  // The notebook of recipes: its tools keep the photo of a site, or erase that of a recipe
+  // deleted, in the folder of the photos of the dishes, which the app prepares before listening.
+  const recipeLog = {
+    warn: (details: object, message: string) => {
+      app?.log.warn(details, message);
+    },
+    info: (details: object, message: string) => {
+      app?.log.info(details, message);
+    },
+  };
+  const recipes = {
+    reader: options.recipeReader ?? createRecipeReader(),
+    photos: createRecipePhotos({
+      db,
+      files: createRecipePhotoFiles(recipePhotosDirFor(config.dbPath), { log: recipeLog }),
+      log: recipeLog,
+    }),
+  };
   try {
     app = await buildApp({
       config,
@@ -149,6 +174,7 @@ export async function startServer(
           calendar,
           gmail,
           rates: options.rates ?? createCurrencyRatesService({ read: createEcbRatesReader() }),
+          recipes,
           log,
           googleAppConnect: appConnectReady(config.google),
         }).all(),

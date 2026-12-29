@@ -342,6 +342,9 @@ describe('startServer', { timeout: 20_000 }, () => {
         'training_session_change',
         'training_log',
         'training_pain_update',
+        'recipes',
+        'recipes_save',
+        'recipes_delete',
       ]);
     });
 
@@ -425,6 +428,9 @@ describe('startServer', { timeout: 20_000 }, () => {
         'training_session_change',
         'training_log',
         'training_pain_update',
+        'recipes',
+        'recipes_save',
+        'recipes_delete',
         'web_search',
         'read_page',
       ]);
@@ -462,6 +468,9 @@ describe('startServer', { timeout: 20_000 }, () => {
         'training_session_change',
         'training_log',
         'training_pain_update',
+        'recipes',
+        'recipes_save',
+        'recipes_delete',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });

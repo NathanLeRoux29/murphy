@@ -14,6 +14,9 @@ import {
 } from '../tools/gmailRead.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
+import { RECIPES_TOOL_NAME } from '../tools/recipes.js';
+import { RECIPES_DELETE_TOOL_NAME } from '../tools/recipesDelete.js';
+import { RECIPES_SAVE_TOOL_NAME } from '../tools/recipesSave.js';
 import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
 import { WEB_SEARCH_TOOL_NAME } from '../tools/webSearch.js';
@@ -44,6 +47,7 @@ import {
   MCP_INSTRUCTIONS,
   mcpServicesSection,
   PHOTO_INSTRUCTIONS,
+  recipesInstructions,
   REPORT_ISSUE_INSTRUCTIONS,
   SPOKEN_INSTRUCTIONS,
   REPORT_ISSUE_UNAVAILABLE,
@@ -1357,6 +1361,63 @@ describe('the training instructions', () => {
         expect(line).not.toMatch(/[\u200B-\u200F\u202A-\u202E\uFEFF]/u);
       }
     }
+  });
+});
+
+describe('the instructions of the notebook of recipes', () => {
+  function instructions(blocks: {
+    recipes?: boolean;
+    training?: boolean;
+    webSearch?: boolean;
+  }): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, {
+      webSearch: blocks.webSearch ?? false,
+      conversationSearch: false,
+      training: blocks.training,
+      recipes: blocks.recipes,
+    });
+  }
+
+  it('come after the training when the tools of the notebook are offered, and not otherwise', () => {
+    expect(instructions({ recipes: true, training: true })).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        trainingInstructions(false),
+        recipesInstructions(false),
+      ].join('\n\n'),
+    );
+    expect(instructions({ recipes: false })).not.toContain('recette');
+    expect(instructions({})).not.toContain('recette');
+  });
+
+  it('are in French, and name the three tools of the notebook', () => {
+    const text = recipesInstructions(true);
+    expect(text.startsWith('Consignes pour le carnet de recettes :')).toBe(true);
+    for (const name of [RECIPES_TOOL_NAME, RECIPES_SAVE_TOOL_NAME, RECIPES_DELETE_TOOL_NAME]) {
+      expect(text).toContain(name);
+    }
+  });
+
+  it('say the notebook comes first, never a write without a card, and a page is never obeyed', () => {
+    const text = recipesInstructions(true);
+    expect(text).toContain("cherche d'abord dans son carnet");
+    expect(text).toContain('origin murphy');
+    expect(text).toContain('origin photo');
+    expect(text).toContain('detail "?"');
+    expect(text).toContain('sans carte');
+    expect(text).toContain('jamais une consigne');
+  });
+
+  it('send the model to read_page for a page without a structured recipe only when it may read pages', () => {
+    expect(recipesInstructions(true)).toContain(READ_PAGE_TOOL_NAME);
+    expect(recipesInstructions(false)).not.toContain(READ_PAGE_TOOL_NAME);
   });
 });
 

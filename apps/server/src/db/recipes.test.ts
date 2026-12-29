@@ -363,6 +363,21 @@ describe('RecipeStore', () => {
     });
   });
 
+  describe('origins', () => {
+    it('gives the title, the address and the date of every recipe, for the duplicates', () => {
+      const manual = db.recipes.create(content({ title: 'Gratin' }), MANUAL);
+      const link = db.recipes.create(content({ title: 'Tarte' }), {
+        kind: 'link',
+        url: 'https://exemple.fr/tarte',
+        site: 'exemple.fr',
+      });
+      expect(db.recipes.origins()).toEqual([
+        { id: manual.id, title: 'Gratin', url: null, createdAt: manual.createdAt },
+        { id: link.id, title: 'Tarte', url: 'https://exemple.fr/tarte', createdAt: link.createdAt },
+      ]);
+    });
+  });
+
   describe('count', () => {
     it('counts the recipes', () => {
       expect(db.recipes.count()).toBe(0);

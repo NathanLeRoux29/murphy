@@ -29,7 +29,7 @@ interface ReadPageServices {
   storedSourceUrls?: StoredSourceUrls | undefined;
 }
 
-const noStoredSources: StoredSourceUrls = () => [];
+export const noStoredSources: StoredSourceUrls = () => [];
 
 // An http or https address without credentials. Its length is checked by `execute`, which tells
 // the model why it refuses one too long.
@@ -48,7 +48,7 @@ function urlOf(args: unknown): string {
  * The address as the URL parser writes it, without its anchor: what the tool reads, and what the
  * source keeps. An anchor the model chose could carry words of the conversation to the page.
  */
-function canonicalUrl(url: string): string {
+export function canonicalUrl(url: string): string {
   const parsed = new URL(url);
   parsed.hash = '';
   return parsed.href;
@@ -113,7 +113,7 @@ function alreadyRead(number: number | undefined): string {
 }
 
 /** Whether the owner wrote the address in one of the conversation's messages (`sourceKey`). */
-function ownerWrote(url: string, { db, conversationId }: ToolContext): boolean {
+export function ownerWrote(url: string, { db, conversationId }: ToolContext): boolean {
   const key = sourceKey(url);
   return db.messages
     .userContents(conversationId)
@@ -124,9 +124,14 @@ function ownerWrote(url: string, { db, conversationId }: ToolContext): boolean {
  * Whether the tool may open the address: a result of a web search of this reply, a source stored
  * by an earlier reply of the conversation, or an address the owner wrote in one of its messages.
  * Compared as `sourceKey` does: the anchor aside, the rest identical. Never what the model or a
- * page wrote: a page cannot send Murphy to an address of its choosing.
+ * page wrote: a page cannot send Murphy to an address of its choosing. The rule of the addresses of
+ * `recipes_save` too.
  */
-function isAllowed(url: string, context: ToolContext, storedSourceUrls: StoredSourceUrls): boolean {
+export function isAllowed(
+  url: string,
+  context: ToolContext,
+  storedSourceUrls: StoredSourceUrls,
+): boolean {
   const { db, conversationId, sources } = context;
   if (sources.isSearchResult(url)) return true;
   const key = sourceKey(url);

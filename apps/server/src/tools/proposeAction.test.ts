@@ -586,6 +586,11 @@ describe('a write tool called by the model', () => {
     });
   });
 
+  it('adds nothing for a note without any key: it has nothing to say', async () => {
+    const definition: ToolDefinition = { ...createTestWriteTool(), proposedNote: () => ({}) };
+    expect(await call(NOTE, definition)).toEqual({ ok: true, value: ACTION_PROPOSED });
+  });
+
   it('builds the note from the arguments of the card as well as from the card', async () => {
     let seen: unknown;
     const definition: ToolDefinition = {

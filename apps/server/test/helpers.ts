@@ -16,6 +16,8 @@ import { createProductionTools } from '../src/tools/production.js';
 import { createToolRegistry, type ToolDefinition } from '../src/tools/registry.js';
 import type { WebSearchServices } from '../src/tools/webSearch.js';
 import type { Network } from '../src/web/network.js';
+import type { RecipeReader } from '../src/web/recipe.js';
+import { createRecipePhotoFiles, createRecipePhotos } from '../src/recipes/photos.js';
 import { startFakeLlm, type FakeLlm, type FakeLlmTimers } from './fakeLlm.js';
 
 export const TEST_TOKEN = 'a-very-long-access-token';
@@ -48,6 +50,11 @@ export interface TestAppOverrides {
   documentTimers?: Timers;
   /** The services of web search, fakes only: given, the model is offered `web_search`. */
   web?: WebSearchServices;
+  /**
+   * The reader of the recipes of pages, a fake only: given, the model is offered the tools of the
+   * notebook of recipes, their photos kept in `recipePhotosDir`.
+   */
+  recipeReader?: RecipeReader;
   /** Tools offered besides those of production: the test write tool, say. */
   extraTools?: readonly ToolDefinition[];
   /**
@@ -157,7 +164,20 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     dataDir,
     llm: overrides.llm ?? stubLlm(),
     tools: createToolRegistry([
-      ...createProductionTools({ web: overrides.web }).all(),
+      ...createProductionTools({
+        web: overrides.web,
+        recipes:
+          overrides.recipeReader === undefined
+            ? undefined
+            : {
+                reader: overrides.recipeReader,
+                photos: createRecipePhotos({
+                  db,
+                  files: createRecipePhotoFiles(recipePhotosDir),
+                  log: { warn: () => undefined, info: () => undefined },
+                }),
+              },
+      }).all(),
       ...(overrides.extraTools ?? []),
     ]),
     ...(calendar === undefined ? {} : { calendar }),

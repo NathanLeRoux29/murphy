@@ -3,10 +3,12 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   listToolResultSchema,
   mailCardResultSchema,
+  recipeToolResultSchema,
   reminderToolResultSchema,
   timerToolResultSchema,
   type ListToolResult,
   type MailCardResult,
+  type RecipeToolResult,
   type ReminderToolResult,
   type TimerToolResult,
   type ToolResultState,
@@ -98,11 +100,12 @@ export type LlmChunk =
       detail?: string;
       /** The structured result of a tool whose result is a card for the app, when it holds together:
        * the lists under `list`, the reminders under `reminder`, the timers under `timer`, the
-       * mails Murphy shows under `mail`. */
+       * mails Murphy shows under `mail`, the notebook of recipes under `recipe`. */
       list?: ListToolResult;
       reminder?: ReminderToolResult;
       timer?: TimerToolResult;
       mail?: MailCardResult;
+      recipe?: RecipeToolResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -438,6 +441,10 @@ function cardOf(run: ToolRun, output: unknown): ToolCard | undefined {
       const parsed = mailCardResultSchema.safeParse(value);
       return parsed.success ? { mail: parsed.data } : undefined;
     }
+    case 'recipe': {
+      const parsed = recipeToolResultSchema.safeParse(value);
+      return parsed.success ? { recipe: parsed.data } : undefined;
+    }
     default: {
       // Every kind has its case: a new one breaks the build here. A kind the types forbid (a
       // faulty registry) rides no card.
@@ -452,7 +459,8 @@ type ToolCard =
   | { list: ListToolResult }
   | { reminder: ReminderToolResult }
   | { timer: TimerToolResult }
-  | { mail: MailCardResult };
+  | { mail: MailCardResult }
+  | { recipe: RecipeToolResult };
 
 /** The value with every `untrusted…` key renamed to the plain one the app reads (`untrustedName` → `name`). */
 function withoutUntrustedKeys(value: unknown): unknown {
