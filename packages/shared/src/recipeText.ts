@@ -12,9 +12,9 @@ const APOSTROPHES = /[’‘ʼ`´]/gu;
 function foldInPlace(text: string): string {
   let folded = '';
   for (let index = 0; index < text.length; index++) {
-    const unit = text.charAt(index);
-    const plain = (unit.normalize('NFD').charAt(0) || unit).toLowerCase();
-    folded += plain.length === 1 ? plain : unit;
+    // The base letter of the unit, lowercased; one unit always, even for a letter whose lowercase
+    // takes two.
+    folded += text.charAt(index).normalize('NFD').charAt(0).toLowerCase().charAt(0);
   }
   return folded.replace(APOSTROPHES, "'");
 }
@@ -104,11 +104,9 @@ function quantityValue(text: string): number {
   if (mixed !== null) return Number(mixed[1]) + Number(mixed[2]) / Number(mixed[3]);
   const fraction = /^(\d+)\/(\d+)$/u.exec(text);
   if (fraction !== null) return Number(fraction[1]) / Number(fraction[2]);
-  const withVulgar = /^(\d*)\s*([¼½¾⅓⅔⅛])$/u.exec(text);
-  if (withVulgar !== null) {
-    // `Number('')` is 0: « ½ » alone.
-    return Number(withVulgar[1] ?? '') + (VULGAR_FRACTIONS[withVulgar[2] ?? ''] ?? Number.NaN);
-  }
+  const vulgar = VULGAR_FRACTIONS[text.slice(-1)];
+  // `Number('')` is 0: « ½ » alone.
+  if (vulgar !== undefined) return Number(text.slice(0, -1).trim()) + vulgar;
   return Number(text.replace(',', '.'));
 }
 

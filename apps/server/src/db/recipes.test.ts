@@ -352,6 +352,8 @@ describe('RecipeStore', () => {
         db.recipes.list(filters).map(({ title }) => title);
       expect(titles({ category: 'dessert' })).toEqual(['Tarte']);
       expect(titles({ favorites: true })).toEqual(['Curry', 'Salade']);
+      expect(titles({ favorites: false })).toEqual(['Mystère', 'Tarte']);
+      expect(titles({ again: false })).toEqual(['Curry', 'Mystère', 'Tarte']);
       expect(titles({ again: true })).toEqual(['Salade']);
       expect(titles({ maxMinutes: 30 })).toEqual(['Salade']);
       expect(titles({ maxMinutes: 60 })).toEqual(['Curry', 'Salade', 'Tarte']);

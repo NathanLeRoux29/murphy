@@ -23,7 +23,7 @@ import {
   type RecipeSource,
   type RecipeSummary,
 } from '@murphy/shared';
-import { and, asc, count, desc, eq, gte, isNotNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, isNotNull, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { DrizzleDb } from './client';
 import { recipeIngredients, recipes, recipeSteps } from './schema';
@@ -46,31 +46,30 @@ export class RecipeError extends Error {
 }
 
 export const RECIPE_NOT_FOUND = 'Recette introuvable.';
-export const RECIPES_FULL = `Le carnet est plein (${String(MAX_RECIPES)} recettes) : supprime d'abord une recette.`;
-export const INVALID_RECIPE = 'Recette invalide.';
+const RECIPES_FULL = `Le carnet est plein (${String(MAX_RECIPES)} recettes) : supprime d'abord une recette.`;
+const INVALID_RECIPE = 'Recette invalide.';
 
 /** The French message of each field of a recipe or of its marks the shared schemas refused. */
-const FIELD_MESSAGES: Readonly<Record<string, string>> = {
-  title: `Le titre doit contenir entre 1 et ${String(MAX_RECIPE_TITLE_LENGTH)} caractères.`,
-  servings: `Le nombre de parts doit être un entier de ${String(MIN_RECIPE_SERVINGS)} à ${String(MAX_RECIPE_SERVINGS)}.`,
-  prepMinutes: `Les temps de préparation et de cuisson sont des minutes entières, de 0 à ${String(MAX_RECIPE_MINUTES)}, ou null.`,
-  cookMinutes: `Les temps de préparation et de cuisson sont des minutes entières, de 0 à ${String(MAX_RECIPE_MINUTES)}, ou null.`,
-  category: 'Type de plat inconnu.',
-  ingredients: `Il faut de 1 à ${String(MAX_RECIPE_INGREDIENTS)} ingrédients, chacun avec un nom de 1 à ${String(MAX_RECIPE_INGREDIENT_NAME_LENGTH)} caractères, une unité de ${String(MAX_RECIPE_UNIT_LENGTH)} et un détail de ${String(MAX_RECIPE_DETAIL_LENGTH)} caractères au plus, et une quantité positive ou null.`,
-  steps: `Il faut de 1 à ${String(MAX_RECIPE_STEPS)} étapes, chacune de 1 à ${String(MAX_RECIPE_STEP_LENGTH)} caractères, avec une durée d'une seconde à un jour, ou null.`,
-  source: 'Origine de la recette invalide.',
-  rating: 'Les étoiles vont de 1 à 5, ou null.',
-  again: '« À refaire » doit être vrai ou faux.',
-  note: `La remarque contient ${String(MAX_RECIPE_NOTE_LENGTH)} caractères au plus.`,
-};
+const FIELD_MESSAGES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    title: `Le titre doit contenir entre 1 et ${String(MAX_RECIPE_TITLE_LENGTH)} caractères.`,
+    servings: `Le nombre de parts doit être un entier de ${String(MIN_RECIPE_SERVINGS)} à ${String(MAX_RECIPE_SERVINGS)}.`,
+    prepMinutes: `Les temps de préparation et de cuisson sont des minutes entières, de 0 à ${String(MAX_RECIPE_MINUTES)}, ou null.`,
+    cookMinutes: `Les temps de préparation et de cuisson sont des minutes entières, de 0 à ${String(MAX_RECIPE_MINUTES)}, ou null.`,
+    category: 'Type de plat inconnu.',
+    ingredients: `Il faut de 1 à ${String(MAX_RECIPE_INGREDIENTS)} ingrédients, chacun avec un nom de 1 à ${String(MAX_RECIPE_INGREDIENT_NAME_LENGTH)} caractères, une unité de ${String(MAX_RECIPE_UNIT_LENGTH)} et un détail de ${String(MAX_RECIPE_DETAIL_LENGTH)} caractères au plus, et une quantité positive ou null.`,
+    steps: `Il faut de 1 à ${String(MAX_RECIPE_STEPS)} étapes, chacune de 1 à ${String(MAX_RECIPE_STEP_LENGTH)} caractères, avec une durée d'une seconde à un jour, ou null.`,
+    rating: 'Les étoiles vont de 1 à 5, ou null.',
+    again: '« À refaire » doit être vrai ou faux.',
+    note: `La remarque contient ${String(MAX_RECIPE_NOTE_LENGTH)} caractères au plus.`,
+  }),
+);
 
 /** The French message of a refusal of the shared schemas: that of its first field, if known. */
 export function recipeIssueMessage(error: z.ZodError): string {
   for (const issue of error.issues) {
-    const field = issue.path[0];
-    if (typeof field === 'string' && field in FIELD_MESSAGES) {
-      return FIELD_MESSAGES[field] ?? INVALID_RECIPE;
-    }
+    const message = FIELD_MESSAGES.get(String(issue.path[0]));
+    if (message !== undefined) return message;
   }
   return INVALID_RECIPE;
 }
@@ -88,11 +87,13 @@ function iso(timestamp: number): string {
   return new Date(timestamp).toISOString();
 }
 
+/** The source of a row: the address and the site of a link, nothing else for the others. */
 function toSource(row: RecipeRow): RecipeSource {
-  if (row.sourceKind === 'link') {
-    return { kind: 'link', url: row.sourceUrl ?? '', site: row.sourceSite ?? '' };
-  }
-  return { kind: row.sourceKind as 'murphy' | 'photo' | 'manual' };
+  return recipeSourceSchema.parse({
+    kind: row.sourceKind,
+    url: row.sourceUrl,
+    site: row.sourceSite,
+  });
 }
 
 function toSummary(row: RecipeRow): RecipeSummary {
@@ -198,24 +199,20 @@ export function createRecipeStore(
     };
   }
 
-  /** The ingredients and the steps of a recipe, written at their places. */
+  /** The ingredients and the steps of a recipe, written at their places: one of each at least. */
   function writeLists(id: string, content: RecipeContent): void {
-    if (content.ingredients.length > 0) {
-      db.insert(recipeIngredients)
-        .values(
-          content.ingredients.map((ingredient, position) => ({
-            recipeId: id,
-            position,
-            ...ingredient,
-          })),
-        )
-        .run();
-    }
-    if (content.steps.length > 0) {
-      db.insert(recipeSteps)
-        .values(content.steps.map((step, position) => ({ recipeId: id, position, ...step })))
-        .run();
-    }
+    db.insert(recipeIngredients)
+      .values(
+        content.ingredients.map((ingredient, position) => ({
+          recipeId: id,
+          position,
+          ...ingredient,
+        })),
+      )
+      .run();
+    db.insert(recipeSteps)
+      .values(content.steps.map((step, position) => ({ recipeId: id, position, ...step })))
+      .run();
   }
 
   function contentColumns(content: RecipeContent) {
@@ -242,12 +239,12 @@ export function createRecipeStore(
     if (filters.category !== undefined) where.push(eq(recipes.category, filters.category));
     if (filters.favorites === true) where.push(gte(recipes.rating, 4));
     if (filters.favorites === false) {
-      where.push(or(sql`${recipes.rating} IS NULL`, lt(recipes.rating, 4)) ?? sql`1`);
+      where.push(sql`(${recipes.rating} IS NULL OR ${recipes.rating} < 4)`);
     }
     if (filters.again !== undefined) where.push(eq(recipes.again, filters.again));
     if (filters.maxMinutes !== undefined) {
       where.push(
-        or(isNotNull(recipes.prepMinutes), isNotNull(recipes.cookMinutes)) ?? sql`1`,
+        sql`(${recipes.prepMinutes} IS NOT NULL OR ${recipes.cookMinutes} IS NOT NULL)`,
         sql`COALESCE(${recipes.prepMinutes}, 0) + COALESCE(${recipes.cookMinutes}, 0) <= ${filters.maxMinutes}`,
       );
     }

@@ -80,6 +80,9 @@ describe('parseIngredientLine', () => {
     ['un peu de sel', ingredient(null, null, 'un peu de sel')],
     ['0 g de sucre', ingredient(null, null, '0 g de sucre')],
     ['1/0 citron', ingredient(null, null, '1/0 citron')],
+    ['2 à 1/0 tomates', ingredient(null, null, '2 à 1/0 tomates')],
+    ['250', ingredient(null, null, '250')],
+    ['İ 2 œufs', ingredient(null, null, 'İ 2 œufs')],
     ['des pommes', ingredient(null, null, 'des pommes')],
     ['', ingredient(null, null, '')],
     // The line is cleaned first.
