@@ -85,8 +85,9 @@ const UNITS: readonly (readonly [string, string])[] = [
   ['morceaux?', 'morceau'],
 ];
 
+/** A quantity, then a multiplier (« 2 x 250 ») or an interval (« 2 à 3 »), if any. */
 const LINE_START = new RegExp(
-  `^(${QUANTITY})(?:(\\s*(?:-|–|a)\\s*)(${QUANTITY}))?(?![\\p{N}/])`,
+  `^(${QUANTITY})(?:\\s*[x×]\\s*(${QUANTITY})|(\\s*(?:-|–|a)\\s*)(${QUANTITY}))?(?![\\p{N}/])`,
   'u',
 );
 
@@ -118,7 +119,8 @@ function unparsed(line: string): RecipeIngredient {
  * An ingredient read from a line: « 250 g de farine » gives `{ 250, 'g', 'farine' }`. It reads
  * decimals with a comma or a point, fractions (« 1/2 », « ½ », « 1 ½ ») and « un », « une »; a
  * closed list of units and their plurals (`UNITS`), written back in one form (« cuillères à
- * soupe » is « c. à s. »); it removes « de », « d' », « des » before the name. An interval
+ * soupe » is « c. à s. »); it removes « de », « d' », « des » before the name. A multiplier
+ * gives the product (« 2 x 250 g » is 500 g). An interval
  * (« 2 à 3 ») keeps its first value and goes whole to the detail. A unit with nothing after it is
  * the name (« 3 noix »). A line it does not understand is the name, whole, without quantity.
  */
@@ -127,7 +129,7 @@ export function parseIngredientLine(text: string): RecipeIngredient {
   const folded = foldInPlace(line);
   const start = LINE_START.exec(folded);
   if (start === null) return unparsed(line);
-  const [matched, first = '', , second] = start;
+  const [matched, first = '', factor, , second] = start;
   // « un peu de sel » is no quantity.
   if (
     (first === 'un' || first === 'une') &&
@@ -135,7 +137,7 @@ export function parseIngredientLine(text: string): RecipeIngredient {
   ) {
     return unparsed(line);
   }
-  const quantity = quantityValue(first);
+  const quantity = quantityValue(first) * (factor === undefined ? 1 : quantityValue(factor));
   if (!Number.isFinite(quantity) || quantity <= 0 || quantity > MAX_RECIPE_QUANTITY) {
     return unparsed(line);
   }
@@ -160,11 +162,15 @@ function nameAfter(line: string, folded: string, from: number): string {
   return line.slice(from + (of?.[0].length ?? 0)).trim();
 }
 
-const NUMBER = '\\d+(?:[.,]\\d+)?';
+/**
+ * A duration, folded: a number, a fraction as the ingredients read them (`QUANTITY`, without « un »)
+ * or an interval, its first value kept, then a unit of time. Never a part of a number or a fraction:
+ * the « 2 » of « 1/2 » is none.
+ */
+const NUMBER = `(?:\\d+\\s+\\d+/\\d+|\\d+\\s*${VULGAR}|\\d+/\\d+|\\d+(?:[.,]\\d+)?|${VULGAR})`;
 
-/** A duration, folded: a number (or an interval, its first value kept) and a unit of time. */
 const DURATION = new RegExp(
-  `(?<![\\p{L}\\p{N}])(${NUMBER})(?:\\s*(?:-|–|a)\\s*${NUMBER})?\\s*(heures?|h|minutes?|mins?|mn|secondes?|sec|s)(?!\\p{L})`,
+  `(?<![\\p{L}\\p{N}/¼½¾⅓⅔⅛])(${NUMBER})(?:\\s*(?:-|–|a)\\s*${NUMBER})?\\s*(heures?|h|minutes?|mins?|mn|secondes?|sec|s)(?!\\p{L})`,
   'u',
 );
 
@@ -180,7 +186,8 @@ export function stepDuration(text: string): number | null {
   const found = DURATION.exec(folded);
   if (found === null) return null;
   const [matched, number = '', unit = ''] = found;
-  const value = Number(number.replace(',', '.'));
+  const value = quantityValue(number);
+  if (!Number.isFinite(value)) return null;
   let seconds: number;
   if (unit.startsWith('h')) {
     seconds = value * 3600;

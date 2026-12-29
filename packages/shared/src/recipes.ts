@@ -189,14 +189,31 @@ export const recipeMarksSchema = z
   .strict()
   .refine((marks) => Object.keys(marks).length > 0, { error: 'One change at least.' });
 
+/** The keys of a recipe written whole. */
+const CONTENT_KEYS = Object.keys(contentFields);
+
 /**
  * The body of `PUT /recipes/:id`: the whole recipe written again by the form, or only marks — never
- * both mixed.
+ * both mixed. A body holding one key of the content is read as the whole recipe (strict: no mark
+ * beside it), any other as marks; a refusal keeps the path of the field refused, which the server
+ * names in its message. The one definition of this rule: the route reads its body through it.
  */
-export const recipeUpdateRequestSchema = z.union([
-  recipeContentSchema.strict().transform((content) => ({ kind: 'content' as const, content })),
-  recipeMarksSchema.transform((marks) => ({ kind: 'marks' as const, marks })),
-]);
+export const recipeUpdateRequestSchema = z.unknown().transform((body, context) => {
+  const refused = (error: z.ZodError) => {
+    for (const { message, path } of error.issues) {
+      context.addIssue({ code: 'custom', message, path, input: body });
+    }
+    return z.NEVER;
+  };
+  if (typeof body === 'object' && body !== null && CONTENT_KEYS.some((key) => key in body)) {
+    const content = recipeContentSchema.strict().safeParse(body);
+    return content.success
+      ? { kind: 'content' as const, content: content.data }
+      : refused(content.error);
+  }
+  const marks = recipeMarksSchema.safeParse(body);
+  return marks.success ? { kind: 'marks' as const, marks: marks.data } : refused(marks.error);
+});
 
 /** A recipe as the listing shows it: enough for its line, no ingredient nor step. */
 export const recipeSummarySchema = recipeSchema.pick({

@@ -10,6 +10,14 @@ import {
 } from '@murphy/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { buildTestApp, type TestApp } from '../../test/helpers.js';
+import {
+  buildJpeg,
+  EXIF_WITH_GPS,
+  FAKE_GPS,
+  JFIF,
+  jpegOfSize,
+  plainJpeg,
+} from '../../test/jpeg.js';
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 
@@ -26,8 +34,9 @@ const INVALID_PHOTO = 'La photo doit être une image JPEG, PNG ou WebP.';
 const PHOTO_TOO_LARGE = 'La photo dépasse 5 Mo.';
 const NOT_AN_IMAGE = 'La photo doit être envoyée en image/jpeg, image/png ou image/webp.';
 const DISK_FULL = "Le disque du serveur est plein : la photo n'a pas pu être enregistrée.";
+const PHOTO_TOO_WIDE = 'La photo dépasse 4096 px de côté.';
 
-const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 1, 2, 3, 4, 5, 6]);
+const JPEG = plainJpeg();
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 const WEBP = Buffer.concat([
   Buffer.from('RIFF', 'latin1'),
@@ -351,6 +360,33 @@ describe('recipe routes', () => {
       expect(got.headers.etag).toMatch(/^"[0-9a-f-]{36}"$/u);
     });
 
+    it('keeps a JPEG without its metadata (the GPS position first)', async () => {
+      const test = await buildTestApp();
+      const recipe = await created(test);
+      const put = await uploadPhoto(
+        test,
+        recipe.id,
+        buildJpeg({ before: [JFIF, EXIF_WITH_GPS] }),
+        'image/jpeg',
+      );
+      expect(put.statusCode).toBe(200);
+      const got = await request(test, 'GET', `/recipes/${recipe.id}/photo`);
+      expect(got.rawPayload.includes(Buffer.from(FAKE_GPS))).toBe(false);
+      for (const name of filesIn(test.recipePhotosDir)) {
+        const file = fs.readFileSync(`${test.recipePhotosDir}/${name}`);
+        expect(file.includes(Buffer.from(FAKE_GPS))).toBe(false);
+      }
+    });
+
+    it('refuses a JPEG beyond 4096 px of side, nothing kept', async () => {
+      const test = await buildTestApp();
+      const recipe = await created(test);
+      const response = await uploadPhoto(test, recipe.id, plainJpeg(4097, 8), 'image/jpeg');
+      expect(response.statusCode).toBe(400);
+      expectError(response.json(), 'invalid_request', PHOTO_TOO_WIDE);
+      expect(filesIn(test.recipePhotosDir)).toEqual([]);
+    });
+
     it('believes the bytes, never the type the client says', async () => {
       const test = await buildTestApp();
       const recipe = await created(test);
@@ -387,6 +423,11 @@ describe('recipe routes', () => {
       ['text', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'image/png'],
       ['a GIF', Buffer.from('GIF89a\u0001\u0000\u0001\u0000', 'latin1'), 'image/jpeg'],
       ['nothing', Buffer.alloc(0), 'image/jpeg'],
+      [
+        'a JPEG that is not well formed',
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 1]),
+        'image/jpeg',
+      ],
     ])('refuses %s, nothing kept', async (_label, body, type) => {
       const test = await buildTestApp();
       const recipe = await created(test);
@@ -409,7 +450,7 @@ describe('recipe routes', () => {
     it('takes a photo of 5 Mo exactly', async () => {
       const test = await buildTestApp();
       const recipe = await created(test);
-      const heaviest = Buffer.concat([JPEG, Buffer.alloc(MAX_RECIPE_PHOTO_BYTES - JPEG.length)]);
+      const heaviest = jpegOfSize(MAX_RECIPE_PHOTO_BYTES);
       const response = await uploadPhoto(test, recipe.id, heaviest, 'image/jpeg');
       expect(response.statusCode).toBe(200);
     });

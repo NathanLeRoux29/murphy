@@ -55,11 +55,14 @@ const FRACTIONS: readonly (readonly [number, string])[] = [
 
 /**
  * A quantity written in French: a comma for the decimals, two at most (« 1,5 »), and the common
- * fractions below 1 as one character (« ½ »). A missing quantity is an empty text.
+ * fractions below 1 as one character (« ½ »), never 0 for a positive one (« 0,01 »). A missing
+ * quantity is an empty text.
  */
 export function formatQuantity(quantity: number | null): string {
   if (quantity === null) return '';
   const fraction = FRACTIONS.find(([value]) => Math.abs(quantity - value) < 0.005);
   if (fraction !== undefined) return fraction[1];
-  return String(Math.round(quantity * 100) / 100).replace('.', ',');
+  const rounded = Math.round(quantity * 100) / 100;
+  // A positive quantity never shows 0: the smallest written stays.
+  return String(quantity > 0 && rounded === 0 ? 0.01 : rounded).replace('.', ',');
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Recipe, RecipePhotoType } from '@murphy/shared';
+import { MAX_PHOTO_SIDE, type Recipe, type RecipePhotoType } from '@murphy/shared';
 import {
   attachmentsDirFor,
   createAttachmentFiles,
@@ -9,6 +9,7 @@ import {
 } from '../attachments/files.js';
 import type { Db } from '../db/client.js';
 import { RECIPE_NOT_FOUND, RecipeError } from '../db/recipes.js';
+import { cleanJpeg } from '../photos/jpeg.js';
 
 /**
  * The folder of the photos of the dishes: next to the database file, named after it
@@ -53,6 +54,25 @@ export function sniffRecipePhoto(bytes: Buffer): RecipePhotoType | undefined {
     return 'image/webp';
   }
   return undefined;
+}
+
+/**
+ * A photo of a dish checked before it is kept: its type told by its first bytes
+ * (`sniffRecipePhoto`), and a JPEG copied without its metadata (the GPS position of an EXIF
+ * segment first) by `cleanJpeg`, with the largest side of the photos of the discussions. A PNG or a
+ * WebP is kept as it is. A JPEG `cleanJpeg` refuses is `invalid`, as a type the server does not
+ * take, or `too_large`.
+ */
+export function checkRecipePhoto(
+  bytes: Buffer,
+):
+  | { ok: true; type: RecipePhotoType; data: Buffer }
+  | { ok: false; reason: 'invalid' | 'too_large' } {
+  const type = sniffRecipePhoto(bytes);
+  if (type === undefined) return { ok: false, reason: 'invalid' };
+  if (type !== 'image/jpeg') return { ok: true, type, data: bytes };
+  const cleaned = cleanJpeg(bytes, MAX_PHOTO_SIDE);
+  return cleaned.ok ? { ok: true, type, data: cleaned.data } : cleaned;
 }
 
 /**
@@ -101,7 +121,7 @@ export interface RecipePhotos {
    */
   start(): Promise<void>;
   /**
-   * Keeps the photo of a recipe, its type already told by its bytes, under a new name drawn at
+   * Keeps the photo of a recipe, already checked (`checkRecipePhoto`), under a new name drawn at
    * random: the file, then the row; the photo it replaces is erased. Refused, no file kept, when
    * the recipe is not there.
    */

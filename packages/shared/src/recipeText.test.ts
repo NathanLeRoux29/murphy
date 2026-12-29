@@ -63,6 +63,11 @@ describe('parseIngredientLine', () => {
     ['1/2 citron', ingredient(0.5, null, 'citron')],
     ['½ citron', ingredient(0.5, null, 'citron')],
     ['1 ½ c. à s. de sucre', ingredient(1.5, 'c. à s.', 'sucre')],
+    // A multiplier: 2 × 250 g.
+    ['2 x 250 g de farine', ingredient(500, 'g', 'farine')],
+    ['3×100 g de beurre', ingredient(300, 'g', 'beurre')],
+    ['2 X 1/2 citron', ingredient(1, null, 'citron')],
+    ['2 x 60000 g de sel', ingredient(null, null, '2 x 60000 g de sel')],
     ['1 1/2 tasse de farine', ingredient(1.5, 'tasse', 'farine')],
     ['¾ tasse de lait', ingredient(0.75, 'tasse', 'lait')],
     ['un oignon', ingredient(1, null, 'oignon')],
@@ -110,6 +115,13 @@ describe('stepDuration', () => {
     ['Cuire 1,5 h', 5400],
     ['Cuire 1 h et demie', 5400],
     ['Cuire 10 mn', 600],
+    // Fractions, as the ingredients read them.
+    ['Cuire 1/2 heure', 1800],
+    ['Cuire ½ h', 1800],
+    ['Cuire 1 1/2 heure', 5400],
+    ['Cuire 1 ½ h', 5400],
+    ['Cuire 3/4 h', 2700],
+    ['Cuire 1/0 h', null],
     // The first duration found.
     ['Cuire 10 min, puis laisser reposer 1 h', 600],
     // An interval keeps its first value.

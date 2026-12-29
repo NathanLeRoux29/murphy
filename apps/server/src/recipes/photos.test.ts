@@ -4,9 +4,11 @@ import path from 'node:path';
 import type { RecipeContent } from '@murphy/shared';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { migrationsFolder } from '../../test/helpers.js';
+import { buildJpeg, EXIF_WITH_GPS, FAKE_GPS, JFIF, plainJpeg } from '../../test/jpeg.js';
 import { createDb, type Db } from '../db/client.js';
 import { RecipeError } from '../db/recipes.js';
 import {
+  checkRecipePhoto,
   createRecipePhotoFiles,
   createRecipePhotos,
   recipePhotosDirFor,
@@ -53,6 +55,36 @@ describe('sniffRecipePhoto', () => {
     ['a PNG signature cut short', PNG.subarray(0, 7)],
   ])('refuses %s', (_label, bytes) => {
     expect(sniffRecipePhoto(bytes)).toBeUndefined();
+  });
+});
+
+describe('checkRecipePhoto', () => {
+  it('copies a JPEG without its metadata', () => {
+    const checked = checkRecipePhoto(buildJpeg({ before: [JFIF, EXIF_WITH_GPS] }));
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    expect(checked.type).toBe('image/jpeg');
+    expect(checked.data.includes(Buffer.from(FAKE_GPS))).toBe(false);
+  });
+
+  it.each([
+    ['a PNG', PNG, 'image/png'],
+    ['a WebP', WEBP, 'image/webp'],
+  ])('keeps %s as it is', (_label, bytes, type) => {
+    expect(checkRecipePhoto(bytes)).toEqual({ ok: true, type, data: bytes });
+  });
+
+  it('refuses a JPEG that is not well formed, as a type it does not take', () => {
+    expect(checkRecipePhoto(JPEG)).toEqual({ ok: false, reason: 'invalid' });
+    expect(checkRecipePhoto(Buffer.from('GIF89a', 'latin1'))).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+  });
+
+  it('refuses a JPEG beyond 4096 px of side, as the photos of the discussions', () => {
+    expect(checkRecipePhoto(plainJpeg(4097, 8))).toEqual({ ok: false, reason: 'too_large' });
+    expect(checkRecipePhoto(plainJpeg(4096, 8)).ok).toBe(true);
   });
 });
 

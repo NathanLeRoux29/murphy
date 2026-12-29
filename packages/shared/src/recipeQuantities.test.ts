@@ -72,6 +72,9 @@ describe('formatQuantity', () => {
     [1.333333, '1,33'],
     [3.0, '3'],
     [1000, '1000'],
+    // A positive quantity never shows 0.
+    [0.001, '0,01'],
+    [0.004, '0,01'],
   ])('%s → %s', (quantity, expected) => {
     expect(formatQuantity(quantity)).toBe(expected);
   });

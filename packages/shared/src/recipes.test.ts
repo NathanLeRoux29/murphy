@@ -224,6 +224,18 @@ describe('recipeUpdateRequestSchema', () => {
     expect(recipeUpdateRequestSchema.safeParse(null).success).toBe(false);
   });
 
+  it('tells the field refused, whole recipe or marks', () => {
+    const whole = recipeUpdateRequestSchema.safeParse({ ...content, servings: 0 });
+    expect(whole.error?.issues[0]?.path).toEqual(['servings']);
+    const marks = recipeUpdateRequestSchema.safeParse({ rating: 6 });
+    expect(marks.error?.issues[0]?.path).toEqual(['rating']);
+  });
+
+  it('reads a body with one key of the content as a whole recipe', () => {
+    const partial = recipeUpdateRequestSchema.safeParse({ title: 'Dal', rating: 4 });
+    expect(partial.error?.issues[0]?.path).toEqual(['servings']);
+  });
+
   it('refuses a whole recipe with marks mixed in', () => {
     expect(recipeUpdateRequestSchema.safeParse({ ...content, rating: 4 }).success).toBe(false);
   });

@@ -1,10 +1,11 @@
 import {
+  MAX_PHOTO_SIDE,
   MAX_RECIPE_PHOTO_BYTES,
   MAX_RECIPE_TITLE_LENGTH,
   RECIPE_PHOTO_TYPES,
   recipeContentSchema,
   recipeListQuerySchema,
-  recipeMarksSchema,
+  recipeUpdateRequestSchema,
   type Recipe,
   type RecipeCountResponse,
   type RecipeListResponse,
@@ -13,7 +14,7 @@ import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import { RECIPE_NOT_FOUND, RecipeError, recipeIssueMessage } from '../db/recipes.js';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
-import { RecipePhotoFileError, sniffRecipePhoto, type RecipePhotos } from '../recipes/photos.js';
+import { checkRecipePhoto, RecipePhotoFileError, type RecipePhotos } from '../recipes/photos.js';
 import { parseId } from './params.js';
 
 interface RecipeRoutesOptions {
@@ -26,6 +27,7 @@ const INVALID_FILTERS = `Filtres invalides : une recherche de ${String(MAX_RECIP
 const INVALID_PHOTO = 'La photo doit être une image JPEG, PNG ou WebP.';
 const PHOTO_TOO_LARGE = `La photo dépasse ${String(MAX_RECIPE_PHOTO_BYTES / (1024 * 1024))} Mo.`;
 const NOT_AN_IMAGE = `La photo doit être envoyée en ${RECIPE_PHOTO_TYPES.join(', ').replace(/, (?=[^,]*$)/u, ' ou ')}.`;
+const PHOTO_TOO_WIDE = `La photo dépasse ${String(MAX_PHOTO_SIDE)} px de côté.`;
 const PHOTO_NOT_FOUND = 'Photo introuvable.';
 const DISK_FULL = "Le disque du serveur est plein : la photo n'a pas pu être enregistrée.";
 
@@ -41,9 +43,6 @@ const CACHE_CONTROL = 'private, no-cache';
 
 /** A photo is an image, never a page: nothing it holds may run nor fetch anything. */
 const PHOTO_POLICY = "default-src 'none'; sandbox";
-
-/** The keys of a recipe written whole: one of them in the body of `PUT`, and it is the whole. */
-const CONTENT_KEYS = Object.keys(recipeContentSchema.shape);
 
 /** A refusal of the notebook as the HTTP error the app shows. */
 function httpError(error: RecipeError): AppError {
@@ -74,20 +73,6 @@ function matchesTag(header: string | undefined, tag: string): boolean {
     .split(',')
     .map((value) => value.trim().replace(/^W\//u, ''))
     .some((value) => value === '*' || value === tag);
-}
-
-/** The body of `PUT /recipes/:id`: the whole recipe, or marks only. */
-function updateOf(body: unknown) {
-  const whole =
-    typeof body === 'object' && body !== null && CONTENT_KEYS.some((key) => key in body);
-  if (whole) {
-    const parsed = recipeContentSchema.strict().safeParse(body);
-    if (!parsed.success) throw invalidRequest(recipeIssueMessage(parsed.error));
-    return { kind: 'content' as const, content: parsed.data };
-  }
-  const parsed = recipeMarksSchema.safeParse(body);
-  if (!parsed.success) throw invalidRequest(recipeIssueMessage(parsed.error));
-  return { kind: 'marks' as const, marks: parsed.data };
 }
 
 /** The notebook of recipes, and the photo of each dish. */
@@ -146,7 +131,10 @@ export const recipeRoutes: FastifyPluginCallback<RecipeRoutesOptions> = (
 
   app.put('/recipes/:id', (request): Promise<Recipe> => {
     const id = parseId(request.params, INVALID_RECIPE_ID);
-    const update = updateOf(request.body);
+    // The rule « whole or marks » is the shared schema's, and the message names its first field.
+    const parsed = recipeUpdateRequestSchema.safeParse(request.body);
+    if (!parsed.success) throw invalidRequest(recipeIssueMessage(parsed.error));
+    const update = parsed.data;
     return write(() =>
       update.kind === 'content'
         ? db.recipes.update(id, update.content)
@@ -176,11 +164,13 @@ export const recipeRoutes: FastifyPluginCallback<RecipeRoutesOptions> = (
     const body = request.body;
     // No body, or one read by another parser (JSON): not sent as an image.
     if (!Buffer.isBuffer(body)) throw new AppError(415, 'invalid_request', NOT_AN_IMAGE);
-    // What the bytes say, never what the client says.
-    const type = sniffRecipePhoto(body);
-    if (type === undefined) throw invalidRequest(INVALID_PHOTO);
+    // What the bytes say, never what the client says; a JPEG without its metadata.
+    const checked = checkRecipePhoto(body);
+    if (!checked.ok) {
+      throw invalidRequest(checked.reason === 'too_large' ? PHOTO_TOO_WIDE : INVALID_PHOTO);
+    }
     try {
-      return await write(() => photos.save(id, body, type));
+      return await write(() => photos.save(id, checked.data, checked.type));
     } catch (error) {
       if (!(error instanceof RecipePhotoFileError) || error.code !== 'ENOSPC') throw error;
       request.log.error({ code: error.code }, 'recipe photo not stored');
