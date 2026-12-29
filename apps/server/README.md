@@ -18,6 +18,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Recherche dans les anciennes discussions](#recherche-dans-les-anciennes-discussions)
 - [Mémoire](#mémoire)
 - [Listes](#listes)
+- [Carnet de recettes](#carnet-de-recettes)
 - [Rappels et minuteurs](#rappels-et-minuteurs)
 - [Catalogue d'exercices](#catalogue-dexercices)
 - [Entraînement](#entraînement)
@@ -198,7 +199,7 @@ Le compte rendu n'affiche **ni la clé, ni l'URL, ni le nom d'hôte du modèle**
 
 ## Référence de l'API
 
-Toutes les réponses sont en JSON, sauf les flux de réponse, qui sont en SSE (voir la section suivante), et les photos (`GET /photos/:id`), qui sont en JPEG.
+Toutes les réponses sont en JSON, sauf les flux de réponse, qui sont en SSE (voir la section suivante), et les photos (`GET /photos/:id`, en JPEG ; `GET /recipes/:id/photo`, en JPEG, PNG ou WebP).
 
 ### Authentification
 
@@ -257,6 +258,16 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `PATCH`  | `/lists/:id/items/:itemId/checked`        | Coche ou décoche : corps `{ "checked": true }` ou `{ "checked": false }`                                                                                                                                                                      | `200`, l'élément                                                                 |
 | `DELETE` | `/lists/:id/items/:itemId`                | Supprime un élément                                                                                                                                                                                                                           | `204`, sans corps                                                                |
 | `DELETE` | `/lists/:id/checked`                      | Vide les cochés de la liste, les à faire restent                                                                                                                                                                                              | `204`, sans corps                                                                |
+| `GET`    | `/recipes`                                | Les résumés des recettes, la plus récemment cuisinée ou ajoutée en premier ; filtres `query`, `category`, `favorites`, `again`, `maxMinutes` ([Carnet de recettes](#carnet-de-recettes))                                                      | `200`, `{ "recipes": [...] }`                                                    |
+| `GET`    | `/recipes/count`                          | Le nombre de recettes, pour le menu des outils                                                                                                                                                                                                | `200`, `{ "count" }`                                                             |
+| `POST`   | `/recipes`                                | Crée une recette écrite à la main : corps `{ "title", "servings", "prepMinutes", "cookMinutes", "category", "ingredients", "steps" }`                                                                                                         | `201`, la recette                                                                |
+| `GET`    | `/recipes/:id`                            | Une recette entière                                                                                                                                                                                                                           | `200`, la recette                                                                |
+| `PUT`    | `/recipes/:id`                            | Récrit la recette entière (même corps que `POST`), ou change seulement `rating`, `again` ou `note`                                                                                                                                            | `200`, la recette                                                                |
+| `DELETE` | `/recipes/:id`                            | Supprime la recette, ses ingrédients, ses étapes et sa photo                                                                                                                                                                                  | `204`, sans corps                                                                |
+| `POST`   | `/recipes/:id/cooked`                     | Note que la recette a été cuisinée (« Terminé »), sans corps                                                                                                                                                                                  | `200`, la recette                                                                |
+| `PUT`    | `/recipes/:id/photo`                      | Envoie la photo du plat : corps brut, `Content-Type: image/jpeg`, `image/png` ou `image/webp` ; remplace la précédente                                                                                                                        | `200`, la recette                                                                |
+| `DELETE` | `/recipes/:id/photo`                      | Retire la photo du plat                                                                                                                                                                                                                       | `204`, sans corps                                                                |
+| `GET`    | `/recipes/:id/photo`                      | Rend la photo du plat, avec son `ETag` ; `304` si `If-None-Match` le donne                                                                                                                                                                    | `200`, le fichier                                                                |
 | `GET`    | `/reminders`                              | Les rappels actifs, le prochain à sonner d'abord : `{ "reminders": [...] }` (voir [Rappels et minuteurs](#rappels-et-minuteurs))                                                                                                              | `200`                                                                            |
 | `GET`    | `/reminders/past`                         | Les rappels faits ou annulés, le plus récemment dû d'abord : `{ "reminders": [...] }`                                                                                                                                                         | `200`                                                                            |
 | `POST`   | `/reminders`                              | Crée un rappel : corps `{ "text", "dueAt", "timeZone"?, "repeat"? }`                                                                                                                                                                          | `201`, le rappel                                                                 |
@@ -1591,6 +1602,109 @@ curl -s -X DELETE "$MURPHY_URL/lists/<id de la liste>/checked" \
 
 ```
 
+## Carnet de recettes
+
+Le **carnet de recettes** (étape Cuisine) garde les recettes du propriétaire dans la base SQLite (tables `recipes`, `recipe_ingredients` et `recipe_steps`), et la photo de chaque plat dans un dossier à côté de la base. Rien n'en part vers un autre service. Les routes ci-dessous servent à l'appli ; Murphy agira sur le carnet dans la discussion plus tard.
+
+### Une recette
+
+Une **recette** a la forme :
+
+```json
+{
+  "id": "…",
+  "title": "Curry de lentilles",
+  "servings": 4,
+  "prepMinutes": 15,
+  "cookMinutes": 25,
+  "category": "main",
+  "ingredients": [
+    { "quantity": 200, "unit": "g", "name": "lentilles corail", "detail": null },
+    { "quantity": null, "unit": null, "name": "sel", "detail": "selon ton goût" }
+  ],
+  "steps": [{ "text": "Cuire 20 min.", "durationSeconds": 1200 }],
+  "source": { "kind": "manual" },
+  "hasPhoto": false,
+  "rating": null,
+  "again": false,
+  "note": null,
+  "createdAt": "…",
+  "updatedAt": "…",
+  "cookedAt": null
+}
+```
+
+- **`title`** : de 1 à 120 caractères. **`servings`** : un entier de 1 à 50.
+- **`prepMinutes`**, **`cookMinutes`** : des minutes entières de 0 à 10 080 (une semaine), ou `null` quand on ne les connaît pas.
+- **`category`** : `starter` (Entrée), `main` (Plat), `dessert`, `breakfast` (Petit-déjeuner), `drink` (Boisson) ou `other` (Autre).
+- **`ingredients`** : de 1 à 60, dans l'ordre. `quantity` est un nombre positif (100 000 au plus) ou `null` ; `unit` (30 caractères au plus) et `detail` (120 au plus) valent `null` s'il n'y en a pas, un texte vide comptant comme `null` ; `name` a de 1 à 120 caractères.
+- **`steps`** : de 1 à 40, dans l'ordre. `text` a de 1 à 1 000 caractères ; `durationSeconds`, la durée de son minuteur, va d'une seconde à un jour, ou vaut `null`.
+- **`source`** : `{ "kind": "manual" }` (écrite à la main), `murphy`, `photo`, ou `{ "kind": "link", "url", "site" }` pour une page. Une recette créée par `POST /recipes` est toujours `manual`, et `PUT` ne change jamais l'origine.
+- **`rating`** : de 1 à 5 étoiles, ou `null`. **`again`** : « à refaire ». **`note`** : la remarque, sur plusieurs lignes, 2 000 caractères au plus ; vide, elle vaut `null`.
+- **`cookedAt`** : la dernière fois que la recette a été cuisinée (`POST /recipes/:id/cooked`), `null` avant. `updatedAt` avance à chaque modification (recette, étoiles, « à refaire », remarque, photo), pas quand la recette est cuisinée.
+- **Nettoyage** : les textes d'une ligne (titre, ingrédients, étapes) sont nettoyés comme les noms des listes (voir [Listes](#listes)) ; la remarque l'est ligne par ligne, et plus d'une ligne vide à la suite est réduite à une.
+- **Plafond** : **500 recettes** au plus.
+
+`PUT /recipes/:id` prend soit la recette entière (le corps de `POST`, sans autre clé), soit seulement une ou plusieurs des clés `rating`, `again` et `note` ; jamais les deux mélangés. La recette entière récrit les ingrédients et les étapes d'un seul tenant, dans une transaction.
+
+### La liste et ses filtres
+
+`GET /recipes` rend des résumés `{ "id", "title", "prepMinutes", "cookMinutes", "servings", "category", "rating", "again", "hasPhoto" }`, la recette **cuisinée ou ajoutée le plus récemment** d'abord. Les filtres se combinent :
+
+- `query` : cherche le texte dans le titre et les noms des ingrédients, sans casse ni accents (« oeufs » trouve « Œufs ») ; 120 caractères au plus. La recherche est un paramètre de la requête SQL, jamais du SQL construit à partir du texte.
+- `category` : un type de plat.
+- `favorites=true` : 4 ou 5 étoiles (`false` : les autres).
+- `again=true` : « à refaire » (`false` : les autres).
+- `maxMinutes` : la préparation et la cuisson ensemble, en minutes entières, au plus ; une recette qui ne donne aucun des deux temps n'est pas gardée.
+
+### La photo du plat
+
+`PUT /recipes/:id/photo` prend le fichier brut, en `image/jpeg`, `image/png` ou `image/webp`, **5 Mo au plus**. Le type est lu dans les **premiers octets** du fichier, jamais dans l'en-tête de la requête : un PNG envoyé en `image/jpeg` est gardé et servi en PNG, un fichier qui n'est ni JPEG, ni PNG, ni WebP est refusé. Un JPEG est recopié **sans ses métadonnées** (la position GPS d'un segment EXIF d'abord), comme les photos des discussions, et 4096 px au plus de chaque côté ; un JPEG mal formé est refusé comme un type inconnu. Un PNG ou un WebP est gardé tel quel. La photo est rangée sous un **nom tiré au hasard** dans un dossier nommé d'après la base, à côté de celui des photos : `murphy.recipes/` pour `murphy.sqlite` (droits `700`, chaque fichier `600`). Une nouvelle photo remplace l'ancienne, dont le fichier est effacé ; supprimer la recette efface aussi sa photo. Au démarrage, le serveur efface les fichiers qu'aucune recette ne garde. Cette route a sa propre limite, comme `POST /photos` : 30 envois par minute et par adresse IP.
+
+`GET /recipes/:id/photo` rend le fichier avec son type, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-cache` et un `ETag` qui change à chaque nouvelle photo : l'appli redemande avec `If-None-Match` et reçoit un `304` tant que la photo n'a pas changé.
+
+### Erreurs du carnet
+
+| Statut | `code`            | Message                                                                                                     | Quand                                                                                                                |
+| ------ | ----------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Identifiant de recette invalide.`                                                                          | `:id` n'est pas un UUID                                                                                              |
+| `400`  | `invalid_request` | `Le titre doit contenir entre 1 et 120 caractères.`, `Le nombre de parts doit être un entier de 1 à 50.`, … | Un champ de la recette refusé : le message nomme le premier                                                          |
+| `400`  | `invalid_request` | `Recette invalide.`                                                                                         | Corps absent, qui n'est pas un objet, recette entière mêlée d'étoiles ou de remarque, ou `PUT` sans aucun changement |
+| `400`  | `invalid_request` | `Filtres invalides : …`                                                                                     | Un filtre de `GET /recipes` refusé                                                                                   |
+| `400`  | `invalid_request` | `La photo doit être une image JPEG, PNG ou WebP.`                                                           | Photo vide, dont les premiers octets ne sont ni JPEG, ni PNG, ni WebP, ou JPEG mal formé                             |
+| `400`  | `invalid_request` | `La photo dépasse 4096 px de côté.`                                                                         | JPEG plus large ou plus haut que 4096 px                                                                             |
+| `404`  | `not_found`       | `Recette introuvable.`                                                                                      | Aucune recette avec cet identifiant                                                                                  |
+| `404`  | `not_found`       | `Photo introuvable.`                                                                                        | `GET /recipes/:id/photo` d'une recette sans photo                                                                    |
+| `409`  | `conflict`        | `Le carnet est plein (500 recettes) : supprime d'abord une recette.`                                        | Création d'une 501ᵉ recette                                                                                          |
+| `413`  | `invalid_request` | `La photo dépasse 5 Mo.`                                                                                    | Photo trop lourde                                                                                                    |
+| `415`  | `invalid_request` | `La photo doit être envoyée en image/jpeg, image/png ou image/webp.`                                        | Photo envoyée sous un autre type, ou en JSON                                                                         |
+| `507`  | `internal`        | `Le disque du serveur est plein : la photo n'a pas pu être enregistrée.`                                    | Disque plein                                                                                                         |
+
+### Ce qui reste, ce qui part
+
+- Rien du contenu du carnet ne va dans les journaux du serveur : ni titres, ni ingrédients, ni étapes, ni remarques.
+- Comme pour les listes, la base écrase le contenu supprimé (`secure_delete`) et vide son journal après chaque écriture qui efface du contenu : la suppression d'une recette, sa réécriture et un changement de remarque.
+- Le fichier d'une photo effacée est supprimé, mais ses octets peuvent rester sur le disque, comme pour les photos des discussions (voir [Données et sauvegarde](#données-et-sauvegarde)). **Sauvegarde `murphy.recipes/` avec la base.**
+
+### Exemples avec `curl`
+
+```bash
+# Les recettes de 30 minutes ou moins
+curl -s "$MURPHY_URL/recipes?maxMinutes=30" -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# Mettre 5 étoiles
+curl -s -X PUT "$MURPHY_URL/recipes/<id de la recette>" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "rating": 5 }'
+
+# Envoyer la photo du plat
+curl -s -X PUT "$MURPHY_URL/recipes/<id de la recette>/photo" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: image/jpeg' \
+  --data-binary @plat.jpg
+```
+
 ## Rappels et minuteurs
 
 Murphy garde les **rappels** et les **minuteurs** dans la base SQLite (tables `reminders` et `timers`), derrière le code d'accès comme le reste : rien n'en part vers un autre service, et rien de leur texte ni du libellé d'un minuteur ne va dans les journaux. Les routes ci-dessous servent à l'appli pour la page Rappels et pour la synchronisation des notifications ; dans la discussion, Murphy agit sur les rappels et les minuteurs avec les outils `reminders` et `timers` (voir [Les outils `reminders` et `timers`](#les-outils-reminders-et-timers)).
@@ -2385,7 +2499,7 @@ Toutes les conversations sont dans le fichier SQLite indiqué par `DB_PATH` :
 - `apps/server/data/murphy.sqlite` avec la valeur par défaut et les commandes `pnpm` ;
 - `/data/murphy.sqlite` dans le conteneur Docker.
 
-Les photos sont à côté, dans un dossier nommé d'après la base : `murphy.photos/` pour `murphy.sqlite` (`apps/server/data/murphy.photos/`, ou `/data/murphy.photos/` dans le conteneur : le volume `/data` le contient déjà). Deux bases d'un même dossier (`murphy.sqlite` et `essai.sqlite`, par exemple) ont donc chacune leurs photos, et le ménage du démarrage de l'une ne touche jamais celles de l'autre. Le dossier a les droits `700` et chaque photo les droits `600`. **Sauvegarde ce dossier avec la base** : sans lui, les messages gardent leurs photos, mais elles ne s'affichent plus.
+Les photos sont à côté, dans un dossier nommé d'après la base : `murphy.photos/` pour `murphy.sqlite` (`apps/server/data/murphy.photos/`, ou `/data/murphy.photos/` dans le conteneur : le volume `/data` le contient déjà). Deux bases d'un même dossier (`murphy.sqlite` et `essai.sqlite`, par exemple) ont donc chacune leurs photos, et le ménage du démarrage de l'une ne touche jamais celles de l'autre. Le dossier a les droits `700` et chaque photo les droits `600`. **Sauvegarde ce dossier avec la base** : sans lui, les messages gardent leurs photos, mais elles ne s'affichent plus. Les photos des plats du carnet de recettes suivent la même règle, dans `murphy.recipes/` (voir [Carnet de recettes](#carnet-de-recettes)).
 
 Effacer une photo (discussion supprimée, photo jamais rattachée) supprime son fichier, mais **ne l'efface pas physiquement du disque** : comme pour tout fichier supprimé, ses octets peuvent rester sur le disque jusqu'à ce qu'ils soient réécrits. Un disque chiffré protège ces restes.
 

@@ -9,6 +9,7 @@ import { createGoogleClients } from './google/clients.js';
 import { createLlmClient, type LlmClient } from './llm/client.js';
 import { MIGRATIONS_FOLDER } from './migrations.js';
 import { documentsDirFor } from './documents/service.js';
+import { recipePhotosDirFor } from './recipes/photos.js';
 import { createDocumentExtractor } from './documents/extraction.js';
 import { photosDirFor } from './photos/files.js';
 import { createGithubClient, type IssueTracker } from './tools/github.js';
@@ -138,6 +139,7 @@ export async function startServer(
       db,
       photosDir: photosDirFor(config.dbPath),
       documentsDir: documentsDirFor(config.dbPath),
+      recipePhotosDir: recipePhotosDirFor(config.dbPath),
       dataDir: path.dirname(config.dbPath),
       llm: options.llm ?? createLlmClient(config.llm),
       tools: createToolRegistry([

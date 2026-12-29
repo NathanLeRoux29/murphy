@@ -35,6 +35,8 @@ export interface TestAppOverrides {
   photosDir?: string;
   /** The folder of the documents; a new temporary folder by default, removed after the test. */
   documentsDir?: string;
+  /** The folder of the photos of the dishes; a new temporary folder by default. */
+  recipePhotosDir?: string;
   /** The data folder (the drawings of the catalog); a new temporary folder by default. */
   dataDir?: string;
   /** Environment variables merged into the test config before `loadConfig`. */
@@ -69,6 +71,7 @@ export interface TestApp {
   db: Db;
   photosDir: string;
   documentsDir: string;
+  recipePhotosDir: string;
   dataDir: string;
   authHeaders: { authorization: string };
 }
@@ -96,7 +99,7 @@ function testConfig(overrides: TestAppOverrides): Config {
 }
 
 /**
- * A folder of attachments (`photos`, `documents`) of its own, not created yet (the app creates
+ * A folder of attachments (`photos`, `documents`, `recipes`) of its own, not created yet (the app creates
  * it), removed after the test.
  */
 function temporaryAttachmentsDir(kind: string): string {
@@ -128,6 +131,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
   });
   const photosDir = overrides.photosDir ?? temporaryAttachmentsDir('photos');
   const documentsDir = overrides.documentsDir ?? temporaryAttachmentsDir('documents');
+  const recipePhotosDir = overrides.recipePhotosDir ?? temporaryAttachmentsDir('recipes');
   const dataDir = overrides.dataDir ?? temporaryDataDir();
   // The calendar reports in the app's log, which comes with the app: nothing is read before.
   const built: { app?: FastifyInstance } = {};
@@ -149,6 +153,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     db,
     photosDir,
     documentsDir,
+    recipePhotosDir,
     dataDir,
     llm: overrides.llm ?? stubLlm(),
     tools: createToolRegistry([
@@ -186,6 +191,7 @@ export async function buildTestApp(overrides: TestAppOverrides = {}): Promise<Te
     db,
     photosDir,
     documentsDir,
+    recipePhotosDir,
     dataDir,
     authHeaders: { authorization: `Bearer ${TEST_TOKEN}` },
   };

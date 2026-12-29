@@ -5,6 +5,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   text,
   unique,
@@ -66,6 +67,79 @@ export const listItems = sqliteTable(
       sql`(${table.checked} = 1 AND ${table.checkedAt} IS NOT NULL) OR (${table.checked} = 0 AND ${table.checkedAt} IS NULL)`,
     ),
   ],
+);
+
+/**
+ * A recipe of the owner's notebook (#582), 500 at most. Its ingredients and its steps lie in
+ * `recipe_ingredients` and `recipe_steps`, removed with it. `search_key` holds the title and the
+ * names of the ingredients folded (`recipeSearchKey`), one per line, for the search without case
+ * nor accents; it is written again with them. `photo` is the name of the file of the photo of the
+ * dish in the folder of the recipes, drawn at random, its extension telling its type.
+ */
+export const recipes = sqliteTable(
+  'recipes',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    servings: integer('servings').notNull(),
+    prepMinutes: integer('prep_minutes'),
+    cookMinutes: integer('cook_minutes'),
+    category: text('category').notNull(),
+    sourceKind: text('source_kind').notNull(),
+    sourceUrl: text('source_url'),
+    sourceSite: text('source_site'),
+    photo: text('photo'),
+    rating: integer('rating'),
+    again: integer('again', { mode: 'boolean' }).notNull().default(false),
+    note: text('note'),
+    searchKey: text('search_key').notNull(),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    /** The last time it was cooked (« Terminé »), `null` before. */
+    cookedAt: integer('cooked_at'),
+  },
+  (table) => [
+    uniqueIndex('recipes_photo_unique').on(table.photo),
+    check(
+      'recipes_category_check',
+      sql`${table.category} IN ('starter', 'main', 'dessert', 'breakfast', 'drink', 'other')`,
+    ),
+    check(
+      'recipes_source_check',
+      sql`(${table.sourceKind} = 'link' AND ${table.sourceUrl} IS NOT NULL AND ${table.sourceSite} IS NOT NULL) OR (${table.sourceKind} IN ('murphy', 'photo', 'manual') AND ${table.sourceUrl} IS NULL AND ${table.sourceSite} IS NULL)`,
+    ),
+    check('recipes_rating_check', sql`${table.rating} IS NULL OR ${table.rating} BETWEEN 1 AND 5`),
+  ],
+);
+
+/** An ingredient of a recipe, at its place (from 0). */
+export const recipeIngredients = sqliteTable(
+  'recipe_ingredients',
+  {
+    recipeId: text('recipe_id')
+      .notNull()
+      .references(() => recipes.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    quantity: real('quantity'),
+    unit: text('unit'),
+    name: text('name').notNull(),
+    detail: text('detail'),
+  },
+  (table) => [primaryKey({ columns: [table.recipeId, table.position] })],
+);
+
+/** A step of a recipe, at its place (from 0), and the duration of its timer. */
+export const recipeSteps = sqliteTable(
+  'recipe_steps',
+  {
+    recipeId: text('recipe_id')
+      .notNull()
+      .references(() => recipes.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    text: text('text').notNull(),
+    durationSeconds: integer('duration_seconds'),
+  },
+  (table) => [primaryKey({ columns: [table.recipeId, table.position] })],
 );
 
 export const conversations = sqliteTable(
