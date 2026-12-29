@@ -140,8 +140,9 @@ export async function startServer(
           documents: createDocumentExtractor(log),
           account: createGmailAccount(google.gmail),
         };
-  // The notebook of recipes: its tools keep the photo of a site, or erase that of a recipe
-  // deleted, in the folder of the photos of the dishes, which the app prepares before listening.
+  // The notebook of recipes: one pair of rows and files for the photos of the dishes, shared by
+  // the routes and the tools (the photo of a site, that of a recipe deleted); the app prepares
+  // their folder before listening.
   const recipeLog = {
     warn: (details: object, message: string) => {
       app?.log.warn(details, message);
@@ -157,6 +158,7 @@ export async function startServer(
       files: createRecipePhotoFiles(recipePhotosDirFor(config.dbPath), { log: recipeLog }),
       log: recipeLog,
     }),
+    log: recipeLog,
   };
   try {
     app = await buildApp({
@@ -164,7 +166,7 @@ export async function startServer(
       db,
       photosDir: photosDirFor(config.dbPath),
       documentsDir: documentsDirFor(config.dbPath),
-      recipePhotosDir: recipePhotosDirFor(config.dbPath),
+      recipePhotos: recipes.photos,
       dataDir: path.dirname(config.dbPath),
       llm: options.llm ?? createLlmClient(config.llm),
       tools: createToolRegistry([

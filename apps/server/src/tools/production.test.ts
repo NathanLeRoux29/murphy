@@ -190,6 +190,7 @@ describe('createProductionTools', () => {
     const recipes = {
       reader: fakeRecipeReader().reader,
       photos: { save: vi.fn(), removeRecipe: vi.fn() },
+      log: { warn: vi.fn() },
     };
     const names = createProductionTools({ recipes })
       .all()

@@ -26,7 +26,12 @@ import { z } from 'zod';
 
 import type { Db } from '../db/client.js';
 import { RecipeError } from '../db/recipes.js';
-import { checkRecipePhoto, type RecipePhotos } from '../recipes/photos.js';
+import {
+  checkRecipePhoto,
+  RecipePhotoFileError,
+  type RecipePhotoLog,
+  type RecipePhotos,
+} from '../recipes/photos.js';
 import type { RecipeReader } from '../web/recipe.js';
 import { readableSite, sameSite } from '../web/site.js';
 import { absentIfBlank } from './blankArgument.js';
@@ -41,7 +46,7 @@ import {
 } from './readPage.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 import { ingredientLine } from './recipes.js';
-import { MAX_URL_LENGTH, webAddress } from './searxng.js';
+import { webAddress } from './searxng.js';
 
 /** The tool's name, as the model calls it. */
 export const RECIPES_SAVE_TOOL_NAME = 'recipes_save';
@@ -55,6 +60,9 @@ export const RECIPE_ADDRESS_NOT_ALLOWED =
   'Not proposed: recipes_save only opens or cites an address web_search gave in this reply, a ' +
   'source of an earlier reply of this conversation, or an address the owner wrote in this ' +
   'conversation. Never a link found in a page or made up.';
+export const RECIPE_ADDRESS_TOO_LONG =
+  `Not proposed: the address is too long for the notebook (${String(MAX_RECIPE_URL_LENGTH)} ` +
+  'characters at most). Tell the owner; offer to put the recipe in shape from its text.';
 export const RECIPE_PAGE_UNREADABLE =
   'Not proposed: the page could not be read. Tell the owner, and offer to put the recipe in ' +
   'shape from its text or from a screenshot they send.';
@@ -81,6 +89,7 @@ const RECIPE_SAVE_CHANGED =
 // For the owner, when a modification or a review brings the refusal: French.
 const ARGUMENTS_FOR_OWNER = "Cette carte ne dit pas d'où vient la recette.";
 const ADDRESS_FOR_OWNER = "Murphy ne peut pas ouvrir cette adresse : envoie-la-lui d'abord.";
+const TOO_LONG_FOR_OWNER = 'Cette adresse est trop longue pour le carnet.';
 const UNREADABLE_FOR_OWNER = "La page n'a pas pu être lue. Réessaie dans un instant.";
 const NOT_IN_PAGE_FOR_OWNER = 'Cette page ne contient pas de recette rangée.';
 const FULL_FOR_OWNER = `Le carnet est plein (${String(MAX_RECIPES)} recettes) : supprime d'abord une recette.`;
@@ -172,6 +181,8 @@ export interface RecipeSaveServices {
   photos: Pick<RecipePhotos, 'save'>;
   /** None by default; production gives `storedSourceUrls` (db/storedSources.ts), as `read_page`. */
   storedSourceUrls?: StoredSourceUrls | undefined;
+  /** Where a photo of a site the disk would not keep is told; none by default. */
+  log?: Pick<RecipePhotoLog, 'warn'> | undefined;
 }
 
 /**
@@ -207,17 +218,26 @@ function duplicateOf(db: Db, content: RecipeContent, source: RecipeSource): Reci
     title: found.title,
     createdAt: found.createdAt,
     reason: found === sameUrl ? 'url' : 'title',
-    copyTitle: recipeCopyTitle(content.title),
+    copyTitle: recipeCopyTitle(
+      content.title,
+      origins.map(({ title }) => title),
+    ),
   };
 }
 
 /**
  * The ids of the recipes of the notebook of the same address or of the same title as the recipe or
- * as its copy, sorted: what the card stands on.
+ * as its copy (`copyTitle`, the one the card froze, `null` without a duplicate), sorted: what the
+ * card stands on.
  */
-function twinsOf(db: Db, content: RecipeContent, source: RecipeSource): string[] {
+function twinsOf(
+  db: Db,
+  content: RecipeContent,
+  source: RecipeSource,
+  copyTitle: string | null,
+): string[] {
   const urlKey = source.kind === 'link' ? recipeUrlKey(source.url) : undefined;
-  const titleKeys = [content.title, recipeCopyTitle(content.title)].map(recipeSearchKey);
+  const titleKeys = [content.title, copyTitle ?? content.title].map(recipeSearchKey);
   return db.recipes
     .origins()
     .filter(
@@ -258,21 +278,29 @@ function contentOf(draft: NonNullable<ModelArgs['recipe']>): RecipeContent {
   return parsed.data;
 }
 
-/** The address of a page the model gives, if `recipes_save` may open or cite it. */
+/**
+ * The address of a page the model gives, if `recipes_save` may open or cite it: none given is none
+ * it may.
+ */
 function allowedAddress(
-  input: string,
+  input: string | null | undefined,
   context: ToolContext,
   storedSourceUrls: StoredSourceUrls,
 ): string {
-  const url = webAddress(input.trim()) === null ? undefined : canonicalUrl(input.trim());
-  if (
-    url === undefined ||
-    url.length > MAX_URL_LENGTH ||
-    !isAllowed(url, context, storedSourceUrls)
-  ) {
+  const trimmed = input?.trim() ?? '';
+  const url = webAddress(trimmed) === null ? undefined : canonicalUrl(trimmed);
+  checkLength(url ?? trimmed);
+  if (url === undefined || !isAllowed(url, context, storedSourceUrls)) {
     throw new ProposalRefusal(RECIPE_ADDRESS_NOT_ALLOWED, ADDRESS_FOR_OWNER);
   }
   return url;
+}
+
+/** Refuses an address longer than the notebook keeps (`MAX_RECIPE_URL_LENGTH`), clearly. */
+function checkLength(url: string): void {
+  if (url.length > MAX_RECIPE_URL_LENGTH) {
+    throw new ProposalRefusal(RECIPE_ADDRESS_TOO_LONG, TOO_LONG_FOR_OWNER);
+  }
 }
 
 /** The source of a page: its address, and its site as the owner reads it. */
@@ -297,9 +325,7 @@ async function pageTarget(
     throw new ProposalUnavailable(RECIPE_PAGE_UNREADABLE, UNREADABLE_FOR_OWNER);
   }
   if (page.recipe === null) throw new ProposalRefusal(RECIPE_NOT_IN_PAGE, NOT_IN_PAGE_FOR_OWNER);
-  if (page.url.length > MAX_RECIPE_URL_LENGTH) {
-    throw new ProposalUnavailable(RECIPE_PAGE_UNREADABLE, UNREADABLE_FOR_OWNER);
-  }
+  checkLength(page.url);
   return {
     recipe: page.recipe.content,
     source: linkSource(page.url),
@@ -315,37 +341,36 @@ async function collectTarget(
   services: RecipeSaveServices,
 ): Promise<Target> {
   const storedSourceUrls = services.storedSourceUrls ?? noStoredSources;
-  const fromPage = args.url != null && args.recipe == null && args.origin == null;
+  const { url, recipe: draft, origin, sourceUrl } = args;
+  const fromPage = url != null && draft == null && origin == null;
   const fromDraft =
-    args.url == null &&
-    args.recipe != null &&
-    args.origin != null &&
-    (args.origin === 'page') === (args.sourceUrl != null);
+    url == null && draft != null && origin != null && (origin === 'page') === (sourceUrl != null);
   if (!fromPage && !fromDraft)
     throw new ProposalRefusal(RECIPE_SAVE_ARGUMENTS, ARGUMENTS_FOR_OWNER);
   if (context.db.recipes.count() >= MAX_RECIPES) {
     throw new ProposalRefusal(RECIPES_FULL, FULL_FOR_OWNER);
   }
   let target: Omit<Target, 'duplicate' | 'twins'>;
-  if (args.url != null) {
+  if (fromDraft) {
+    const recipe = contentOf(draft);
+    const source: RecipeSource =
+      origin === 'page'
+        ? linkSource(allowedAddress(sourceUrl, context, storedSourceUrls))
+        : { kind: origin === 'photo' ? 'photo' : 'murphy' };
+    const warning = origin === 'murphy' ? null : origin === 'photo' ? 'photo' : 'page';
+    target = { recipe, source, imageUrl: null, warning };
+  } else {
     target = await pageTarget(
-      allowedAddress(args.url, context, storedSourceUrls),
+      allowedAddress(url, context, storedSourceUrls),
       context,
       services.reader,
     );
-  } else {
-    const recipe = contentOf(args.recipe ?? ({} as never));
-    const source: RecipeSource =
-      args.origin === 'page'
-        ? linkSource(allowedAddress(args.sourceUrl ?? '', context, storedSourceUrls))
-        : { kind: args.origin === 'photo' ? 'photo' : 'murphy' };
-    const warning = args.origin === 'murphy' ? null : args.origin === 'photo' ? 'photo' : 'page';
-    target = { recipe, source, imageUrl: null, warning };
   }
+  const duplicate = duplicateOf(context.db, target.recipe, target.source);
   return {
     ...target,
-    duplicate: duplicateOf(context.db, target.recipe, target.source),
-    twins: twinsOf(context.db, target.recipe, target.source),
+    duplicate,
+    twins: twinsOf(context.db, target.recipe, target.source, duplicate?.copyTitle ?? null),
   };
 }
 
@@ -394,7 +419,11 @@ function detailOf({ recipe, source, warning, duplicate }: Target): string {
   return lines.join('\n');
 }
 
-/** Downloads the photo of the site and keeps it; a failure keeps the recipe without photo. */
+/**
+ * Downloads the photo of the site and keeps it; a failure keeps the recipe without photo. A site
+ * that gives none is no news; a file the server could not write (disk full, rights) is told to the
+ * log, by the code of the system error only: never a path nor an address.
+ */
 async function keepSitePhoto(
   recipeId: string,
   imageUrl: string,
@@ -407,8 +436,11 @@ async function keepSitePhoto(
     const checked = checkRecipePhoto(downloaded.data);
     if (!checked.ok) return;
     await services.photos.save(recipeId, checked.data, checked.type);
-  } catch {
+  } catch (error) {
     // The recipe stays, without photo: the owner may add their own.
+    if (error instanceof RecipePhotoFileError) {
+      services.log?.warn({ code: error.code }, 'site photo not kept');
+    }
   }
 }
 
@@ -472,7 +504,7 @@ export function createRecipesSaveTool(
       // The recipes of the same address or title the card stood on must still be all there is:
       // the owner confirmed « Garder » or « Garder une copie » on them, and a write of an earlier
       // attempt whose answer got lost is among them now.
-      const now = twinsOf(db, target.recipe, target.source);
+      const now = twinsOf(db, target.recipe, target.source, target.duplicate?.copyTitle ?? null);
       if (now.join() !== target.twins.join()) {
         return { ok: false, error: RECIPE_SAVE_CHANGED, failure: 'changed' };
       }

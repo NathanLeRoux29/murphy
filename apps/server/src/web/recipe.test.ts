@@ -7,13 +7,27 @@ import {
   MAX_RECIPE_STEPS,
   MAX_RECIPE_TITLE_LENGTH,
 } from '@murphy/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type * as Shared from '@murphy/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type LocalHttpServer, type Route, startLocalHttpServer } from '../../test/httpServer.js';
 import type { ResolvedAddress } from './address.js';
 import { type Network, systemNetwork } from './network.js';
 import { MAX_PAGE_BYTES } from './pageReader.js';
 import { createRecipeReader, recipeFromHtml, type RecipeReader } from './recipe.js';
+
+// How many texts of the page the reader cleans: each one is decoded once.
+const decoded = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@murphy/shared', async (importOriginal) => {
+  const shared = await importOriginal<typeof Shared>();
+  return {
+    ...shared,
+    decodeHtmlEntities: (text: string) => {
+      decoded.count += 1;
+      return shared.decodeHtmlEntities(text);
+    },
+  };
+});
 
 const PAGE = 'https://exemple-recettes.fr/gratin';
 
@@ -86,6 +100,8 @@ describe('recipeFromHtml', () => {
   it('reads the type of the script whatever its case, its quotes or its other attributes', () => {
     const html = `<html><head><SCRIPT data-x="1" TYPE='application/ld+json' nonce=abc>${JSON.stringify(GRATIN)}</script ></head></html>`;
     expect(recipeFromHtml(html, PAGE)?.content.title).toBe('Gratin dauphinois');
+    const quoted = `<html><head><script data-x="a>b" data-y='c>d' type="application/ld+json">${JSON.stringify(GRATIN)}</script></head></html>`;
+    expect(recipeFromHtml(quoted, PAGE)?.content.title).toBe('Gratin dauphinois');
   });
 
   it('flattens the sections of the steps, and splits one text of steps by lines', () => {
@@ -136,6 +152,8 @@ describe('recipeFromHtml', () => {
     expect(times('PT90S', 'P1D')).toEqual([2, 1440]);
     expect(times('20 minutes', undefined)).toEqual([null, null]);
     expect(times('P30D', 'PT')).toEqual([MAX_RECIPE_MINUTES, null]);
+    expect(times('p', 'pt')).toEqual([null, null]);
+    expect(times('PT0S', 'P0D')).toEqual([null, null]);
   });
 
   it('maps the kind of dish simply, other when it does not know it', () => {
@@ -216,6 +234,41 @@ describe('recipeFromHtml', () => {
       prepTime: `P${'1'.repeat(100_000)}X`,
     })}</head></html>`;
     recipeFromHtml(slow, PAGE);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
+  it('cleans no more texts of the ingredients and the steps than the notebook keeps', () => {
+    const many = {
+      ...GRATIN,
+      recipeIngredient: Array.from({ length: 20_000 }, () => '1 g de sel'),
+      recipeInstructions: Array.from({ length: 20_000 }, () => ({
+        '@type': 'HowToStep',
+        text: 'Cuire.',
+      })),
+    };
+    decoded.count = 0;
+    const content = recipeFromHtml(page(many), PAGE)?.content;
+    expect(content?.ingredients).toHaveLength(MAX_RECIPE_INGREDIENTS);
+    expect(content?.steps).toHaveLength(MAX_RECIPE_STEPS);
+    expect(decoded.count).toBeLessThan(1_000);
+  });
+
+  it('looks at a bounded number of objects of the steps, however many are empty', () => {
+    const empty = {
+      ...GRATIN,
+      recipeIngredient: [' ', ...Array.from({ length: 20_000 }, () => ' ')],
+      recipeInstructions: Array.from({ length: 20_000 }, () => [
+        { '@type': 'HowToStep', text: '' },
+      ]),
+    };
+    decoded.count = 0;
+    expect(recipeFromHtml(page(empty), PAGE)).toBeNull();
+    expect(decoded.count).toBeLessThan(3_000);
+  });
+
+  it('stays fast on script tags whose quotes never close', () => {
+    const started = performance.now();
+    recipeFromHtml(`<html><head>${'<script x="'.repeat(200_000)}</head></html>`, PAGE);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
 

@@ -340,6 +340,29 @@ describe('recipe routes', () => {
   });
 
   describe('the photo of the dish', () => {
+    it('serves the photos of the dishes it is given, the ones the tools keep, prepared at start', async () => {
+      const start = vi.fn(() => Promise.resolve());
+      const test = await buildTestApp({
+        recipePhotos: {
+          start,
+          save: () => Promise.reject(new Error('not here')),
+          read: () => Promise.resolve({ data: PNG, type: 'image/png', tag: '"partagee"' }),
+          clear: () => Promise.resolve(),
+          removeRecipe: () => Promise.resolve(false),
+        },
+      });
+      await test.app.ready();
+      expect(start).toHaveBeenCalledOnce();
+      const recipe = await created(test);
+      const response = await test.app.inject({
+        method: 'GET',
+        url: `/recipes/${recipe.id}/photo`,
+        headers: test.authHeaders,
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers.etag).toBe('"partagee"');
+    });
+
     it.each([
       ['a JPEG', JPEG, 'image/jpeg'],
       ['a PNG', PNG, 'image/png'],

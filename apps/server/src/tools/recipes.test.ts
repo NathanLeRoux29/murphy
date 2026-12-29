@@ -1,4 +1,5 @@
 import { recipeToolResultSchema, type RecipeContent } from '@murphy/shared';
+import { asSchema } from 'ai';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { migrationsFolder } from '../../test/helpers.js';
@@ -338,6 +339,26 @@ describe('recipes', () => {
         again: true,
         servings: 6,
       });
+    });
+
+    it('erases the note when the model gives an empty one, alone', async () => {
+      const id = seed();
+      db.recipes.mark(id, { note: 'Moins de curry.' });
+      const schema = (await asSchema(tool.parameters).jsonSchema) as {
+        properties: Record<string, { description?: string }>;
+      };
+      expect(schema.properties['note']?.description).toMatch(/empty/u);
+      expect(labels({ action: 'update', id, note: '' })?.done).toBe(
+        'a effacé la remarque de « Curry de poulet au lait de coco »',
+      );
+      expect(card(await ok({ action: 'update', id, note: '' }))).toMatchObject({
+        change: { field: 'note', before: 'Moins de curry.', after: null },
+      });
+      expect(db.recipes.get(id)?.note).toBeNull();
+      // Blank beside another change, it is the empty argument models often send: no change.
+      db.recipes.mark(id, { note: 'Moins de curry.' });
+      expect(await ok({ action: 'update', id, note: '  ', rating: 5 })).toBeDefined();
+      expect(db.recipes.get(id)).toMatchObject({ note: 'Moins de curry.', rating: 5 });
     });
 
     it('takes one change at a time, and its place for an ingredient or a step', async () => {

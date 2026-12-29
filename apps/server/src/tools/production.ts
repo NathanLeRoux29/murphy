@@ -1,6 +1,6 @@
 import { storedSourceUrls } from '../db/storedSources.js';
 import type { DocumentExtractor } from '../documents/extraction.js';
-import type { RecipePhotos } from '../recipes/photos.js';
+import type { RecipePhotoLog, RecipePhotos } from '../recipes/photos.js';
 import type { RecipeReader } from '../web/recipe.js';
 import type { WritableCalendarClient } from '../google/calendar.js';
 import type { GmailClient } from '../google/gmail.js';
@@ -54,7 +54,10 @@ interface GmailServices {
  */
 interface RecipeToolServices {
   reader: RecipeReader;
+  /** The photos of the dishes, the very ones the routes serve. */
   photos: Pick<RecipePhotos, 'save' | 'removeRecipe'>;
+  /** Where a photo of a site the disk would not keep is told. */
+  log: Pick<RecipePhotoLog, 'warn'>;
 }
 
 /**

@@ -102,9 +102,14 @@ const recipesParameters = z
     id: z
       .preprocess(absentIfBlank, z.uuid().nullish())
       .describe('read, update: the id of the recipe, as action search gave it.'),
-    note: optionalText.describe(
-      'update: the whole new note of the owner, replacing the old one (read it first to keep it).',
-    ),
+    // Kept even empty: an empty note alone erases the note.
+    note: z
+      .string()
+      .nullish()
+      .describe(
+        'update: the whole new note of the owner, replacing the old one (read it first to keep ' +
+          'it); an empty note erases it.',
+      ),
     rating: z.int().min(1).max(5).nullish().describe('update: the stars, 1 to 5.'),
     again: z
       .boolean()
@@ -147,7 +152,12 @@ const recipesParameters = z
         return { action: 'read' as const, id: args.id ?? missing('id') };
       case 'update': {
         const id = args.id ?? missing('id');
-        const given = CHANGE_FIELDS.filter((field) => args[field] != null);
+        // A blank note beside another change is the empty argument models often send: no change.
+        const filled = CHANGE_FIELDS.filter((field) => args[field] != null);
+        const given =
+          filled.length > 1 && args.note?.trim() === ''
+            ? filled.filter((field) => field !== 'note')
+            : filled;
         const [field] = given;
         if (given.length !== 1 || field === undefined) {
           context.addIssue({ code: 'custom', message: ONE_CHANGE, path: [] });
@@ -238,7 +248,9 @@ function updateWording(change: Change, recipe: Recipe | undefined): ToolLabels {
   const title = quoted(recipe.title);
   switch (change.field) {
     case 'note':
-      return labels(`note sur ${title}`, `a noté sur ${title}`, failed);
+      return change.value.trim() === ''
+        ? labels(`efface la remarque de ${title}`, `a effacé la remarque de ${title}`, failed)
+        : labels(`note sur ${title}`, `a noté sur ${title}`, failed);
     case 'rating': {
       const stars = starsOf(change.value) ?? '';
       return labels(`met ${stars} à ${title}`, `a mis ${stars} à ${title}`, failed);

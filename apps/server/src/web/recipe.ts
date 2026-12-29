@@ -75,12 +75,12 @@ const MAX_DEPTH = 6;
 /** How many objects of a block the reader looks at, all told. */
 const MAX_NODES = 2_000;
 
-/**
- * A script element, its attributes apart. Every repetition is bounded, and stops at the next
- * tag: a page built to make the search slow (thousands of `<script` never closed) stays linear.
- */
-const SCRIPT_OPEN = /<script\b([^<>]{0,2000})>/giu;
+/** The start of a script element; its attributes are read by `tagEnd`. */
+const SCRIPT_OPEN = /<script\b/giu;
 const SCRIPT_CLOSE = /<\/script/giu;
+
+/** The longest attributes of a script element the reader reads, in UTF-16 units. */
+const MAX_TAG_LENGTH = 2_000;
 const TYPE_ATTRIBUTE = /(?:^|\s)type\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/iu;
 
 /** The tags of a text of a page: those that end a block become line breaks, the others go. */
@@ -101,19 +101,50 @@ function jsonLdBlocks(html: string): string[] {
   const blocks: string[] = [];
   SCRIPT_OPEN.lastIndex = 0;
   for (let open = SCRIPT_OPEN.exec(html); open !== null; open = SCRIPT_OPEN.exec(html)) {
-    SCRIPT_CLOSE.lastIndex = SCRIPT_OPEN.lastIndex;
+    const start = SCRIPT_OPEN.lastIndex;
+    const tag = tagEnd(html, start);
+    if (!tag.closed) {
+      // Not a tag the reader reads: the search goes on after what it looked at, never twice.
+      SCRIPT_OPEN.lastIndex = Math.max(tag.end, start);
+      continue;
+    }
+    SCRIPT_CLOSE.lastIndex = tag.end + 1;
     const close = SCRIPT_CLOSE.exec(html);
     const end = close === null ? html.length : close.index;
-    const type = TYPE_ATTRIBUTE.exec(open[1] ?? '');
+    const type = TYPE_ATTRIBUTE.exec(html.slice(start, tag.end));
     const value = (type?.[1] ?? type?.[2] ?? type?.[3] ?? '').trim().toLowerCase();
     if (value === 'application/ld+json') {
-      blocks.push(html.slice(SCRIPT_OPEN.lastIndex, end));
+      blocks.push(html.slice(tag.end + 1, end));
       if (blocks.length === MAX_BLOCKS) break;
     }
     if (close === null) break;
     SCRIPT_OPEN.lastIndex = end;
   }
   return blocks;
+}
+
+/**
+ * Where the attributes of a tag starting at `start` end: the first `>` outside quotes, a quoted
+ * value keeping its `>`. Read one character at a time, at most `MAX_TAG_LENGTH` of them, and
+ * stopped by a `<` outside quotes: `closed` is false then, `end` where the reading stopped, for the
+ * search to go on from there — each character of the page is read once, however it is built.
+ */
+function tagEnd(html: string, start: number): { closed: boolean; end: number } {
+  const limit = Math.min(html.length, start + MAX_TAG_LENGTH);
+  let quote: string | null = null;
+  for (let i = start; i < limit; i++) {
+    const character = html[i];
+    if (quote !== null) {
+      if (character === quote) quote = null;
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === '>') {
+      return { closed: true, end: i };
+    } else if (character === '<') {
+      return { closed: false, end: i };
+    }
+  }
+  return { closed: false, end: limit };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -195,14 +226,14 @@ function minutesOf(value: unknown): number | null {
   if (typeof value !== 'string' || value.length > MAX_DURATION_LENGTH) return null;
   const text = value.trim();
   const found = ISO_DURATION.exec(text);
-  if (found === null || text === 'P' || text.toUpperCase().endsWith('T')) return null;
+  if (found === null || text.toUpperCase() === 'P' || text.toUpperCase().endsWith('T')) return null;
   const [, days, hours, minutes, seconds] = found.map((part: string | undefined) =>
     part === undefined ? 0 : Number(part.replace(',', '.')),
   );
   const total = Math.ceil(
     (days ?? 0) * 24 * 60 + (hours ?? 0) * 60 + (minutes ?? 0) + (seconds ?? 0) / 60,
   );
-  return Number.isFinite(total) ? Math.min(total, MAX_RECIPE_MINUTES) : null;
+  return Number.isFinite(total) && total > 0 ? Math.min(total, MAX_RECIPE_MINUTES) : null;
 }
 
 /** The words of the kinds of dish, folded, each with its kind: the first that a category holds. */
@@ -236,12 +267,20 @@ function ingredientOf(line: string): RecipeIngredient {
 }
 
 /**
+ * How many entries of `recipeIngredient` the reader looks at for each line the notebook keeps: the
+ * margin for the empty ones and for anything but a text.
+ */
+const INGREDIENT_ENTRIES_PER_LINE = 2;
+
+/**
  * The lines of the ingredients, one per text of `recipeIngredient`, at most the notebook's:
- * anything but a text is no line.
+ * anything but a text is no line. Only the first entries are cleaned, a margin kept for the empty
+ * ones: a page of thousands of them costs no more than a recipe.
  */
 function ingredientsOf(value: unknown): RecipeIngredient[] {
   const entries = Array.isArray(value) ? (value as unknown[]) : [value];
   return entries
+    .slice(0, MAX_RECIPE_INGREDIENTS * INGREDIENT_ENTRIES_PER_LINE)
     .filter((entry) => typeof entry === 'string')
     .map((entry) => pageText(entry, MAX_RECIPE_STEP_LENGTH))
     .filter((line) => line !== '')
@@ -251,28 +290,42 @@ function ingredientsOf(value: unknown): RecipeIngredient[] {
 
 /**
  * The texts of the steps of `recipeInstructions`, in order: a text (one step per line), an array,
- * `HowToStep` (its `text`, else its `name`), `HowToSection` and `ItemList` flattened.
+ * `HowToStep` (its `text`, else its `name`), `HowToSection` and `ItemList` flattened. The reading
+ * stops once it holds the notebook's steps, and looks at `MAX_NODES` values at most, as
+ * `findRecipe`: a page of thousands of steps, empty or not, costs no more than a recipe.
  */
-function stepTexts(value: unknown, depth = 0): string[] {
-  if (depth > MAX_DEPTH) return [];
-  if (typeof value === 'string') return pageLines(value);
-  if (Array.isArray(value)) return value.flatMap((item) => stepTexts(item, depth + 1));
-  if (!isObject(value)) return [];
-  if (value['itemListElement'] !== undefined) {
-    return stepTexts(value['itemListElement'], depth + 1);
-  }
-  const text = pageText(value['text'] ?? value['name'], MAX_RECIPE_STEP_LENGTH * 2);
-  return text === '' ? [] : [text];
+function stepTexts(root: unknown): string[] {
+  const texts: string[] = [];
+  let nodes = 0;
+  const visit = (value: unknown, depth: number): void => {
+    nodes += 1;
+    if (depth > MAX_DEPTH || nodes > MAX_NODES || texts.length >= MAX_RECIPE_STEPS) return;
+    if (typeof value === 'string') {
+      texts.push(...pageLines(value).slice(0, MAX_RECIPE_STEPS - texts.length));
+    } else if (Array.isArray(value)) {
+      for (const item of value) {
+        if (nodes > MAX_NODES || texts.length >= MAX_RECIPE_STEPS) return;
+        visit(item, depth + 1);
+      }
+    } else if (isObject(value)) {
+      if (value['itemListElement'] !== undefined) {
+        visit(value['itemListElement'], depth + 1);
+        return;
+      }
+      const text = pageText(value['text'] ?? value['name'], MAX_RECIPE_STEP_LENGTH * 2);
+      if (text !== '') texts.push(text);
+    }
+  };
+  visit(root, 0);
+  return texts;
 }
 
 /** The steps, each with the duration it gives, at most the notebook's. */
 function stepsOf(value: unknown): RecipeContent['steps'] {
-  return stepTexts(value)
-    .slice(0, MAX_RECIPE_STEPS)
-    .map((line) => {
-      const text = cut(line, MAX_RECIPE_STEP_LENGTH);
-      return { text, durationSeconds: stepDuration(text) };
-    });
+  return stepTexts(value).map((line) => {
+    const text = cut(line, MAX_RECIPE_STEP_LENGTH);
+    return { text, durationSeconds: stepDuration(text) };
+  });
 }
 
 /** The address of the first photo (a text, an object with its `url`, an array), http or https. */

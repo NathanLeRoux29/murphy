@@ -129,6 +129,20 @@ describe('recipeCopyTitle', () => {
     expect(Array.from(copy)).toHaveLength(MAX_RECIPE_TITLE_LENGTH);
     expect(copy.endsWith('a (copie)')).toBe(true);
   });
+
+  it('numbers the copy when the notebook holds one already: the first title free', () => {
+    expect(recipeCopyTitle('Tarte Tatin', ['Tarte Tatin', 'tarte tatin (Copie)'])).toBe(
+      'Tarte Tatin (copie 2)',
+    );
+    expect(
+      recipeCopyTitle('Tarte Tatin', ['Tarte Tatin (copie)', 'Tarte Tatin (copie 2)', 'Flan']),
+    ).toBe('Tarte Tatin (copie 3)');
+    const copy = recipeCopyTitle('a'.repeat(MAX_RECIPE_TITLE_LENGTH), [
+      `${'a'.repeat(MAX_RECIPE_TITLE_LENGTH - 8)} (copie)`,
+    ]);
+    expect(Array.from(copy)).toHaveLength(MAX_RECIPE_TITLE_LENGTH);
+    expect(copy.endsWith('a (copie 2)')).toBe(true);
+  });
 });
 
 describe('recipeToolResultSchema', () => {

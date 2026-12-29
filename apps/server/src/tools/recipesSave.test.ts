@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  MAX_RECIPE_STEP_LENGTH,
+  MAX_RECIPE_URL_LENGTH,
   MAX_RECIPES,
   recipeActionCardSchema,
   type Action,
@@ -18,6 +20,7 @@ import { createDb, type Db } from '../db/client.js';
 import {
   createRecipePhotoFiles,
   createRecipePhotos,
+  RecipePhotoFileError,
   type RecipePhotos,
 } from '../recipes/photos.js';
 import type { PageRecipe } from '../web/recipe.js';
@@ -25,12 +28,14 @@ import { ACTION_PROPOSED } from './proposeAction.js';
 import {
   createRecipesSaveTool,
   RECIPE_ADDRESS_NOT_ALLOWED,
+  RECIPE_ADDRESS_TOO_LONG,
   RECIPE_NOT_IN_PAGE,
   RECIPE_PAGE_UNREADABLE,
   RECIPES_SAVE_TOOL_NAME,
   RECIPE_SAVE_ARGUMENTS,
   RECIPES_FULL,
 } from './recipesSave.js';
+import { ReplySources } from './sources.js';
 import {
   createToolRegistry,
   toSdkTools,
@@ -90,6 +95,7 @@ describe('recipes_save', () => {
   let photos: RecipePhotos;
   let tool: ToolDefinition;
   let photoDir: string;
+  let sources: ReplySources;
 
   beforeEach(async () => {
     let clock = Date.UTC(2026, 11, 29, 9, 30);
@@ -108,6 +114,7 @@ describe('recipes_save', () => {
       status: 'interrupted',
     }).id;
     proposed = [];
+    sources = new ReplySources();
     pageRecipe = { content: GRATIN, imageUrl: PHOTO };
     recipes = fakeRecipeReader({
       recipe: (url) => ({
@@ -136,6 +143,7 @@ describe('recipes_save', () => {
     return toolContext({
       db,
       conversationId,
+      sources,
       actions: {
         messageId,
         proposed: (action) => proposed.push(action),
@@ -335,6 +343,61 @@ describe('recipes_save', () => {
       expect(recipes.urls).toEqual([]);
     });
 
+    it('never follows a search result to another site', async () => {
+      const result = 'https://resultats.example/gratin';
+      sources.addSearchResult({ url: result, title: 'Gratin', site: 'resultats.example' });
+      tool = createRecipesSaveTool({
+        reader: fakeRecipeReader({
+          recipe: () => ({
+            ok: true,
+            page: {
+              url: 'https://ailleurs.example/x',
+              site: 'ailleurs.example',
+              recipe: pageRecipe,
+            },
+          }),
+        }).reader,
+        photos,
+      });
+      expect(await call({ url: result })).toEqual({ ok: false, error: RECIPE_PAGE_UNREADABLE });
+      expect(action()).toBeUndefined();
+    });
+
+    it('refuses an address too long for the notebook with one clear message', async () => {
+      const long = `${PAGE}/${'a'.repeat(MAX_RECIPE_URL_LENGTH - PAGE.length)}`;
+      expect(long.length).toBe(MAX_RECIPE_URL_LENGTH + 1);
+      db.messages.append({ conversationId, role: 'user', content: long, status: 'complete' });
+      expect(await call({ recipe: DRAFT, origin: 'page', sourceUrl: long })).toEqual({
+        ok: false,
+        error: RECIPE_ADDRESS_TOO_LONG,
+      });
+      expect(await call({ url: long })).toEqual({ ok: false, error: RECIPE_ADDRESS_TOO_LONG });
+      expect(recipes.urls).toEqual([]);
+      // The address the redirects led to, too.
+      tool = createRecipesSaveTool({
+        reader: fakeRecipeReader({
+          recipe: () => ({
+            ok: true,
+            page: { url: long, site: 'exemple-recettes.fr', recipe: pageRecipe },
+          }),
+        }).reader,
+        photos,
+      });
+      expect(await call({ url: PAGE })).toEqual({ ok: false, error: RECIPE_ADDRESS_TOO_LONG });
+      expect(action()).toBeUndefined();
+    });
+
+    it('says which part of a recipe of Murphy the notebook refuses: a step too long', async () => {
+      const refused = await call({
+        recipe: { ...DRAFT, steps: ['x'.repeat(MAX_RECIPE_STEP_LENGTH + 1)] },
+        origin: 'murphy',
+      });
+      expect(refused).toEqual({
+        ok: false,
+        error: 'Not proposed: a step is a text of 1 to 1000 characters.',
+      });
+    });
+
     it('takes the address of a page under the rules of read_page', async () => {
       expect(
         await call({ recipe: DRAFT, origin: 'page', sourceUrl: 'https://ailleurs.fr/x' }),
@@ -427,6 +490,45 @@ describe('recipes_save', () => {
       expect((await photos.read(summary?.id ?? ''))?.data).toEqual(PNG);
     });
 
+    it('tells the log, without path nor address, a photo the disk would not keep', async () => {
+      const warnings: { details: object; message: string }[] = [];
+      tool = createRecipesSaveTool({
+        reader: recipes.reader,
+        photos: {
+          save: () =>
+            Promise.reject(
+              new RecipePhotoFileError(
+                Object.assign(new Error('ENOSPC: /data/murphy.recipes/x.png'), { code: 'ENOSPC' }),
+              ),
+            ),
+        },
+        log: { warn: (details, message) => warnings.push({ details, message }) },
+      });
+      await call({ url: PAGE });
+      expect((await run(savedArgs())).ok).toBe(true);
+      expect(db.recipes.list({})[0]?.hasPhoto).toBe(false);
+      expect(warnings).toEqual([{ details: { code: 'ENOSPC' }, message: 'site photo not kept' }]);
+      expect(JSON.stringify(warnings)).not.toMatch(/murphy\.recipes|exemple-recettes|cdn/u);
+    });
+
+    it('tells the log nothing of a site that gave no photo', async () => {
+      const warnings: unknown[] = [];
+      tool = createRecipesSaveTool({
+        reader: fakeRecipeReader({
+          recipe: (url) => ({
+            ok: true,
+            page: { url, site: 'exemple-recettes.fr', recipe: pageRecipe },
+          }),
+          photo: () => ({ ok: false, failure: 'unreachable' }),
+        }).reader,
+        photos,
+        log: { warn: (details) => warnings.push(details) },
+      });
+      await call({ url: PAGE });
+      expect((await run(savedArgs())).ok).toBe(true);
+      expect(warnings).toEqual([]);
+    });
+
     it('keeps the recipe without photo when the download fails, or the photo is no image', async () => {
       tool = createRecipesSaveTool({
         reader: fakeRecipeReader({
@@ -485,6 +587,25 @@ describe('recipes_save', () => {
           .map(({ title }) => title)
           .sort(),
       ).toEqual(['Gratin dauphinois', 'Gratin dauphinois (copie)']);
+    });
+
+    it('numbers the copy when the notebook holds one already, and never keeps it twice', async () => {
+      db.recipes.create(GRATIN, { kind: 'manual' });
+      db.recipes.create({ ...GRATIN, title: 'Gratin dauphinois (copie)' }, { kind: 'manual' });
+      await call({ url: PAGE });
+      expect(action()?.proposal.recipe).toMatchObject({
+        duplicate: { title: 'Gratin dauphinois', copyTitle: 'Gratin dauphinois (copie 2)' },
+      });
+      expect(action()?.proposal.detail).toContain('« Gratin dauphinois (copie 2) »');
+      const args = savedArgs();
+      expect((await run(args)).ok).toBe(true);
+      expect(await run(args)).toMatchObject({ ok: false, failure: 'changed' });
+      expect(
+        db.recipes
+          .list({})
+          .map(({ title }) => title)
+          .sort(),
+      ).toEqual(['Gratin dauphinois', 'Gratin dauphinois (copie 2)', 'Gratin dauphinois (copie)']);
     });
 
     it('keeps nothing when a duplicate came or went since the card, for the owner to review it', async () => {

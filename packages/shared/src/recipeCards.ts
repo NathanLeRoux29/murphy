@@ -6,21 +6,35 @@ import {
   recipeSourceSchema,
   recipeSummarySchema,
 } from './recipes';
+import { recipeSearchKey } from './recipeText';
 import { cleanLine, cleanLineSchema } from './text';
 
 /** The most recipes a search of Murphy in the notebook gives (`recipes`, action search). */
 export const MAX_RECIPES_FOUND = 10;
 
-/** What follows the title of a copy (« Garder une copie » of a duplicate). */
-const COPY_SUFFIX = ' (copie)';
+/** What follows the title of a copy (« Garder une copie » of a duplicate), before its number. */
+const COPY_SUFFIX = ' (copie';
+
+/** The title of the copy numbered `number`: « (copie) », then « (copie 2) »… within the limit. */
+function copyTitle(title: string, number: number): string {
+  const suffix = `${COPY_SUFFIX}${number === 1 ? '' : ` ${String(number)}`})`;
+  const room = MAX_RECIPE_TITLE_LENGTH - Array.from(suffix).length;
+  return `${Array.from(cleanLine(title)).slice(0, room).join('').trimEnd()}${suffix}`;
+}
 
 /**
  * The title of the copy of a recipe already in the notebook: the title followed by « (copie) »,
- * the title cut so that the whole keeps within `MAX_RECIPE_TITLE_LENGTH` code points.
+ * or « (copie 2) », « (copie 3) »… the first that no title of `taken` holds (without case nor
+ * accents, as the search compares them), the title cut so that the whole keeps within
+ * `MAX_RECIPE_TITLE_LENGTH` code points.
  */
-export function recipeCopyTitle(title: string): string {
-  const room = MAX_RECIPE_TITLE_LENGTH - Array.from(COPY_SUFFIX).length;
-  return `${Array.from(cleanLine(title)).slice(0, room).join('').trimEnd()}${COPY_SUFFIX}`;
+export function recipeCopyTitle(title: string, taken: readonly string[] = []): string {
+  const keys = new Set(taken.map(recipeSearchKey));
+  // Each title taken holds one number at most: one of the first `taken.length + 1` is free.
+  for (let number = 1; ; number++) {
+    const copy = copyTitle(title, number);
+    if (!keys.has(recipeSearchKey(copy))) return copy;
+  }
 }
 
 /**
