@@ -185,6 +185,17 @@ describe('shoppingNeeds', () => {
     ]);
   });
 
+  it('adds a unit the notebook does not know when it is written the same, without case', () => {
+    const a = recipe('A', 1, [ingredient(1, 'boule', 'mozzarella')]);
+    const b = recipe('B', 1, [ingredient(2, 'Boule', 'mozzarella')]);
+    const needs = shoppingNeeds(
+      [recipeSlot('2026-12-29', 'lunch', a, 1), recipeSlot('2026-12-29', 'dinner', b, 1)],
+      [a, b],
+      '2026-12-29',
+    );
+    expect(needs.map(({ quantity, unit }) => [quantity, unit])).toEqual([[3, 'boule']]);
+  });
+
   it('adds names written with other accents, case or plural', () => {
     const a = recipe('A', 1, [ingredient(2, null, 'Œufs')]);
     const b = recipe('B', 1, [ingredient(1, null, 'oeuf')]);
