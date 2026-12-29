@@ -16,6 +16,8 @@ export interface IconProps {
    * icons keep the line the drawings they replace had.
    */
   nonScalingStroke?: boolean;
+  /** The inside of the icon: none by default (a filled star of the notebook, #586). */
+  fill?: string;
   /** The testID of the drawn `Svg`, for tests. */
   testID?: string;
 }
@@ -30,6 +32,7 @@ export function Icon({
   color,
   strokeWidth = ICON_STROKE,
   nonScalingStroke = false,
+  fill,
   testID,
 }: IconProps) {
   return (
@@ -38,6 +41,7 @@ export function Icon({
       color={color}
       strokeWidth={strokeWidth}
       {...(nonScalingStroke && { nonScalingStroke: true })}
+      {...(fill !== undefined && { fill })}
       {...(testID !== undefined && { testID })}
       {...HIDDEN}
     />

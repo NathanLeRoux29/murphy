@@ -1,0 +1,141 @@
+# La page Cuisine, à la main (#586) : le menu des outils ouvre la Cuisine ; le « + » et « À la
+# main » ouvrent le formulaire, dont la ligne « Compris » montre comment chaque ingrédient est
+# lu ; « Garder » ouvre la recette, dont les quantités se recalculent pour 2 parts sans toucher à
+# la recette gardée ; la page la montre, le compteur du menu des outils la compte, puis elle est
+# supprimée après confirmation. Le mode cuisine viendra avec #588 ; les cartes de Murphy avec #587.
+# Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
+appId: dev.murphy.app
+name: Cuisine
+tags:
+  - cuisine
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir les outils
+- tapOn: Cuisine
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 15000
+- takeScreenshot: cuisine-page
+
+# Le « + », puis « À la main » : le formulaire d'une nouvelle recette.
+- tapOn: Ajouter une recette
+- extendedWaitUntil:
+    visible:
+      id: recipes-add-sheet
+    timeout: 10000
+- tapOn: À la main
+- extendedWaitUntil:
+    visible:
+      id: recipe-edit-screen
+    timeout: 10000
+- tapOn:
+    id: recipe-edit-title
+- inputText: Pancakes de test
+- hideKeyboard
+- tapOn:
+    id: recipe-edit-prep
+- inputText: '10'
+- hideKeyboard
+- tapOn:
+    id: recipe-edit-cook
+- inputText: '20'
+- hideKeyboard
+
+# Les ingrédients, un par ligne : la ligne « Compris » dit comment chacun est rangé.
+- tapOn:
+    id: recipe-edit-ingredients
+- inputText: 250 g de farine
+- pressKey: Enter
+- inputText: 4 oeufs
+- pressKey: Enter
+- inputText: 50 cl de lait
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: recipe-edit-parsed
+      text: 'Compris : 250 · g · farine, 4 · oeufs, 50 · cl · lait'
+    timeout: 10000
+- tapOn:
+    id: recipe-edit-steps
+- inputText: Melanger la farine et les oeufs.
+- pressKey: Enter
+- inputText: Cuire 2 min de chaque cote.
+- hideKeyboard
+- extendedWaitUntil:
+    visible:
+      id: recipe-edit-timers
+      text: 'Minuteurs : étape 2 · 2 min'
+    timeout: 10000
+- takeScreenshot: cuisine-formulaire
+
+# « Garder » : l'écran de la recette, pour 4 parts.
+- tapOn: Garder
+- extendedWaitUntil:
+    visible:
+      id: recipe-content
+    timeout: 15000
+- assertVisible: Pancakes de test
+- assertVisible:
+    id: recipe-servings
+    text: 4 parts
+- assertVisible: 250 g
+
+# Deux parts de moins : les quantités se recalculent.
+- tapOn: Une part de moins
+- tapOn: Une part de moins
+- extendedWaitUntil:
+    visible:
+      id: recipe-servings
+      text: 2 parts
+    timeout: 10000
+- assertVisible: 125 g
+- assertVisible: 25 cl
+- takeScreenshot: cuisine-recette-2-parts
+
+# La page montre la recette, et le menu des outils la compte.
+- tapOn: Retour à la Cuisine
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 10000
+- assertVisible: 'Pancakes de test.*'
+- tapOn: Retour
+- tapOn: Ouvrir les outils
+- extendedWaitUntil:
+    visible: '\d+ recettes?'
+    timeout: 10000
+- tapOn: Cuisine
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 10000
+
+# La recette supprimée après confirmation : la page ne l'a plus.
+- tapOn: 'Pancakes de test.*'
+- extendedWaitUntil:
+    visible:
+      id: recipe-content
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: recipe-delete
+    timeout: 10000
+- tapOn:
+    id: recipe-delete
+- extendedWaitUntil:
+    visible: 'Supprimer « Pancakes de test » \? .*'
+    timeout: 10000
+- tapOn:
+    text: Supprimer
+    below: 'Supprimer « Pancakes de test » \? .*'
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 15000
+- extendedWaitUntil:
+    notVisible: 'Pancakes de test.*'
+    timeout: 10000

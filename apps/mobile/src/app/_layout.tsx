@@ -232,6 +232,21 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="recipes/index"
+            // La page Cuisine dessine son en-tête : le retour et « Cuisine » (#586).
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="recipes/[id]"
+            // Une recette dessine son en-tête : le retour et le crayon « Modifier ».
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="recipes/edit"
+            // Le formulaire dessine son en-tête : la croix, son titre et « Garder ».
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="exercises/[id]"
             // La fiche dessine son en-tête : le nom de l'exercice, sur deux lignes au besoin.
             options={{ headerShown: false }}

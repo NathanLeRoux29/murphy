@@ -44,8 +44,8 @@ export interface ComposerProps {
   focused?: boolean;
   /**
    * Files shared to Murphy from another app, to add to the draft: the images as photos, the
-   * other files as documents, the first ones within the places left. `onIncomingTaken` is called
-   * as soon as they are taken.
+   * other files as documents, the first ones within the places left; its ready text, if any, goes
+   * in the field, after the draft. `onIncomingTaken` is called as soon as they are taken.
    */
   incoming?: Share | null;
   onIncomingTaken?: () => void;
@@ -109,6 +109,13 @@ export const Composer = memo(function Composer({
     if (incoming === null || taken.current === incoming) return;
     taken.current = incoming;
     onIncomingTaken?.();
+    const ready = incoming.text;
+    if (ready !== undefined) {
+      // In an empty field, the text stays as written: its last space waits for an address.
+      const next = text.trim() === '' ? ready : appendDictation(text, ready);
+      setText(next);
+      onTextChange?.(next);
+    }
     // The first files within the places left, in the order of the share; those after are left.
     const room = MAX_ATTACHMENTS_PER_MESSAGE - photoCount() - documentCount();
     const kept = incoming.files.slice(0, Math.max(0, room));
@@ -120,7 +127,7 @@ export const Composer = memo(function Composer({
       kept.filter((file) => !isSharedImage(file)),
       photoCount(),
     );
-  }, [incoming, onIncomingTaken, addUris, addFiles, documentCount, photoCount]);
+  }, [incoming, onIncomingTaken, onTextChange, text, addUris, addFiles, documentCount, photoCount]);
   const dictationReady = useVoiceStore(transcriptionReady);
   const dictation = useDictation((heard) => {
     const next = appendDictation(text, heard);

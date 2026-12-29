@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { listsApi, remindersApi, trainingApi } from '../api';
+import { listsApi, recipesApi, remindersApi, trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
 import { todoCountLabel } from '../format/lists';
+import { recipeCountLabel } from '../format/recipes';
 import { remindersTodayLabel, todayReminderCount } from '../format/reminders';
 import { trainingCountLabel } from '../format/training';
 import { openBriefing } from '../state/briefing';
@@ -23,7 +24,7 @@ import {
   spacing,
 } from '../theme';
 import { Icon } from './Icon';
-import { Bell, Dumbbell, LayoutGrid, ListChecks, Sunrise, X } from './icons';
+import { Bell, ChefHat, Dumbbell, LayoutGrid, ListChecks, Sunrise, X } from './icons';
 
 /** How wide the tools panel is, in px. */
 export const TOOLS_DRAWER_WIDTH = 280;
@@ -149,6 +150,19 @@ function openRemindersScreen(): void {
   router.push('/reminders');
 }
 
+/**
+ * The count of the entry « Cuisine » (#586): how many recipes the notebook holds, read from the
+ * server each time the menu opens.
+ */
+async function readRecipesCountFromServer(): Promise<string | null> {
+  return recipeCountLabel(await recipesApi.countRecipes());
+}
+
+/** The Cuisine page, over the screen on show. */
+function openRecipesScreen(): void {
+  router.push('/recipes');
+}
+
 /** The briefing of the day (#386): opened, or written first; a failure is told by an alert. */
 function openBriefingOfDay(): void {
   void openBriefing();
@@ -167,6 +181,10 @@ export interface ToolsMenuProps {
   readReminders?: () => Promise<string | null>;
   /** Opens the Rappels screen; injected by the tests. */
   onOpenReminders?: () => void;
+  /** The count of the entry « Cuisine », `null` for none; injected by the tests. */
+  readRecipes?: () => Promise<string | null>;
+  /** Opens the Cuisine page; injected by the tests. */
+  onOpenRecipes?: () => void;
   /** Opens the briefing of the day, written first if need be; injected by the tests. */
   onOpenBriefing?: () => void;
 }
@@ -184,6 +202,8 @@ export function ToolsMenu({
   onOpenTraining = openTrainingScreen,
   readReminders = readRemindersCountFromServer,
   onOpenReminders = openRemindersScreen,
+  readRecipes = readRecipesCountFromServer,
+  onOpenRecipes = openRecipesScreen,
   onOpenBriefing = openBriefingOfDay,
 }: ToolsMenuProps) {
   const [open, setOpen] = useState(false);
@@ -221,6 +241,11 @@ export function ToolsMenu({
             setOpen(false);
             onOpenReminders();
           }}
+          readRecipes={readRecipes}
+          onOpenRecipes={() => {
+            setOpen(false);
+            onOpenRecipes();
+          }}
           onOpenBriefing={() => {
             setOpen(false);
             onOpenBriefing();
@@ -245,12 +270,15 @@ interface ToolsDrawerProps {
   onOpenTraining: () => void;
   readReminders: () => Promise<string | null>;
   onOpenReminders: () => void;
+  readRecipes: () => Promise<string | null>;
+  onOpenRecipes: () => void;
   onOpenBriefing: () => void;
   onClose: () => void;
 }
 
 /**
- * The count of an entry that says nothing when it fails (« Entraînement », « Rappels »): their
+ * The count of an entry that says nothing when it fails (« Entraînement », « Rappels »,
+ * « Cuisine »): their
  * page says the failure itself, the drawer says it once, under « Listes ». A new read cancels the
  * one still on its way, and the drawer's closing cancels the last.
  */
@@ -291,6 +319,8 @@ function ToolsDrawer({
   onOpenTraining,
   readReminders,
   onOpenReminders,
+  readRecipes,
+  onOpenRecipes,
   onOpenBriefing,
   onClose,
 }: ToolsDrawerProps) {
@@ -299,6 +329,7 @@ function ToolsDrawer({
   // The counts of « Entraînement » and « Rappels »: none until read, and none when the read fails.
   const [trainingCount, readTrainingCount] = useEntryCount(readTraining);
   const [remindersCount, readRemindersCount] = useEntryCount(readReminders);
+  const [recipesCount, readRecipesCount] = useEntryCount(readRecipes);
   const [motion] = useState(animatedMotion);
   const [veil] = useState(() => new Animated.Value(0));
   const [responder] = useState(() => PanResponder.create(toolsDragHandlers(motion, closeAnimated)));
@@ -362,16 +393,17 @@ function ToolsDrawer({
   }, [readLists]);
 
   useEffect(() => readCount(), [readCount]);
-  // A reply of Murphy's may have noted a session done, moved one, or set a reminder: the other
-  // counts are read again with the lists'.
+  // A reply of Murphy's may have noted a session done, moved one, set a reminder or kept a
+  // recipe: the other counts are read again with the lists'.
   useEffect(
     () =>
       onListsChanged(() => {
         readCount();
         readTrainingCount();
         readRemindersCount();
+        readRecipesCount();
       }),
-    [readCount, readTrainingCount, readRemindersCount],
+    [readCount, readTrainingCount, readRemindersCount, readRecipesCount],
   );
   // A reply of Murphy's that created, cancelled or stopped a reminder or a timer (#283).
   useEffect(() => onRemindersChanged(readRemindersCount), [readRemindersCount]);
@@ -497,6 +529,21 @@ function ToolsDrawer({
               />
               <Text style={styles.entryText}>Entraînement</Text>
               {trainingCount !== null && <Text style={styles.entryCount}>{trainingCount}</Text>}
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={recipesCount === null ? 'Cuisine' : `Cuisine, ${recipesCount}`}
+              style={styles.entry}
+              onPress={onOpenRecipes}
+            >
+              <Icon
+                icon={ChefHat}
+                size={iconSize.menu}
+                color={colors.accent}
+                testID="tools-recipes-icon"
+              />
+              <Text style={styles.entryText}>Cuisine</Text>
+              {recipesCount !== null && <Text style={styles.entryCount}>{recipesCount}</Text>}
             </Pressable>
           </View>
         </Animated.View>

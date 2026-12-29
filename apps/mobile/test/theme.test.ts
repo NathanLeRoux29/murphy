@@ -11,6 +11,7 @@ import {
   navigationTheme,
   photoViewerColors,
   radii,
+  recipeColors,
   sourceColors,
   spacing,
   trainingColors,
@@ -181,6 +182,22 @@ describe('couleurs du plein écran des photos (maquette du 2026-12-05)', () => {
   it('les points se voient sur le fond noir (3:1), le point courant se distingue des autres', () => {
     expect(contrastRatio(photoViewerColors.dot, colors.background)).toBeGreaterThanOrEqual(3);
     expect(contrastRatio(photoViewerColors.dotCurrent, photoViewerColors.dot)).toBeGreaterThan(3);
+  });
+});
+
+describe('couleurs du carnet de recettes (maquette du 2026-12-29)', () => {
+  it('reprend la maquette : étoiles jaunes, creux gris, plat sans photo, pastille sur la photo', () => {
+    expect(recipeColors).toEqual({
+      star: '#FCD34D',
+      starEmpty: '#5C5C5C',
+      noPhoto: '#1A1A1A',
+      photoPill: '#000000AA',
+    });
+  });
+
+  it('les étoiles, pleines comme creuses, se voient sur le fond noir (3:1)', () => {
+    expect(contrastRatio(recipeColors.star, colors.background)).toBeGreaterThanOrEqual(3);
+    expect(contrastRatio(recipeColors.starEmpty, colors.background)).toBeGreaterThanOrEqual(3);
   });
 });
 

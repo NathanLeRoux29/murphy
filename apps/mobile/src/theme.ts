@@ -125,6 +125,18 @@ export const voiceColors = Object.freeze({
   speakingBackground: trainingColors.todayRow,
 } as const);
 
+/**
+ * Le carnet de recettes (maquette du 2026-12-29, validée par le propriétaire) : les étoiles en
+ * jaune et leur creux gris, le fond d'un plat sans photo, et la pastille « Ta photo » posée sur la
+ * photo du plat (noir à 67 %, lisible sur une photo claire comme sombre).
+ */
+export const recipeColors = Object.freeze({
+  star: colors.warning,
+  starEmpty: '#5C5C5C',
+  noPhoto: colors.userBubble,
+  photoPill: '#000000AA',
+} as const);
+
 export const radii = Object.freeze({
   /** Boutons et champs. */
   control: 8,

@@ -101,6 +101,8 @@ interface Setup {
   onOpenTraining: () => void;
   readReminders: () => Promise<string | null>;
   onOpenReminders: () => void;
+  readRecipes: () => Promise<string | null>;
+  onOpenRecipes: () => void;
   onOpenBriefing: () => void;
 }
 
@@ -108,6 +110,7 @@ async function setup(
   read?: () => Promise<ListSummary[]>,
   readTraining?: () => Promise<string | null>,
   readReminders?: () => Promise<string | null>,
+  readRecipes?: () => Promise<string | null>,
 ): Promise<Setup> {
   const props: Setup = {
     readLists: jest.fn(read ?? (() => Promise.resolve([LIST_A, LIST_B]))),
@@ -116,6 +119,8 @@ async function setup(
     onOpenTraining: jest.fn(),
     readReminders: jest.fn(readReminders ?? (() => Promise.resolve('2 aujourd’hui'))),
     onOpenReminders: jest.fn(),
+    readRecipes: jest.fn(readRecipes ?? (() => Promise.resolve('12 recettes'))),
+    onOpenRecipes: jest.fn(),
     onOpenBriefing: jest.fn(),
   };
   await render(<ToolsMenu {...props} />);
@@ -145,6 +150,10 @@ function remindersEntry() {
 
 function trainingEntry() {
   return screen.getByRole('button', { name: /^Entraînement/ });
+}
+
+function recipesEntry() {
+  return screen.getByRole('button', { name: /^Cuisine/ });
 }
 
 function briefingEntry() {
@@ -602,6 +611,68 @@ describe('le menu des outils', () => {
     await fireEvent.press(remindersEntry());
 
     expect(onOpenReminders).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('tools-drawer')).toBeNull();
+  });
+
+  it('montre l’entrée « Cuisine » sous « Entraînement », avec le nombre de recettes (#586)', async () => {
+    await setup();
+    await openDrawer();
+
+    const recipes = recipesEntry();
+    expect(screen.getByText('12 recettes')).toBeOnTheScreen();
+    expect(recipes.props['accessibilityLabel']).toBe('Cuisine, 12 recettes');
+    const labels = screen
+      .getAllByRole('button')
+      .map((button) => button.props['accessibilityLabel'] as unknown);
+    expect(labels.indexOf('Cuisine, 12 recettes')).toBeGreaterThan(
+      labels.indexOf('Entraînement, séance du jour'),
+    );
+    expect(flatStyle(recipes)).toMatchObject({ minHeight: MIN_TOUCH });
+  });
+
+  it('pose la toque de Lucide sur l’entrée « Cuisine »', async () => {
+    await setup();
+    await openDrawer();
+
+    expect(screen.getByTestId('tools-recipes-icon', { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it('laisse l’entrée « Cuisine » sans compteur ni message quand sa lecture échoue', async () => {
+    await setup(undefined, undefined, undefined, () => Promise.reject(new Error('coupé')));
+    await openDrawer();
+
+    expect(recipesEntry().props['accessibilityLabel']).toBe('Cuisine');
+    expect(screen.queryByText('Murphy fait dodo : impossible de joindre le serveur.')).toBeNull();
+  });
+
+  it('relit le nombre de recettes quand une réponse de Murphy s’est terminée', async () => {
+    let label = '12 recettes';
+    const { readRecipes } = await setup(undefined, undefined, undefined, () =>
+      Promise.resolve(label),
+    );
+    await openDrawer();
+    expect(screen.getByText('12 recettes')).toBeOnTheScreen();
+
+    // Murphy vient de garder une recette.
+    label = '13 recettes';
+    await act(async () => {
+      notifyListsChanged();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('13 recettes')).toBeOnTheScreen();
+    });
+    expect(readRecipes).toHaveBeenCalledTimes(2);
+  });
+
+  it('l’entrée « Cuisine » ferme le tiroir et ouvre la page Cuisine', async () => {
+    const { onOpenRecipes } = await setup();
+    await openDrawer();
+
+    await fireEvent.press(recipesEntry());
+
+    expect(onOpenRecipes).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('tools-drawer')).toBeNull();
   });
 
