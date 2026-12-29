@@ -4,9 +4,8 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import type { PickedFile } from '../documents/accepted';
-import { RECIPE_LINK_MESSAGE } from '../format/recipes';
 import { readSharedAddress, readSharedFiles } from './received';
-import { useSharedFilesStore, type Share } from './store';
+import { RECIPE_LINK_MESSAGE, useSharedFilesStore, type Share } from './store';
 
 /** Asks the module for the share that opened the app, if any: it answers through `onChange`. */
 function askForShare(): void {

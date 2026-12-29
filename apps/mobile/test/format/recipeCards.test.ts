@@ -7,8 +7,8 @@ import {
   recipeMiniLine,
   recipeMiniParts,
   recipeWarningText,
-  shownRecipeCard,
 } from '../../src/format/recipeCards';
+import { shownRecipeCard } from '../../src/format/activity';
 import { recipeSummaryLabel } from '../../src/format/recipes';
 import { deleteCard, duplicateOf, recipeAction, recipeSummary, saveCard } from '../recipesFixtures';
 

@@ -17,8 +17,7 @@ import {
 } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
-import { currentStep, pickAccessory, workingStep } from '../format/activity';
-import { shownRecipeCard } from '../format/recipeCards';
+import { currentStep, pickAccessory, shownRecipeCard, workingStep } from '../format/activity';
 import { withoutRepeatedSources } from '../format/repeatedSources';
 import { streamedBlocks } from '../format/streamedBlocks';
 import type { ActionCardHandlers } from '../state/actionCard';

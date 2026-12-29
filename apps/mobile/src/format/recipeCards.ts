@@ -6,7 +6,6 @@ import {
   type RecipeDeleteCard,
   type RecipeDuplicate,
   type RecipeSaveCard,
-  type RecipeToolResult,
   type RecipeWarning,
 } from '@murphy/shared';
 
@@ -84,16 +83,6 @@ export function recipeDeleteLine(
   now: Date = new Date(),
 ): string {
   return `${RECIPE_CATEGORY_LABELS[recipe.category]} · gardée le ${dayLabel(recipe.createdAt, now)}`;
-}
-
-/**
- * The card of the tool `recipes` a step shows under the reply, in the place of its bubble: the
- * recipes a search found, or the small change made. A search that found nothing stays a bubble.
- */
-export function shownRecipeCard(card: RecipeToolResult | undefined): RecipeToolResult | null {
-  if (card === undefined) return null;
-  if (card.action === 'found' && card.recipes.length === 0) return null;
-  return card;
 }
 
 /** What was there before a small change, and after: « (rien) » for nothing. */

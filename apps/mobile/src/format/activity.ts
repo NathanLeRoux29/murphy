@@ -1,6 +1,7 @@
+import type { RecipeToolResult } from '@murphy/shared';
+
 import type { ActivityStep } from '../state/messages';
 import { isServiceTool } from './mcp';
-import { shownRecipeCard } from './recipeCards';
 
 /**
  * What a tool does, for the accessory of the mascot. `service`: a tool of a service the owner
@@ -46,6 +47,16 @@ export function toolKindOf(step: Pick<ActivityStep, 'tool'>): ToolKind {
  */
 export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
   return toolKindOf(step) === 'time';
+}
+
+/**
+ * The card of the tool `recipes` a step shows under the reply, in the place of its bubble (#587):
+ * the recipes a search found, or the small change made. A search that found nothing stays a bubble.
+ */
+export function shownRecipeCard(card: RecipeToolResult | undefined): RecipeToolResult | null {
+  if (card === undefined) return null;
+  if (card.action === 'found' && card.recipes.length === 0) return null;
+  return card;
 }
 
 /**

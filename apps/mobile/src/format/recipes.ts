@@ -27,12 +27,6 @@ import { countedLength } from './textLength';
  * sections 1, 2 and 4). The texts of a recipe come from anywhere: shown as plain text only.
  */
 
-/**
- * The message made ready for a recipe from a link: « Depuis un lien » of the Cuisine page (#586),
- * the address pasted after it, and a page shared from the browser (#587), its address put there.
- */
-export const RECIPE_LINK_MESSAGE = 'Garde cette recette ';
-
 /** The total time of the filter « ≤ 30 min », in minutes. */
 export const QUICK_RECIPE_MINUTES = 30;
 

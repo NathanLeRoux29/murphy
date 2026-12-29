@@ -29,14 +29,13 @@ import { RecipeAddSheet, type RecipePhotoSource } from '../../components/RecipeS
 import {
   minutesLabel,
   QUICK_RECIPE_MINUTES,
-  RECIPE_LINK_MESSAGE,
   recipeSummaryLabel,
   recipeTotalMinutes,
   servingsLabel,
 } from '../../format/recipes';
 import { CAMERA_DENIED, PHOTO_UNPREPARED } from '../../photos/notices';
 import { pickFromGallery, takePhoto } from '../../photos/picker';
-import { useSharedFilesStore } from '../../share/store';
+import { RECIPE_LINK_MESSAGE, useSharedFilesStore } from '../../share/store';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** How long the search waits after the last key, in ms (design of #582). */
