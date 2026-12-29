@@ -3,6 +3,7 @@ import {
   advancePrep,
   DEFAULT_MEAL_SETTINGS,
   mealSettingsSchema,
+  mealSlotDeleteQuerySchema,
   mealSlotPutRequestSchema,
   mealSlotSchema,
   weekDays,
@@ -113,6 +114,19 @@ describe('mealSlotPutRequestSchema', () => {
     expect(mealSlotPutRequestSchema.parse({ text: '  Resto\u200b  du coin ' })).toEqual({
       text: 'Resto du coin',
     });
+  });
+});
+
+describe('mealSlotDeleteQuerySchema', () => {
+  it('reads whether the leftovers go with the slot', () => {
+    expect(mealSlotDeleteQuerySchema.parse({ withLeftovers: 'true' })).toEqual({
+      withLeftovers: true,
+    });
+    expect(mealSlotDeleteQuerySchema.parse({ withLeftovers: 'false' })).toEqual({
+      withLeftovers: false,
+    });
+    expect(mealSlotDeleteQuerySchema.parse({})).toEqual({});
+    expect(mealSlotDeleteQuerySchema.safeParse({ withLeftovers: 'oui' }).success).toBe(false);
   });
 });
 

@@ -314,6 +314,10 @@ describe('mergeShoppingItem', () => {
       { quantity: 25, unit: 'cl', name: 'lait de coco' },
       '45 cl lait de coco',
     ],
+    // Millilitres and centilitres: in centilitres when the total falls round.
+    ['25 cl lait', { quantity: 100, unit: 'ml', name: 'lait' }, '35 cl lait'],
+    // A unit written otherwise.
+    ['200 grammes de farine', { quantity: 300, unit: 'G', name: 'farine' }, '500 g farine'],
     // Pieces, a plural.
     ['2 oignons', { quantity: 1, unit: null, name: 'oignon' }, '3 oignons'],
     // Nothing to add to an item without a quantity.
@@ -331,6 +335,7 @@ describe('mergeShoppingItem', () => {
     // Units that do not go together.
     ['1 pot crème', { quantity: 20, unit: 'cl', name: 'crème' }],
     ['200 g farine', { quantity: 1, unit: null, name: 'farine' }],
+    ['200 g farine', { quantity: 20, unit: 'cl', name: 'farine' }],
     // A quantity and none.
     ['Persil', { quantity: 1, unit: 'botte', name: 'persil' }],
     ['1 botte persil', { quantity: null, unit: null, name: 'persil' }],

@@ -103,14 +103,16 @@ function tidy(value: number): number {
 
 /**
  * An amount of weight or volume, `base` grams or millilitres, in the unit that reads best: the
- * kilogram or the litre from 1 000 on; below, `unit` when one unit was added to itself, else the
+ * kilogram or the litre from 1 000 on; below, `kept` when one unit was added to itself, else the
  * gram, the centilitre when it falls round, or the millilitre.
  */
-function readableMeasure(base: number, family: Measure['family'], unit: string | null): Amount {
+function readableMeasure(
+  base: number,
+  family: Measure['family'],
+  kept?: { unit: string; factor: number },
+): Amount {
   if (base >= 1000) return { quantity: tidy(base / 1000), unit: family === 'mass' ? 'kg' : 'l' };
-  if (unit !== null) {
-    return { quantity: tidy(base / (MEASURES.get(unit)?.factor ?? 1)), unit };
-  }
+  if (kept !== undefined) return { quantity: tidy(base / kept.factor), unit: kept.unit };
   if (family === 'mass') return { quantity: tidy(base), unit: 'g' };
   const centilitres = base / 10;
   return Math.abs(centilitres - Math.round(centilitres)) < 1e-9
@@ -123,7 +125,10 @@ function readable(amount: Amount): Amount {
   const key = unitKey(amount.unit);
   const measure = key === null ? undefined : MEASURES.get(key);
   if (amount.quantity === null || measure === undefined) return amount;
-  return readableMeasure(amount.quantity * measure.factor, measure.family, key);
+  return readableMeasure(amount.quantity * measure.factor, measure.family, {
+    unit: key,
+    factor: measure.factor,
+  });
 }
 
 /**
@@ -141,12 +146,15 @@ function addAmounts(a: Amount, b: Amount): Amount | undefined {
   const measureB = keyB === null ? undefined : MEASURES.get(keyB);
   if (keyA === keyB) {
     if (measureA === undefined) return { quantity: tidy(a.quantity + b.quantity), unit: a.unit };
-    return readableMeasure((a.quantity + b.quantity) * measureA.factor, measureA.family, keyA);
+    return readableMeasure((a.quantity + b.quantity) * measureA.factor, measureA.family, {
+      unit: keyA,
+      factor: measureA.factor,
+    });
   }
   if (measureA === undefined || measureB === undefined) return undefined;
   if (measureA.family !== measureB.family) return undefined;
   const base = a.quantity * measureA.factor + b.quantity * measureB.factor;
-  return readableMeasure(base, measureA.family, null);
+  return readableMeasure(base, measureA.family);
 }
 
 /**
