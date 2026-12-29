@@ -30,6 +30,8 @@ export interface RecipesClient {
   /** Changes the stars, « à refaire » or the note. */
   markRecipe(id: string, marks: RecipeMarks): Promise<Recipe>;
   deleteRecipe(id: string): Promise<void>;
+  /** Notes that the recipe was cooked (« Terminé » of the cooking mode, #588): it goes first. */
+  markCooked(id: string): Promise<Recipe>;
   /** Sends the photo of the dish, a JPEG prepared on the phone, in place of the one kept. */
   setRecipePhoto(id: string, jpeg: Uint8Array<ArrayBuffer>): Promise<Recipe>;
   removeRecipePhoto(id: string): Promise<void>;
@@ -120,6 +122,15 @@ export function createRecipesClient(deps: ApiClientDeps): RecipesClient {
         status: 204,
         conversationRoute: false,
       });
+    },
+    async markCooked(id) {
+      const data = await request({
+        method: 'POST',
+        path: `${recipePath(id)}/cooked`,
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(recipeSchema, data);
     },
     async setRecipePhoto(id, jpeg) {
       const data = await request({

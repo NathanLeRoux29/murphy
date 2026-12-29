@@ -13,12 +13,13 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { recipesApi } from '../../api';
-import { failureMessage, failureOf } from '../../api/errors';
+import { failureMessage, failureOf, messageOf } from '../../api/errors';
 import { BackButton } from '../../components/BackButton';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from '../../components/BottomSheet';
 import { Icon } from '../../components/Icon';
 import {
   Camera,
+  ChefHat,
   Clock,
   Minus,
   Pencil,
@@ -28,8 +29,12 @@ import {
   Timer,
   Trash2,
 } from '../../components/icons';
-import { rememberPhotoVersion, RecipePhoto } from '../../components/RecipeParts';
-import { RecipePhotoSheet, type RecipePhotoSource } from '../../components/RecipeSheets';
+import { rememberPhotoVersion, RecipePhoto, takeRatingAsk } from '../../components/RecipeParts';
+import {
+  RecipePhotoSheet,
+  RecipeRateSheet,
+  type RecipePhotoSource,
+} from '../../components/RecipeSheets';
 import { useSender } from '../../components/useSender';
 import {
   ingredientQuantityLabel,
@@ -59,18 +64,14 @@ import {
 type Load =
   { stage: 'loading' } | { stage: 'failed'; message: string } | { stage: 'ready'; recipe: Recipe };
 
-/** The message of a failure, in French: the server's own, or the app's. */
-function messageOf(error: unknown): string {
-  return failureMessage(failureOf(error));
-}
-
 /**
  * A recipe of the notebook (#586, mockup of the notebook, section 2): its photo or the book, its
  * title, its times and kind of dish, where it comes from, the stars and « À refaire » changed in
  * one touch, the ingredients recalculated for the servings chosen on the screen (the recipe kept
  * does not change), the steps and their durations, the note, « Modifier » and « Supprimer », with
  * a confirmation. The recipe is read again each time the screen comes on focus (back from the
- * form included). « Cuisiner » comes with the cooking mode (#588).
+ * form included). « Cuisiner », kept at the bottom, opens the cooking mode for the servings
+ * chosen (#588); back from it after « Terminé », the screen proposes to rate the recipe.
  */
 export default function RecipeScreen() {
   const insets = useSafeAreaInsets();
@@ -80,9 +81,11 @@ export default function RecipeScreen() {
   /** The servings chosen on the screen; `null` until changed: the recipe's own. */
   const [chosen, setChosen] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [panel, setPanel] = useState<'note' | 'delete' | 'photo' | null>(null);
+  const [panel, setPanel] = useState<'note' | 'delete' | 'photo' | 'rate' | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [rateBusy, setRateBusy] = useState(false);
+  const [rateError, setRateError] = useState<string | null>(null);
   // One small change at a time: a second touch while the first is on its way does nothing.
   const marking = useRef(false);
 
@@ -99,6 +102,11 @@ export default function RecipeScreen() {
         return undefined;
       }
       let current = true;
+      // De retour du mode cuisine après « Terminé » : la recette propose ses étoiles.
+      if (takeRatingAsk(id)) {
+        setRateError(null);
+        setPanel('rate');
+      }
       recipesApi.getRecipe(id).then(
         (recipe) => {
           if (current) show(recipe);
@@ -195,6 +203,26 @@ export default function RecipeScreen() {
     }
   }
 
+  async function rate(rating: number): Promise<void> {
+    setRateError(null);
+    setRateBusy(true);
+    try {
+      show(await recipesApi.markRecipe(recipe.id, { rating }));
+      setPanel(null);
+    } catch (failure) {
+      setRateError(messageOf(failure));
+    } finally {
+      setRateBusy(false);
+    }
+  }
+
+  function cook(): void {
+    router.push({
+      pathname: '/recipes/[id]/cook',
+      params: { id: recipe.id, servings: String(servings) },
+    });
+  }
+
   function openForm(): void {
     router.push({ pathname: '/recipes/edit', params: { id: recipe.id } });
   }
@@ -207,7 +235,7 @@ export default function RecipeScreen() {
       <ScrollView
         testID="recipe-content"
         style={styles.body}
-        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing[6] }]}
+        contentContainerStyle={[styles.content, { paddingBottom: spacing[4] }]}
       >
         <View>
           <RecipePhoto
@@ -416,6 +444,30 @@ export default function RecipeScreen() {
           </Pressable>
         </View>
       </ScrollView>
+      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing[3] }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Cuisiner"
+          style={styles.cook}
+          onPress={cook}
+        >
+          <Icon icon={ChefHat} size={20} color={colors.onPrimaryButton} />
+          <Text style={styles.cookText}>Cuisiner</Text>
+        </Pressable>
+      </View>
+      {panel === 'rate' && (
+        <RecipeRateSheet
+          rating={recipe.rating}
+          busy={rateBusy}
+          error={rateError}
+          onRate={(rating) => {
+            void rate(rating);
+          }}
+          onClose={() => {
+            setPanel(null);
+          }}
+        />
+      )}
       {panel === 'note' && (
         <NotePanel
           note={recipe.note}
@@ -792,4 +844,23 @@ const styles = StyleSheet.create({
     fontSize: fontSize.body,
   },
   deleteText: { color: colors.danger },
+  footer: {
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[2],
+    backgroundColor: colors.background,
+  },
+  cook: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing[2],
+    borderRadius: radii.card,
+    backgroundColor: colors.primaryButton,
+  },
+  cookText: {
+    color: colors.onPrimaryButton,
+    fontFamily: fontFamily.extraBold,
+    fontSize: 17,
+  },
 });

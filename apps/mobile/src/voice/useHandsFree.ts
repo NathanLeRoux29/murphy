@@ -18,7 +18,7 @@ import {
   type SpeakOutcome,
   spokenSentences,
 } from './handsFree';
-import { useSpeechStore } from './speech';
+import { readingKey, speak, useSpeechStore, whenRead } from './speech';
 import { LEVEL_POLL_MS, useVoiceRecorder, type VoiceRecorder } from './useVoiceRecorder';
 
 /** A reply that ended without text nor a message of the store: it is said all the same. */
@@ -87,38 +87,6 @@ function followUp(): Promise<ReplyOutcome> | null {
 
 /** How long the phone vibrates when the voice cannot say what went wrong (#515). */
 const BUZZ_MS = 300;
-
-/** How many readings the hands-free mode asked for: each one has its own key. */
-let readings = 0;
-
-/** A new key for a reading of the hands-free mode. */
-function readingKey(): string {
-  readings += 1;
-  return `hands-free-${String(readings)}`;
-}
-
-/** Resolves once the reading `key` is over: read to its end, stopped, or failed. */
-function whenRead(key: string): Promise<SpeakOutcome> {
-  const outcome = (state: { reading: string | null; notice: string | null }): SpeakOutcome =>
-    state.notice !== null ? 'failed' : state.reading === null ? 'done' : 'stopped';
-  if (useSpeechStore.getState().reading !== key) {
-    return Promise.resolve(outcome(useSpeechStore.getState()));
-  }
-  return new Promise((resolve) => {
-    const unsubscribe = useSpeechStore.subscribe((state) => {
-      if (state.reading === key) return;
-      unsubscribe();
-      resolve(outcome(state));
-    });
-  });
-}
-
-/** Reads `text` aloud with the voice of the app, and resolves at its end. */
-function speak(text: string): Promise<SpeakOutcome> {
-  const key = readingKey();
-  useSpeechStore.getState().read(key, text);
-  return whenRead(key);
-}
 
 /**
  * Reads the reply under `replyKey` aloud as it streams (#521): each sentence it can read

@@ -129,6 +129,10 @@ export function fakeReminders(): FakeReminders {
       calls.push({ method: 'GET', path: '/timers', body: null });
       return Promise.resolve([]);
     },
+    createTimer(timer) {
+      calls.push({ method: 'POST', path: '/timers', body: timer });
+      return Promise.resolve(TIMER);
+    },
     cancelTimer(id) {
       calls.push({ method: 'POST', path: `/timers/${id}/cancel`, body: null });
       return Promise.resolve({ ...TIMER, status: 'cancelled' });

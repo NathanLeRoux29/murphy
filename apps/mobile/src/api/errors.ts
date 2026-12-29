@@ -62,6 +62,11 @@ export function failureOf(error: unknown): ApiFailure {
   return error instanceof ApiError ? error.failure : { kind: 'offline' };
 }
 
+/** The French message of an error thrown by the API client: the server's own, or the app's. */
+export function messageOf(error: unknown): string {
+  return failureMessage(failureOf(error));
+}
+
 /** The media type of the answer, without its parameters (`charset`…), in lower case. */
 export function mediaTypeOf(response: Response): string | undefined {
   return response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();

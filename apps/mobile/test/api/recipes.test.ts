@@ -190,6 +190,15 @@ const routes: RouteCase[] = [
     nonConforming: () => json({ deleted: true }),
   },
   {
+    name: 'markCooked',
+    args: [RECIPE_ID],
+    method: 'POST',
+    path: `/recipes/${RECIPE_ID}/cooked`,
+    success: () => json({ ...recipe, cookedAt: '2026-12-29T19:00:00.000Z' }),
+    expected: { ...recipe, cookedAt: '2026-12-29T19:00:00.000Z' },
+    nonConforming: () => json({ cooked: true }),
+  },
+  {
     name: 'setRecipePhoto',
     args: [RECIPE_ID, JPEG],
     method: 'PUT',

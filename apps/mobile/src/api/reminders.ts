@@ -4,6 +4,7 @@ import {
   timerListResponseSchema,
   timerSchema,
   type CreateReminderRequest,
+  type CreateTimerRequest,
   type Reminder,
   type Timer,
   type UpdateReminderRequest,
@@ -40,6 +41,8 @@ export interface RemindersClient {
   updateReminder(id: string, change: UpdateReminderRequest): Promise<Reminder>;
   /** The running timers and the ones done for less than an hour, the next to end first. */
   listTimers(): Promise<Timer[]>;
+  /** Launches a timer (« Lancer 5 min » of the cooking mode, #588): the server answers with it, `201`. */
+  createTimer(timer: CreateTimerRequest): Promise<Timer>;
   /** Stops a running timer (« Arrêter » of the notification). Idempotent like the reminder's routes. */
   cancelTimer(id: string): Promise<Timer>;
 }
@@ -132,6 +135,16 @@ export function createRemindersClient(deps: ApiClientDeps): RemindersClient {
         conversationRoute: false,
       });
       return validate(timerListResponseSchema, data).timers;
+    },
+    async createTimer(timer) {
+      const data = await request({
+        method: 'POST',
+        path: '/timers',
+        body: timer,
+        status: 201,
+        conversationRoute: false,
+      });
+      return validate(timerSchema, data);
     },
     async cancelTimer(id) {
       const data = await request({
