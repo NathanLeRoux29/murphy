@@ -11,3 +11,40 @@ reason = "minimatch 10, dépendance transitive de Jest (via test-exclude) et de 
 id = "GHSA-c859-jr93-m5j4"
 effectiveUntil = 2027-03-01
 reason = "minimatch 10, dépendance transitive de Jest (via test-exclude) et de @expo/fingerprint : outillage de construction et de test, jamais embarqué dans l'appli. Le correctif est la version majeure 11, que ces paquets n'acceptent pas. La faille touche minimatch.escape(), que le code du dépôt n'appelle pas, sur des chemins venus de la configuration du dépôt."
+
+# node-forge : correctif trop récent pour le délai de 7 jours (minimumReleaseAge), exception courte.
+
+[[IgnoredVulns]]
+id = "GHSA-4f24-j528-49r3"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+[[IgnoredVulns]]
+id = "GHSA-8vcw-c7rf-mfwq"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+[[IgnoredVulns]]
+id = "GHSA-9qhm-wq3j-j774"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+[[IgnoredVulns]]
+id = "GHSA-cr65-7wx4-q5vw"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+[[IgnoredVulns]]
+id = "GHSA-j9p8-jr9h-jf4f"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+[[IgnoredVulns]]
+id = "GHSA-q5xr-2c22-5qfr"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+[[IgnoredVulns]]
+id = "GHSA-v27q-xm59-5w47"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
