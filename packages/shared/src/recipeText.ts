@@ -196,35 +196,38 @@ export function stepDuration(text: string): number | null {
   return rounded > 0 && rounded <= MAX_RECIPE_STEP_SECONDS ? rounded : null;
 }
 
-function escaped(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+/**
+ * The words of a text, folded, each in the singular: a final `s` or `x` dropped from a word of
+ * more than two letters. Letters and digits make the words; anything else (spaces, apostrophes,
+ * punctuation) parts them.
+ */
+function singularWords(text: string): string[] {
+  return foldKey(text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word !== '')
+    .map((word) => (word.length > 2 ? word.replace(/[sx]$/u, '') : word));
 }
 
-/**
- * The pattern of a name in a text, folded: each word in the singular or with a simple plural
- * (`s`, `x`), the words in a row, and the whole of it standing apart.
- */
-function namePattern(name: string): RegExp | undefined {
-  const words = foldKey(cleanLine(name))
-    .split(' ')
-    .filter((word) => word !== '');
-  if (words.length === 0) return undefined;
-  const body = words
-    .map((word) => `${escaped(word.length > 2 ? word.replace(/[sx]$/u, '') : word)}[sx]?`)
-    .join('\\s+');
-  return new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'u');
+/** Whether `words` holds `name`, its words in a row. */
+function holds(words: readonly string[], name: readonly string[]): boolean {
+  if (name.length === 0) return false;
+  for (let start = 0; start + name.length <= words.length; start++) {
+    if (name.every((word, index) => words[start + index] === word)) return true;
+  }
+  return false;
 }
 
 /**
  * The ingredients a step names, in their own order, each once: those whose name appears in the
- * text, without case nor accents, in the singular or with a simple plural.
+ * text as whole words in a row, without case nor accents, in the singular or with a simple plural.
+ * No pattern is built from a name: the words are compared one by one.
  */
 export function stepIngredients(
   step: string,
   ingredients: readonly RecipeIngredient[],
 ): RecipeIngredient[] {
-  const text = foldKey(cleanLine(step));
-  return ingredients.filter((ingredient) => namePattern(ingredient.name)?.test(text) ?? false);
+  const words = singularWords(step);
+  return ingredients.filter((ingredient) => holds(words, singularWords(ingredient.name)));
 }
 
 /** What the voice may ask while cooking. */
