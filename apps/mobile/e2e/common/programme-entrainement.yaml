@@ -15,11 +15,18 @@ appId: dev.murphy.app
 - tapOn: Envoyer
 # Pas de hideKeyboard : l'envoi a fermé le clavier, et sans clavier ouvert, Android le prend pour
 # un retour.
+# La carte est longue (sa hauteur change avec la date) et la discussion peut rester sur le haut de
+# la réponse : ses boutons, sous le bord de l'écran, s'atteignent en descendant.
 - extendedWaitUntil:
     visible:
+      id: action-card
+    timeout: 30000
+- scrollUntilVisible:
+    element:
       id: action-card-confirm
       text: Créer le programme
-    timeout: 30000
+    direction: DOWN
+    timeout: 15000
 - tapOn:
     id: action-card-confirm
 - extendedWaitUntil:
