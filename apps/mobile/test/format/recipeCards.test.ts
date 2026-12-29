@@ -126,6 +126,16 @@ describe('contenu des cartes de recettes (#587)', () => {
     expect(actionContent(action).lineTitle).toBe('Gratin dauphinois (copie)');
   });
 
+  it('un doublon refusé : la ligne nomme la recette proposée, pas une copie qui n’existe pas', () => {
+    const content = actionContent(
+      recipeAction(saveCard({ duplicate: duplicateOf() }), { state: 'cancelled' }),
+    );
+    expect(content.lineTitle).toBe('Poulet sauté au citron et au miel');
+    expect(content.line?.label).toBe(
+      'Pas gardée : Poulet sauté au citron et au miel. Ouvrir le détail',
+    );
+  });
+
   it('refusée : « Pas gardée »', () => {
     const content = actionContent(recipeAction(saveCard(), { state: 'cancelled' }));
     expect(content.line?.lead).toBe('Pas gardée');

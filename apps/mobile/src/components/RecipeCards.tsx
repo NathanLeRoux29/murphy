@@ -1,5 +1,4 @@
 import { RECIPE_CATEGORY_LABELS, type RecipeSummary, type RecipeToolResult } from '@murphy/shared';
-import { router } from 'expo-router';
 import { memo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -11,15 +10,10 @@ import { Chevron } from './Chevron';
 import { HIDDEN } from './common';
 import { Icon } from './Icon';
 import { Check, Clock } from './icons';
-import { RecipePhoto, RecipeStars } from './RecipeParts';
+import { openRecipeScreen, RecipePhoto, RecipeStars } from './RecipeParts';
 
 /** The side of the photo, or of the open book, of a small card. */
 const THUMB = 40;
-
-/** Opens a recipe of the notebook: what a small card does, unless the tests give their own. */
-function openRecipeScreen(id: string): void {
-  router.push(`/recipes/${id}`);
-}
 
 /** A card of Murphy's tool of the notebook, and the label of the bubble it takes the place of. */
 export interface RecipeCardItem {

@@ -99,6 +99,31 @@ describe('readSharedAddress (#587)', () => {
     );
   });
 
+  it('une parenthèse fermante qui répond à une ouvrante de l’adresse en fait partie', () => {
+    const url = 'https://fr.wikipedia.org/wiki/Tarte_(dessert)';
+    expect(readSharedAddress({ type: 'text', text: url })).toBe(url);
+    expect(readSharedAddress({ type: 'text', text: `(${url})` })).toBe(url);
+    expect(readSharedAddress({ type: 'text', text: `Voir ${url}.` })).toBe(url);
+    expect(readSharedAddress({ type: 'text', text: 'https://exemple.fr/a[1]' })).toBe(
+      'https://exemple.fr/a[1]',
+    );
+    expect(readSharedAddress({ type: 'text', text: 'https://exemple.fr/a{b}}' })).toBe(
+      'https://exemple.fr/a{b}',
+    );
+  });
+
+  it('les points de suspension, l’apostrophe et le tiret qui suivent l’adresse sont retirés', () => {
+    expect(readSharedAddress({ type: 'text', text: 'https://exemple.fr/tarte…' })).toBe(
+      'https://exemple.fr/tarte',
+    );
+    expect(readSharedAddress({ type: 'text', text: 'https://exemple.fr/tarte’' })).toBe(
+      'https://exemple.fr/tarte',
+    );
+    expect(
+      readSharedAddress({ type: 'text', text: 'https://exemple.fr/tarte— la meilleure' }),
+    ).toBe('https://exemple.fr/tarte');
+  });
+
   it('un texte sans adresse web, des fichiers, ou une valeur inattendue : rien', () => {
     expect(readSharedAddress({ type: 'text', text: 'Bonjour' })).toBeNull();
     expect(readSharedAddress({ type: 'text', text: 'ftp://exemple.fr/a' })).toBeNull();

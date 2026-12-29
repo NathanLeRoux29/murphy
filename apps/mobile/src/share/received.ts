@@ -57,7 +57,43 @@ export function readSharedFiles(value: unknown): PickedFile[] {
 const WEB_ADDRESS = /https?:\/\/[^\s<>"'«»]+/iu;
 
 /** What often follows an address in a sentence, and is not part of it. */
-const TRAILING = /[.,;:!?)\]}]+$/u;
+const TRAILING: ReadonlySet<string> = new Set([
+  '.',
+  ',',
+  ';',
+  ':',
+  '!',
+  '?',
+  '…',
+  '’',
+  '—',
+  ')',
+  ']',
+  '}',
+]);
+
+/** The opening bracket of each closing one. */
+const OPENING: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' };
+
+/** How many times a character comes in a text. */
+function countOf(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+/**
+ * The address without the punctuation that follows it in a sentence. A closing bracket stays
+ * when it answers an opening one of the address (« …/wiki/Tarte_(dessert) »).
+ */
+function withoutTrailing(address: string): string {
+  let end = address;
+  for (;;) {
+    const last = end.at(-1);
+    if (last === undefined || !TRAILING.has(last)) return end;
+    const opening = OPENING[last];
+    if (opening !== undefined && countOf(end, opening) >= countOf(end, last)) return end;
+    end = end.slice(0, -1);
+  }
+}
 
 /**
  * The web address of a text shared to Murphy (#587), as the Android module of expo-share-intent
@@ -68,7 +104,8 @@ export function readSharedAddress(value: unknown): string | null {
   if (!isRecord(value) || value['type'] !== 'text') return null;
   const shared = text(value['text']);
   if (shared === null) return null;
-  const found = WEB_ADDRESS.exec(shared)?.[0].replace(TRAILING, '');
+  const match = WEB_ADDRESS.exec(shared)?.[0];
+  const found = match === undefined ? undefined : withoutTrailing(match);
   if (found === undefined || found.length > MAX_RECIPE_URL_LENGTH) return null;
   return found;
 }

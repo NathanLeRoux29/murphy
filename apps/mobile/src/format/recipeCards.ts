@@ -134,8 +134,10 @@ interface RecipeWords {
   cancelledText: string;
   cancelledLead: string;
   doneLead: string;
-  /** What the line names once decided. */
+  /** What the line names once done. */
   lineTitle: string;
+  /** What the line names once cancelled: a copy refused never existed. */
+  cancelledTitle: string;
 }
 
 function recipeWords(card: RecipeActionCard): RecipeWords {
@@ -153,6 +155,7 @@ function recipeWords(card: RecipeActionCard): RecipeWords {
       cancelledLead: 'Gardée',
       doneLead: 'Supprimée du carnet',
       lineTitle: card.recipe.title,
+      cancelledTitle: card.recipe.title,
     };
   }
   const { duplicate } = card;
@@ -167,6 +170,7 @@ function recipeWords(card: RecipeActionCard): RecipeWords {
     cancelledLead: 'Pas gardée',
     doneLead: 'Gardée dans le carnet',
     lineTitle: duplicate === null ? card.recipe.title : duplicate.copyTitle,
+    cancelledTitle: card.recipe.title,
   };
 }
 
@@ -181,10 +185,11 @@ export function recipeContent(action: Action, card: RecipeActionCard): ActionCon
   const final = action.state === 'failed' && failure.final === true;
   const doneLead = action.result?.label ?? words.doneLead;
   const opens = card.kind === 'save' && action.result?.recipeId !== undefined;
+  const lineTitle = action.state === 'cancelled' ? words.cancelledTitle : words.lineTitle;
   const lineOf = (mark: FoldedLine['mark'], lead: string, end: string): FoldedLine => ({
     mark,
     lead,
-    label: `${lead} : ${words.lineTitle}. ${end}`,
+    label: `${lead} : ${lineTitle}. ${end}`,
   });
   const line =
     action.state === 'done'
@@ -205,7 +210,7 @@ export function recipeContent(action: Action, card: RecipeActionCard): ActionCon
     linkLabel: '',
     cancelledText: words.cancelledText,
     line,
-    lineTitle: words.lineTitle,
+    lineTitle,
     announcement:
       action.state === 'done'
         ? doneLead

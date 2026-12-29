@@ -1,4 +1,4 @@
-import { RECIPE_CATEGORY_LABELS, type RecipeActionCard } from '@murphy/shared';
+import { RECIPE_CATEGORY_LABELS, type RecipeActionCard, type RecipeWarning } from '@murphy/shared';
 import type { ReactNode } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -71,12 +71,15 @@ export function RecipeCardBody({
   }
   if (card.duplicate !== null) {
     return (
-      <TitleRow
-        title={card.duplicate.title}
-        line={recipeDuplicateLine(card.duplicate, now)}
-        struck={struck}
-        titleHidden={titleHidden}
-      />
+      <>
+        <TitleRow
+          title={card.duplicate.title}
+          line={recipeDuplicateLine(card.duplicate, now)}
+          struck={struck}
+          titleHidden={titleHidden}
+        />
+        <Warning testID={testID} warning={card.warning} />
+      </>
     );
   }
   const { ingredients, steps } = recipeMiniParts(card.recipe);
@@ -92,13 +95,19 @@ export function RecipeCardBody({
         <Text style={styles.strong}>Ingrédients : </Text>
         {ingredients} <Text style={styles.strong}>{steps}</Text>
       </Text>
-      {card.warning !== null && (
-        <View testID={`${testID}-recipe-warning`} style={styles.warning}>
-          <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
-          <Text style={styles.warningText}>{recipeWarningText(card.warning)}</Text>
-        </View>
-      )}
+      <Warning testID={testID} warning={card.warning} />
     </>
+  );
+}
+
+/** Why the recipe is to be read again before keeping it: read on a photo, or put in shape. */
+function Warning({ testID, warning }: { testID: string; warning: RecipeWarning | null }) {
+  if (warning === null) return null;
+  return (
+    <View testID={`${testID}-recipe-warning`} style={styles.warning}>
+      <Icon icon={TriangleAlert} size={iconSize.small} color={colors.warning} />
+      <Text style={styles.warningText}>{recipeWarningText(warning)}</Text>
+    </View>
   );
 }
 

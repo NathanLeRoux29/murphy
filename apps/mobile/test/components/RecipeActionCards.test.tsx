@@ -168,6 +168,16 @@ describe('carte « Déjà dans le carnet » (#587)', () => {
     expect(buttonNames()).toEqual(['Ouvrir', 'Garder une copie', 'Non']);
   });
 
+  it('garde l’avertissement d’une recette lue sur une photo', async () => {
+    await renderCards([recipeAction(saveCard({ duplicate: duplicateOf(), warning: 'photo' }))]);
+
+    expect(
+      within(screen.getByTestId('action-card')).getByText(
+        'Lue sur une photo : vérifie les quantités avec « Voir tout ».',
+      ),
+    ).toBeOnTheScreen();
+  });
+
   it('« Ouvrir » ouvre la recette déjà là ; « Garder une copie » confirme', async () => {
     const { handlers, onOpenRecipe } = await renderCards([
       recipeAction(saveCard({ duplicate: duplicateOf() })),

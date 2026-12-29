@@ -5,7 +5,6 @@ import {
   type CalendarCard,
   type MailCard,
 } from '@murphy/shared';
-import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
@@ -50,15 +49,11 @@ import { IssueEditPanel } from './IssueEditPanel';
 import { MailCardBody } from './MailCardBody';
 import { McpCardBody } from './McpCardBody';
 import { RecipeCardBody, RecipeWholeSheet } from './RecipeCardBody';
+import { openRecipeScreen } from './RecipeParts';
 import { TrainingCardBody } from './TrainingCardBody';
 import { useReducedMotion } from './useReducedMotion';
 
 const NOT_SENDING: Readonly<Record<string, ActionDecision>> = {};
-
-/** Opens a recipe of the notebook: what « Ouvrir » and « Gardée dans le carnet › » do (#587). */
-function openRecipeScreen(id: string): void {
-  router.push(`/recipes/${id}`);
-}
 
 /** The share of the width a card takes in the carousel: the next one shows on the right. */
 const SLIDE_SHARE = 0.86;
