@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuisine A — carnet de recettes : maquette</title>
+<!-- Maquette de l'étape Cuisine, sous-étape A (carnet de recettes), issue #582, à valider par le propriétaire.
+     Décidé les 2026-12-28 et 29 : page Cuisine dans le menu des outils ; recettes proposées par Murphy, depuis un lien,
+     une photo ou écrites à la main ; mode cuisine pas à pas, lecture à voix haute avec commandes, parts recalculées,
+     notes, étoiles et « à refaire » ; photo du site ou la sienne ; carte pour garder et supprimer, petits changements
+     directs avec une bulle. Hors de A : repas de la semaine, courses, frigo, nutrition.
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG. Couleurs d'après apps/mobile/src/theme.ts.
+     Recettes, sites et contenus inventés ; les photos sont des aplats de couleur. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--bad-line:#4A1D1D;--bad-line2:#5A2323;--ok:#86EFAC;--ok-bg:#052E16;--warn:#FCD34D;--warn-bg:#2A2206}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:640px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em;flex:none}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* menu des outils (ToolsDrawer.tsx) */
+.drawer{background:var(--surface);margin:-18px -16px;padding:18px 12px;min-height:640px;display:flex;flex-direction:column;gap:2px;width:100%}
+.dh{padding:4px 12px 12px;font-weight:800;font-size:20px;color:var(--strong)}
+.entry{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;border-radius:10px;color:var(--ink);font-size:16px;font-weight:600}
+.entry .i{width:20px;height:20px;color:var(--muted)}
+.entry .ct{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}
+.entry.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+.entry.new .i{color:var(--accent)}
+/* page Cuisine */
+.search{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--muted);font-size:15px}
+.search .i{width:18px;height:18px}
+.chips{display:flex;gap:6px;overflow:hidden;flex-wrap:nowrap}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;font-size:13px;font-weight:600;color:var(--ink)}
+.chip.on{background:var(--accent-dim);border-color:#3b2f5c;color:var(--accent)}
+.chip .i{width:14px;height:14px}
+.rc{display:flex;gap:12px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-height:76px}
+.ph{width:60px;height:60px;border-radius:8px;flex:none;display:grid;place-items:center;color:#0008}
+.ph .i{width:24px;height:24px}
+.ph.a{background:linear-gradient(135deg,#d97706,#facc15)}
+.ph.b{background:linear-gradient(135deg,#fde68a,#b45309)}
+.ph.c{background:linear-gradient(135deg,#16a34a,#a3e635)}
+.ph.d{background:linear-gradient(135deg,#f9a8d4,#fef3c7)}
+.ph.none{background:var(--bubble);color:var(--muted)}
+.rc .tx{flex:1;min-width:0}
+.rc .n{font-size:16px;font-weight:700;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc .m{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-top:2px;flex-wrap:wrap}
+.rc .m .i{width:13px;height:13px}
+.rc .m span{display:inline-flex;align-items:center;gap:4px}
+.stars{color:var(--warn);letter-spacing:1px;font-size:13px}
+.again{color:var(--accent);font-weight:600}
+.fab{position:absolute;right:16px;bottom:18px;width:56px;height:56px;border-radius:16px;background:#fff;color:#000;display:grid;place-items:center;box-shadow:0 4px 16px #0008}
+.fab .i{width:24px;height:24px}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;color:var(--muted);padding:20px}
+.empty .i{width:40px;height:40px;color:var(--accent)}
+.empty b{color:var(--strong);font-size:17px}
+/* recette */
+.hero{height:150px;border-radius:12px;margin:0 -4px;display:flex;align-items:flex-end;justify-content:flex-end;padding:8px;color:#000a}
+.hero.a{background:linear-gradient(135deg,#d97706,#facc15)}
+.hero .pbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border-radius:999px;background:#000a;color:#fff;font-size:13px;font-weight:600}
+.hero .pbtn .i{width:14px;height:14px}
+.rt{font-size:22px;font-weight:800;color:var(--strong);line-height:1.2;margin:4px 0 0}
+.meta{display:flex;flex-wrap:wrap;gap:12px;font-size:14px;color:var(--muted)}
+.meta span{display:inline-flex;align-items:center;gap:5px}
+.meta .i{width:15px;height:15px}
+.src{font-size:13px;color:var(--muted)}
+.src u{color:var(--accent);text-decoration:none}
+.rate{display:flex;align-items:center;gap:8px}
+.rate .st{display:flex;gap:2px}
+.rate .st .i{width:22px;height:22px;color:var(--warn)}
+.rate .st .i.f{fill:var(--warn)}
+.rate .st .i.e{color:#5c5c5c}
+.tog{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid #3b2f5c;background:var(--accent-dim);color:var(--accent);font-size:13px;font-weight:700}
+.tog .i{width:14px;height:14px}
+.sect{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:var(--muted);margin-top:4px}
+.parts{display:flex;align-items:center;gap:4px}
+.parts .b{width:36px;height:36px;border:1px solid var(--line2);border-radius:8px;display:grid;place-items:center;color:var(--strong);font-size:18px;font-weight:700}
+.parts .v{min-width:70px;text-align:center;color:var(--strong);font-size:14px;font-weight:700}
+.ings{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.ings li{display:flex;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px}
+.ings li:first-child{border-top:0}
+.ings .q{width:74px;flex:none;color:var(--strong);font-weight:700;text-align:right}
+.ings .q.chg{color:var(--accent)}
+.ings .nm{color:var(--ink)}
+.ings .nm small{color:var(--muted)}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.steps li{display:flex;gap:10px;font-size:15px;line-height:1.45}
+.steps .k{width:24px;height:24px;border-radius:50%;background:var(--bubble);color:var(--strong);display:grid;place-items:center;font-size:13px;font-weight:700;flex:none}
+.steps .tm{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-weight:600;font-size:13px}
+.steps .tm .i{width:13px;height:13px}
+.mynote{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:14px;color:var(--ink);background:var(--surface)}
+.mynote b{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
+.cook{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;background:#fff;color:#000;font-weight:800;font-size:17px}
+.cook .i{width:20px;height:20px}
+.fade{position:relative}
+.fade::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,var(--bg))}
+/* mode cuisine */
+.ck{flex:1;display:flex;flex-direction:column;gap:14px}
+.prog{display:flex;gap:4px}
+.prog span{flex:1;height:4px;border-radius:2px;background:var(--line2)}
+.prog span.on{background:var(--accent)}
+.ckn{font-size:14px;font-weight:700;color:var(--muted)}
+.ckt{font-size:26px;line-height:1.3;color:var(--strong);font-weight:600}
+.ckt b{color:var(--accent)}
+.ckuse{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:15px;background:var(--surface)}
+.ckuse b{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.tbtn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;border:1px solid #3b2f5c;background:var(--accent-dim);color:var(--accent);font-weight:700;font-size:17px}
+.tbtn .i{width:20px;height:20px}
+.trun{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 14px;border-radius:12px;background:var(--accent-dim);border:1px solid #3b2f5c;color:var(--strong)}
+.trun .big{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--accent)}
+.trun .i{width:18px;height:18px;color:var(--accent)}
+.trun .x{margin-left:auto;color:var(--muted);font-size:14px;font-weight:600}
+.cknav{margin-top:auto;display:flex;gap:10px}
+.cknav div{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:56px;border-radius:12px;font-weight:700;font-size:17px}
+.cknav .pv{border:1px solid var(--line2);color:var(--strong)}
+.cknav .nx{background:#fff;color:#000}
+.cknav .i{width:20px;height:20px}
+.voice{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line2);font-size:14px;color:var(--muted)}
+.voice .i{width:18px;height:18px;color:var(--accent)}
+.voice b{color:var(--strong)}
+.voice .dot{width:10px;height:10px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 4px #f8717133;flex:none}
+.heard{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:6px 10px;font-size:14px;color:var(--ink)}
+.said{font-size:14px;color:var(--ink);padding:2px 4px}
+.said b{color:var(--accent)}
+/* discussion */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:15px;line-height:22px;color:var(--ink);overflow-wrap:anywhere}
+.reply{padding:4px 4px;display:flex;flex-direction:column;gap:8px;font-size:15px;line-height:1.45}
+.reply p{margin:0}
+.bub{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-height:32px}
+.bub .i{width:14px;height:14px;color:var(--accent)}
+.bub b{color:var(--ink);font-weight:600}
+.ac{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.ac.danger{border-color:var(--bad-line)}
+.ac .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--muted)}
+.ac .hd .i{width:16px;height:16px;color:var(--accent)}
+.ac.danger .hd .i{color:var(--danger)}
+.ac .hd.ok,.ac .hd.ok .i{color:var(--ok)}
+.ac .ttl{display:flex;gap:10px;align-items:center}
+.ac .ttl .ph{width:48px;height:48px}
+.ac .ttl b{font-size:16px;color:var(--strong);display:block}
+.ac .ttl small{font-size:13px;color:var(--muted)}
+.ac .mini{font-size:13px;color:var(--ink);line-height:1.5}
+.ac .mini b{color:var(--muted);font-weight:600}
+.ac .warnl{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--warn);font-weight:600}
+.ac .warnl .i{width:14px;height:14px;margin-top:3px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.bt{min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 14px;border-radius:8px;font-weight:600;font-size:16px}
+.bt.p{flex-grow:1;background:#fff;color:#000}
+.bt.s{border:1px solid var(--line2);color:var(--strong)}
+.bt.q{color:var(--muted)}
+.bt.d{flex-grow:1;background:var(--bad-bg);border:1px solid var(--bad-line2);color:var(--bad-soft)}
+.bt .i{width:16px;height:16px}
+.composer{margin-top:auto;display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);color:var(--muted);font-size:15px;min-height:60px}
+.composer .i{width:22px;height:22px;color:var(--ink)}
+.composer span{flex:1}
+.thumb{align-self:flex-end;width:150px;height:110px;border-radius:10px;background:repeating-linear-gradient(0deg,#e7dcc6 0 14px,#d8ccb3 14px 15px);position:relative}
+.thumb::after{content:"Gâteau de mamie — 3 œufs, 100 g de sucre…";position:absolute;inset:10px;font:italic 11px/1.5 Georgia,serif;color:#5b4a2e}
+/* formulaire */
+.lbl{font-size:13px;color:var(--muted);font-weight:600;margin-top:2px}
+.field{min-height:44px;padding:10px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-size:15px;color:var(--ink);line-height:1.5}
+.field.area{min-height:96px}
+.field.focus{border-color:var(--accent)}
+.parsed{display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--muted);padding:0 4px}
+.parsed span b{color:var(--ink);font-weight:600}
+.two{display:flex;gap:8px}
+.two>div{flex:1}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.safe{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:14px 18px;border:1px solid #14532D;border-radius:12px;background:var(--ok-bg);color:var(--ok);max-width:900px;font-weight:600}
+.safe .i{width:22px;height:22px;flex:none;margin-top:1px}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="chef" viewBox="0 0 24 24"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+<symbol id="timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="M12 14l3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+<symbol id="volume" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+<symbol id="pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></symbol>
+<symbol id="bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+<symbol id="again" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+<symbol id="dumbbell" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="send" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Le carnet de recettes</h1>
+<p class="lead">Maquette de l’étape <b>Cuisine</b>, sous-étape <b>A</b> (#582). Une page <b>Cuisine</b> rassemble tes recettes : celles que Murphy propose, celles d’un site, d’une photo ou écrites à la main. Chacune s’ouvre en grand, se recalcule pour le nombre de parts, et se suit <b>pas à pas</b> en cuisinant, aussi à voix haute. Recettes, sites et contenus inventés ; les photos sont des aplats de couleur.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Quatre façons d’ajouter une recette</b> : Murphy la propose, un lien vers un site (aussi partagé depuis le navigateur), une photo d’un livre ou d’une fiche, ou à la main.</li>
+<li><b>L’écran d’une recette</b> : le nombre de parts recalcule les quantités ; tes étoiles, « à refaire » et ta remarque ; la recherche et les filtres sur la page.</li>
+<li><b>Le mode cuisine</b> : une étape à la fois, l’écran reste allumé, un minuteur d’un appui. À voix haute, Murphy lit l’étape et tu dis « suivant », « répète », « combien de farine ? ».</li>
+<li><b>Photo</b> : celle du site, gardée sur ton serveur, ou la tienne ; sinon une icône.</li>
+<li><b>Murphy et le carnet</b> : <b>une carte pour garder ou supprimer</b> une recette ; les petits changements (note, « à refaire », quantité corrigée) se font directement, avec une bulle.</li>
+<li><b>Plus tard</b> : B — les repas de la semaine et la liste de courses ; C — le frigo et le placard. La nutrition n’est pas prévue.</li>
+</ul>
+</div>
+
+<div class="safe"><svg class="i" aria-hidden="true"><use href="#shield"/></svg><span>Une page de recette ne peut rien commander à Murphy : son texte n’est que de la recette, et rien n’entre dans le carnet sans ta carte.</span></div>
+
+<ul class="toc">
+<li><a href="#page">1. La page Cuisine</a></li>
+<li><a href="#recette">2. Une recette</a></li>
+<li><a href="#cuisiner">3. Cuisiner pas à pas</a></li>
+<li><a href="#ajouter">4. Ajouter une recette</a></li>
+<li><a href="#murphy">5. Murphy et le carnet</a></li>
+<li><a href="#cas">6. Cas particuliers</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. LA PAGE ======================= -->
+<h2 id="page">1. La page Cuisine</h2>
+<p class="lead">Une nouvelle entrée dans le menu des outils, à droite, sous Entraînement.</p>
+<div class="row">
+
+<div><h3>Le menu des outils</h3>
+<div class="phone"><div class="drawer">
+<div class="dh">Outils</div>
+<div class="entry"><svg class="i"><use href="#sun"/></svg>Briefing du jour</div>
+<div class="entry"><svg class="i"><use href="#list"/></svg>Listes<span class="ct">4 à faire</span></div>
+<div class="entry"><svg class="i"><use href="#bell"/></svg>Rappels<span class="ct">2</span></div>
+<div class="entry"><svg class="i"><use href="#dumbbell"/></svg>Entraînement<span class="ct">séance aujourd’hui</span></div>
+<div class="entry new"><svg class="i"><use href="#chef"/></svg>Cuisine<span class="ct">12 recettes</span></div>
+</div></div>
+<p class="note">Le cadre violet ne sert qu’à montrer l’entrée nouvelle. Les entrées et leurs compteurs actuels ne changent pas.</p>
+</div>
+
+<div><h3>La page <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Cuisine</span></div>
+<div class="search"><svg class="i"><use href="#search"/></svg>Chercher une recette, un ingrédient…</div>
+<div class="chips">
+<span class="chip on"><svg class="i"><use href="#star"/></svg>Favoris</span>
+<span class="chip"><svg class="i"><use href="#again"/></svg>À refaire</span>
+<span class="chip"><svg class="i"><use href="#clock"/></svg>≤ 30 min</span>
+<span class="chip">Plat</span>
+<span class="chip">Dessert</span>
+</div>
+<div class="rc"><div class="ph a"><svg class="i"><use href="#chef"/></svg></div><div class="tx"><div class="n">Curry de poulet au lait de coco</div><div class="m"><span><svg class="i"><use href="#clock"/></svg>35 min</span><span><svg class="i"><use href="#users"/></svg>4 parts</span><span class="stars">★★★★★</span></div></div></div>
+<div class="rc"><div class="ph b"><svg class="i"><use href="#chef"/></svg></div><div class="tx"><div class="n">Gratin dauphinois</div><div class="m"><span><svg class="i"><use href="#clock"/></svg>1 h 20</span><span class="stars">★★★★☆</span><span class="again">À refaire</span></div></div></div>
+<div class="rc"><div class="ph c"><svg class="i"><use href="#chef"/></svg></div><div class="tx"><div class="n">Pâtes au pesto de roquette</div><div class="m"><span><svg class="i"><use href="#clock"/></svg>15 min</span><span><svg class="i"><use href="#users"/></svg>2 parts</span><span class="stars">★★★★★</span></div></div></div>
+<div class="rc"><div class="ph none"><svg class="i"><use href="#book"/></svg></div><div class="tx"><div class="n">Gâteau au yaourt de mamie</div><div class="m"><span><svg class="i"><use href="#clock"/></svg>45 min</span><span>Dessert</span></div></div></div>
+<div class="fab" aria-label="Ajouter une recette"><svg class="i"><use href="#plus"/></svg></div>
+</div>
+<p class="note">Les recettes les plus récemment cuisinées ou ajoutées d’abord. La recherche lit le titre <b>et les ingrédients</b> (« courgette » trouve le gratin aux courgettes). Les filtres se combinent. Le bouton + ouvre « Ajouter une recette » (partie 4). Sans photo, une icône de livre.</p>
+</div>
+
+<div><h3>Carnet vide</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Cuisine</span></div>
+<div class="empty">
+<svg class="i"><use href="#chef"/></svg>
+<b>Ton carnet est vide</b>
+<span>Demande une idée de plat à Murphy, envoie-lui le lien d’une recette ou une photo, ou écris-la toi-même avec +.</span>
+</div>
+<div class="fab"><svg class="i"><use href="#plus"/></svg></div>
+</div>
+</div>
+
+</div>
+
+<!-- ======================= 2. UNE RECETTE ======================= -->
+<h2 id="recette">2. Une recette</h2>
+<div class="row">
+
+<div><h3>L’écran de la recette</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t"></span><span class="ic right"><svg class="i"><use href="#pencil"/></svg></span></div>
+<div class="hero a"><span class="pbtn"><svg class="i"><use href="#camera"/></svg>Ta photo</span></div>
+<div class="rt">Curry de poulet au lait de coco</div>
+<div class="meta"><span><svg class="i"><use href="#clock"/></svg>15 min + 20 min de cuisson</span><span>Plat</span></div>
+<div class="src">Depuis <u>exemple-recettes.fr</u> · gardée le 12 déc.</div>
+<div class="rate"><span class="st"><svg class="i f"><use href="#star"/></svg><svg class="i f"><use href="#star"/></svg><svg class="i f"><use href="#star"/></svg><svg class="i f"><use href="#star"/></svg><svg class="i e"><use href="#star"/></svg></span><span class="tog"><svg class="i"><use href="#again"/></svg>À refaire</span></div>
+<div class="sect">Ingrédients<span class="parts"><span class="b">−</span><span class="v">2 parts</span><span class="b">+</span></span></div>
+<ul class="ings">
+<li><span class="q chg">300 g</span><span class="nm">blancs de poulet</span></li>
+<li><span class="q chg">20 cl</span><span class="nm">lait de coco</span></li>
+<li><span class="q chg">1</span><span class="nm">oignon</span></li>
+<li><span class="q chg">1 c. à s.</span><span class="nm">curry en poudre</span></li>
+<li><span class="q"></span><span class="nm">sel, poivre <small>· selon ton goût</small></span></li>
+</ul>
+<div class="cook"><svg class="i"><use href="#chef"/></svg>Cuisiner</div>
+</div>
+<p class="note">La recette est prévue pour 4 parts ; passée à <b>2</b>, les quantités recalculées sont en violet. Une quantité arrondie reste lisible (« 1 c. à s. », pas « 0,5 »). « sel, poivre » n’a pas de quantité : il ne change pas. Le nombre de parts choisi ne modifie pas la recette gardée. Le crayon ouvre la modification (le même formulaire que « à la main »).</p>
+</div>
+
+<div><h3>Plus bas : étapes et remarque</h3>
+<div class="phone">
+<div class="sect" style="margin-top:0">Étapes</div>
+<ol class="steps">
+<li><span class="k">1</span><span>Émincer l’oignon et couper le poulet en morceaux.</span></li>
+<li><span class="k">2</span><span>Faire revenir l’oignon 5 min dans un peu d’huile. <span class="tm"><svg class="i"><use href="#timer"/></svg>5 min</span></span></li>
+<li><span class="k">3</span><span>Ajouter le poulet et le curry, dorer 5 min. <span class="tm"><svg class="i"><use href="#timer"/></svg>5 min</span></span></li>
+<li><span class="k">4</span><span>Verser le lait de coco, couvrir et laisser mijoter 20 min. <span class="tm"><svg class="i"><use href="#timer"/></svg>20 min</span></span></li>
+</ol>
+<div class="mynote"><b>Ta remarque</b>Un peu moins de curry, et une poignée d’épinards à la fin.</div>
+<div class="sect">Gérer</div>
+<div class="btns"><div class="bt s"><svg class="i"><use href="#pencil"/></svg>Modifier</div><div class="bt q" style="color:var(--danger)"><svg class="i"><use href="#trash"/></svg>Supprimer</div></div>
+<div class="cook" style="margin-top:auto"><svg class="i"><use href="#chef"/></svg>Cuisiner</div>
+</div>
+<p class="note">Une durée lue dans l’étape (« 20 min ») devient un minuteur d’un appui. Toucher la remarque la modifie. « Supprimer » demande une confirmation. « Cuisiner » reste en bas de l’écran pendant qu’on fait défiler.</p>
+</div>
+
+</div>
+
+<!-- ======================= 3. CUISINER ======================= -->
+<h2 id="cuisiner">3. Cuisiner pas à pas</h2>
+<p class="lead">Une étape par écran, en grand. L’écran ne s’éteint pas tant que le mode cuisine est ouvert.</p>
+<div class="row">
+
+<div><h3>Une étape</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t">Curry de poulet · 2 parts</span><span class="ic right"><svg class="i"><use href="#volume"/></svg></span></div>
+<div class="ck">
+<div class="prog"><span class="on"></span><span class="on"></span><span class="on"></span><span></span></div>
+<div class="ckn">Étape 3 sur 4</div>
+<div class="ckt">Ajouter le poulet et le curry, dorer <b>5 min</b>.</div>
+<div class="ckuse"><b>Pour cette étape</b>300 g de blancs de poulet · 1 c. à s. de curry</div>
+<div class="tbtn"><svg class="i"><use href="#timer"/></svg>Lancer 5 min</div>
+<div class="cknav"><div class="pv"><svg class="i"><use href="#back"/></svg>Précédent</div><div class="nx">Suivant<svg class="i"><use href="#chev-r"/></svg></div></div>
+</div>
+</div>
+<p class="note">« Pour cette étape » montre les ingrédients que l’étape nomme, aux quantités des parts choisies. Glisser à gauche ou à droite change aussi d’étape. Le haut-parleur lance la lecture à voix haute.</p>
+</div>
+
+<div><h3>Minuteur en cours</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t">Curry de poulet · 2 parts</span><span class="ic right"><svg class="i"><use href="#volume"/></svg></span></div>
+<div class="ck">
+<div class="prog"><span class="on"></span><span class="on"></span><span class="on"></span><span class="on"></span></div>
+<div class="ckn">Étape 4 sur 4</div>
+<div class="ckt">Verser le lait de coco, couvrir et laisser mijoter <b>20 min</b>.</div>
+<div class="trun"><svg class="i"><use href="#timer"/></svg><span class="big">17:42</span><span>mijoter</span><span class="x">Arrêter</span></div>
+<div class="trun" style="opacity:.8"><svg class="i"><use href="#timer"/></svg><span class="big">02:10</span><span>étape 3 · dorer</span><span class="x">Arrêter</span></div>
+<div class="cknav"><div class="pv"><svg class="i"><use href="#back"/></svg>Précédent</div><div class="nx"><svg class="i"><use href="#check"/></svg>Terminé</div></div>
+</div>
+</div>
+<p class="note">Ce sont les minuteurs de Murphy d’aujourd’hui : ils sonnent même l’appli fermée, et se voient dans Rappels. Plusieurs peuvent tourner. « Terminé » ferme le mode cuisine et propose de noter la recette.</p>
+</div>
+
+<div><h3>À voix haute</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t">Curry de poulet · 2 parts</span><span class="ic right" style="color:var(--accent)"><svg class="i"><use href="#volume"/></svg></span></div>
+<div class="ck">
+<div class="prog"><span class="on"></span><span class="on"></span><span></span><span></span></div>
+<div class="ckn">Étape 2 sur 4</div>
+<div class="ckt">Faire revenir l’oignon <b>5 min</b> dans un peu d’huile.</div>
+<div class="heard">« combien de lait de coco ? »</div>
+<div class="said"><b>Murphy :</b> 20 centilitres de lait de coco.</div>
+<div class="voice"><span class="dot"></span><span><b>J’écoute…</b> « suivant », « précédent », « répète », « lance le minuteur », « combien de… ? », « stop »</span></div>
+<div class="cknav"><div class="pv"><svg class="i"><use href="#back"/></svg>Précédent</div><div class="nx">Suivant<svg class="i"><use href="#chev-r"/></svg></div></div>
+</div>
+</div>
+<p class="note">Murphy lit chaque étape à l’arrivée, puis écoute. Les commandes sont reconnues <b>sur place, sans le modèle</b> : la réponse est immédiate. « Combien de… ? » répond depuis les ingrédients, aux parts choisies. Une phrase qu’il ne comprend pas : « Je n’ai pas compris. Dis « suivant », « répète » ou « combien de… ». » « Stop » ou le haut-parleur arrêtent la lecture.</p>
+</div>
+
+</div>
+
+<!-- ======================= 4. AJOUTER ======================= -->
+<h2 id="ajouter">4. Ajouter une recette</h2>
+<p class="lead">Quatre chemins, une seule carte à la fin : tu vois la recette avant qu’elle n’entre dans le carnet.</p>
+<div class="row">
+
+<div><h3>Murphy la propose</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">Une idée de plat rapide avec du poulet pour ce soir ?</div>
+<div class="bub"><svg class="i"><use href="#search"/></svg>cherche dans ton carnet…</div>
+<div class="reply"><p>Ton carnet a le curry au lait de coco (35 min). Pour changer, voici une recette encore plus rapide :</p></div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#bookmark"/></svg>Garder dans le carnet ?</div>
+<div class="ttl"><div class="ph none"><svg class="i"><use href="#book"/></svg></div><div><b>Poulet sauté au citron et au miel</b><small>20 min · 2 parts · Plat</small></div></div>
+<div class="mini"><b>Ingrédients :</b> 300 g de poulet, 1 citron, 2 c. à s. de miel, 1 gousse d’ail… <b>4 étapes</b></div>
+<div class="btns"><div class="bt p"><svg class="i"><use href="#check"/></svg>Garder</div><div class="bt s">Voir tout</div><div class="bt q">Non</div></div>
+</div>
+</div>
+</div>
+<p class="note">Murphy cherche d’abord dans ton carnet. La recette proposée est lisible en entier dans la discussion avec « Voir tout ». « Garder » la range ; la carte devient « Gardée dans le carnet › », qui ouvre la recette.</p>
+</div>
+
+<div><h3>Depuis un lien</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">garde cette recette https://exemple-recettes.fr/gratin-dauphinois</div>
+<div class="bub"><svg class="i"><use href="#book"/></svg>lit <b>exemple-recettes.fr</b>…</div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#bookmark"/></svg>Garder dans le carnet ?</div>
+<div class="ttl"><div class="ph b"><svg class="i"><use href="#chef"/></svg></div><div><b>Gratin dauphinois</b><small>1 h 20 · 6 parts · Plat · exemple-recettes.fr</small></div></div>
+<div class="mini"><b>Ingrédients :</b> 1,2 kg de pommes de terre, 50 cl de crème, 25 cl de lait, 1 gousse d’ail… <b>6 étapes</b></div>
+<div class="btns"><div class="bt p"><svg class="i"><use href="#check"/></svg>Garder</div><div class="bt s">Voir tout</div><div class="bt q">Non</div></div>
+</div>
+</div>
+<div class="composer"><svg class="i"><use href="#plus"/></svg><span>Écris à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">La plupart des sites publient leur recette sous une forme rangée : elle est lue telle quelle, avec sa photo. Sinon, Murphy lit la page et la met en forme (voir partie 6). <b>Partager depuis le navigateur</b> vers Murphy ouvre une discussion avec ce même message tout prêt.</p>
+</div>
+
+<div><h3>Depuis une photo</h3>
+<div class="phone">
+<div class="chat">
+<div class="thumb" aria-label="photo d’une fiche écrite à la main"></div>
+<div class="me">la recette de mamie, garde-la</div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#bookmark"/></svg>Garder dans le carnet ?</div>
+<div class="ttl"><div class="ph none"><svg class="i"><use href="#book"/></svg></div><div><b>Gâteau au yaourt de mamie</b><small>45 min · 6 parts · Dessert</small></div></div>
+<div class="mini"><b>Ingrédients :</b> 1 pot de yaourt, 3 pots de farine, 2 pots de sucre, 3 œufs… <b>5 étapes</b></div>
+<div class="warnl"><svg class="i"><use href="#alert"/></svg>Lue sur une photo : vérifie les quantités avec « Voir tout ».</div>
+<div class="btns"><div class="bt p"><svg class="i"><use href="#check"/></svg>Garder</div><div class="bt s">Voir tout</div><div class="bt q">Non</div></div>
+</div>
+</div>
+</div>
+<p class="note">La photo de la fiche n’est pas gardée comme photo du plat : elle sert à lire la recette. Une écriture illisible : Murphy le dit et met « ? » dans la quantité, à corriger avant de garder.</p>
+</div>
+
+<div><h3>À la main</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t">Nouvelle recette</span><span class="right" style="color:var(--accent);font-weight:700;padding:0 8px">Garder</span></div>
+<div class="lbl">Titre</div>
+<div class="field">Crêpes</div>
+<div class="two"><div><div class="lbl">Parts</div><div class="field">4</div></div><div><div class="lbl">Préparation</div><div class="field">10 min</div></div><div><div class="lbl">Cuisson</div><div class="field">20 min</div></div></div>
+<div class="lbl">Ingrédients, un par ligne</div>
+<div class="field area focus">250 g de farine<br>4 œufs<br>50 cl de lait<br>1 pincée de sel</div>
+<div class="parsed"><span>Compris : <b>250 · g · farine</b>, <b>4 · œufs</b>, <b>50 · cl · lait</b>, <b>1 · pincée · sel</b></span></div>
+<div class="lbl">Étapes, une par ligne</div>
+<div class="field area">Mélanger la farine et les œufs.<br>Ajouter le lait petit à petit…</div>
+</div>
+<p class="note">Ouvert par le + de la page Cuisine (avec aussi « Depuis un lien » et « Depuis une photo », qui passent par une discussion). « 250 g de farine » se range tout seul ; la ligne « Compris » montre comment, pour corriger tout de suite. Le type de plat et la photo se choisissent plus bas.</p>
+</div>
+
+</div>
+
+<!-- ======================= 5. MURPHY ET LE CARNET ======================= -->
+<h2 id="murphy">5. Murphy et le carnet</h2>
+<div class="row">
+
+<div><h3>Un petit changement : direct</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">pour le curry, note qu’il faut moins de curry et ajouter des épinards. Et mets-le à refaire</div>
+<div class="bub"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg>a noté sur <b>Curry de poulet au lait de coco</b> · à refaire</div>
+<div class="reply"><p>C’est noté sur le curry, et il est dans « à refaire ».</p></div>
+<div class="me">en fait c’est 25 cl de lait de coco pour 4</div>
+<div class="bub"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg>a corrigé <b>lait de coco : 20 cl → 25 cl</b></div>
+</div>
+</div>
+<p class="note">Remarque, étoiles, « à refaire », une quantité ou une étape corrigée : Murphy le fait, et la bulle dit quoi. La bulle s’ouvre pour voir l’avant/après.</p>
+</div>
+
+<div><h3>Supprimer : une carte</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">supprime le gâteau au yaourt, je ne le fais plus</div>
+<div class="ac danger">
+<div class="hd"><svg class="i"><use href="#trash"/></svg>Supprimer du carnet ?</div>
+<div class="ttl"><div class="ph none"><svg class="i"><use href="#book"/></svg></div><div><b>Gâteau au yaourt de mamie</b><small>Dessert · gardé le 3 déc.</small></div></div>
+<div class="btns"><div class="bt d"><svg class="i"><use href="#trash"/></svg>Supprimer</div><div class="bt s">Annuler</div></div>
+</div>
+</div>
+</div>
+<p class="note">La suppression est définitive : la recette et sa photo partent du serveur. Murphy ne supprime jamais sans cette carte.</p>
+</div>
+
+<div><h3>Murphy lit le carnet</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">qu’est-ce que je peux faire avec des courgettes ?</div>
+<div class="bub"><svg class="i"><use href="#search"/></svg>cherche « courgette » dans ton carnet…</div>
+<div class="reply"><p>Dans ton carnet :</p></div>
+<div class="rc"><div class="ph c"><svg class="i"><use href="#chef"/></svg></div><div class="tx"><div class="n">Gratin de courgettes</div><div class="m"><span><svg class="i"><use href="#clock"/></svg>40 min</span><span class="stars">★★★★☆</span></div></div></div>
+<div class="reply"><p>Sinon, je peux te proposer une poêlée courgettes-feta en 15 min. Tu veux la recette ?</p></div>
+</div>
+</div>
+<p class="note">Une recette du carnet citée par Murphy se montre en petite carte qui s’ouvre d’un appui.</p>
+</div>
+
+</div>
+
+<!-- ======================= 6. CAS PARTICULIERS ======================= -->
+<h2 id="cas">6. Cas particuliers</h2>
+<div class="row">
+
+<div><h3>Page sans recette rangée</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">https://blog-exemple.fr/ma-tarte-aux-pommes</div>
+<div class="bub"><svg class="i"><use href="#book"/></svg>lit <b>blog-exemple.fr</b>…</div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#bookmark"/></svg>Garder dans le carnet ?</div>
+<div class="ttl"><div class="ph none"><svg class="i"><use href="#book"/></svg></div><div><b>Tarte aux pommes</b><small>8 parts · Dessert · blog-exemple.fr</small></div></div>
+<div class="mini"><b>Ingrédients :</b> 1 pâte brisée, 5 pommes, 30 g de beurre… <b>5 étapes</b></div>
+<div class="warnl"><svg class="i"><use href="#alert"/></svg>Mise en forme par Murphy à partir du texte de la page : vérifie avec « Voir tout ».</div>
+<div class="btns"><div class="bt p"><svg class="i"><use href="#check"/></svg>Garder</div><div class="bt s">Voir tout</div><div class="bt q">Non</div></div>
+</div>
+</div>
+</div>
+<p class="note">Sans recette rangée dans la page, Murphy la met en forme lui-même, et la carte le dit. Pas de photo du site dans ce cas.</p>
+</div>
+
+<div><h3>Pas une recette, ou page illisible</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">garde https://journal-exemple.fr/article</div>
+<div class="bub"><svg class="i"><use href="#book"/></svg>a lu <b>journal-exemple.fr</b></div>
+<div class="reply"><p>Cette page ne contient pas de recette : rien n’a été gardé. Si elle est dans une vidéo, dis-moi les ingrédients et je la mets en forme.</p></div>
+<div class="me">https://site-bloque.fr/recette</div>
+<div class="bub" style="color:var(--danger)"><svg class="i" style="color:var(--danger)"><use href="#alert"/></svg>n’a pas pu lire <b>site-bloque.fr</b></div>
+<div class="reply"><p>Je n’arrive pas à lire cette page. Copie-moi le texte de la recette, ou envoie une capture d’écran.</p></div>
+</div>
+</div>
+<p class="note">Les règles de lecture des pages restent celles d’aujourd’hui (adresse publique, 3 redirections au plus, page jamais obéie).</p>
+</div>
+
+<div><h3>Recette déjà dans le carnet</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">garde https://exemple-recettes.fr/gratin-dauphinois</div>
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#bookmark"/></svg>Déjà dans le carnet</div>
+<div class="ttl"><div class="ph b"><svg class="i"><use href="#chef"/></svg></div><div><b>Gratin dauphinois</b><small>gardé le 12 déc. · même adresse</small></div></div>
+<div class="btns"><div class="bt s">Ouvrir</div><div class="bt s">Garder une copie</div></div>
+</div>
+</div>
+</div>
+<p class="note">Une recette dont le lien ou le titre est déjà dans le carnet : Murphy le dit plutôt que de faire un double. « Garder une copie » reste possible (pour une variante).</p>
+</div>
+
+</div>
+
+<!-- ======================= POINTS À VALIDER ======================= -->
+<div class="note2" id="valider" style="margin-top:64px">
+<h2>Points à valider</h2>
+<ul>
+<li><b>Ordre de la page</b> : les recettes cuisinées ou ajoutées le plus récemment d’abord.</li>
+<li><b>Filtres</b> : Favoris (4 ou 5 étoiles), À refaire, ≤ 30 min, et les types de plat (Entrée, Plat, Dessert, Petit-déjeuner, Boisson, Autre).</li>
+<li><b>Mode cuisine</b> : « Pour cette étape » montre les ingrédients que l’étape nomme ; « Terminé » propose de noter la recette et la place en tête de page.</li>
+<li><b>Voix</b> : commandes reconnues sur place, sans le modèle ; une question plus libre (« par quoi remplacer la crème ? ») renvoie vers une discussion avec Murphy, la recette jointe.</li>
+<li><b>Minuteurs</b> : ce sont les minuteurs d’aujourd’hui (ils sonnent appli fermée et se voient dans Rappels).</li>
+<li><b>Photo d’une fiche</b> : elle sert à lire la recette, elle n’est pas gardée comme photo du plat.</li>
+<li><b>Doublons</b> : même lien ou même titre → « Déjà dans le carnet », avec « Garder une copie ».</li>
+<li><b>Suppression</b> définitive (recette et photo), toujours par une carte.</li>
+<li><b>Hors de A</b> : repas de la semaine et courses (B), frigo et placard (C), nutrition, partage de recettes avec d’autres personnes.</li>
+</ul>
+</div>
+</main>
+</body>
+</html>
