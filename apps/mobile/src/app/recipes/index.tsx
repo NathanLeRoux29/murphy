@@ -29,6 +29,8 @@ import { RecipeAddSheet, type RecipePhotoSource } from '../../components/RecipeS
 import {
   minutesLabel,
   QUICK_RECIPE_MINUTES,
+  RECIPE_LINK_MESSAGE,
+  recipeSummaryLabel,
   recipeTotalMinutes,
   servingsLabel,
 } from '../../format/recipes';
@@ -39,9 +41,6 @@ import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } fro
 
 /** How long the search waits after the last key, in ms (design of #582). */
 const SEARCH_DELAY_MS = 300;
-
-/** The message made ready by « Depuis un lien »: the address is pasted after it. */
-const RECIPE_LINK_MESSAGE = 'Garde cette recette ';
 
 /** The message made ready with the photo of « Depuis une photo ». */
 const RECIPE_PHOTO_MESSAGE = 'Garde cette recette';
@@ -353,21 +352,6 @@ function Chip({
   );
 }
 
-/** What a row says to screen readers, in one go: the title, then the line under it. */
-function rowLabel(summary: RecipeSummary, total: number | null): string {
-  return [
-    summary.title,
-    total === null ? null : minutesLabel(total),
-    servingsLabel(summary.servings),
-    summary.rating === null
-      ? RECIPE_CATEGORY_LABELS[summary.category]
-      : `${String(summary.rating)} ${summary.rating === 1 ? 'étoile' : 'étoiles'} sur 5`,
-    summary.again ? 'à refaire' : null,
-  ]
-    .filter((part) => part !== null)
-    .join(', ');
-}
-
 /**
  * A recipe of the page: its photo or the book, its title, its time, its servings, its stars (or
  * its kind of dish before any), and « À refaire ». It opens the recipe.
@@ -378,7 +362,7 @@ function RecipeRow({ summary, read }: { summary: RecipeSummary; read: number }) 
     <Pressable
       testID="recipes-row"
       accessibilityRole="button"
-      accessibilityLabel={rowLabel(summary, total)}
+      accessibilityLabel={recipeSummaryLabel(summary)}
       style={styles.row}
       onPress={() => {
         router.push(`/recipes/${summary.id}`);

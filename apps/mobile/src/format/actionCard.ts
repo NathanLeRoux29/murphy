@@ -5,6 +5,7 @@ import { calendarCard, calendarContent } from './calendarCard';
 import { mailActionCard, mailContent } from './mailCard';
 import { isServiceTool } from './mcp';
 import { mcpActionCard, mcpContent } from './mcpCard';
+import { recipeActionCard, recipeContent } from './recipeCards';
 import { countedLength } from './textLength';
 import { trainingCard, trainingContent } from './trainingCard';
 
@@ -17,12 +18,14 @@ export const LISTS_DELETE = 'lists_delete';
 /**
  * Whether the action deletes something of the owner, or cannot be taken back: a whole list, an
  * event of the agenda, mails put in the Gmail trash, a mail sent (#441), a call to a tool of a
- * service, whose effects nobody knows (#480). Said aloud, it asks for a plain « oui » (#415).
+ * service, whose effects nobody knows (#480), a recipe of the notebook (#587). Said aloud, it asks
+ * for a plain « oui » (#415).
  */
 export function deletesSomething(action: Action): boolean {
   const mail = mailActionCard(action);
   return (
     action.tool === LISTS_DELETE ||
+    recipeActionCard(action)?.kind === 'delete' ||
     isServiceTool(action.tool) ||
     calendarCard(action)?.operation === 'delete' ||
     mail?.kind === 'send' ||
@@ -69,6 +72,8 @@ export interface ActionContent {
   /** A reminder before deciding, or `null`. */
   notice: string | null;
   confirmLabel: string;
+  /** The quiet button that drops the action, when not « Annuler »: « Non » for a recipe to keep. */
+  cancelLabel?: string;
   runningText: string;
   failedText: string;
   /** What screen readers are told when the action reaches its failure. */
@@ -217,6 +222,8 @@ export function actionContent(action: Action): ActionContent {
   if (mail !== null) return mailContent(action, mail);
   const mcp = mcpActionCard(action);
   if (mcp !== null) return mcpContent(action, mcp);
+  const recipe = recipeActionCard(action);
+  if (recipe !== null) return recipeContent(action, recipe);
   const issue = action.tool === REPORT_ISSUE;
   const words = action.tool === LISTS_DELETE ? LISTS_DELETE_WORDS : issue ? ISSUE : GENERIC;
   const { title } = action.proposal;

@@ -7,6 +7,7 @@ import {
   MAX_RECIPE_TITLE_LENGTH,
   MIN_RECIPE_SERVINGS,
   parseIngredientLine,
+  RECIPE_CATEGORY_LABELS,
   recipeContentSchema,
   stepDuration,
   type Recipe,
@@ -15,6 +16,7 @@ import {
   type RecipeIngredient,
   type RecipeSource,
   type RecipeStep,
+  type RecipeSummary,
 } from '@murphy/shared';
 
 import { countedLength } from './textLength';
@@ -24,6 +26,12 @@ import { countedLength } from './textLength';
  * as the mockup writes them (`docs/superpowers/specs/maquettes/2026-12-29-carnet-recettes.html`,
  * sections 1, 2 and 4). The texts of a recipe come from anywhere: shown as plain text only.
  */
+
+/**
+ * The message made ready for a recipe from a link: « Depuis un lien » of the Cuisine page (#586),
+ * the address pasted after it, and a page shared from the browser (#587), its address put there.
+ */
+export const RECIPE_LINK_MESSAGE = 'Garde cette recette ';
 
 /** The total time of the filter « ≤ 30 min », in minutes. */
 export const QUICK_RECIPE_MINUTES = 30;
@@ -82,6 +90,26 @@ export function servingsLabel(servings: number): string {
   return servings === 1 ? '1 part' : `${String(servings)} parts`;
 }
 
+/**
+ * What a recipe of a list says to screen readers, in one go (a row of the Cuisine page, a small
+ * card of Murphy's search): the title, the time, the servings, the stars (or the kind of dish
+ * before any), and « à refaire ».
+ */
+export function recipeSummaryLabel(summary: RecipeSummary): string {
+  const total = recipeTotalMinutes(summary);
+  return [
+    summary.title,
+    total === null ? null : minutesLabel(total),
+    servingsLabel(summary.servings),
+    summary.rating === null
+      ? RECIPE_CATEGORY_LABELS[summary.category]
+      : `${String(summary.rating)} ${summary.rating === 1 ? 'étoile' : 'étoiles'} sur 5`,
+    summary.again ? 'à refaire' : null,
+  ]
+    .filter((part) => part !== null)
+    .join(', ');
+}
+
 /** The quantity of an ingredient and its unit, in French: « 300 g », « ½ c. à s. »; none, empty. */
 export function ingredientQuantityLabel(quantity: number | null, unit: string | null): string {
   return [formatQuantity(quantity), unit ?? ''].filter((part) => part !== '').join(' ');
@@ -130,7 +158,7 @@ const MONTHS = [
 ] as const;
 
 /** A day of the phone's calendar: « 12 déc. », with its year when it is not this one. */
-function dayLabel(iso: string, now: Date): string {
+export function dayLabel(iso: string, now: Date): string {
   const date = new Date(iso);
   const day = `${String(date.getDate())} ${MONTHS[date.getMonth()] ?? ''}`;
   return date.getFullYear() === now.getFullYear() ? day : `${day} ${String(date.getFullYear())}`;

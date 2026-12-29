@@ -1,5 +1,6 @@
 import type { ActivityStep } from '../state/messages';
 import { isServiceTool } from './mcp';
+import { shownRecipeCard } from './recipeCards';
 
 /**
  * What a tool does, for the accessory of the mascot. `service`: a tool of a service the owner
@@ -49,15 +50,18 @@ export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
 
 /**
  * Whether a step became a card under the reply — of the lists (#277), of a reminder or of a timer
- * (#283), of the mails Murphy shows (#441): it no longer shows as a bubble, nor counts among the
- * steps.
+ * (#283), of the mails Murphy shows (#441), of the notebook of recipes (#587, a search that found
+ * nothing aside): it no longer shows as a bubble, nor counts among the steps.
  */
-function isCardStep(step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail'>): boolean {
+function isCardStep(
+  step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail' | 'recipe'>,
+): boolean {
   return (
     step.list !== undefined ||
     step.reminder !== undefined ||
     step.timer !== undefined ||
-    step.mail !== undefined
+    step.mail !== undefined ||
+    shownRecipeCard(step.recipe) !== null
   );
 }
 

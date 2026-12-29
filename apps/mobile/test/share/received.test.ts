@@ -1,4 +1,4 @@
-import { isSharedImage, readSharedFiles } from '../../src/share/received';
+import { isSharedImage, readSharedAddress, readSharedFiles } from '../../src/share/received';
 
 /** A file as the Android module of expo-share-intent describes it. */
 function androidFile(overrides: Record<string, unknown> = {}) {
@@ -77,5 +77,39 @@ describe('isSharedImage', () => {
     expect(isSharedImage({ ...base, name: 'scan.png', mimeType: 'IMAGE/PNG' })).toBe(true);
     expect(isSharedImage({ ...base, name: 'Bilan.pdf', mimeType: 'application/pdf' })).toBe(false);
     expect(isSharedImage({ ...base, name: 'notes', mimeType: null })).toBe(false);
+  });
+});
+
+describe('readSharedAddress (#587)', () => {
+  it('l’adresse d’une page partagée depuis le navigateur, seule ou après son titre', () => {
+    const url = 'https://exemple-recettes.fr/gratin-dauphinois';
+    expect(readSharedAddress({ type: 'text', text: url })).toBe(url);
+    expect(readSharedAddress({ type: 'text', text: `Gratin dauphinois\n${url}` })).toBe(url);
+    expect(readSharedAddress({ type: 'text', text: `Gratin dauphinois ${url} via Exemple` })).toBe(
+      url,
+    );
+  });
+
+  it('la ponctuation qui suit l’adresse n’en fait pas partie', () => {
+    expect(readSharedAddress({ type: 'text', text: 'Regarde https://exemple.fr/tarte.' })).toBe(
+      'https://exemple.fr/tarte',
+    );
+    expect(readSharedAddress({ type: 'text', text: '(https://exemple.fr/tarte)' })).toBe(
+      'https://exemple.fr/tarte',
+    );
+  });
+
+  it('un texte sans adresse web, des fichiers, ou une valeur inattendue : rien', () => {
+    expect(readSharedAddress({ type: 'text', text: 'Bonjour' })).toBeNull();
+    expect(readSharedAddress({ type: 'text', text: 'ftp://exemple.fr/a' })).toBeNull();
+    expect(readSharedAddress({ type: 'text', text: null })).toBeNull();
+    expect(readSharedAddress({ type: 'file', files: [androidFile()] })).toBeNull();
+    expect(readSharedAddress(null)).toBeNull();
+    expect(readSharedAddress('https://exemple.fr')).toBeNull();
+  });
+
+  it('une adresse trop longue pour le carnet est laissée de côté', () => {
+    const long = `https://exemple.fr/${'a'.repeat(2000)}`;
+    expect(readSharedAddress({ type: 'text', text: long })).toBeNull();
   });
 });

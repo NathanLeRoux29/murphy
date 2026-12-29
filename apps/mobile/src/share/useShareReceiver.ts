@@ -4,7 +4,8 @@ import { useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 
 import type { PickedFile } from '../documents/accepted';
-import { readSharedFiles } from './received';
+import { RECIPE_LINK_MESSAGE } from '../format/recipes';
+import { readSharedAddress, readSharedFiles } from './received';
 import { useSharedFilesStore, type Share } from './store';
 
 /** Asks the module for the share that opened the app, if any: it answers through `onChange`. */
@@ -36,7 +37,8 @@ function identityOf(files: readonly PickedFile[]): string {
  * « Partager vers Murphy » (Android): listens for the files another app shares to Murphy — at
  * launch, the share that opened the app; then each new share, the app already open — and puts
  * them in wait for « Nouvelle discussion », where it leads once the screens are `ready`: a share
- * always starts a new conversation, its files in the input bar.
+ * always starts a new conversation, its files in the input bar. A page shared from the browser
+ * puts « Garde cette recette <adresse> » there instead, not sent by itself (#587).
  */
 export function useShareReceiver(ready: boolean): void {
   const pending = useSharedFilesStore((state) => state.pending);
@@ -51,13 +53,16 @@ export function useShareReceiver(ready: boolean): void {
     // Listening first: the answer to the question below comes through it.
     const subscription = ShareIntentModule.addListener('onChange', ({ value }) => {
       const files = readSharedFiles(value);
-      if (files.length === 0) return;
+      // A page shared from the browser (#587): its address, to keep the recipe it holds.
+      const address = files.length === 0 ? readSharedAddress(value) : null;
+      if (files.length === 0 && address === null) return;
       // Taken: the module forgets it.
       forgetShare();
-      const identity = identityOf(files);
+      const identity = address === null ? identityOf(files) : JSON.stringify(['text', address]);
       if (identity === lastTaken.current) return;
       lastTaken.current = identity;
-      useSharedFilesStore.getState().receive(files);
+      if (address === null) useSharedFilesStore.getState().receive(files);
+      else useSharedFilesStore.getState().receive([], `${RECIPE_LINK_MESSAGE}${address}`);
     });
     askForShare();
     const appState = AppState.addEventListener('change', (state) => {

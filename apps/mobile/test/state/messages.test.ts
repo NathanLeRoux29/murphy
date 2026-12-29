@@ -62,6 +62,7 @@ import {
 } from '../fakeServer';
 import { TEST_SETTINGS } from '../secureStore';
 import { mailShowCard } from '../mailFixtures';
+import { recipeSummary } from '../recipesFixtures';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const BASE = TEST_SETTINGS.serverUrl;
@@ -698,6 +699,27 @@ describe('envoi d’un message', () => {
     const { keys, messages } = harness.store.getState();
     const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
     expect(activity[0]?.mail).toEqual(mailShowCard());
+  });
+
+  it('garde la carte du carnet de recettes sur son étape (#587)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+    const recipe = { action: 'found' as const, recipes: [recipeSummary(1)] };
+
+    stream.push(
+      start,
+      toolStart(1, 'cherche dans ton carnet', 'recipes'),
+      toolResult(1, 'a cherché dans ton carnet', { tool: 'recipes', recipe }),
+      delta('Dans ton carnet :'),
+      done,
+    );
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    const { keys, messages } = harness.store.getState();
+    const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
+    expect(activity[0]?.recipe).toEqual(recipe);
   });
 
   it.each([

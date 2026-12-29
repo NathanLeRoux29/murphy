@@ -137,13 +137,46 @@ describe('useShareReceiver', () => {
     expect(mockNavigate).toHaveBeenCalledTimes(2);
   });
 
-  it('un texte partagé, sans fichier, ne fait rien', async () => {
+  it('un texte partagé sans adresse ne fait rien', async () => {
     await renderHook(() => {
       useShareReceiver(true);
     });
     await share({ type: 'text', text: 'Bonjour' });
     expect(useSharedFilesStore.getState().pending).toBeNull();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('une adresse partagée depuis le navigateur ouvre une discussion, le message prêt, non envoyé (#587)', async () => {
+    await renderHook(() => {
+      useShareReceiver(true);
+    });
+    await share({
+      type: 'text',
+      text: 'Gratin dauphinois https://exemple-recettes.fr/gratin-dauphinois',
+    });
+
+    expect(useSharedFilesStore.getState().pending).toEqual({
+      files: [],
+      text: 'Garde cette recette https://exemple-recettes.fr/gratin-dauphinois',
+    });
+    expect(mockClearShareIntent).toHaveBeenCalledWith('');
+    expect(mockNavigate).toHaveBeenCalledWith('/');
+  });
+
+  it('la même adresse rendue de nouveau au retour au premier plan est ignorée (#587)', async () => {
+    await renderHook(() => {
+      useShareReceiver(true);
+    });
+    const value = { type: 'text', text: 'https://exemple-recettes.fr/gratin' };
+    await share(value);
+    await act(() => {
+      useSharedFilesStore.getState().take();
+    });
+
+    await share(value);
+
+    expect(useSharedFilesStore.getState().pending).toBeNull();
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
   });
 
   it('redemande le partage au retour au premier plan, et se retire au démontage', async () => {

@@ -22,6 +22,7 @@ import {
 } from '../../src/api/stream';
 import { reminderCard, timerCard } from '../fakeServer';
 import { mailShowCard } from '../mailFixtures';
+import { recipeSummary } from '../recipesFixtures';
 import { manualTimers, type ManualTimers } from '../timers';
 
 const TOKEN = 'code-secret-de-test-0123456789';
@@ -839,6 +840,27 @@ describe('découpage du flux', () => {
     await expectEnd(rec, harness, [
       ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
       ['tool-result', { toolCallId: ID, tool: 'gmail_show', label: 'a montré', mail }],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
+  it('transmet la carte du carnet de recettes avec son résultat (#587)', async () => {
+    const recipe = { action: 'found' as const, recipes: [recipeSummary(1)] };
+    const text = sse(
+      start,
+      { type: 'tool-result', toolCallId: ID, tool: 'recipes', label: 'a cherché', recipe },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['tool-result', { toolCallId: ID, tool: 'recipes', label: 'a cherché', recipe }],
       ['done', ASSISTANT_ID],
       ['end', 'done'],
     ]);
