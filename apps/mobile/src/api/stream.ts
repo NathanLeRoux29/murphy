@@ -6,6 +6,7 @@ import {
   type ListToolResult,
   type MailCardResult,
   type MemoryEvent,
+  type RecipeToolResult,
   type ReminderToolResult,
   type ReplySource,
   type StreamErrorCode,
@@ -70,6 +71,8 @@ export interface StreamHandlers {
     timer?: TimerToolResult;
     /** The card of the mails Murphy shows (#441); absent from the other tools. */
     mail?: MailCardResult;
+    /** The card of Murphy's tool of the notebook of recipes (#587); absent from the others. */
+    recipe?: RecipeToolResult;
     /** The arguments of a tool of a service, in one line (« query : vélo », #480). */
     detail?: string;
   }): void;
@@ -370,6 +373,7 @@ function openStream(deps: StreamDeps, route: Route, handlers: StreamHandlers): S
           ...(event.reminder !== undefined && { reminder: event.reminder }),
           ...(event.timer !== undefined && { timer: event.timer }),
           ...(event.mail !== undefined && { mail: event.mail }),
+          ...(event.recipe !== undefined && { recipe: event.recipe }),
           ...(event.detail !== undefined && { detail: event.detail }),
         });
         break;

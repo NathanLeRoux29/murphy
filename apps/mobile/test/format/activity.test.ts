@@ -13,6 +13,7 @@ import {
 import type { ActivityStep } from '../../src/state/messages';
 import { listCard, reminderCard, timerCard } from '../fakeServer';
 import { mailShowCard } from '../mailFixtures';
+import { recipeSummary } from '../recipesFixtures';
 
 function step(state: ActivityStep['state'], label = 'fait une chose', tool?: string): ActivityStep {
   return tool === undefined ? { label, state } : { label, state, tool };
@@ -92,6 +93,20 @@ describe('étape en cours', () => {
     const search = step('running', 'cherche', 'web_search');
 
     expect(currentStep([mail, search])).toEqual({ step: search, number: 1 });
+  });
+
+  it('ne compte pas les cartes du carnet, mais une recherche vide reste une bulle (#587)', () => {
+    const found = {
+      ...step('done', 'a cherché « curry » dans ton carnet', 'recipes'),
+      recipe: { action: 'found' as const, recipes: [recipeSummary(1)] },
+    };
+    const none = {
+      ...step('done', 'a cherché « tarte » dans ton carnet', 'recipes'),
+      recipe: { action: 'found' as const, recipes: [] },
+    };
+    const search = step('running', 'cherche', 'web_search');
+
+    expect(currentStep([found, none, search])).toEqual({ step: search, number: 2 });
   });
 });
 

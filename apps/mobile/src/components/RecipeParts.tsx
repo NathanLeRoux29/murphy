@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 
@@ -6,6 +7,14 @@ import { useSettingsStore } from '../settings/store';
 import { colors, radii, recipeColors } from '../theme';
 import { Icon } from './Icon';
 import { BookOpen, Star } from './icons';
+
+/**
+ * Opens a recipe of the notebook (#587): what a card of Murphy does — « Ouvrir », « Gardée dans le
+ * carnet › », a small card of a search, « Voir la recette » — unless the tests give their own.
+ */
+export function openRecipeScreen(id: string): void {
+  router.push(`/recipes/${id}`);
+}
 
 /**
  * The version of each photo of a dish changed on this phone (the recipe's `updatedAt` once it is

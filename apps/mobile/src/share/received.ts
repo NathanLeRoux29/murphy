@@ -1,3 +1,5 @@
+import { MAX_RECIPE_URL_LENGTH } from '@murphy/shared';
+
 import type { PickedFile } from '../documents/accepted';
 
 /** The extensions of the images a phone shares, for a file shared without a media type. */
@@ -49,6 +51,63 @@ export function readSharedFiles(value: unknown): PickedFile[] {
       },
     ];
   });
+}
+
+/** The first web address of a text: up to a space, or a mark that cannot be part of it. */
+const WEB_ADDRESS = /https?:\/\/[^\s<>"'«»]+/iu;
+
+/** What often follows an address in a sentence, and is not part of it. */
+const TRAILING: ReadonlySet<string> = new Set([
+  '.',
+  ',',
+  ';',
+  ':',
+  '!',
+  '?',
+  '…',
+  '’',
+  '—',
+  ')',
+  ']',
+  '}',
+]);
+
+/** The opening bracket of each closing one. */
+const OPENING: Readonly<Record<string, string>> = { ')': '(', ']': '[', '}': '{' };
+
+/** How many times a character comes in a text. */
+function countOf(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+/**
+ * The address without the punctuation that follows it in a sentence. A closing bracket stays
+ * when it answers an opening one of the address (« …/wiki/Tarte_(dessert) »).
+ */
+function withoutTrailing(address: string): string {
+  let end = address;
+  for (;;) {
+    const last = end.at(-1);
+    if (last === undefined || !TRAILING.has(last)) return end;
+    const opening = OPENING[last];
+    if (opening !== undefined && countOf(end, opening) >= countOf(end, last)) return end;
+    end = end.slice(0, -1);
+  }
+}
+
+/**
+ * The web address of a text shared to Murphy (#587), as the Android module of expo-share-intent
+ * sends it: a page shared from the browser gives its address, alone or after its title. `null`
+ * for files, a text without an address, or one longer than the notebook keeps.
+ */
+export function readSharedAddress(value: unknown): string | null {
+  if (!isRecord(value) || value['type'] !== 'text') return null;
+  const shared = text(value['text']);
+  if (shared === null) return null;
+  const match = WEB_ADDRESS.exec(shared)?.[0];
+  const found = match === undefined ? undefined : withoutTrailing(match);
+  if (found === undefined || found.length > MAX_RECIPE_URL_LENGTH) return null;
+  return found;
 }
 
 /** A shared image becomes a photo of the message, the other files its documents. */

@@ -6,6 +6,7 @@ import {
   type ListToolResult,
   type MailCardResult,
   type Message,
+  type RecipeToolResult,
   type ReminderRepeat,
   type ReminderToolResult,
   type ReplySource,
@@ -142,6 +143,7 @@ export function toolResult(
     reminder?: ReminderToolResult;
     timer?: TimerToolResult;
     mail?: MailCardResult;
+    recipe?: RecipeToolResult;
     detail?: string;
   } = {},
 ): StreamEvent {
