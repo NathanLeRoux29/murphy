@@ -1,6 +1,7 @@
 import { GREETING_PERIODS } from '@murphy/shared';
 import { sql } from 'drizzle-orm';
 import {
+  type AnySQLiteColumn,
   check,
   index,
   integer,
@@ -58,6 +59,8 @@ export const listItems = sqliteTable(
     position: integer('position').notNull(),
     /** When the item was checked, `null` while it is still to do. */
     checkedAt: integer('checked_at'),
+    /** The aisle of a shop it is found in (`AISLES`), `null` without one (#598). */
+    aisle: text('aisle'),
   },
   (table) => [
     unique('list_items_list_id_position_unique').on(table.listId, table.position),
@@ -65,6 +68,10 @@ export const listItems = sqliteTable(
     check(
       'list_items_checked_at_check',
       sql`(${table.checked} = 1 AND ${table.checkedAt} IS NOT NULL) OR (${table.checked} = 0 AND ${table.checkedAt} IS NULL)`,
+    ),
+    check(
+      'list_items_aisle_check',
+      sql`${table.aisle} IS NULL OR ${table.aisle} IN ('produce', 'butcher', 'fish', 'dairy', 'bakery', 'grocery', 'frozen', 'drinks', 'hygiene', 'home')`,
     ),
   ],
 );
@@ -140,6 +147,75 @@ export const recipeSteps = sqliteTable(
     durationSeconds: integer('duration_seconds'),
   },
   (table) => [primaryKey({ columns: [table.recipeId, table.position] })],
+);
+
+/**
+ * A filled slot of the week of meals (#598), lunch or dinner of a day `YYYY-MM-DD` (the server's
+ * time zone): a recipe of the notebook for some servings, a text (« Resto »), or the leftovers of
+ * another slot for some servings — exactly one of them. Leftovers add their servings to the
+ * `leftover_servings` of the slot they come from, a recipe alone; they go with it (cascade). A
+ * recipe removed from the notebook leaves its title as the text of its slots first (`recipes`
+ * store), the reference never dangling. The slots older than `MEAL_HISTORY_DAYS` are erased at the
+ * start of the server.
+ */
+export const mealSlots = sqliteTable(
+  'meal_slots',
+  {
+    id: text('id').primaryKey(),
+    date: text('date').notNull(),
+    meal: text('meal').notNull(),
+    recipeId: text('recipe_id').references(() => recipes.id),
+    text: text('text'),
+    leftoversOf: text('leftovers_of').references((): AnySQLiteColumn => mealSlots.id, {
+      onDelete: 'cascade',
+    }),
+    /** The servings of a recipe or of leftovers, `null` for a text. */
+    servings: integer('servings'),
+    leftoverServings: integer('leftover_servings').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    unique('meal_slots_date_meal_unique').on(table.date, table.meal),
+    index('meal_slots_recipe_id_idx').on(table.recipeId),
+    index('meal_slots_leftovers_of_idx').on(table.leftoversOf),
+    check('meal_slots_meal_check', sql`${table.meal} IN ('lunch', 'dinner')`),
+    check(
+      'meal_slots_content_check',
+      sql`(${table.recipeId} IS NOT NULL) + (${table.text} IS NOT NULL) + (${table.leftoversOf} IS NOT NULL) = 1`,
+    ),
+    check(
+      'meal_slots_servings_check',
+      sql`(${table.text} IS NOT NULL AND ${table.servings} IS NULL) OR (${table.text} IS NULL AND ${table.servings} IS NOT NULL AND ${table.servings} BETWEEN 1 AND 50)`,
+    ),
+    check(
+      'meal_slots_leftover_servings_check',
+      sql`${table.leftoverServings} BETWEEN 0 AND 50 AND (${table.recipeId} IS NOT NULL OR ${table.leftoverServings} = 0)`,
+    ),
+  ],
+);
+
+/**
+ * The settings of the meals (#598), one row at most (`id` 1): the notification « Je te prépare la
+ * semaine ? » (a day, 1 for Monday to 7 for Sunday, and an hour `HH:mm`), the one before cooking
+ * (an hour), and the servings a slot gets by default. Without a row, the settings by default.
+ */
+export const mealSettings = sqliteTable(
+  'meal_settings',
+  {
+    id: integer('id').primaryKey(),
+    prepareWeekEnabled: integer('prepare_week_enabled', { mode: 'boolean' }).notNull(),
+    prepareWeekDay: integer('prepare_week_day').notNull(),
+    prepareWeekTime: text('prepare_week_time').notNull(),
+    beforeCookingEnabled: integer('before_cooking_enabled', { mode: 'boolean' }).notNull(),
+    beforeCookingTime: text('before_cooking_time').notNull(),
+    defaultServings: integer('default_servings').notNull(),
+  },
+  (table) => [
+    check('meal_settings_single_check', sql`${table.id} = 1`),
+    check('meal_settings_day_check', sql`${table.prepareWeekDay} BETWEEN 1 AND 7`),
+    check('meal_settings_servings_check', sql`${table.defaultServings} BETWEEN 1 AND 50`),
+  ],
 );
 
 export const conversations = sqliteTable(

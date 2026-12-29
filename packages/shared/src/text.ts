@@ -57,3 +57,17 @@ export function cleanLine(value: string): string {
 export function cleanLineSchema(max: number) {
   return z.string().transform(cleanLine).pipe(z.string().min(1).max(max));
 }
+
+/**
+ * A line cut to `max` code points, an ellipsis ending what was cut and no blank before it; a line
+ * that fits is given back as it is.
+ */
+export function shortenedLine(text: string, max: number): string {
+  const points = Array.from(text);
+  return points.length <= max
+    ? text
+    : `${points
+        .slice(0, max - 1)
+        .join('')
+        .trimEnd()}…`;
+}

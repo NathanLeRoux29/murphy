@@ -57,8 +57,9 @@ const QUANTITY = `(?:\\d+\\s+\\d+/\\d+|\\d+\\s*${VULGAR}|\\d+/\\d+|\\d+(?:[.,]\\
  * follows is never a letter.
  */
 const UNITS: readonly (readonly [string, string])[] = [
-  ['c\\.?\\s*a\\.?\\s*s\\.?', 'c. à s.'],
-  ['c\\.?\\s*a\\.?\\s*c\\.?', 'c. à c.'],
+  // « c. à s. », « c à s », « cs ».
+  ['c\\.?\\s*(?:a\\.?\\s*)?s\\.?', 'c. à s.'],
+  ['c\\.?\\s*(?:a\\.?\\s*)?c\\.?', 'c. à c.'],
   ['cuill?(?:ere|eree|iere)?s?\\.?\\s+a\\s+soupe', 'c. à s.'],
   ['cuill?(?:ere|eree|iere)?s?\\.?\\s+a\\s+cafe', 'c. à c.'],
   ['kilogrammes?|kilos?|kg', 'kg'],
@@ -94,6 +95,19 @@ const LINE_START = new RegExp(
 const UNIT_PATTERNS = UNITS.map(
   ([pattern, unit]) => [new RegExp(`^\\s*(?:${pattern})(?!\\p{L})`, 'u'), unit] as const,
 );
+
+/**
+ * A unit as `parseIngredientLine` writes it back (« cs », « c à s » and « cuillères à soupe » are
+ * « c. à s. », « grammes » is « g », « pots » is « pot »), the whole text being one unit of
+ * `UNITS`; `null` for any other text. The one table of the units: the shopping compares by it.
+ */
+export function canonicalUnit(unit: string): string | null {
+  const folded = foldInPlace(cleanLine(unit));
+  for (const [pattern, written] of UNIT_PATTERNS) {
+    if (pattern.exec(folded)?.[0].length === folded.length && folded !== '') return written;
+  }
+  return null;
+}
 
 /** « de », « des », « d' » before the name. */
 const OF = /^\s*(?:(?:de|des)(?:\s+|$)|d')/u;
@@ -213,6 +227,19 @@ function singularWords(text: string): string[] {
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word !== '')
     .map((word) => (word.length > 2 ? word.replace(/[sx]$/u, '') : word));
+}
+
+/**
+ * The words of the name of an ingredient as they are compared, without case, accents nor simple
+ * plural (`singularWords`): « Pommes de terre » and « pomme de terre » give the same ones.
+ */
+export function ingredientWords(name: string): string[] {
+  return singularWords(name);
+}
+
+/** The name of an ingredient as two recipes or a list are compared: its words, one space apart. */
+export function ingredientNameKey(name: string): string {
+  return singularWords(name).join(' ');
 }
 
 /** Whether `words` holds `name`, its words in a row. */

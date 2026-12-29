@@ -13,7 +13,7 @@ import {
 } from '@murphy/shared';
 import { z } from 'zod';
 
-import { FIXED_LIST, ListError, LIST_ITEMS_OVERFLOW } from '../db/lists.js';
+import { FIXED_LIST, ListError, LIST_ITEMS_OVERFLOW, listByName } from '../db/lists.js';
 import { neutralized, withoutServerNotes } from '../llm/history.js';
 import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
@@ -63,6 +63,7 @@ const LIST_OVERFLOW =
 export const FIXED_LIST_REFUSAL = `${FIXED_LIST} Rien n'a été fait : dis-le au propriétaire.`;
 const INVALID_NAME = `A name of list is 1 to ${String(MAX_LIST_NAME_LENGTH)} characters: nothing was done.`;
 const INVALID_ITEM = `An item is 1 to ${String(MAX_LIST_ITEM_LENGTH)} characters: nothing was done.`;
+const INVALID_AISLE = 'Unknown aisle: nothing was done.';
 
 /**
  * A name of list the model sends (`list`, or `name` of a rename): one line of visible text, as
@@ -152,6 +153,8 @@ function refusalOf(error: ListError): { ok: false; error: string } {
       return refusal(INVALID_NAME);
     case 'invalid_text':
       return refusal(INVALID_ITEM);
+    case 'invalid_aisle':
+      return refusal(INVALID_AISLE);
     case 'name_taken':
       return refusal(NAME_TAKEN);
     case 'lists_full':
@@ -166,73 +169,6 @@ function refusalOf(error: ListError): { ok: false; error: string } {
     case 'fixed_list':
       return refusal(FIXED_LIST_REFUSAL);
   }
-}
-
-/** The articles and possessives of French a name of list may begin with, dropped once by the search. */
-const LEADING_ARTICLES = [
-  'le',
-  'la',
-  'les',
-  'mon',
-  'ma',
-  'mes',
-  'ton',
-  'ta',
-  'tes',
-  'notre',
-  'nos',
-];
-
-/**
- * The key of a name without the article or the possessive of French it begins with, when it
- * carries one; `undefined` when it does not, or when nothing is left. Both apostrophes stand
- * for « l' »: the straight one a keyboard types, and the typographic one (U+2019) a text may
- * carry.
- */
-function withoutLeadingArticle(key: string): string | undefined {
-  const withoutL =
-    key.startsWith("l'") || key.startsWith('l’') ? key.slice("l'".length).trim() : '';
-  if (withoutL !== '') return withoutL;
-  for (const article of LEADING_ARTICLES) {
-    const rest = key.startsWith(`${article} `) ? key.slice(article.length + 1).trim() : '';
-    if (rest !== '') return rest;
-  }
-  return undefined;
-}
-
-/**
- * The lists of the owner the name may name, whatever the case or the accents of it, with what
- * the listing of the lists says of them. The one its exact name names first: two lists cannot
- * share a name, the base holding the names unique without case nor accents, and a list really
- * named with an article answers to its exact name (« Les Misérables »). Once nothing matches, a
- * leading article or possessive of French is dropped from the name — « les courses » aims at
- * « Courses » — and the lists are then compared by their names without their own: « mes courses »
- * may meet both « Courses » and « Les courses », and choosing for the model is not the tool's to
- * do. One match at most, then, or several for the caller to refuse as ambiguous.
- */
-function listMatches(db: ToolContext['db'], name: string): ListSummary[] {
-  const key = listNameKey(cleanListText(name));
-  const lists = db.lists.list();
-  const exact = lists.find((list) => listNameKey(list.name) === key);
-  if (exact !== undefined) return [exact];
-  const bare = withoutLeadingArticle(key);
-  if (bare === undefined) return [];
-  return lists.filter(
-    (list) => (withoutLeadingArticle(listNameKey(list.name)) ?? listNameKey(list.name)) === bare,
-  );
-}
-
-/**
- * The list of the owner its name names, when exactly one does; otherwise the lists it may name:
- * none, or several once the articles are dropped, which the caller refuses without choosing.
- */
-export function listByName(
-  db: ToolContext['db'],
-  name: string,
-): { list: ListSummary } | { matches: ListSummary[] } {
-  const matches = listMatches(db, name);
-  const [only] = matches;
-  return matches.length === 1 && only !== undefined ? { list: only } : { matches };
 }
 
 /**
@@ -251,12 +187,9 @@ function aimOf(
   db: ToolContext['db'],
   name: string,
 ): { id: string; name: string } | { refusal: string } {
-  const matches = listMatches(db, name);
-  if (matches.length === 1) {
-    const [only] = matches;
-    if (only !== undefined) return { id: only.id, name: only.name };
-  }
-  if (matches.length > 1) return { refusal: ambiguousRefusal(matches) };
+  const aimed = listByName(db.lists, name);
+  if ('list' in aimed) return { id: aimed.list.id, name: aimed.list.name };
+  if (aimed.matches.length > 1) return { refusal: ambiguousRefusal(aimed.matches) };
   return { refusal: LIST_UNKNOWN };
 }
 

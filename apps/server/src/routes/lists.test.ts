@@ -476,6 +476,66 @@ describe('lists routes', () => {
       });
     });
 
+    it('changes the aisle of an item, or takes it away (200), its text kept (#598)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const [item] = db.lists.addItems(list.id, ['Du lait']);
+      if (item === undefined) throw new Error('No item.');
+      const patch = (payload: object) =>
+        app.inject({
+          method: 'PATCH',
+          url: `/lists/${list.id}/items/${item.id}`,
+          headers: authHeaders,
+          payload,
+        });
+      const set = await patch({ aisle: 'dairy' });
+      expect(set.statusCode).toBe(200);
+      expect(listItemSchema.parse(set.json())).toMatchObject({ text: 'Du lait', aisle: 'dairy' });
+      const both = await patch({ text: 'Lait entier', aisle: 'drinks' });
+      expect(listItemSchema.parse(both.json())).toMatchObject({
+        text: 'Lait entier',
+        aisle: 'drinks',
+      });
+      const removed = await patch({ aisle: null });
+      expect(listItemSchema.parse(removed.json())).toMatchObject({
+        text: 'Lait entier',
+        aisle: null,
+      });
+      expect(db.lists.get(list.id)?.items[0]).toMatchObject({ text: 'Lait entier', aisle: null });
+    });
+
+    it('refuses an unknown aisle (400), and changes nothing', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const [item] = db.lists.addItems(list.id, ['Du lait']);
+      if (item === undefined) throw new Error('No item.');
+      const response = await app.inject({
+        method: 'PATCH',
+        url: `/lists/${list.id}/items/${item.id}`,
+        headers: authHeaders,
+        payload: { text: 'Lait entier', aisle: 'rayon' },
+      });
+      expect(response.statusCode).toBe(400);
+      expectError(response.json(), 'invalid_request', 'Rayon inconnu.');
+      expect(db.lists.get(list.id)?.items[0]).toMatchObject({ text: 'Du lait', aisle: null });
+    });
+
+    it('gives the aisle of the items in the detail of a list (#598)', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      db.lists.addItems(list.id, [{ text: 'Crème', aisle: 'dairy' }, 'Dentifrice']);
+      const response = await app.inject({
+        method: 'GET',
+        url: `/lists/${list.id}`,
+        headers: authHeaders,
+      });
+      const { items } = listDetailResponseSchema.parse(response.json());
+      expect(items.map(({ text, aisle }) => [text, aisle])).toEqual([
+        ['Crème', 'dairy'],
+        ['Dentifrice', null],
+      ]);
+    });
+
     it('refuses an invalid text (400), an unknown item (404)', async () => {
       const { app, db, authHeaders } = await buildTestApp();
       const list = db.lists.create('Courses');

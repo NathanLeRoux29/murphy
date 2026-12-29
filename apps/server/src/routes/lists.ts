@@ -1,7 +1,7 @@
 import {
   listNameRequestSchema,
   listItemCheckedRequestSchema,
-  listItemTextRequestSchema,
+  listItemUpdateRequestSchema,
   listItemsAddRequestSchema,
   MAX_LIST_ITEMS_PER_LIST,
   type List,
@@ -13,6 +13,7 @@ import {
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
 import {
+  INVALID_AISLE,
   INVALID_ITEM_TEXT,
   INVALID_LIST_NAME,
   ListError,
@@ -32,10 +33,11 @@ const INVALID_ITEM_ID = "Identifiant d'élément invalide.";
 const INVALID_CHECKED = 'La case à cocher doit être vraie ou fausse.';
 
 /** A refusal of the lists as the HTTP error the app shows. */
-function httpError(error: ListError): AppError {
+export function listHttpError(error: ListError): AppError {
   switch (error.reason) {
     case 'invalid_name':
     case 'invalid_text':
+    case 'invalid_aisle':
       return invalidRequest(error.message);
     case 'name_taken':
     case 'lists_full':
@@ -53,7 +55,7 @@ function write<T>(fn: () => T): T {
   try {
     return fn();
   } catch (error) {
-    if (error instanceof ListError) throw httpError(error);
+    if (error instanceof ListError) throw listHttpError(error);
     throw error;
   }
 }
@@ -122,9 +124,22 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
 
   app.patch('/lists/:id/items/:itemId', (request): ListItem => {
     const { id, itemId } = ids(request.params);
-    const parsed = listItemTextRequestSchema.safeParse(request.body);
-    if (!parsed.success) throw invalidRequest(INVALID_ITEM_TEXT);
-    return write(() => db.lists.setItemText(id, itemId, parsed.data.text));
+    const parsed = listItemUpdateRequestSchema.safeParse(request.body);
+    if (!parsed.success) {
+      const aisle = parsed.error.issues.some(({ path }) => path[0] === 'aisle');
+      throw invalidRequest(aisle ? INVALID_AISLE : INVALID_ITEM_TEXT);
+    }
+    const { text, aisle } = parsed.data;
+    // The text and the aisle together, or neither; the schema wants one at least.
+    return write(() =>
+      db.transaction(() => {
+        if (text !== undefined) {
+          const item = db.lists.setItemText(id, itemId, text);
+          if (aisle === undefined) return item;
+        }
+        return db.lists.setItemAisle(id, itemId, aisle ?? null);
+      }),
+    );
   });
 
   app.patch('/lists/:id/items/:itemId/checked', (request): ListItem => {

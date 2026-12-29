@@ -13,6 +13,7 @@ import { createGreetingStore, type GreetingStore } from './greetings';
 import { createGoogleConnectionStore, type GoogleConnectionStore } from './googleConnection';
 import { createListStore, type ListStore } from './lists';
 import { createMailAlertStore, type MailAlertStore } from './mailAlerts';
+import { createMealStore, type MealStore } from './meals';
 import { createMcpStore, type McpStore } from './mcp';
 import { createMemoryStore, type MemoryStore } from './memory';
 import {
@@ -58,6 +59,8 @@ export interface Db {
   lists: ListStore;
   /** The notebook of recipes; the files of their photos are the caller's (`recipes/photos.ts`). */
   recipes: RecipeStore;
+  /** The week of meals (#598): the slots of each day, their leftovers, and their settings. */
+  meals: MealStore;
   /** The catalog of exercises, filled by `exercises:import`. */
   exercises: ExerciseStore;
   /** The conversation of each day's morning briefing. */
@@ -214,6 +217,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     greetings,
     lists: createListStore(db, now, newId, afterErase),
     recipes: createRecipeStore(db, now, newId, afterErase),
+    meals: createMealStore(db, now, newId, afterErase),
     exercises: createExerciseStore(db),
     briefing: createBriefingStore(db, now, newId),
     mailAlerts: createMailAlertStore(db, now, newId, afterErase),

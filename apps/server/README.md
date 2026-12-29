@@ -19,6 +19,7 @@ Ce guide explique comment l'installer, le configurer, le lancer (directement ou 
 - [Mémoire](#mémoire)
 - [Listes](#listes)
 - [Carnet de recettes](#carnet-de-recettes)
+- [Semaine des repas et courses](#semaine-des-repas-et-courses)
 - [Rappels et minuteurs](#rappels-et-minuteurs)
 - [Catalogue d'exercices](#catalogue-dexercices)
 - [Entraînement](#entraînement)
@@ -254,7 +255,7 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `PATCH`  | `/lists/:id`                              | Renomme : corps `{ "name": "…" }`                                                                                                                                                                                                             | `200`, la liste                                                                  |
 | `DELETE` | `/lists/:id`                              | Supprime la liste et ses éléments                                                                                                                                                                                                             | `204`, sans corps                                                                |
 | `POST`   | `/lists/:id/items`                        | Ajoute un ou plusieurs éléments à la fin : corps `{ "items": ["…", …] }`                                                                                                                                                                      | `201`, `{ "items": [...] }`                                                      |
-| `PATCH`  | `/lists/:id/items/:itemId`                | Change le texte d'un élément : corps `{ "text": "…" }`                                                                                                                                                                                        | `200`, l'élément                                                                 |
+| `PATCH`  | `/lists/:id/items/:itemId`                | Change le texte ou le rayon d'un élément, ou les deux : corps `{ "text"?, "aisle"? }` (`aisle` à `null` retire le rayon)                                                                                                                      | `200`, l'élément                                                                 |
 | `PATCH`  | `/lists/:id/items/:itemId/checked`        | Coche ou décoche : corps `{ "checked": true }` ou `{ "checked": false }`                                                                                                                                                                      | `200`, l'élément                                                                 |
 | `DELETE` | `/lists/:id/items/:itemId`                | Supprime un élément                                                                                                                                                                                                                           | `204`, sans corps                                                                |
 | `DELETE` | `/lists/:id/checked`                      | Vide les cochés de la liste, les à faire restent                                                                                                                                                                                              | `204`, sans corps                                                                |
@@ -268,6 +269,14 @@ Le serveur ne fait pas confiance aux en-têtes `X-Forwarded-For` : derrière un 
 | `PUT`    | `/recipes/:id/photo`                      | Envoie la photo du plat : corps brut, `Content-Type: image/jpeg`, `image/png` ou `image/webp` ; remplace la précédente                                                                                                                        | `200`, la recette                                                                |
 | `DELETE` | `/recipes/:id/photo`                      | Retire la photo du plat                                                                                                                                                                                                                       | `204`, sans corps                                                                |
 | `GET`    | `/recipes/:id/photo`                      | Rend la photo du plat, avec son `ETag` ; `304` si `If-None-Match` le donne                                                                                                                                                                    | `200`, le fichier                                                                |
+| `GET`    | `/meals/week`                             | La semaine des repas : `?start=AAAA-MM-JJ`, un jour de la semaine voulue ; sans lui, la semaine en cours ([Semaine des repas et courses](#semaine-des-repas-et-courses))                                                                      | `200`, `{ "start", "slots": [...] }`                                             |
+| `PUT`    | `/meals/slots/:date/:meal`                | Remplit ou remplace une case (`:meal` vaut `lunch` ou `dinner`) : corps `{ "recipeId", "servings"? }`, `{ "text" }` ou `{ "leftoversOf", "servings"? }` ; `?withLeftovers=true` pour remplacer une case qui a des restes                      | `200`, la case                                                                   |
+| `PATCH`  | `/meals/slots/:date/:meal`                | Change les parts d'une recette ou de restes : corps `{ "servings" }`                                                                                                                                                                          | `200`, la case                                                                   |
+| `DELETE` | `/meals/slots/:date/:meal`                | Vide la case ; `?withLeftovers=true` pour une case qui a des restes, retirés avec elle                                                                                                                                                        | `204`, sans corps                                                                |
+| `GET`    | `/meals/shopping`                         | Les ingrédients des recettes de la semaine (`?start=`) à partir d'un jour (`?from=`, aujourd'hui par défaut), additionnés, avec leur rayon                                                                                                    | `200`, `{ "start", "from", "meals", "needs": [...] }`                            |
+| `POST`   | `/meals/shopping`                         | Ajoute les ingrédients gardés à la liste « Courses » : corps `{ "items": [{ "quantity", "unit", "name", "aisle" }] }`                                                                                                                         | `200`, `{ "listId", "added", "updated" }`                                        |
+| `GET`    | `/meals/settings`                         | Les réglages des repas                                                                                                                                                                                                                        | `200`, les réglages                                                              |
+| `PUT`    | `/meals/settings`                         | Remplace les réglages : corps `{ "prepareWeek": { "enabled", "day", "time" }, "beforeCooking": { "enabled", "time" }, "defaultServings" }`                                                                                                    | `200`, les réglages                                                              |
 | `GET`    | `/reminders`                              | Les rappels actifs, le prochain à sonner d'abord : `{ "reminders": [...] }` (voir [Rappels et minuteurs](#rappels-et-minuteurs))                                                                                                              | `200`                                                                            |
 | `GET`    | `/reminders/past`                         | Les rappels faits ou annulés, le plus récemment dû d'abord : `{ "reminders": [...] }`                                                                                                                                                         | `200`                                                                            |
 | `POST`   | `/reminders`                              | Crée un rappel : corps `{ "text", "dueAt", "timeZone"?, "repeat"? }`                                                                                                                                                                          | `201`, le rappel                                                                 |
@@ -1527,7 +1536,7 @@ Murphy tient des **listes** de choses à faire (« Courses », « À faire »), 
 
 Une **liste** a la forme `{ "id", "name", "createdAt", "updatedAt" }`. Le listing (`GET /lists`) ajoute `todoCount`, le nombre d'éléments encore à faire, et `itemCount`, le nombre d'éléments en tout : une liste où tout est coché ne se confond pas avec une liste vide.
 
-Un **élément** a la forme `{ "id", "listId", "text", "checked", "checkedAt" }` : `checkedAt` vaut `null` tant que l'élément est à faire, la date du cochage ensuite.
+Un **élément** a la forme `{ "id", "listId", "text", "checked", "checkedAt", "aisle" }` : `checkedAt` vaut `null` tant que l'élément est à faire, la date du cochage ensuite ; `aisle` est le rayon du magasin où il se trouve (voir [Semaine des repas et courses](#semaine-des-repas-et-courses)), `null` sans rayon.
 
 - **Nom** : de 1 à 40 caractères, après le nettoyage ci-dessous. Il est unique **sans tenir compte de la casse ni des accents** : « Épicerie », « épicerie » et « EPICERIE » sont la même liste. Le nom affiché garde la casse et les accents saisis.
 - **Texte d'un élément** : de 1 à 120 caractères, après le même nettoyage.
@@ -1546,6 +1555,7 @@ Les routes des listes (voir [Routes](#routes)) sont toutes derrière le code d'a
 | `400`  | `invalid_request` | `Le nom doit contenir entre 1 et 40 caractères.`                                 | Corps absent, `name` absent, vide, trop long, ou qui n'est pas du texte                                 |
 | `400`  | `invalid_request` | `L'élément doit contenir entre 1 et 120 caractères.`                             | Corps d'ajout sans `items` texte, vide, ou avec un texte invalide ; texte de changement invalide        |
 | `400`  | `invalid_request` | `La case à cocher doit être vraie ou fausse.`                                    | Corps de cochage sans `checked` booléen                                                                 |
+| `400`  | `invalid_request` | `Rayon inconnu.`                                                                 | `aisle` qui n'est ni une clé des rayons ni `null`                                                       |
 | `404`  | `not_found`       | `Liste introuvable.`                                                             | Aucune liste avec cet identifiant                                                                       |
 | `404`  | `not_found`       | `Élément introuvable.`                                                           | Aucun élément avec cet identifiant dans cette liste                                                     |
 | `409`  | `conflict`        | `Une liste porte déjà ce nom.`                                                   | Création ou renommage vers un nom pris, sans casse ni accents                                           |
@@ -1721,6 +1731,82 @@ curl -s -X PUT "$MURPHY_URL/recipes/<id de la recette>/photo" \
   -H "Authorization: Bearer $ACCESS_TOKEN" \
   -H 'Content-Type: image/jpeg' \
   --data-binary @plat.jpg
+```
+
+## Semaine des repas et courses
+
+Les **repas de la semaine** (#598) : deux cases par jour, midi (`lunch`) et soir (`dinner`), du lundi au dimanche. Une case vide veut dire « rien de prévu ». Les cases sont dans la base SQLite (tables `meal_slots` et `meal_settings`), comme le carnet. Les jours sont lus dans le fuseau du serveur.
+
+### Une case
+
+Une **case** a la forme `{ "id", "date", "meal", "recipe", "text", "leftoversOf", "leftoverServings", "createdAt", "updatedAt" }` et porte **un seul** des trois contenus, les deux autres valant `null` :
+
+- **`recipe`** : `{ "id", "title", "totalMinutes", "hasPhoto", "servings" }`, une recette du carnet pour un nombre de parts (de 1 à 50 ; sans parts, celles des réglages) ; `totalMinutes` additionne préparation et cuisson, `null` sans aucun temps ;
+- **`text`** : un repas sans recette (« Resto », « Pizza maison »), de 1 à 120 caractères, nettoyé comme un élément de liste ;
+- **`leftoversOf`** : `{ "slotId", "date", "meal", "title", "servings" }`, les restes d'une autre case pour un nombre de parts.
+
+Les règles :
+
+- **Restes** : ils viennent d'une case des **3 jours d'avant**, ou du midi pour le soir du même jour, jamais d'autres restes. Leurs parts s'ajoutent au `leftoverServings` de la case d'origine quand c'est une recette (50 au plus) : les ingrédients sont achetés une fois, pour `servings + leftoverServings`. Une case sans recette peut avoir des restes, sans parts à ajouter. Retirer ou remplacer des restes rend leurs parts à la case d'origine.
+- **Case d'origine** : la vider ou la remplacer emporterait ses restes ; c'est refusé (`409`) sans `?withLeftovers=true`.
+- **Recette supprimée du carnet** : chaque case qui la porte garde son titre en texte, dans la même transaction ; ses restes restent.
+- **Jours** : `PUT` écrit jusqu'au dimanche de la semaine prochaine, et sur les **400 derniers jours**. Les cases de plus de 400 jours sont effacées au démarrage du serveur.
+- **Réglages** : `{ "prepareWeek": { "enabled", "day", "time" }, "beforeCooking": { "enabled", "time" }, "defaultServings" }`, où `day` va de 1 (lundi) à 7 (dimanche) et les heures sont `HH:MM`. Par défaut, les deux rappels sont coupés (dimanche 10:00, 18:30) et une case reçoit 2 parts.
+
+### Les courses
+
+`GET /meals/shopping` additionne les ingrédients des cases **recette** de la semaine, à partir du jour `from` (aujourd'hui par défaut, jamais avant le lundi) : les jours passés et les cases de restes ne comptent pas. Chaque recette est recalculée pour ses parts et ses restes. Deux ingrédients s'additionnent quand leur nom est le même sans casse, accents ni pluriel simple, et que leurs unités vont ensemble : la même unité (ou aucune des deux côtés), mg, g et kg, ml, cl, dl et l ; les unités se lisent comme dans le carnet (« cs », « c à s » et « cuillère à soupe » sont « c. à s. »). Le total prend l'unité la plus lisible (1 200 g → 1,2 kg ; 20 cl + 25 cl → 45 cl). Chaque besoin a la forme `{ "quantity", "unit", "name", "aisle", "from", "staple" }` : `from` donne les titres des recettes, `aisle` le rayon deviné, et `staple` dit s'il arrive décoché dans « Faire les courses » (sans quantité, sel, poivre, huile, vinaigre, épices ; jamais un article des rayons Maison ou Hygiène, comme le sel régénérant). `meals` compte les cases recette comptées.
+
+`POST /meals/shopping` ajoute les ingrédients gardés par le propriétaire à la liste **« Courses »**, trouvée par son nom comme le fait l'outil `lists` (sans casse, accents ni article), et **créée** quand il n'y en a pas. Dans une seule transaction, chaque ingrédient rejoint un élément **à faire** qui va avec (« 200 g farine » + 300 g de farine → « 500 g farine », un rayon donné à un élément qui n'en avait pas) ; sinon il devient un nouvel élément avec son rayon. Les éléments cochés ne sont jamais touchés. Le plafond de 300 éléments reste : au-delà, rien n'est écrit. La réponse donne la liste, le nombre d'éléments ajoutés et le nombre d'éléments déjà là qui ont changé.
+
+**Rayons** (`aisle`), dans l'ordre d'un magasin : `produce` (Fruits et légumes), `butcher` (Boucherie), `fish` (Poissonnerie), `dairy` (Crèmerie), `bakery` (Boulangerie), `grocery` (Épicerie), `frozen` (Surgelés), `drinks` (Boissons), `hygiene` (Hygiène), `home` (Maison), ou `null` (Sans rayon, en dernier). Le rayon est deviné par un dictionnaire de quelques centaines de mots courants (`packages/shared/src/aisleWords.ts`).
+
+### Erreurs de la semaine
+
+| Statut | `code`            | Message                                                                                                                        | Quand                                                                                             |
+| ------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `400`  | `invalid_request` | `Le jour doit être une date AAAA-MM-JJ, et le repas « lunch » ou « dinner ».`                                                  | `:date` ou `:meal` illisible                                                                      |
+| `400`  | `invalid_request` | `Le jour doit être une date AAAA-MM-JJ.`                                                                                       | `start` ou `from` illisible, ou semaine dont le lundi tombe avant le 1ᵉʳ janvier 1970             |
+| `400`  | `invalid_request` | `Les repas se prévoient jusqu'à la fin de la semaine prochaine, et sur les 400 derniers jours.`                                | `PUT` d'un jour hors de ces bornes                                                                |
+| `400`  | `invalid_request` | `Une case porte une recette du carnet (avec de 1 à 50 parts), un texte de 1 à 120 caractères, ou les restes d'un autre repas.` | Corps de `PUT` refusé                                                                             |
+| `400`  | `invalid_request` | `Le nombre de parts doit être un entier de 1 à 50.`                                                                            | Corps de `PATCH` refusé                                                                           |
+| `400`  | `invalid_request` | `Il faut de 1 à 300 ingrédients, …`                                                                                            | Corps de `POST /meals/shopping` refusé                                                            |
+| `400`  | `invalid_request` | `Les réglages des repas doivent indiquer, …`                                                                                   | Réglages refusés                                                                                  |
+| `404`  | `not_found`       | `Recette introuvable.`                                                                                                         | `recipeId` absent du carnet                                                                       |
+| `404`  | `not_found`       | `Le repas des restes est introuvable.`                                                                                         | `leftoversOf` ne désigne aucune case                                                              |
+| `404`  | `not_found`       | `Cette case est vide.`                                                                                                         | `PATCH` ou `DELETE` d'une case vide                                                               |
+| `409`  | `conflict`        | `Ce repas a des restes prévus plus tard : confirme pour les retirer aussi.`                                                    | Case d'origine vidée ou remplacée sans `?withLeftovers=true`                                      |
+| `409`  | `conflict`        | `Un repas sans recette n’a pas de parts.`                                                                                      | `PATCH` d'une case texte                                                                          |
+| `409`  | `conflict`        | `Les restes viennent d'un repas des 3 jours d'avant, ou du midi pour le soir du même jour.`                                    | Restes trop loin de leur origine, ou avant elle                                                   |
+| `409`  | `conflict`        | `Des restes ne peuvent pas venir d’autres restes.`                                                                             | `leftoversOf` désigne des restes                                                                  |
+| `409`  | `conflict`        | `Un repas garde au plus 50 parts pour ses restes.`                                                                             | Restes au-delà de 50 parts sur une recette                                                        |
+| `409`  | `conflict`        | `Tu as 50 listes : …`, `Cette liste est pleine (300 éléments) : …`                                                             | `POST /meals/shopping` : liste « Courses » à créer avec 50 listes, ou plafond de la liste dépassé |
+
+### Ce qui reste, ce qui part
+
+- Rien des repas ne va dans les journaux du serveur : ni titres, ni textes.
+- Comme pour les listes, la base écrase le contenu supprimé et vide son journal après chaque écriture qui efface du contenu : une case vidée, remplacée ou effacée par l'historique.
+
+### Exemples avec `curl`
+
+```bash
+# La semaine en cours
+curl -s "$MURPHY_URL/meals/week" -H "Authorization: Bearer $ACCESS_TOKEN"
+
+# Une recette du carnet mardi soir, pour 2 parts
+curl -s -X PUT "$MURPHY_URL/meals/slots/2026-12-29/dinner" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "recipeId": "<id de la recette>", "servings": 2 }'
+
+# Ses restes mercredi midi
+curl -s -X PUT "$MURPHY_URL/meals/slots/2026-12-30/lunch" \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{ "leftoversOf": "<id de la case de mardi soir>", "servings": 2 }'
+
+# Les courses de la semaine, à partir d'aujourd'hui
+curl -s "$MURPHY_URL/meals/shopping" -H "Authorization: Bearer $ACCESS_TOKEN"
 ```
 
 ## Rappels et minuteurs

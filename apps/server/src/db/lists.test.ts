@@ -12,7 +12,7 @@ import {
 } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type Db } from './client';
-import { ListError, type ListRefusal } from './lists';
+import { ListError, listByName, type ListRefusal } from './lists';
 
 const migrationsFolder = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
@@ -516,6 +516,92 @@ describe('ListStore', () => {
       expect(refusal(() => db.lists.clearChecked('00000000-0000-4000-8000-0000000000ff'))).toBe(
         'list_not_found',
       );
+    });
+  });
+
+  describe('the aisles of the items (#598)', () => {
+    it('adds items without an aisle, or each with its own', () => {
+      const { id } = seedList('Courses');
+      const added = db.lists.addItems(id, [
+        'Du lait',
+        { text: 'Crème', aisle: 'dairy' },
+        { text: 'Dentifrice', aisle: null },
+      ]);
+      expect(added.map(({ text, aisle }) => [text, aisle])).toEqual([
+        ['Du lait', null],
+        ['Crème', 'dairy'],
+        ['Dentifrice', null],
+      ]);
+      expect(db.lists.get(id)?.items.map((item) => item.aisle)).toEqual([null, 'dairy', null]);
+    });
+
+    it('gives an aisle to an item still to do met again without one, never changes its own', () => {
+      const { id } = seedList('Courses');
+      db.lists.addItems(id, ['Du lait', { text: 'Pain', aisle: 'bakery' }]);
+      const again = db.lists.addItems(id, [
+        { text: 'du lait', aisle: 'dairy' },
+        { text: 'pain', aisle: 'grocery' },
+      ]);
+      expect(again.map(({ text, aisle }) => [text, aisle])).toEqual([
+        ['Du lait', 'dairy'],
+        ['Pain', 'bakery'],
+      ]);
+    });
+
+    it('changes the aisle of an item, or takes it away, its text, place and state kept', () => {
+      const { id, items } = seedList('Courses', ['Du lait', 'Pain']);
+      const lait = nth(items, 0);
+      const changed = db.lists.setItemAisle(id, lait.id, 'dairy');
+      expect(changed).toEqual({ ...lait, aisle: 'dairy' });
+      expect(db.lists.setItemAisle(id, lait.id, null)).toEqual({ ...lait, aisle: null });
+      expect(db.lists.get(id)?.items.map((item) => item.text)).toEqual(['Du lait', 'Pain']);
+    });
+
+    it('refuses an unknown aisle, an unknown item or list', () => {
+      const { id, items } = seedList('Courses', ['Du lait']);
+      const lait = nth(items, 0);
+      expect(refusal(() => db.lists.setItemAisle(id, lait.id, 'rayon' as never))).toBe(
+        'invalid_aisle',
+      );
+      expect(
+        refusal(() => db.lists.addItems(id, [{ text: 'Pain', aisle: 'rayon' as never }])),
+      ).toBe('invalid_aisle');
+      expect(
+        refusal(() => db.lists.setItemAisle(id, '00000000-0000-4000-8000-0000000000ff', 'dairy')),
+      ).toBe('item_not_found');
+      expect(
+        refusal(() => db.lists.setItemAisle('00000000-0000-4000-8000-0000000000ff', lait.id, null)),
+      ).toBe('list_not_found');
+    });
+  });
+
+  describe('a list found by its name', () => {
+    /** The name of the one list found, or `undefined`. */
+    function nameOf(found: ReturnType<typeof listByName>): string | undefined {
+      return 'list' in found ? found.list.name : undefined;
+    }
+
+    it('finds the list of the exact name, whatever its case or accents', () => {
+      db.lists.create('Épicerie');
+      expect(nameOf(listByName(db.lists, 'epicerie'))).toBe('Épicerie');
+    });
+
+    it('drops a leading article or possessive once nothing matches exactly', () => {
+      db.lists.create('Courses');
+      expect(nameOf(listByName(db.lists, 'les courses'))).toBe('Courses');
+      expect(listByName(db.lists, "l'épicerie")).toEqual({ matches: [] });
+    });
+
+    it('gives every list a name without its article may mean, without choosing', () => {
+      db.lists.create('Courses');
+      db.lists.create('Les courses');
+      const found = listByName(db.lists, 'mes courses');
+      expect('matches' in found && found.matches.map(({ name }) => name).sort()).toEqual([
+        'Courses',
+        'Les courses',
+      ]);
+      // Its exact name aims at one.
+      expect(nameOf(listByName(db.lists, 'Les courses'))).toBe('Les courses');
     });
   });
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { aisleSchema } from './aisles';
 import { cleanLine, cleanLineSchema } from './text';
 
 /** The most lists the owner keeps. */
@@ -60,7 +61,10 @@ export const listSummarySchema = listSchema.extend({
   itemCount: z.int().min(0),
 });
 
-/** An item of a list: to do (`checkedAt` null) or checked, when it was checked. */
+/**
+ * An item of a list: to do (`checkedAt` null) or checked, when it was checked; and the aisle of a
+ * shop it is found in, `null` without one (the list « Courses » is shown by aisle).
+ */
 export const listItemSchema = z
   .object({
     id: z.uuid(),
@@ -68,6 +72,7 @@ export const listItemSchema = z
     text: listItemTextSchema,
     checked: z.boolean(),
     checkedAt: z.iso.datetime().nullable(),
+    aisle: aisleSchema.nullable(),
   })
   .refine((item) => item.checked === (item.checkedAt !== null), {
     error: 'A checked item has a checked date, a to-do item has none.',
@@ -92,8 +97,15 @@ export const listItemsAddRequestSchema = z.object({
   items: z.array(listItemTextSchema).min(1).max(MAX_LIST_ITEMS_PER_LIST),
 });
 
-/** The body of a text change (`PATCH /lists/:listId/items/:itemId`). */
-export const listItemTextRequestSchema = z.object({ text: listItemTextSchema });
+/**
+ * The body of a change of an item (`PATCH /lists/:listId/items/:itemId`): its text, its aisle
+ * (`null` takes it away), or both; one at least.
+ */
+export const listItemUpdateRequestSchema = z
+  .object({ text: listItemTextSchema.optional(), aisle: aisleSchema.nullable().optional() })
+  .refine((body) => body.text !== undefined || body.aisle !== undefined, {
+    error: 'A text or an aisle at least.',
+  });
 
 /** The body of a check or an uncheck (`PATCH /lists/:listId/items/:itemId/checked`). */
 export const listItemCheckedRequestSchema = z.object({ checked: z.boolean() });
@@ -166,7 +178,7 @@ export type ListItem = z.infer<typeof listItemSchema>;
 export type ListDetailResponse = z.infer<typeof listDetailResponseSchema>;
 export type ListsListResponse = z.infer<typeof listsListResponseSchema>;
 export type ListNameRequest = z.infer<typeof listNameRequestSchema>;
-export type ListItemTextRequest = z.infer<typeof listItemTextRequestSchema>;
+export type ListItemUpdateRequest = z.infer<typeof listItemUpdateRequestSchema>;
 export type ListItemsAddRequest = z.infer<typeof listItemsAddRequestSchema>;
 export type ListItemCheckedRequest = z.infer<typeof listItemCheckedRequestSchema>;
 export type ListItemsAddResponse = z.infer<typeof listItemsAddResponseSchema>;

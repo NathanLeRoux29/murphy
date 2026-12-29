@@ -1766,6 +1766,7 @@ describe('les cartes des listes (#277)', () => {
               text: 'Lait',
               checked: false,
               checkedAt: null,
+              aisle: null,
             },
           ],
         });
