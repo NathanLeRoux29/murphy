@@ -162,11 +162,32 @@ describe('cookingTimerLabel', () => {
   });
 
   it('reste un libellé que le serveur accepte, même pour un très long titre', () => {
-    const label = cookingTimerLabel('😋'.repeat(80), 'Laisser mijoter 20 min.');
+    const title = '😋'.repeat(80);
+    const label = cookingTimerLabel(title, 'Laisser mijoter 20 min.');
 
     expect(label.length).toBeLessThanOrEqual(MAX_REMINDER_TEXT_LENGTH);
-    expect(label.endsWith('…')).toBe(true);
+    expect(label.endsWith(' · Laisser mijoter 20 min.')).toBe(true);
     expect(createTimerRequestSchema.safeParse({ label, durationMs: 1000 }).success).toBe(true);
+  });
+
+  it('garde le minuteur rattaché à une recette au titre de 120 caractères', () => {
+    const title = 'Gratin '.repeat(20).slice(0, 120);
+    const step =
+      'Enfourner et laisser gratiner doucement pendant 35 min, en surveillant la couleur du dessus.';
+    const label = cookingTimerLabel(title, step);
+    const now = Date.parse('2026-12-29T19:00:00.000Z');
+    const timer: Timer = {
+      id: '10000000-0000-4000-8000-000000000000',
+      label,
+      endsAt: '2026-12-29T19:35:00.000Z',
+      status: 'running',
+    };
+
+    expect(label.length).toBeLessThanOrEqual(MAX_REMINDER_TEXT_LENGTH);
+    expect(label).toContain(' · Enfourner et laisser gratiner…');
+    expect(createTimerRequestSchema.safeParse({ label, durationMs: 1000 }).success).toBe(true);
+    expect(cookingTimers([timer], title, now)).toEqual([timer]);
+    expect(cookingTimerName(label, title)).toBe('Enfourner et laisser gratiner…');
   });
 
   it('montre le minuteur sans le titre, déjà en haut de l’écran', () => {
@@ -249,6 +270,21 @@ describe('cookingReply', () => {
     expect(cookingReply('Combien de lait de coco ?', at(0))).toEqual({
       kind: 'say',
       text: '20 centilitres de lait de coco.',
+    });
+  });
+
+  it('dit un ingrédient introuvable comme il a été prononcé, sans le plier', () => {
+    expect(cookingReply('Combien d’huile d’olive ?', at(0))).toEqual({
+      kind: 'say',
+      text: 'Je ne trouve pas huile d’olive dans la recette.',
+    });
+    expect(cookingReply('Il faut combien d’Œufs, Murphy ?', at(0))).toEqual({
+      kind: 'say',
+      text: 'Je ne trouve pas Œufs dans la recette.',
+    });
+    expect(cookingReply('combien de crème fraîche', at(0))).toEqual({
+      kind: 'say',
+      text: 'Je ne trouve pas crème fraîche dans la recette.',
     });
   });
 

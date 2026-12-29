@@ -2,11 +2,10 @@ import { createStore } from 'zustand/vanilla';
 
 import { COOKING_NOT_UNDERSTOOD } from '../format/cooking';
 import { isPhantom } from './answers';
-import { ECHO_GUARD_MS, type SpeakOutcome } from './handsFree';
 import { MIC_DENIED, RECOGNITION_FAILED, recognitionNotice } from './notices';
 import { MAX_DICTATION_MS } from './recording';
 import { createSilenceDetector } from './silence';
-import { SPEECH_FAILED } from './speech';
+import { ECHO_GUARD_MS, SPEECH_FAILED, type SpeakOutcome } from './speech';
 import { LEVEL_POLL_MS, type VoiceRecorder } from './useVoiceRecorder';
 
 /** How long the cooking mode listens to nobody before it stops listening (design: 2 minutes). */
@@ -17,6 +16,9 @@ const MISUNDERSTOOD_BEFORE_STOP = 2;
 
 /** Said under the step once the listening stopped by itself: the speaker starts it again. */
 export const LISTENING_STOPPED = 'J’arrête d’écouter. Touche le haut-parleur pour reprendre.';
+
+/** Said under the step when the system cut the microphone while it listened. */
+export const MICROPHONE_CUT = 'Le micro s’est coupé. Touche le haut-parleur pour reprendre.';
 
 /**
  * What a phrase heard does on the screen of the cooking mode: something to say, a step the screen
@@ -68,6 +70,11 @@ export interface CookingVoiceState {
   read(text: string): void;
   /** Stops reading and listening (« stop », the speaker, the app in the background). */
   stop(): void;
+  /**
+   * The system ended the recording by itself (an error, the media server gone): the voice stops
+   * and says so, rather than stay deaf until the next silence gives up.
+   */
+  interrupted(): void;
   /** Leaves the cooking mode: everything stops for good. */
   close(): void;
 }
@@ -262,6 +269,9 @@ export function createCookingVoice(deps: CookingVoiceDeps) {
       },
       stop() {
         off(null);
+      },
+      interrupted() {
+        if (recording) off(MICROPHONE_CUT);
       },
       close() {
         closed = true;

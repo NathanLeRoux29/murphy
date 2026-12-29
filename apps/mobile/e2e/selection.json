@@ -316,7 +316,7 @@
       "cuisine"
     ],
     "apps/mobile/src/voice/answers.ts": ["voix", "cuisine"],
-    "apps/mobile/src/voice/handsFree.ts": ["voix", "cuisine"],
+    "apps/mobile/src/voice/handsFree.ts": ["voix"],
     "apps/mobile/src/voice/silence.ts": ["voix", "cuisine"],
     "apps/mobile/src/voice/useHandsFree.ts": ["voix"],
     "apps/mobile/src/voice/useSpeechMouth.ts": ["voix"],

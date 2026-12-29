@@ -4,6 +4,7 @@ import {
   MAX_RECIPE_SERVINGS,
   MAX_REMINDER_TEXT_LENGTH,
   MIN_RECIPE_SERVINGS,
+  recipeSearchKey,
   scaleQuantity,
   stepIngredients,
   type Recipe,
@@ -158,9 +159,15 @@ function capitalized(text: string): string {
 /**
  * The answer to « combien de … ? », from the ingredients at the servings chosen: « 20 centilitres
  * de lait de coco. ». An ingredient named exactly comes alone; otherwise every ingredient whose
- * name holds the words asked, or is held in them. `name` comes folded from `cookingCommand`.
+ * name holds the words asked, or is held in them. `name` comes folded from `cookingCommand`;
+ * `said`, the same words as pronounced, names an ingredient not found.
  */
-export function howMuchAnswer(name: string, recipe: Recipe, servings: number): string {
+export function howMuchAnswer(
+  name: string,
+  recipe: Recipe,
+  servings: number,
+  said: string = name,
+): string {
   const asked: RecipeIngredient = { quantity: null, unit: null, name, detail: null };
   const holds = (ingredient: RecipeIngredient) =>
     stepIngredients(ingredient.name, [asked]).length > 0;
@@ -168,13 +175,37 @@ export function howMuchAnswer(name: string, recipe: Recipe, servings: number): s
   const exact = recipe.ingredients.filter((one) => holds(one) && heldIn(one));
   const found =
     exact.length > 0 ? exact : recipe.ingredients.filter((one) => holds(one) || heldIn(one));
-  if (found.length === 0) return `Je ne trouve pas ${name} dans la recette.`;
-  const said = found.map((ingredient) => {
+  if (found.length === 0) return `Je ne trouve pas ${said} dans la recette.`;
+  const answers = found.map((ingredient) => {
     const quantity = scaled(ingredient, recipe, servings);
     if (quantity !== null) return ingredientPhrase(ingredient, quantity, { spoken: true });
     return `${ingredient.name} : ${ingredient.detail ?? 'pas de quantité dans la recette'}`;
   });
-  return `${capitalized(said.join(' et '))}.`;
+  return `${capitalized(answers.join(' et '))}.`;
+}
+
+/**
+ * The words of `text` that `cookingCommand` read as `folded` (« huile d olive »), as they were
+ * pronounced (« huile d’olive »): the run of words that folds the same, cut from the text with
+ * what parts them. `folded` itself when no run matches.
+ */
+function pronounced(text: string, folded: string): string {
+  const words = [...text.matchAll(/[\p{L}\p{N}]+/gu)].map((match) => ({
+    key: recipeSearchKey(match[0])
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim(),
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  for (let first = 0; first < words.length; first++) {
+    let joined = '';
+    for (let last = first; last < words.length; last++) {
+      joined = joined === '' ? (words[last]?.key ?? '') : `${joined} ${words[last]?.key ?? ''}`;
+      if (joined === folded) return text.slice(words[first]?.start, words[last]?.end);
+      if (joined.length >= folded.length) break;
+    }
+  }
+  return folded;
 }
 
 /** A step as the voice reads it: « Étape 2 sur 4. Faire revenir l’oignon… ». */
@@ -188,29 +219,45 @@ const TIMER_WORDS = 4;
 /** Separates the recipe's title from the start of the step, in a timer's label. */
 const TIMER_SEPARATOR = ' · ';
 
+/** The longest part of a timer's label the recipe's title takes, in UTF-16 units. */
+const TIMER_TITLE_LENGTH = 70;
+
+/** `text` cut to `max` UTF-16 units at most, never in the middle of a character, with « … ». */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let kept = '';
+  for (const character of Array.from(text)) {
+    if (kept.length + character.length > max - 1) break;
+    kept += character;
+  }
+  return `${kept.trimEnd()}…`;
+}
+
 /**
- * The label of a timer launched from the cooking mode (design): « <titre> · <début de l'étape> »,
- * cut to what the server accepts (`MAX_REMINDER_TEXT_LENGTH`), never in the middle of a character.
+ * What a timer's label starts with for a recipe: its title, cut to `TIMER_TITLE_LENGTH`, then
+ * the separator. The mode finds its timers again by it.
+ */
+function timerPrefix(title: string): string {
+  return `${cut(title, TIMER_TITLE_LENGTH)}${TIMER_SEPARATOR}`;
+}
+
+/**
+ * The label of a timer launched from the cooking mode (design): « <titre> · <début de l'étape> ».
+ * The title and the step share the length the server accepts (`MAX_REMINDER_TEXT_LENGTH`): the
+ * separator always stays, so that the timer stays tied to its recipe.
  */
 export function cookingTimerLabel(title: string, step: string): string {
   const words = step.split(/\s+/u).filter((word) => word !== '');
   const start =
     words.length > TIMER_WORDS ? `${words.slice(0, TIMER_WORDS).join(' ')}…` : words.join(' ');
-  const label = `${title}${TIMER_SEPARATOR}${start}`;
-  if (label.length <= MAX_REMINDER_TEXT_LENGTH) return label;
-  const characters = Array.from(label);
-  let cut = '';
-  for (const character of characters) {
-    if (cut.length + character.length > MAX_REMINDER_TEXT_LENGTH - 1) break;
-    cut += character;
-  }
-  return `${cut.trimEnd()}…`;
+  const prefix = timerPrefix(title);
+  return `${prefix}${cut(start, MAX_REMINDER_TEXT_LENGTH - prefix.length)}`;
 }
 
 /** A timer of the mode as its row names it: its label without the title, already at the top. */
 export function cookingTimerName(label: string | null, title: string): string {
   if (label === null) return 'Minuteur';
-  const prefix = `${title}${TIMER_SEPARATOR}`;
+  const prefix = timerPrefix(title);
   return label.startsWith(prefix) ? label.slice(prefix.length) : label;
 }
 
@@ -219,7 +266,7 @@ export function cookingTimerName(label: string | null, title: string): string {
  * first: those launched from the mode, found again when it opens anew.
  */
 export function cookingTimers(timers: readonly Timer[], title: string, now: number): Timer[] {
-  const prefix = `${title}${TIMER_SEPARATOR}`;
+  const prefix = timerPrefix(title);
   return runningTimers(timers, now).filter((one) => one.label?.startsWith(prefix) === true);
 }
 
@@ -262,7 +309,10 @@ export function cookingReply(
   const step = steps[index];
   if (command === null || step === undefined) return { kind: 'unknown' };
   if (typeof command === 'object') {
-    return { kind: 'say', text: howMuchAnswer(command.howMuch, recipe, servings) };
+    return {
+      kind: 'say',
+      text: howMuchAnswer(command.howMuch, recipe, servings, pronounced(text, command.howMuch)),
+    };
   }
   switch (command) {
     case 'next':

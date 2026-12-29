@@ -8,12 +8,15 @@ import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../them
 import { Icon } from './Icon';
 import { Timer as TimerIcon } from './icons';
 
-/** The progress of the cooking mode: one segment a step, violet up to the step on screen. */
+/**
+ * The progress of the cooking mode: one segment a step, violet up to the step on screen. Hidden
+ * from the screen reader: « Étape X sur Y », written under it, already says it.
+ */
 export function CookingProgress({ index, total }: { index: number; total: number }) {
   return (
     <View
-      accessible
-      accessibilityLabel={`Étape ${String(index + 1)} sur ${String(total)}`}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={styles.progress}
     >
       {Array.from({ length: total }, (_, step) => (

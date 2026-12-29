@@ -6,7 +6,7 @@ import { PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'rea
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { recipesApi, remindersApi } from '../../../api';
-import { failureMessage, failureOf } from '../../../api/errors';
+import { messageOf } from '../../../api/errors';
 import {
   CookingListening,
   CookingProgress,
@@ -47,11 +47,6 @@ const SWIPE_DISTANCE = 60;
 
 type Load =
   { stage: 'loading' } | { stage: 'failed'; message: string } | { stage: 'ready'; recipe: Recipe };
-
-/** The message of a failure, in French: the server's own, or the app's. */
-function messageOf(error: unknown): string {
-  return failureMessage(failureOf(error));
-}
 
 /**
  * The cooking mode (#588, mockup of the notebook, section 3): one step a screen, for the servings
@@ -352,6 +347,7 @@ export default function CookScreen() {
             <StartDiscussionButton
               label={askMurphyLabel(misunderstood)}
               message={askMurphyMessage(recipe.title, misunderstood)}
+              waitOffline
               onStarted={() => {
                 voice.state.stop();
               }}

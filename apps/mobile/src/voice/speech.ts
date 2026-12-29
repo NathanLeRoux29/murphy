@@ -6,6 +6,13 @@ import { create } from 'zustand';
 import { currentSettings } from '../api';
 import { speechSource, type SpeechSource } from '../api/voice';
 
+/**
+ * How long the microphone stays shut once Murphy's voice ends or is cut, in the hands-free and
+ * the cooking modes: the end of his voice, and its echo in the room, is not recorded, where it
+ * could be heard as a « oui ». A first guess: à ajuster sur vrai téléphone.
+ */
+export const ECHO_GUARD_MS = 500;
+
 /** How a reading aloud ended. */
 export type SpeakOutcome = 'done' | 'stopped' | 'failed';
 

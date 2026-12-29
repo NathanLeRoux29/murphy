@@ -3,14 +3,14 @@ import { COOKING_NOT_UNDERSTOOD } from '../../src/format/cooking';
 import {
   COOKING_QUIET_MS,
   LISTENING_STOPPED,
+  MICROPHONE_CUT,
   createCookingVoice,
   type CookingHeard,
   type CookingVoiceDeps,
 } from '../../src/voice/cookingVoice';
-import { ECHO_GUARD_MS, type SpeakOutcome } from '../../src/voice/handsFree';
+import { ECHO_GUARD_MS, SPEECH_FAILED, type SpeakOutcome } from '../../src/voice/speech';
 import { MIC_DENIED, RECOGNITION_FAILED } from '../../src/voice/notices';
 import { NO_SPEECH_GIVE_UP_MS, SILENCE_END_MS } from '../../src/voice/silence';
-import { SPEECH_FAILED } from '../../src/voice/speech';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -318,6 +318,30 @@ describe('la voix du mode cuisine (#588)', () => {
     expect(harness.store.getState().notice).toBeNull();
     await spoken(harness);
     expect(harness.store.getState().phase).toBe('listening');
+  });
+
+  it('s’arrête avec un message quand le système coupe le micro, au lieu de rester sourd', async () => {
+    const harness = setup();
+    harness.store.getState().start('Étape 1 sur 3.');
+    await spoken(harness);
+    expect(harness.store.getState().phase).toBe('listening');
+
+    harness.store.getState().interrupted();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(harness.store.getState()).toMatchObject({ phase: 'off', notice: MICROPHONE_CUT });
+    expect(harness.deps.discard).toHaveBeenCalledWith('file:///cache/rec-1.m4a');
+    await jest.advanceTimersByTimeAsync(COOKING_QUIET_MS);
+    expect(harness.recorder.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignore une coupure du micro hors de l’écoute', () => {
+    const harness = setup();
+    harness.store.getState().start('Étape 1 sur 3.');
+
+    harness.store.getState().interrupted();
+
+    expect(harness.store.getState()).toMatchObject({ phase: 'speaking', notice: null });
   });
 
   it('dit un micro refusé', async () => {

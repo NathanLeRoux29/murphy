@@ -68,8 +68,13 @@ function createAppCookingVoice() {
  * phrase. It stops when the app goes to the background, and for good when the screen is left.
  */
 export function useCookingVoice(hear: Hear): CookingVoice {
-  const recorder = useVoiceRecorder();
   const [session] = useState(createAppCookingVoice);
+  const recorder = useVoiceRecorder({
+    // Le système a coupé le micro (une erreur, le serveur média parti) : le mode s'arrête et le dit.
+    onInterrupted: () => {
+      session.store.getState().interrupted();
+    },
+  });
 
   useEffect(() => {
     session.setMicrophone(recorder);

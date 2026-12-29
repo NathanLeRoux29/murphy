@@ -4,6 +4,7 @@ import {
   failureFromResponse,
   failureMessage,
   failureOf,
+  messageOf,
   parseJsonBody,
   type ApiFailure,
 } from '../../src/api/errors';
@@ -295,4 +296,17 @@ describe('failureOf', () => {
       expect(failureOf(error)).toEqual({ kind: 'offline' });
     },
   );
+});
+
+describe('messageOf', () => {
+  it('dit en français l’échec d’une erreur : le message du serveur, ou celui de l’appli', () => {
+    expect(
+      messageOf(
+        new ApiError({ kind: 'server', status: 409, code: 'conflict', message: 'Déjà là.' }),
+      ),
+    ).toBe('Déjà là.');
+    expect(messageOf(new Error('autre'))).toBe(
+      'Murphy fait dodo : impossible de joindre le serveur.',
+    );
+  });
 });

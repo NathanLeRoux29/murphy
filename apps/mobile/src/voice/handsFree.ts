@@ -13,7 +13,7 @@ import {
 } from './notices';
 import { MAX_DICTATION_MS } from './recording';
 import { createSilenceDetector } from './silence';
-import { SPEECH_FAILED, type SpeakOutcome } from './speech';
+import { ECHO_GUARD_MS, SPEECH_FAILED, type SpeakOutcome } from './speech';
 import { LEVEL_POLL_MS, type VoiceRecorder } from './useVoiceRecorder';
 
 /** What Murphy says once a card is confirmed aloud (mockup, section 4). */
@@ -84,12 +84,8 @@ export function spokenSentences(
   return { sentences: speechSentences(reply).slice(0, -1), complete: false };
 }
 
-/**
- * How long the microphone stays shut once Murphy's voice ends or is cut: the end of his voice,
- * and its echo in the room, is not recorded, where it could be heard as a « oui ». A first
- * guess: à ajuster sur vrai téléphone.
- */
-export const ECHO_GUARD_MS = 500;
+/** How long the microphone stays shut once Murphy's voice ends (`speech.ts`). */
+export { ECHO_GUARD_MS } from './speech';
 
 /**
  * How many turns in a row heard nothing worth sending (no word, a phrase the recognition makes up

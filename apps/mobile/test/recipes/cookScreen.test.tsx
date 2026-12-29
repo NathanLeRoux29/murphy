@@ -1,19 +1,21 @@
 import type { Timer, VoiceStatusResponse } from '@murphy/shared';
+import { Directory, Paths } from 'expo-file-system';
 import { act, fireEvent, renderRouter, screen, waitFor } from 'expo-router/testing-library';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AccessibilityInfo, AppState, type AppStateStatus } from 'react-native';
 
 import { voiceApi } from '../../src/api';
 import { fetch as appFetch } from '../../src/api/fetch';
 import { COOKING_NOT_UNDERSTOOD } from '../../src/format/cooking';
 import * as remindersApp from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
+import { chatOutbox, NEW_DISCUSSIONS } from '../../src/state/chatOutbox';
 import { useConversationStore } from '../../src/state/conversations';
 import { useMessageStore } from '../../src/state/messages';
 import { useVoiceStore } from '../../src/state/voice';
+import { MICROPHONE_CUT } from '../../src/voice/cookingVoice';
 import { readRecording } from '../../src/voice/files';
-import { ECHO_GUARD_MS } from '../../src/voice/handsFree';
 import { SILENCE_END_MS } from '../../src/voice/silence';
-import { useSpeechStore } from '../../src/voice/speech';
+import { ECHO_GUARD_MS, useSpeechStore } from '../../src/voice/speech';
 import { audioFake, lastRecorder, resetExpoAudio, type FakePlayer } from '../expoAudioStandIn';
 import { conversation, fakeStream, hang, json, serve, type Request } from '../fakeServer';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -53,6 +55,8 @@ const fetchMock = jest.mocked(appFetch);
 const CURRY = recipe(1);
 const TIMER_ID = '33333333-3333-4333-8333-333333333333';
 const NEW_CONVERSATION = 'a1b2c3d4-e5f6-4789-8abc-def012345678';
+/** The progress bar is hidden from the screen reader, which the queries skip by default. */
+const HIDDEN = { includeHiddenElements: true };
 
 const READY: VoiceStatusResponse = {
   transcription: { ready: true, model: 'whisper-small' },
@@ -171,6 +175,7 @@ beforeEach(() => {
   useVoiceStore.setState({ status: null });
   useSpeechStore.getState().stop();
   useMessageStore.setState({ conversationId: null, loaded: false });
+  useConversationStore.setState({ connectivity: 'online' });
   jest
     .spyOn(useConversationStore.getState(), 'refreshList')
     .mockResolvedValue({ ok: true, value: [] });
@@ -199,9 +204,11 @@ describe('mode cuisine (#588)', () => {
 
     expect(screen.getByText('Curry de poulet au lait de coco · 2 parts')).toBeOnTheScreen();
     expect(screen.getByText('Étape 1 sur 3')).toBeOnTheScreen();
+    // Le lecteur d'écran dit l'étape une fois : par le texte, pas aussi par la barre.
+    expect(screen.queryByLabelText('Étape 1 sur 3')).toBeNull();
     expect(screen.getByText('Émincer l’oignon et couper le poulet en morceaux.')).toBeOnTheScreen();
-    expect(screen.getAllByTestId('cook-progress-on')).toHaveLength(1);
-    expect(screen.getAllByTestId('cook-progress-off')).toHaveLength(2);
+    expect(screen.getAllByTestId('cook-progress-on', HIDDEN)).toHaveLength(1);
+    expect(screen.getAllByTestId('cook-progress-off', HIDDEN)).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Précédent' })).toBeDisabled();
     expect(keptAwake).toBe(1);
   });
@@ -217,7 +224,7 @@ describe('mode cuisine (#588)', () => {
 
     await press('Suivant');
     expect(screen.getByText('Étape 2 sur 3')).toBeOnTheScreen();
-    expect(screen.getAllByTestId('cook-progress-on')).toHaveLength(2);
+    expect(screen.getAllByTestId('cook-progress-on', HIDDEN)).toHaveLength(2);
 
     await press('Précédent');
     expect(screen.getByText('Étape 1 sur 3')).toBeOnTheScreen();
@@ -563,6 +570,46 @@ describe('mode cuisine à voix haute (#588)', () => {
       content:
         'À propos de la recette « Curry de poulet au lait de coco » : Par quoi remplacer la crème ?',
     });
+  });
+
+  it('sans réseau, « Demander à Murphy » garde la demande et le dit', async () => {
+    const create = jest.spyOn(useConversationStore.getState(), 'create');
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibilityWithOptions');
+    const folder = new Directory(Paths.document, 'chat-waiting');
+    if (folder.exists) folder.delete();
+    await openAloud();
+    await readOut();
+    await talk('Par quoi remplacer la crème ?');
+    jest.useRealTimers();
+    useConversationStore.setState({ connectivity: 'offline' });
+
+    await press('Demander à Murphy : « Par quoi remplacer la crème ? »');
+
+    await waitFor(() => {
+      expect(announce).toHaveBeenCalledWith('Ta demande partira au retour du réseau.', {
+        queue: true,
+      });
+    });
+    expect(create).not.toHaveBeenCalled();
+    await expect(chatOutbox.list(NEW_DISCUSSIONS)).resolves.toMatchObject([
+      {
+        text: 'À propos de la recette « Curry de poulet au lait de coco » : Par quoi remplacer la crème ?',
+      },
+    ]);
+  });
+
+  it('dit un micro coupé par le système, et s’arrête au lieu de rester sourd', async () => {
+    await openAloud();
+    await readOut();
+    expect(lastRecorder().isRecording).toBe(true);
+
+    await act(() => {
+      lastRecorder().emitStatus({ isFinished: true, hasError: true, error: 'media', url: null });
+    });
+    await advance(0);
+
+    expect(screen.getByText(MICROPHONE_CUT)).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Lire à voix haute' })).toBeOnTheScreen();
   });
 
   it('s’arrête par le haut-parleur, et quand l’appli passe en arrière-plan', async () => {

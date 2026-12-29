@@ -13,7 +13,7 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { recipesApi } from '../../api';
-import { failureMessage, failureOf } from '../../api/errors';
+import { failureMessage, failureOf, messageOf } from '../../api/errors';
 import { BackButton } from '../../components/BackButton';
 import { BottomSheet, SheetAction, SheetError, sheetStyles } from '../../components/BottomSheet';
 import { Icon } from '../../components/Icon';
@@ -63,11 +63,6 @@ import {
 /** How the screen's read stands: redone each time the screen comes on focus. */
 type Load =
   { stage: 'loading' } | { stage: 'failed'; message: string } | { stage: 'ready'; recipe: Recipe };
-
-/** The message of a failure, in French: the server's own, or the app's. */
-function messageOf(error: unknown): string {
-  return failureMessage(failureOf(error));
-}
 
 /**
  * A recipe of the notebook (#586, mockup of the notebook, section 2): its photo or the book, its
