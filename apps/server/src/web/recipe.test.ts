@@ -257,13 +257,14 @@ function localNetwork(port: number): Network {
 
 describe('createRecipeReader', () => {
   let server: LocalHttpServer;
-  let routes: Map<string, Route>;
+  // An array searched by key, not a map: the handler is never picked by a name the request gives.
+  let routes: { key: string; handler: Route }[];
   let reader: RecipeReader;
   const signal = new AbortController().signal;
 
   function route(url: string, handler: Route): void {
     const { host, pathname } = new URL(url);
-    routes.set(`${host}${pathname}`, handler);
+    routes.push({ key: `${host}${pathname}`, handler });
   }
 
   const serve =
@@ -273,11 +274,12 @@ describe('createRecipeReader', () => {
     };
 
   beforeEach(async () => {
-    routes = new Map();
+    routes = [];
     server = await startLocalHttpServer((req, res) => {
-      const handler = routes.get(`${req.headers.host ?? ''}${req.url ?? ''}`);
-      if (handler === undefined) res.writeHead(404).end();
-      else handler(req, res);
+      const key = `${req.headers.host ?? ''}${req.url ?? ''}`;
+      const found = routes.find((route) => route.key === key);
+      if (found === undefined) res.writeHead(404).end();
+      else found.handler(req, res);
     });
     reader = createRecipeReader({ network: localNetwork(server.port) });
   });
