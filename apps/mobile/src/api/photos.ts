@@ -22,6 +22,20 @@ export function photoSource(settings: Settings, id: string): PhotoSource {
 }
 
 /**
+ * The photo of a dish of the notebook (`GET /recipes/:id/photo`, #586), loaded the same way as a
+ * photo of a message. It changes under the same address when the owner replaces it: `version`
+ * (the recipe's `updatedAt`) goes in the address, so the image the phone keeps is not shown again
+ * in place of the new one.
+ */
+export function recipePhotoSource(settings: Settings, id: string, version?: string): PhotoSource {
+  const query = version === undefined ? '' : `?v=${encodeURIComponent(version)}`;
+  return {
+    uri: `${settings.serverUrl}/recipes/${encodeURIComponent(id)}/photo${query}`,
+    headers: { Authorization: `Bearer ${settings.accessToken}` },
+  };
+}
+
+/**
  * A photo of an exercise of the catalog (`GET /exercises/:id/images/:position`, a stretch of
  * free-exercise-db): the start (`0`) or the end (`1`), loaded the same way as a photo of a
  * message.

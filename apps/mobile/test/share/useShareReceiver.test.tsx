@@ -168,4 +168,13 @@ describe('useSharedFilesStore', () => {
     expect(useSharedFilesStore.getState().take()).toBeNull();
     expect(useSharedFilesStore.getState().pending).toBeNull();
   });
+
+  it('garde le message prêt qui accompagne les fichiers (Cuisine, #586)', () => {
+    useSharedFilesStore.getState().receive([], 'Garde cette recette');
+
+    expect(useSharedFilesStore.getState().take()).toEqual({
+      files: [],
+      text: 'Garde cette recette',
+    });
+  });
 });

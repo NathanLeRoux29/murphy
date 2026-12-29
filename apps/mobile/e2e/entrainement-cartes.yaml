@@ -31,11 +31,13 @@ env:
 # Pas de hideKeyboard : l'envoi a fermé le clavier, et sans clavier ouvert, Android le prend pour
 # un retour, qui ramène à « Nouvelle discussion ».
 # Le bas de la carte d'abord : ses boutons, puis celui de la semaine type, juste au-dessus (ou
-# au-dessus des lignes en jaune, qu'un programme déjà là ajoute).
-- extendedWaitUntil:
-    visible:
+# au-dessus des lignes en jaune, qu'un programme déjà là ajoute). La discussion peut rester sur le
+# haut de la réponse : les boutons, sous le bord de l'écran, s'atteignent en descendant.
+- scrollUntilVisible:
+    element:
       id: action-card-confirm
       text: Créer le programme
+    direction: DOWN
     timeout: 15000
 - scrollUntilVisible:
     element:
@@ -48,18 +50,33 @@ env:
     element: 'Voici ce que je te propose\. On commence doucement : 3 semaines de reprise avant d’augmenter\.'
     direction: UP
     timeout: 15000
+# Les lignes de la carte, de haut en bas, chacune amenée à l'écran avant d'être vérifiée : la
+# hauteur de la carte change avec la date du jour (début du programme, phases), une ligne visible
+# un jour peut être sous le bord de l'écran le lendemain.
+- scrollUntilVisible:
+    element: 'Remise en forme → trail 25 km'
+    direction: DOWN
+    timeout: 10000
 - scrollUntilVisible:
     element: 'Objectif : Courir un trail de 25 km'
     direction: DOWN
     timeout: 10000
-- assertVisible: 'Remise en forme → trail 25 km'
+- scrollUntilVisible:
+    element: 'Semaine 1 : 2 séances · 1 h 40'
+    direction: DOWN
+    timeout: 10000
+- scrollUntilVisible:
+    element: 'Bilan chaque dimanche à 19 h'
+    direction: DOWN
+    timeout: 10000
 - scrollUntilVisible:
     element: 'Matériel : salle, haltères'
     direction: DOWN
     timeout: 10000
-- assertVisible: 'Jours exclus : mercredi'
-- assertVisible: 'Bilan chaque dimanche à 19 h'
-- assertVisible: 'Semaine 1 : 2 séances · 1 h 40'
+- scrollUntilVisible:
+    element: 'Jours exclus : mercredi'
+    direction: DOWN
+    timeout: 10000
 - takeScreenshot: entrainement-carte-programme
 
 # « Voir la semaine type » : les séances, leurs exercices, le conseil pour la douleur et les blocs

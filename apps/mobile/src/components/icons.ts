@@ -17,6 +17,7 @@ import Bookmark from 'lucide-react-native/icons/bookmark';
 import CalendarDays from 'lucide-react-native/icons/calendar-days';
 import Camera from 'lucide-react-native/icons/camera';
 import Check from 'lucide-react-native/icons/check';
+import ChefHat from 'lucide-react-native/icons/chef-hat';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronRight from 'lucide-react-native/icons/chevron-right';
@@ -39,15 +40,18 @@ import House from 'lucide-react-native/icons/house';
 import ImageIcon from 'lucide-react-native/icons/image';
 import Info from 'lucide-react-native/icons/info';
 import LayoutGrid from 'lucide-react-native/icons/layout-grid';
+import Link from 'lucide-react-native/icons/link';
 import ListChecks from 'lucide-react-native/icons/list-checks';
 import MapPin from 'lucide-react-native/icons/map-pin';
 import Menu from 'lucide-react-native/icons/menu';
 import MessageSquare from 'lucide-react-native/icons/message-square';
 import Mic from 'lucide-react-native/icons/mic';
 import MicOff from 'lucide-react-native/icons/mic-off';
+import Minus from 'lucide-react-native/icons/minus';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
 import Paperclip from 'lucide-react-native/icons/paperclip';
+import Pencil from 'lucide-react-native/icons/pencil';
 import PersonStanding from 'lucide-react-native/icons/person-standing';
 import Play from 'lucide-react-native/icons/play';
 import Plug from 'lucide-react-native/icons/plug';
@@ -56,18 +60,22 @@ import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
 import Reply from 'lucide-react-native/icons/reply';
+import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import ScanText from 'lucide-react-native/icons/scan-text';
+import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
 import SkipForward from 'lucide-react-native/icons/skip-forward';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
+import Star from 'lucide-react-native/icons/star';
 import Sunrise from 'lucide-react-native/icons/sunrise';
 import Target from 'lucide-react-native/icons/target';
 import Terminal from 'lucide-react-native/icons/terminal';
 import Timer from 'lucide-react-native/icons/timer';
 import Trash2 from 'lucide-react-native/icons/trash-2';
 import TriangleAlert from 'lucide-react-native/icons/triangle-alert';
+import Users from 'lucide-react-native/icons/users';
 import Volume2 from 'lucide-react-native/icons/volume-2';
 import WifiOff from 'lucide-react-native/icons/wifi-off';
 import X from 'lucide-react-native/icons/x';
@@ -86,6 +94,7 @@ export {
   CalendarDays,
   Camera,
   Check,
+  ChefHat,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -108,15 +117,18 @@ export {
   ImageIcon,
   Info,
   LayoutGrid,
+  Link,
   ListChecks,
   MapPin,
   Menu,
   MessageSquare,
   Mic,
   MicOff,
+  Minus,
   Moon,
   Mountain,
   Paperclip,
+  Pencil,
   PersonStanding,
   Play,
   Plug,
@@ -125,18 +137,22 @@ export {
   RefreshCw,
   Repeat,
   Reply,
+  RotateCcw,
   ScanText,
+  Search,
   Settings,
   SkipForward,
   Sparkle,
   Square,
   SquarePen,
+  Star,
   Sunrise,
   Target,
   Terminal,
   Timer,
   Trash2,
   TriangleAlert,
+  Users,
   Volume2,
   WifiOff,
   X,

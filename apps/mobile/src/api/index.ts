@@ -16,6 +16,7 @@ import { createListsClient } from './lists';
 import { createMailAlertsClient } from './mailAlerts';
 import { createMcpClient } from './mcp';
 import { createMemoryClient } from './memory';
+import { createRecipesClient } from './recipes';
 import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
 import { createTrainingClient } from './training';
@@ -85,6 +86,12 @@ export const mailAlertsApi = createMailAlertsClient({ getSettings: currentSettin
  * tools menu use it.
  */
 export const listsApi = createListsClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the notebook's routes (`/recipes`, #586): the Cuisine page, a recipe's
+ * screen, its form, and the count of its entry in the tools menu.
+ */
+export const recipesApi = createRecipesClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the training's routes (`/training`, #325): the Entraînement page and the

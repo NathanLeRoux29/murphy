@@ -453,8 +453,8 @@ describe('fichiers partagés vers Murphy', () => {
     return {
       onIncomingTaken,
       onSend,
-      share: async (next: readonly PickedFile[]) => {
-        await view.rerender(tree({ files: next }));
+      share: async (next: readonly PickedFile[], text?: string) => {
+        await view.rerender(tree({ files: next, ...(text !== undefined && { text }) }));
         await act(async () => {
           await Promise.resolve();
         });
@@ -477,6 +477,26 @@ describe('fichiers partagés vers Murphy', () => {
     expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('Brouillon');
     // The share's address belongs to the app that shared: it is not deleted.
     expect(deletePickedCopy).not.toHaveBeenCalledWith(shared('Bilan.pdf').uri);
+  });
+
+  it('un message prêt (Cuisine, #586) arrive dans le champ vide, sans partir tout seul', async () => {
+    const { share, onSend } = await renderWithShare(null);
+
+    await share([], 'Garde cette recette ');
+
+    expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue('Garde cette recette ');
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('un message prêt s’ajoute après un brouillon, sans l’effacer', async () => {
+    const { share } = await renderWithShare(null);
+    await fireEvent.changeText(screen.getByLabelText('Message pour Murphy'), 'Brouillon');
+
+    await share([], 'Garde cette recette');
+
+    expect(screen.getByLabelText('Message pour Murphy')).toHaveDisplayValue(
+      'Brouillon Garde cette recette',
+    );
   });
 
   it('un partage présent au montage est pris aussi', async () => {

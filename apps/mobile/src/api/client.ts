@@ -143,7 +143,7 @@ export interface ApiClientDeps {
 const DEFAULT_TIMEOUT_MS = 15_000;
 
 /** A photo weighs up to 2 MiB: its upload gets more time than the other requests. */
-const PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
+export const PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
 
 /**
  * A document weighs up to 20 MiB, and the server reads it before it answers (60 s at most, its
