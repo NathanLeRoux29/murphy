@@ -94,7 +94,8 @@
             "text/tab-separated-values",
             "text/markdown",
             "text/x-markdown",
-            "image/*"
+            "image/*",
+            "text/plain"
           ],
           "androidMultiIntentFilters": [
             "application/pdf",

@@ -1,3 +1,5 @@
+import type { RecipeToolResult } from '@murphy/shared';
+
 import type { ActivityStep } from '../state/messages';
 import { isServiceTool } from './mcp';
 
@@ -48,16 +50,29 @@ export function isQuietStep(step: Pick<ActivityStep, 'tool'>): boolean {
 }
 
 /**
- * Whether a step became a card under the reply — of the lists (#277), of a reminder or of a timer
- * (#283), of the mails Murphy shows (#441): it no longer shows as a bubble, nor counts among the
- * steps.
+ * The card of the tool `recipes` a step shows under the reply, in the place of its bubble (#587):
+ * the recipes a search found, or the small change made. A search that found nothing stays a bubble.
  */
-function isCardStep(step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail'>): boolean {
+export function shownRecipeCard(card: RecipeToolResult | undefined): RecipeToolResult | null {
+  if (card === undefined) return null;
+  if (card.action === 'found' && card.recipes.length === 0) return null;
+  return card;
+}
+
+/**
+ * Whether a step became a card under the reply — of the lists (#277), of a reminder or of a timer
+ * (#283), of the mails Murphy shows (#441), of the notebook of recipes (#587, a search that found
+ * nothing aside): it no longer shows as a bubble, nor counts among the steps.
+ */
+function isCardStep(
+  step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail' | 'recipe'>,
+): boolean {
   return (
     step.list !== undefined ||
     step.reminder !== undefined ||
     step.timer !== undefined ||
-    step.mail !== undefined
+    step.mail !== undefined ||
+    shownRecipeCard(step.recipe) !== null
   );
 }
 

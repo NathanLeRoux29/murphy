@@ -26,11 +26,12 @@ import {
 import { openWebLink } from '../format/links';
 import { mailActionCard } from '../format/mailCard';
 import { mcpActionCard } from '../format/mcpCard';
+import { recipeActionCard } from '../format/recipeCards';
 import { trainingCard } from '../format/trainingCard';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { ArrowUpRight, Check, ExternalLink, Plug } from './icons';
+import { ArrowUpRight, Bookmark, Check, ExternalLink, Plug, Trash2 } from './icons';
 import {
   ActionBody,
   ActionCard,
@@ -47,6 +48,8 @@ import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
 import { MailCardBody } from './MailCardBody';
 import { McpCardBody } from './McpCardBody';
+import { RecipeCardBody, RecipeWholeSheet } from './RecipeCardBody';
+import { openRecipeScreen } from './RecipeParts';
 import { TrainingCardBody } from './TrainingCardBody';
 import { useReducedMotion } from './useReducedMotion';
 
@@ -64,6 +67,8 @@ export interface ActionCardsProps {
    * outlive the cell, recycled or given the server's id meanwhile.
    */
   sending?: Readonly<Record<string, ActionDecision>> | undefined;
+  /** Opens a recipe of the notebook (#587); injected by the tests. */
+  onOpenRecipe?: ((id: string) => void) | undefined;
 }
 
 /** How the card of an action saves what its panel « Modifier » sends, and closes it. */
@@ -108,7 +113,12 @@ function editTarget(action: Action, sending: ActionDecision | undefined): EditTa
  * while it is open, the first one moving into the carousel, keeps it open with what it holds
  * (#364).
  */
-export function ActionCards({ actions, handlers, sending = NOT_SENDING }: ActionCardsProps) {
+export function ActionCards({
+  actions,
+  handlers,
+  sending = NOT_SENDING,
+  onOpenRecipe = openRecipeScreen,
+}: ActionCardsProps) {
   // One per reply's cards, kept across renders and layouts.
   const [memory] = useState<CardsMemory>(() => ({
     shown: new Map(),
@@ -132,6 +142,7 @@ export function ActionCards({ actions, handlers, sending = NOT_SENDING }: Action
         memory={memory}
         editing={target === null ? null : editing}
         onEdit={setEditing}
+        onOpenRecipe={onOpenRecipe}
       />
     ) : (
       actions.map((action) => (
@@ -143,6 +154,7 @@ export function ActionCards({ actions, handlers, sending = NOT_SENDING }: Action
           memory={memory}
           editing={target !== null && editing === action.id}
           onEdit={setEditing}
+          onOpenRecipe={onOpenRecipe}
         />
       ))
     );
@@ -208,6 +220,7 @@ interface ActionCarouselProps {
   /** The action whose panel « Modifier » is open, if any. */
   editing: string | null;
   onEdit: (id: string | null) => void;
+  onOpenRecipe: (id: string) => void;
 }
 
 /**
@@ -224,6 +237,7 @@ function ActionCarousel({
   memory,
   editing,
   onEdit,
+  onOpenRecipe,
 }: ActionCarouselProps) {
   const [width, setWidth] = useState(0);
   const [current, setCurrent] = useState(0);
@@ -299,6 +313,7 @@ function ActionCarousel({
               memory={memory}
               editing={editing === action.id}
               onEdit={onEdit}
+              onOpenRecipe={onOpenRecipe}
               position={{ number: index + 1, count: actions.length }}
             />
           </View>
@@ -374,6 +389,8 @@ interface ProposedActionProps {
   editing: boolean;
   /** Opens (its id) or closes (`null`) the panel « Modifier ». */
   onEdit: (id: string | null) => void;
+  /** Opens a recipe of the notebook: the one kept, or the one already there. */
+  onOpenRecipe: (id: string) => void;
   /** Its place among the cards of a carousel: « Proposition N sur M ». */
   position?: { number: number; count: number };
 }
@@ -398,6 +415,7 @@ function ProposedAction({
   memory,
   editing,
   onEdit,
+  onOpenRecipe,
   position,
 }: ProposedActionProps) {
   const content = actionContent(action);
@@ -410,6 +428,9 @@ function ProposedAction({
   const mail = calendar === null && training === null ? mailActionCard(action) : null;
   const mcp =
     calendar === null && training === null && mail === null ? mcpActionCard(action) : null;
+  const recipe = recipeActionCard(action);
+  /** « Voir tout » of a recipe to keep: the whole recipe in a sheet. */
+  const [whole, setWhole] = useState(false);
   const [failure, setFailure] = useState<CardFailure | null>(null);
   const error =
     failure !== null &&
@@ -515,6 +536,8 @@ function ProposedAction({
 
   if (content.line !== null) {
     const { line } = content;
+    // « Gardée dans le carnet › » opens the recipe kept, not the detail.
+    const keptId = recipe?.kind === 'save' ? action.result?.recipeId : undefined;
     return (
       <>
         <FoldedActionLine
@@ -528,7 +551,8 @@ function ProposedAction({
           grey={content.lineGrey === true}
           label={line.label}
           onPress={() => {
-            setDetail(true);
+            if (keptId === undefined) setDetail(true);
+            else onOpenRecipe(keptId);
           }}
         />
         <ActionError testID="action-card-error" message={error} inset />
@@ -593,6 +617,8 @@ function ProposedAction({
   const changed = action.state === 'failed' && action.failure === 'changed';
   // A failure a retry would meet again (Gmail refused, a mail gone): « Annuler » alone.
   const final = action.state === 'failed' && content.final === true;
+  // « Déjà dans le carnet »: « Ouvrir » the recipe already there comes first.
+  const duplicateId = recipe?.kind === 'save' ? (recipe.duplicate?.id ?? null) : null;
   const confirm: CardButton = changed
     ? {
         label: 'Revoir',
@@ -602,12 +628,37 @@ function ProposedAction({
       }
     : {
         label: action.state === 'failed' ? 'Réessayer' : content.confirmLabel,
-        kind: deletion ? 'danger' : 'primary',
+        // « Garder une copie » sits beside « Ouvrir », of the same weight (maquette, partie 6).
+        kind: deletion ? 'danger' : duplicateId !== null ? 'secondary' : 'primary',
         testID: 'action-card-confirm',
         onPress: () => void send('confirm'),
       };
   const buttons: CardButton[] = [
+    ...(duplicateId === null
+      ? []
+      : [
+          {
+            label: 'Ouvrir',
+            kind: 'secondary',
+            testID: 'action-card-open-recipe',
+            onPress: () => {
+              onOpenRecipe(duplicateId);
+            },
+          } as const,
+        ]),
     ...(final ? [] : [confirm]),
+    ...(recipe?.kind === 'save' && recipe.duplicate === null
+      ? [
+          {
+            label: 'Voir tout',
+            kind: 'secondary',
+            testID: 'action-card-whole',
+            onPress: () => {
+              setWhole(true);
+            },
+          } as const,
+        ]
+      : []),
     ...((calendarFormOrNull !== null || issueFormOrNull !== null) && content.editable
       ? [
           {
@@ -622,7 +673,7 @@ function ProposedAction({
         ]
       : []),
     {
-      label: 'Annuler',
+      label: content.cancelLabel ?? 'Annuler',
       kind: 'quiet',
       testID: 'action-card-cancel',
       onPress: () => void send('cancel'),
@@ -639,26 +690,34 @@ function ProposedAction({
         {...(mcp !== null && {
           headingIcon: { icon: Plug, testID: 'action-card-plug' },
         })}
+        {...(recipe !== null && {
+          headingIcon:
+            recipe.kind === 'delete'
+              ? { icon: Trash2, testID: 'action-card-trash' }
+              : { icon: Bookmark, testID: 'action-card-bookmark' },
+        })}
         {...(calendar === null
           ? training !== null
             ? { body: <TrainingCardBody testID="action-card" card={training} titleHidden /> }
-            : mcp !== null
-              ? { body: <McpCardBody testID="action-card" card={mcp} toolHidden /> }
-              : mail !== null
-                ? {
-                    body: (
-                      <MailCardBody
-                        testID="action-card"
-                        card={mail}
-                        title={action.proposal.title}
-                      />
-                    ),
-                  }
-                : {
-                    title: action.proposal.title,
-                    labels: content.labels,
-                    detail: action.proposal.detail,
-                  }
+            : recipe !== null
+              ? { body: <RecipeCardBody testID="action-card" card={recipe} titleHidden /> }
+              : mcp !== null
+                ? { body: <McpCardBody testID="action-card" card={mcp} toolHidden /> }
+                : mail !== null
+                  ? {
+                      body: (
+                        <MailCardBody
+                          testID="action-card"
+                          card={mail}
+                          title={action.proposal.title}
+                        />
+                      ),
+                    }
+                  : {
+                      title: action.proposal.title,
+                      labels: content.labels,
+                      detail: action.proposal.detail,
+                    }
           : {
               body: (
                 <CalendarCardBody
@@ -693,6 +752,14 @@ function ProposedAction({
         disabled={running || sending !== undefined || changing}
         danger={deletion}
       />
+      {whole && recipe?.kind === 'save' && (
+        <RecipeWholeSheet
+          recipe={recipe.recipe}
+          onClose={() => {
+            setWhole(false);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -785,12 +852,19 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
   const card = calendarCard(action);
   const training = card === null ? trainingCard(action) : null;
   const mail = card === null && training === null ? mailActionCard(action) : null;
+  const recipe = recipeActionCard(action);
   const gone = action.state === 'failed' && action.failure === 'gone';
   const url = action.result?.url;
   return (
     <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
       {training !== null ? (
         <TrainingCardBody testID="action-detail" card={training} struck={cancelled || gone} />
+      ) : recipe !== null ? (
+        <RecipeCardBody
+          testID="action-detail"
+          card={recipe}
+          struck={content.lineStruck ?? cancelled}
+        />
       ) : mail !== null ? (
         <MailCardBody testID="action-detail" card={mail} title={action.proposal.title} />
       ) : card === null ? (

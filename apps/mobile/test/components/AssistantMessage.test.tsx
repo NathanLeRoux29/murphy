@@ -26,6 +26,7 @@ import {
   timerCard,
 } from '../fakeServer';
 import { mailShowCard } from '../mailFixtures';
+import { recipeSummary } from '../recipesFixtures';
 
 /** Each render of the row under the reply (pill of the sources, « N étapes »). */
 const mockCitedSourcesRender = jest.fn();
@@ -2449,5 +2450,57 @@ describe('ligne d’état « Murphy lit ton document… »', () => {
     await render(reply({ status: 'complete', content: 'Fini' }));
 
     expect(screen.queryByText(/lit ton document/)).toBeNull();
+  });
+});
+
+describe('cartes du carnet de recettes (#587)', () => {
+  it('montre les recettes trouvées sous la réponse, à la place de leur bulle', async () => {
+    await render(
+      <AssistantMessage
+        content="Dans ton carnet :"
+        status="complete"
+        onCopy={jest.fn()}
+        stepsExpanded
+        activity={[
+          { tool: 'web_search', label: 'a cherché « poêlée » sur internet', state: 'done' },
+          {
+            tool: 'recipes',
+            label: 'a cherché « courgette » dans ton carnet',
+            state: 'done',
+            recipe: { action: 'found', recipes: [recipeSummary(1)] },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('recipe-found-1')).toHaveTextContent(
+      /Curry de poulet au lait de coco/,
+    );
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    const labels = screen
+      .getAllByTestId('step-label')
+      .map((row) => row.props['children'] as string);
+    expect(labels).toEqual(['A cherché « poêlée » sur internet']);
+  });
+
+  it('une recherche qui ne trouve rien reste une bulle', async () => {
+    await render(
+      <AssistantMessage
+        content="Rien dans ton carnet."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[
+          {
+            tool: 'recipes',
+            label: 'a cherché « tarte » dans ton carnet',
+            state: 'done',
+            recipe: { action: 'found', recipes: [] },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    expect(screen.queryByTestId('recipe-cards')).toBeNull();
   });
 });

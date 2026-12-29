@@ -2,11 +2,16 @@ import {
   recipeContentSchema,
   recipeMarksSchema,
   recipeSearchKey,
+  type Action,
   type Recipe,
+  type RecipeActionCard,
+  type RecipeDeleteCard,
+  type RecipeDuplicate,
+  type RecipeSaveCard,
   type RecipeSummary,
 } from '@murphy/shared';
 
-import type { Request } from './fakeServer';
+import { ACTION_ID, type Request } from './fakeServer';
 
 /** A UUID built from a counter, so that each fixture keeps its own. */
 export function recipeId(n: number): string {
@@ -178,4 +183,97 @@ export function recipesHandler(
     }
     throw new Error(`Route inattendue : ${method} ${request.path}`);
   };
+}
+
+/**
+ * The card « Garder dans le carnet ? » of the fixtures (#587): the chicken of the mockup
+ * (section 4), proposed by Murphy, for 2; `change` sets the rest.
+ */
+export function saveCard(change: Partial<RecipeSaveCard> = {}): RecipeSaveCard {
+  return {
+    kind: 'save',
+    recipe: {
+      title: 'Poulet sauté au citron et au miel',
+      servings: 2,
+      prepMinutes: 10,
+      cookMinutes: 10,
+      category: 'main',
+      ingredients: [
+        { quantity: 300, unit: 'g', name: 'poulet', detail: null },
+        { quantity: 1, unit: null, name: 'citron', detail: null },
+        { quantity: 2, unit: 'c. à s.', name: 'miel', detail: null },
+        { quantity: 1, unit: 'gousse', name: 'ail', detail: null },
+        { quantity: null, unit: null, name: 'sel, poivre', detail: '?' },
+      ],
+      steps: [
+        { text: 'Couper le poulet en lanières.', durationSeconds: null },
+        { text: 'Le faire dorer 5 min à feu vif.', durationSeconds: 300 },
+        { text: 'Ajouter le citron, le miel et l’ail.', durationSeconds: null },
+        { text: 'Laisser réduire 3 min.', durationSeconds: 180 },
+      ],
+      source: { kind: 'murphy' },
+    },
+    sitePhoto: false,
+    warning: null,
+    duplicate: null,
+    ...change,
+  };
+}
+
+/** The recipe a card « Déjà dans le carnet » repeats: the gratin of the mockup (section 6). */
+export function duplicateOf(change: Partial<RecipeDuplicate> = {}): RecipeDuplicate {
+  return {
+    id: recipeId(7),
+    title: 'Gratin dauphinois',
+    createdAt: '2026-12-12T00:00:00.000Z',
+    reason: 'url',
+    copyTitle: 'Gratin dauphinois (copie)',
+    ...change,
+  };
+}
+
+/** The card « Supprimer du carnet ? » of the fixtures: the cake of the mockup (section 5). */
+export function deleteCard(change: Partial<RecipeDeleteCard['recipe']> = {}): RecipeDeleteCard {
+  return {
+    kind: 'delete',
+    recipe: {
+      id: recipeId(9),
+      title: 'Gâteau au yaourt de mamie',
+      prepMinutes: 10,
+      cookMinutes: 35,
+      servings: 6,
+      category: 'dessert',
+      rating: null,
+      again: false,
+      hasPhoto: false,
+      createdAt: '2026-12-03T00:00:00.000Z',
+      ...change,
+    },
+  };
+}
+
+/** An action of Murphy on the notebook, waiting by default, with its card. */
+export function recipeAction(card: RecipeActionCard, more: Partial<Action> = {}): Action {
+  return {
+    id: ACTION_ID,
+    tool: card.kind === 'save' ? 'recipes_save' : 'recipes_delete',
+    state: 'pending',
+    proposal: {
+      title:
+        card.kind === 'delete'
+          ? 'Supprimer du carnet ?'
+          : card.duplicate === null
+            ? 'Garder dans le carnet ?'
+            : 'Déjà dans le carnet',
+      detail: 'Le détail complet, pour une appli plus ancienne.',
+      recipe: card,
+    },
+    args: {},
+    ...more,
+  };
+}
+
+/** A summary of the fixtures, as a search of Murphy gives it. */
+export function recipeSummary(n: number, change: Partial<Recipe> = {}): RecipeSummary {
+  return summaryOf(recipe(n, change));
 }

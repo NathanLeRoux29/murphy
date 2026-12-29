@@ -112,10 +112,11 @@ describe('app.json', () => {
     ]);
   });
 
-  it('déclare expo-share-intent : « Partager vers Murphy » pour les documents lus et les images, Android seul', () => {
+  it('déclare expo-share-intent : « Partager vers Murphy » pour les documents lus, les images et les adresses, Android seul', () => {
     // Les formats que le serveur lit (sauf `text/plain`, que le module traite comme un texte
     // partagé, sans fichier) et les images, qui deviennent des photos en attente. Un seul fichier
-    // comme plusieurs à la fois.
+    // comme plusieurs à la fois. Seul, `text/plain` : l'adresse d'une page partagée depuis le
+    // navigateur (#587).
     const types = [
       'application/pdf',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -130,7 +131,11 @@ describe('app.json', () => {
     ];
     expect(expo.plugins).toContainEqual([
       'expo-share-intent',
-      { androidIntentFilters: types, androidMultiIntentFilters: types, disableIOS: true },
+      {
+        androidIntentFilters: [...types, 'text/plain'],
+        androidMultiIntentFilters: types,
+        disableIOS: true,
+      },
     ]);
   });
 
