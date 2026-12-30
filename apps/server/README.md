@@ -1748,7 +1748,7 @@ Une **case** a la forme `{ "id", "date", "meal", "recipe", "text", "leftoversOf"
 Les règles :
 
 - **Restes** : ils viennent d'une case des **3 jours d'avant**, ou du midi pour le soir du même jour, jamais d'autres restes. Leurs parts s'ajoutent au `leftoverServings` de la case d'origine quand c'est une recette (50 au plus) : les ingrédients sont achetés une fois, pour `servings + leftoverServings`. Une case sans recette peut avoir des restes, sans parts à ajouter. Retirer ou remplacer des restes rend leurs parts à la case d'origine.
-- **Case d'origine** : la vider ou la remplacer emporterait ses restes ; c'est refusé (`409`) sans `?withLeftovers=true`.
+- **Case d'origine** : la vider ou la remplacer emporterait ses restes ; c'est refusé (`409`, avec `"reason": "has_leftovers"`, sur lequel l'appli demande confirmation) sans `?withLeftovers=true`.
 - **Recette supprimée du carnet** : chaque case qui la porte garde son titre en texte, dans la même transaction ; ses restes restent.
 - **Jours** : `PUT` écrit jusqu'au dimanche de la semaine prochaine, et sur les **400 derniers jours**. Les cases de plus de 400 jours sont effacées au démarrage du serveur.
 - **Réglages** : `{ "prepareWeek": { "enabled", "day", "time" }, "beforeCooking": { "enabled", "time" }, "defaultServings" }`, où `day` va de 1 (lundi) à 7 (dimanche) et les heures sont `HH:MM`. Par défaut, les deux rappels sont coupés (dimanche 10:00, 18:30) et une case reçoit 2 parts.

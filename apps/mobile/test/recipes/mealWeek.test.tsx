@@ -613,6 +613,65 @@ describe('relecture de la PR #604', () => {
     expect(await screen.findByTestId('meal-servings')).toHaveTextContent('2 parts');
   });
 
+  it('un 409 sans le code des restes dit le refus, sans demander de confirmation (#611)', async () => {
+    await openWeek(mealsState(mockupSlots(), NOTEBOOK), (request) =>
+      request.method === 'DELETE'
+        ? json({ error: { code: 'conflict', message: 'Refusé : confirme plus tard.' } }, 409)
+        : undefined,
+    );
+    await openSlot('Mardi 29, midi : Cantine');
+
+    await press('Vider');
+
+    expect(await screen.findByText('Refusé : confirme plus tard.')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Vider avec les restes' })).toBeNull();
+  });
+
+  it('des restes refusés avec le code des restes mènent à la confirmation, quel que soit le message (#611)', async () => {
+    const pizza = textSlot(20, '2027-01-03', 'dinner', 'Pizza');
+    const meals = mealsState(
+      [
+        ...mockupSlots(),
+        textSlot(22, '2027-01-02', 'dinner', 'Raclette'),
+        pizza,
+        leftoversSlot(21, '2027-01-04', 'lunch', pizza),
+      ],
+      NOTEBOOK,
+    );
+    const requests = await openWeek(meals, (request) =>
+      request.method === 'PUT' && !request.path.includes('withLeftovers')
+        ? json(
+            {
+              error: {
+                code: 'conflict',
+                message: 'Ce repas a des restes prévus plus tard.',
+                reason: 'has_leftovers',
+              },
+            },
+            409,
+          )
+        : undefined,
+    );
+    await openSlot('Dimanche 3, soir : Pizza');
+    await press('Changer');
+    await press('Restes d’un autre repas');
+    await press('Raclette · samedi soir');
+
+    await press('Mettre les restes');
+
+    expect(await screen.findByText('Ses restes partiront aussi.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('meal-slot-error')).toBeNull();
+
+    await press('Changer avec les restes');
+
+    await waitFor(() => {
+      expect(writes(requests).map((write) => write.path)).toEqual([
+        '/meals/slots/2027-01-03/dinner',
+        '/meals/slots/2027-01-03/dinner?withLeftovers=true',
+      ]);
+    });
+  });
+
   it('relit le jour au retour sur la page : après minuit, la nouvelle semaine', async () => {
     await openWeek();
     await openSlot('Mardi 29, soir : Curry de poulet, 4 parts');

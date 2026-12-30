@@ -3,6 +3,7 @@ import {
   DEFAULT_MEAL_SETTINGS,
   MAX_MEAL_TEXT_LENGTH,
   MAX_RECIPE_SERVINGS,
+  MEAL_HAS_LEFTOVERS_REASON,
   MIN_RECIPE_SERVINGS,
   type Meal,
   type MealSlot,
@@ -92,15 +93,13 @@ async function suggestions(): Promise<RecipeSummary[]> {
 
 /**
  * Whether the server refused a write because the slot has leftovers planned that the week shown
- * does not hold (a pizza on Sunday evening, its leftovers on Monday): `409`. Emptying, or putting a
- * recipe or a text, is refused with `409` for that alone; leftovers can be refused for other
- * reasons (too far), told apart by the server's message, which asks to confirm.
+ * does not hold (a pizza on Sunday evening, its leftovers on Monday): the `409` that carries
+ * `MEAL_HAS_LEFTOVERS_REASON`. Its other `409`s (leftovers too far, say) are told as they are.
  */
-function refusedForLeftovers(failure: unknown, content?: MealSlotPutRequest): boolean {
+function refusedForLeftovers(failure: unknown): boolean {
   const reason = failureOf(failure);
-  if (reason.kind !== 'server' || reason.status !== 409) return false;
   return (
-    content === undefined || !('leftoversOf' in content) || reason.message.includes('confirme')
+    reason.kind === 'server' && reason.status === 409 && reason.reason === MEAL_HAS_LEFTOVERS_REASON
   );
 }
 
@@ -183,7 +182,7 @@ export function MealSlotSheet({
     void write(
       () => mealsApi.putSlot(date, meal, content, confirmed ? { withLeftovers: true } : undefined),
       (failure) => {
-        if (confirmed || !refusedForLeftovers(failure, content)) return false;
+        if (confirmed || !refusedForLeftovers(failure)) return false;
         setPending(content);
         setConfirming('change');
         show('confirm');

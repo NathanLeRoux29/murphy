@@ -1,6 +1,7 @@
 import {
   addDays,
   MAX_LIST_ITEMS_PER_LIST,
+  MEAL_HAS_LEFTOVERS_REASON,
   MEAL_HISTORY_DAYS,
   mealSettingsSchema,
   mealShoppingAddRequestSchema,
@@ -55,6 +56,7 @@ function httpError(error: MealError): AppError {
     case 'slot_not_found':
       return notFound(error.message);
     case 'has_leftovers':
+      return new AppError(409, 'conflict', error.message, MEAL_HAS_LEFTOVERS_REASON);
     case 'no_servings':
     case 'leftovers_too_far':
     case 'leftovers_of_leftovers':

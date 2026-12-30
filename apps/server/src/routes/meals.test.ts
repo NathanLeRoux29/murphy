@@ -27,8 +27,12 @@ const UNKNOWN_ID = '00000000-0000-4000-8000-0000000000ff';
 
 const MANUAL = { kind: 'manual' } as const;
 
-function expectError(body: unknown, code: string, message: string): void {
-  expect(apiErrorSchema.parse(body).error).toEqual({ code, message });
+function expectError(body: unknown, code: string, message: string, reason?: string): void {
+  expect(apiErrorSchema.parse(body).error).toEqual({
+    code,
+    message,
+    ...(reason === undefined ? {} : { reason }),
+  });
 }
 
 function content(overrides: Partial<RecipeContent> = {}): RecipeContent {
@@ -235,6 +239,7 @@ describe('meals routes', () => {
         refused.json(),
         'conflict',
         'Ce repas a des restes prévus plus tard : confirme pour les retirer aussi.',
+        'has_leftovers',
       );
       const replaced = await server.inject({
         method: 'PUT',
@@ -300,6 +305,7 @@ describe('meals routes', () => {
       const url = `/meals/slots/${TODAY}/lunch`;
       const refused = await server.inject({ method: 'DELETE', url, headers: authHeaders });
       expect(refused.statusCode).toBe(409);
+      expect(apiErrorSchema.parse(refused.json()).error.reason).toBe('has_leftovers');
       expect(db.meals.slot(TODAY, 'lunch')).toBeDefined();
       const removed = await server.inject({
         method: 'DELETE',
