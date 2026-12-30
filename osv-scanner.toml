@@ -48,3 +48,40 @@ reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code
 id = "GHSA-v27q-xm59-5w47"
 effectiveUntil = 2027-01-12
 reason = "node-forge 1.4.4, dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Le correctif 1.4.6 a été publié le 2026-12-27 et passe sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#589)."
+
+# Alertes du 2026-12-29 (#606) : correctifs trop récents pour le délai de 7 jours, exceptions courtes.
+
+[[IgnoredVulns]]
+id = "GHSA-7v6x-962f-pq9p"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.5 (forcé par pnpm-workspace.yaml), dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Correctif en 1.4.6 ou 1.5.0, publiés le 2026-12-27, sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#606)."
+
+[[IgnoredVulns]]
+id = "GHSA-gf9w-p28v-g2cc"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.5 (forcé par pnpm-workspace.yaml), dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Correctif en 1.4.6 ou 1.5.0, publiés le 2026-12-27, sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#606)."
+
+[[IgnoredVulns]]
+id = "GHSA-2c5r-wgj8-9fr5"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.5 (forcé par pnpm-workspace.yaml), dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Correctif en 1.4.6 ou 1.5.0, publiés le 2026-12-27, sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#606)."
+
+[[IgnoredVulns]]
+id = "GHSA-6jp5-wpxx-g65c"
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.5 (forcé par pnpm-workspace.yaml), dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement (certificats du serveur de développement, signature des mises à jour), jamais embarqué dans l'appli. Correctif en 1.4.6 ou 1.5.0, publiés le 2026-12-27, sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#606)."
+
+[[IgnoredVulns]]
+id = "GHSA-p9q2-3w37-w9wr"
+effectiveUntil = 2027-01-12
+reason = "minimatch 11.0.10, dépendance transitive d'ESLint : outillage de développement, jamais embarqué dans l'appli ; les motifs viennent de la configuration du dépôt. Correctif en 11.0.25, publié le 2026-12-25, sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance (#606)."
+
+# De nouvelles alertes de node-forge arrivent chaque jour : exception sur la seule version 1.4.5,
+# jusqu'à l'échéance, plutôt qu'alerte par alerte (#606).
+[[PackageOverrides]]
+name = "node-forge"
+version = "1.4.5"
+ecosystem = "npm"
+ignore = true
+effectiveUntil = 2027-01-12
+reason = "node-forge 1.4.5 (forcé par pnpm-workspace.yaml), dépendance transitive de @expo/cli et de @expo/code-signing-certificates : outillage de développement, jamais embarqué dans l'appli. Correctifs en 1.4.6 ou 1.5.0, publiés le 2026-12-27, sous le délai de 7 jours de minimumReleaseAge ; passer à la version corrigée à l'échéance et retirer cette exception (#606)."
