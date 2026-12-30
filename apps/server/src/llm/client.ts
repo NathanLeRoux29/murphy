@@ -3,11 +3,13 @@ import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import {
   listToolResultSchema,
   mailCardResultSchema,
+  mealToolResultSchema,
   recipeToolResultSchema,
   reminderToolResultSchema,
   timerToolResultSchema,
   type ListToolResult,
   type MailCardResult,
+  type MealToolResult,
   type RecipeToolResult,
   type ReminderToolResult,
   type TimerToolResult,
@@ -100,12 +102,14 @@ export type LlmChunk =
       detail?: string;
       /** The structured result of a tool whose result is a card for the app, when it holds together:
        * the lists under `list`, the reminders under `reminder`, the timers under `timer`, the
-       * mails Murphy shows under `mail`, the notebook of recipes under `recipe`. */
+       * mails Murphy shows under `mail`, the notebook of recipes under `recipe`, the week of meals
+       * under `meal`. */
       list?: ListToolResult;
       reminder?: ReminderToolResult;
       timer?: TimerToolResult;
       mail?: MailCardResult;
       recipe?: RecipeToolResult;
+      meal?: MealToolResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -445,6 +449,10 @@ function cardOf(run: ToolRun, output: unknown): ToolCard | undefined {
       const parsed = recipeToolResultSchema.safeParse(value);
       return parsed.success ? { recipe: parsed.data } : undefined;
     }
+    case 'meal': {
+      const parsed = mealToolResultSchema.safeParse(value);
+      return parsed.success ? { meal: parsed.data } : undefined;
+    }
     default: {
       // Every kind has its case: a new one breaks the build here. A kind the types forbid (a
       // faulty registry) rides no card.
@@ -460,7 +468,8 @@ type ToolCard =
   | { reminder: ReminderToolResult }
   | { timer: TimerToolResult }
   | { mail: MailCardResult }
-  | { recipe: RecipeToolResult };
+  | { recipe: RecipeToolResult }
+  | { meal: MealToolResult };
 
 /** The value with every `untrusted…` key renamed to the plain one the app reads (`untrustedName` → `name`). */
 function withoutUntrustedKeys(value: unknown): unknown {

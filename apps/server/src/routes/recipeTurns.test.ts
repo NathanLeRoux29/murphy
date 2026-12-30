@@ -112,6 +112,34 @@ describe('Murphy and the notebook of recipes', () => {
     expect(server.photoUrls).toEqual(['https://cdn.exemple-recettes.fr/gratin.png']);
   });
 
+  it('words the bubble of a change from its arguments, the card saying before and after', async () => {
+    const server = await start();
+    const kept = server.db.recipes.create(GRATIN, { kind: 'manual' });
+    server.fake.enqueueStream(
+      {
+        kind: 'toolCalls',
+        calls: [
+          {
+            name: 'recipes',
+            arguments: JSON.stringify({
+              action: 'update',
+              id: kept.id,
+              position: 1,
+              ingredient: '1,5 kg de pommes de terre',
+            }),
+          },
+        ],
+      },
+      { kind: 'stream', chunks: ['C’est corrigé.'] },
+    );
+    const { events } = await send(server, 'corrige le gratin');
+    const [result] = ofType(events, 'tool-result');
+    expect(result).toMatchObject({
+      label: 'a corrigé pommes de terre : 1,5 kg',
+      recipe: { change: { field: 'ingredient', before: '1,2 kg pommes de terre' } },
+    });
+  });
+
   it('shows the recipes a search found as small cards under the bubble, kept with the reply', async () => {
     const server = await start();
     const kept = server.db.recipes.create(GRATIN, { kind: 'manual' });

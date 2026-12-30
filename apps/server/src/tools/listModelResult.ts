@@ -1,4 +1,4 @@
-import { listItemTextSchema, listNameSchema } from '@murphy/shared';
+import { aisleSchema, listItemTextSchema, listNameSchema } from '@murphy/shared';
 import { z } from 'zod';
 
 /**
@@ -16,6 +16,8 @@ const listModelItem = z.object({
   id: z.uuid(),
   untrustedText: listItemTextSchema,
   checked: z.boolean().optional(),
+  /** The aisle of an item added with one (#599). */
+  aisle: aisleSchema.optional(),
 });
 
 /** The items an action touched: one at least (a reading, which may find an empty list, has its own). */

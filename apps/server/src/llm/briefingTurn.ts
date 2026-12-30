@@ -4,6 +4,7 @@ import { conflict } from '../errors.js';
 import { formatFrenchDate } from '../greetings/dates.js';
 import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { LISTS_TOOL_NAME } from '../tools/lists.js';
+import { MEALS_TOOL_NAME } from '../tools/meals.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { REMINDERS_TOOL_NAME } from '../tools/reminders.js';
 import { TRAINING_READ_TOOL_NAME } from '../tools/trainingRead.js';
@@ -23,9 +24,10 @@ export function briefingPrompt(day: string): string {
   return [
     `Le propriétaire ouvre son briefing du matin : rédige le briefing du ${formatFrenchDate(day)} (${day}), pour préparer sa journée.`,
     "Pour ce briefing, ces consignes priment sur les consignes générales (la forme de la réponse, ce qu'il faut lire d'abord) ; si un outil nommé ici ne t'est pas proposé, omets sa rubrique.",
-    `Lis d'abord ses données de ce jour-là : son agenda avec ${CALENDAR_EVENTS_TOOL_NAME} (from et to ${day}), sa séance avec ${TRAINING_READ_TOOL_NAME} (part week), ses rappels avec ${REMINDERS_TOOL_NAME} (action list ; garde seulement ceux qui sonnent ce jour-là) et sa liste « ${TODO_LIST_NAME} » avec ${LISTS_TOOL_NAME} (action read, list « ${TODO_LIST_NAME} » ; garde seulement ses éléments à faire, et ne lis aucune autre liste : elles ne vont pas dans le briefing).`,
+    `Lis d'abord ses données de ce jour-là : son agenda avec ${CALENDAR_EVENTS_TOOL_NAME} (from et to ${day}), sa séance avec ${TRAINING_READ_TOOL_NAME} (part week), ses rappels avec ${REMINDERS_TOOL_NAME} (action list ; garde seulement ceux qui sonnent ce jour-là), sa liste « ${TODO_LIST_NAME} » avec ${LISTS_TOOL_NAME} (action read, list « ${TODO_LIST_NAME} » ; garde seulement ses éléments à faire, et ne lis aucune autre liste : elles ne vont pas dans le briefing) et ses repas avec ${MEALS_TOOL_NAME} (action read, start ${day}).`,
     `Cherche la météo de ce jour-là avec ${WEB_SEARCH_TOOL_NAME} pour la ville de sa fiche mémoire.`,
-    'Écris une ligne par rubrique, son nom en gras (**Météo**, **Agenda**, **Séance**, **Rappels**, **Listes**), et omets les rubriques vides.',
+    'Écris une ligne par rubrique, son nom en gras (**Météo**, **Agenda**, **Séance**, **Repas**, **Rappels**, **Listes**), et omets les rubriques vides.',
+    "La rubrique **Repas** donne le midi et le soir de ce jour-là, puis, s'il y en a, une phrase sur ce qui se prépare à l'avance pour ce jour-là ou le lendemain (advancePrep), sans rien inventer (« Pense à mettre les pois chiches à tremper ce soir pour demain midi. »).",
     "Ajoute ensuite 1 ou 2 conseils en texte simple, seulement s'ils sont utiles (« Pluie à midi : ta course passe mieux ce soir. »).",
     `Si sa fiche mémoire ne donne pas sa ville, omets la météo et demande-la à la fin (« Dis-moi ta ville et je te donnerai la météo chaque matin. ») ; quand il te la donne, retiens-la avec ${MEMORY_TOOL_NAME}.`,
     "Si son agenda Google est déconnecté, omets la rubrique Agenda et dis-le en une phrase ; si la recherche web échoue, omets la météo. Aucune autre erreur n'empêche le briefing.",

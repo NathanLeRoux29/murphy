@@ -1,12 +1,12 @@
 import {
-  calendarDaySchema,
-  daysBetween,
   DEFAULT_MEAL_SETTINGS,
+  leftoversInReach,
   MAX_MEAL_TEXT_LENGTH,
   MAX_RECIPE_SERVINGS,
   MEAL_LEFTOVERS_DAYS,
-  mealSchema,
+  mealServingsSchema,
   mealSettingsSchema,
+  mealSlotKeySchema,
   mealSlotPutRequestSchema,
   MIN_RECIPE_SERVINGS,
   weekDays,
@@ -78,16 +78,6 @@ function checked<T>(schema: z.ZodType<T>, value: unknown, message: string): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new MealError('invalid', message);
   return parsed.data;
-}
-
-const slotKeySchema = z.object({ date: calendarDaySchema, meal: mealSchema });
-const servingsSchema = z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS);
-
-/** Whether a slot on `date`, `meal` may hold leftovers of `origin`: 1 to 3 days after, or its dinner. */
-function leftoversInReach(origin: SlotRow, date: string, meal: Meal): boolean {
-  const days = daysBetween(origin.date, date);
-  if (days === 0) return origin.meal === 'lunch' && meal === 'dinner';
-  return days >= 1 && days <= MEAL_LEFTOVERS_DAYS;
 }
 
 export interface MealStore {
@@ -277,7 +267,7 @@ export function createMealStore(
       return row === undefined ? undefined : slotOf(row);
     },
     put(date, meal, content, options = {}) {
-      const key = checked(slotKeySchema, { date, meal }, INVALID_DAY);
+      const key = checked(mealSlotKeySchema, { date, meal }, INVALID_DAY);
       const body = checked(mealSlotPutRequestSchema, content, INVALID_SLOT);
       const written = db.transaction(() => {
         const existing = findRow(key.date, key.meal);
@@ -319,7 +309,9 @@ export function createMealStore(
           if (origin.leftoversOf !== null) {
             throw new MealError('leftovers_of_leftovers', LEFTOVERS_OF_LEFTOVERS);
           }
-          if (!leftoversInReach(origin, key.date, key.meal)) {
+          if (
+            !leftoversInReach({ date: origin.date, meal: origin.meal as Meal }, key.date, key.meal)
+          ) {
             throw new MealError('leftovers_too_far', LEFTOVERS_TOO_FAR);
           }
           const servings = body.servings ?? defaultServings;
@@ -333,8 +325,8 @@ export function createMealStore(
       return slotOf(written.row);
     },
     setServings(date, meal, servings) {
-      const key = checked(slotKeySchema, { date, meal }, INVALID_DAY);
-      const count = checked(servingsSchema, servings, INVALID_SERVINGS);
+      const key = checked(mealSlotKeySchema, { date, meal }, INVALID_DAY);
+      const count = checked(mealServingsSchema, servings, INVALID_SERVINGS);
       const row = db.transaction(() => {
         const existing = requireRow(key.date, key.meal);
         if (existing.text !== null) throw new MealError('no_servings', NO_SERVINGS);
@@ -350,7 +342,7 @@ export function createMealStore(
       return slotOf(row);
     },
     clear(date, meal, withLeftovers) {
-      const key = checked(slotKeySchema, { date, meal }, INVALID_DAY);
+      const key = checked(mealSlotKeySchema, { date, meal }, INVALID_DAY);
       const removed = db.transaction(() => {
         const existing = findRow(key.date, key.meal);
         if (existing === undefined) return false;

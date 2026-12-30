@@ -186,7 +186,7 @@ describe('createProductionTools', () => {
     ]);
   });
 
-  it('adds the three tools of the notebook of recipes, after the training, when given their services', () => {
+  it('adds the tools of the notebook of recipes and of the week of meals, after the training, when given their services', () => {
     const recipes = {
       reader: fakeRecipeReader().reader,
       photos: { save: vi.fn(), removeRecipe: vi.fn() },
@@ -200,12 +200,14 @@ describe('createProductionTools', () => {
       'recipes',
       'recipes_save',
       'recipes_delete',
+      'meals',
+      'meals_plan',
     ]);
-    expect(
-      createProductionTools({})
-        .all()
-        .map((tool) => tool.name),
-    ).not.toContain('recipes');
+    const without = createProductionTools({})
+      .all()
+      .map((tool) => tool.name);
+    expect(without).not.toContain('recipes');
+    expect(without).not.toContain('meals');
   });
 
   it('adds the web tools when they are given their services, and runs them on them', async () => {

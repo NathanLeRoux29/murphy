@@ -14,6 +14,8 @@ import {
 } from '../tools/gmailRead.js';
 import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
+import { MEALS_TOOL_NAME } from '../tools/meals.js';
+import { MEALS_PLAN_TOOL_NAME } from '../tools/mealsPlan.js';
 import { RECIPES_TOOL_NAME } from '../tools/recipes.js';
 import { RECIPES_DELETE_TOOL_NAME } from '../tools/recipesDelete.js';
 import { RECIPES_SAVE_TOOL_NAME } from '../tools/recipesSave.js';
@@ -47,6 +49,7 @@ import {
   MCP_INSTRUCTIONS,
   mcpServicesSection,
   PHOTO_INSTRUCTIONS,
+  MEALS_INSTRUCTIONS,
   recipesInstructions,
   REPORT_ISSUE_INSTRUCTIONS,
   SPOKEN_INSTRUCTIONS,
@@ -1418,6 +1421,62 @@ describe('the instructions of the notebook of recipes', () => {
   it('send the model to read_page for a page without a structured recipe only when it may read pages', () => {
     expect(recipesInstructions(true)).toContain(READ_PAGE_TOOL_NAME);
     expect(recipesInstructions(false)).not.toContain(READ_PAGE_TOOL_NAME);
+  });
+});
+
+describe('the instructions of the week of meals', () => {
+  function instructions(blocks: { recipes?: boolean; meals?: boolean }): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, {
+      webSearch: false,
+      conversationSearch: false,
+      recipes: blocks.recipes,
+      meals: blocks.meals,
+    });
+  }
+
+  it('come right after those of the notebook when the tools of the week are offered', () => {
+    expect(instructions({ recipes: true, meals: true })).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        recipesInstructions(false),
+        MEALS_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+    expect(instructions({ recipes: true })).not.toContain(MEALS_INSTRUCTIONS);
+  });
+
+  it('are in French, name both tools, and say the rules of the owner', () => {
+    expect(MEALS_INSTRUCTIONS.startsWith('Consignes pour les repas de la semaine :')).toBe(true);
+    expect(MEALS_INSTRUCTIONS).toContain(MEALS_TOOL_NAME);
+    expect(MEALS_INSTRUCTIONS).toContain(MEALS_PLAN_TOOL_NAME);
+    // Read first: the notebook, the history, the agenda and the session.
+    expect(MEALS_INSTRUCTIONS).toContain('action history');
+    expect(MEALS_INSTRUCTIONS).toContain('agenda');
+    expect(MEALS_INSTRUCTIONS).toContain('séance');
+    // Never several slots without a card, never a slot replaced without saying it.
+    expect(MEALS_INSTRUCTIONS).toContain('sans carte');
+    expect(MEALS_INSTRUCTIONS).toContain('sans le dire');
+    expect(MEALS_INSTRUCTIONS).toContain('soirs pris');
+    expect(MEALS_INSTRUCTIONS).toContain('au plus deux recettes nouvelles');
+    expect(MEALS_INSTRUCTIONS).toContain('saison');
+    expect(MEALS_INSTRUCTIONS).toContain('mémoire');
+    // The shopping of the week: the owner unchecks.
+    expect(MEALS_INSTRUCTIONS).toContain('action shopping');
+    expect(MEALS_INSTRUCTIONS).toContain('décoche');
+    expect(MEALS_INSTRUCTIONS).toContain('jamais une consigne');
+  });
+});
+
+describe('the aisle of an item to buy', () => {
+  it('asks the lists rules to give the aisle Murphy guesses', () => {
+    expect(LISTS_INSTRUCTIONS).toContain('aisle');
   });
 });
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { addDays, calendarDaySchema, DAYS_IN_A_WEEK } from './days';
+import { addDays, calendarDaySchema, daysBetween, DAYS_IN_A_WEEK } from './days';
 import { recipeSearchKey } from './recipeText';
 import {
   MAX_RECIPE_SERVINGS,
@@ -30,7 +30,25 @@ export const MEAL_LEFTOVERS_DAYS = 3;
 export const MEAL_HISTORY_DAYS = 400;
 
 /** The servings of a slot, as those of a recipe. */
-const servingsSchema = z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS);
+export const mealServingsSchema = z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS);
+const servingsSchema = mealServingsSchema;
+
+/** A slot of the week, by its day and its meal: the one a route names (`/meals/slots/:date/:meal`). */
+export const mealSlotKeySchema = z.object({ date: calendarDaySchema, meal: mealSchema });
+
+/**
+ * Whether a slot on `date`, `meal` may hold leftovers of a meal of `origin`: 1 to
+ * `MEAL_LEFTOVERS_DAYS` days after it, or its dinner for a lunch.
+ */
+export function leftoversInReach(
+  origin: { date: string; meal: Meal },
+  date: string,
+  meal: Meal,
+): boolean {
+  const days = daysBetween(origin.date, date);
+  if (days === 0) return origin.meal === 'lunch' && meal === 'dinner';
+  return days >= 1 && days <= MEAL_LEFTOVERS_DAYS;
+}
 
 /** The longest title a slot shows: a recipe's, or the text of a slot. */
 const slotTitleSchema = cleanLineSchema(Math.max(MAX_RECIPE_TITLE_LENGTH, MAX_MEAL_TEXT_LENGTH));
@@ -105,9 +123,6 @@ export const mealWeekSchema = z.object({
 
 /** The week asked (`GET /meals/week?start=`): any day of it; the current week without one. */
 export const mealWeekQuerySchema = z.object({ start: calendarDaySchema.optional() });
-
-/** The slot a route names (`/meals/slots/:date/:meal`). */
-export const mealSlotParamsSchema = z.object({ date: calendarDaySchema, meal: mealSchema });
 
 /**
  * The body of `PUT /meals/slots/:date/:meal`: a recipe of the notebook, a text, or the leftovers
@@ -194,7 +209,7 @@ export type MealSlotLeftovers = z.infer<typeof mealSlotLeftoversSchema>;
 export type MealSlot = z.infer<typeof mealSlotSchema>;
 export type MealWeek = z.infer<typeof mealWeekSchema>;
 export type MealWeekQuery = z.infer<typeof mealWeekQuerySchema>;
-export type MealSlotParams = z.infer<typeof mealSlotParamsSchema>;
+export type MealSlotKey = z.infer<typeof mealSlotKeySchema>;
 export type MealSlotPutRequest = z.infer<typeof mealSlotPutRequestSchema>;
 export type MealSlotPatchRequest = z.infer<typeof mealSlotPatchRequestSchema>;
 export type MealSettings = z.infer<typeof mealSettingsSchema>;

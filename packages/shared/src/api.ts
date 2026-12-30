@@ -6,6 +6,7 @@ import { documentSchema, MAX_ATTACHMENTS_PER_MESSAGE } from './documents';
 import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
+import { mealToolResultSchema } from './mealCards';
 import { recipeToolResultSchema } from './recipeCards';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
@@ -40,14 +41,16 @@ export const activityEntrySchema = z.object({
    * read — one a newer server saved, say. Like `memory`, the bubble survives it. `reminder` and
    * `timer` keep the cards of the reminders and the timers (`reminderToolResultSchema`,
    * `timerToolResultSchema`) the same way, `mail` the card of the mails Murphy shows
-   * (`mailCardResultSchema`), and `recipe` the card of Murphy's tool of the notebook of recipes
-   * (`recipeToolResultSchema`).
+   * (`mailCardResultSchema`), `recipe` the card of Murphy's tool of the notebook of recipes
+   * (`recipeToolResultSchema`), and `meal` the card of Murphy's tool of the week of meals
+   * (`mealToolResultSchema`).
    */
   list: listToolResultSchema.optional().catch(undefined),
   reminder: reminderToolResultSchema.optional().catch(undefined),
   timer: timerToolResultSchema.optional().catch(undefined),
   mail: mailCardResultSchema.optional().catch(undefined),
   recipe: recipeToolResultSchema.optional().catch(undefined),
+  meal: mealToolResultSchema.optional().catch(undefined),
   /**
    * A short line under the bubble: the arguments of a tool of a service, in one line (« query :
    * vélo »). Read with tolerance: one this version cannot read reads as none.

@@ -92,7 +92,7 @@ const ADDRESS_FOR_OWNER = "Murphy ne peut pas ouvrir cette adresse : envoie-la-l
 const TOO_LONG_FOR_OWNER = 'Cette adresse est trop longue pour le carnet.';
 const UNREADABLE_FOR_OWNER = "La page n'a pas pu être lue. Réessaie dans un instant.";
 const NOT_IN_PAGE_FOR_OWNER = 'Cette page ne contient pas de recette rangée.';
-const FULL_FOR_OWNER = `Le carnet est plein (${String(MAX_RECIPES)} recettes) : supprime d'abord une recette.`;
+export const FULL_FOR_OWNER = `Le carnet est plein (${String(MAX_RECIPES)} recettes) : supprime d'abord une recette.`;
 const INVALID_FOR_OWNER = 'Cette recette ne peut pas entrer dans le carnet.';
 
 /** The key the server arguments live under: the model never sends it. */
@@ -135,7 +135,7 @@ const ingredientDraftSchema = z.object({
 });
 
 /** A recipe as the model writes it: its steps as texts, whose durations the server reads. */
-const recipeDraftSchema = z.object({
+export const recipeDraftSchema = z.object({
   title: z.string(),
   servings: z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS).nullish(),
   prepMinutes: minutesSchema,
@@ -258,8 +258,12 @@ function invalidRecipe(error: z.ZodError): ProposalRefusal {
   );
 }
 
-/** The content of a recipe the model wrote, its steps timed, what it left out filled. */
-function contentOf(draft: NonNullable<ModelArgs['recipe']>): RecipeContent {
+/**
+ * The content of a recipe the model wrote, its steps timed, what it left out filled; refused
+ * (`ProposalRefusal`) when the notebook would not take it. `meals_plan` puts its new recipes in
+ * shape with it too.
+ */
+export function draftContent(draft: z.output<typeof recipeDraftSchema>): RecipeContent {
   const parsed = recipeContentSchema.safeParse({
     title: draft.title,
     servings: draft.servings ?? DEFAULT_SERVINGS,
@@ -352,7 +356,7 @@ async function collectTarget(
   }
   let target: Omit<Target, 'duplicate' | 'twins'>;
   if (fromDraft) {
-    const recipe = contentOf(draft);
+    const recipe = draftContent(draft);
     const source: RecipeSource =
       origin === 'page'
         ? linkSource(allowedAddress(sourceUrl, context, storedSourceUrls))

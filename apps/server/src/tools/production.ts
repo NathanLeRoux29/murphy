@@ -23,6 +23,8 @@ import { createListsTool } from './lists.js';
 import { createListsDeleteTool } from './listsDelete.js';
 import { createMemoryTool } from './memory.js';
 import { createReadPageTool } from './readPage.js';
+import { createMealsTool } from './meals.js';
+import { createMealsPlanTool } from './mealsPlan.js';
 import { createRecipesTool } from './recipes.js';
 import { createRecipesDeleteTool } from './recipesDelete.js';
 import { createRecipesSaveTool } from './recipesSave.js';
@@ -121,12 +123,15 @@ export function createProductionTools({
     createTrainingLogTool(),
     createTrainingPainTool(),
     // The notebook of recipes (#585): a recipe kept may cite a page under the rules of read_page.
+    // The week of meals (#599) goes with it: its slots hold the recipes of the notebook.
     ...(recipes === undefined
       ? []
       : [
           createRecipesTool(),
           createRecipesSaveTool({ ...recipes, storedSourceUrls }),
           createRecipesDeleteTool(recipes),
+          createMealsTool(),
+          createMealsPlanTool(),
         ]),
     ...(calendar === undefined
       ? []

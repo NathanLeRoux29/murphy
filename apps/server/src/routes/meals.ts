@@ -1,27 +1,21 @@
 import {
   addDays,
-  calendarDaySchema,
-  DAYS_IN_A_WEEK,
   MAX_LIST_ITEMS_PER_LIST,
   MEAL_HISTORY_DAYS,
   mealSettingsSchema,
   mealShoppingAddRequestSchema,
   mealShoppingQuerySchema,
   mealSlotDeleteQuerySchema,
-  mealSlotParamsSchema,
+  mealSlotKeySchema,
   mealSlotPatchRequestSchema,
   mealSlotPutRequestSchema,
   mealWeekQuerySchema,
-  pantryStaple,
-  shoppingNeeds,
-  weekStart,
   type MealSettings,
   type MealShoppingAddResponse,
   type MealShoppingResponse,
   type MealSlot,
-  type MealSlotParams,
+  type MealSlotKey,
   type MealWeek,
-  type Recipe,
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
 import type { Db } from '../db/client.js';
@@ -36,7 +30,12 @@ import {
 } from '../db/meals.js';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
 import { addShoppingItems } from '../meals/shopping.js';
-import { localDateTime, serverTimeZone } from '../tools/date.js';
+import {
+  mealsToday,
+  mondayOf as calendarMonday,
+  slotInReach,
+  weekShopping,
+} from '../meals/week.js';
 import { listHttpError } from './lists.js';
 
 interface MealRoutesOptions {
@@ -75,29 +74,24 @@ function write<T>(fn: () => T): T {
   }
 }
 
-/** Today, in the time zone of the server: the days of the meals are read in it. */
-function today(db: Db): string {
-  return localDateTime(new Date(db.now()), serverTimeZone()).day;
-}
-
 /**
  * The erasure of the slots older than `MEAL_HISTORY_DAYS` (#598), run at the start of the server:
  * the history Murphy reads to vary the meals goes no further back.
  */
 export function purgeOldMeals(db: Db): void {
-  db.meals.purge(addDays(today(db), -MEAL_HISTORY_DAYS));
+  db.meals.purge(addDays(mealsToday(db), -MEAL_HISTORY_DAYS));
 }
 
 /** The Monday of the week of `day`, refused when it falls before the first day of the calendar. */
 function mondayOf(day: string): string {
-  const monday = weekStart(day);
-  if (!calendarDaySchema.safeParse(monday).success) throw invalidRequest(INVALID_WEEK_DAY);
+  const monday = calendarMonday(day);
+  if (monday === undefined) throw invalidRequest(INVALID_WEEK_DAY);
   return monday;
 }
 
 /** The slot of the route, or the refusal of a day or a meal it cannot read. */
-function slotParams(params: unknown): MealSlotParams {
-  const parsed = mealSlotParamsSchema.safeParse(params);
+function slotParams(params: unknown): MealSlotKey {
+  const parsed = mealSlotKeySchema.safeParse(params);
   if (!parsed.success) throw invalidRequest(INVALID_DAY);
   return parsed.data;
 }
@@ -113,17 +107,13 @@ export const mealRoutes: FastifyPluginCallback<MealRoutesOptions> = (app, { db }
   app.get('/meals/week', (request): MealWeek => {
     const query = mealWeekQuerySchema.safeParse(request.query);
     if (!query.success) throw invalidRequest(INVALID_WEEK_DAY);
-    return db.meals.week(mondayOf(query.data.start ?? today(db)));
+    return db.meals.week(mondayOf(query.data.start ?? mealsToday(db)));
   });
 
   app.put('/meals/slots/:date/:meal', (request): MealSlot => {
     const { date, meal } = slotParams(request.params);
-    const current = today(db);
     // Up to the Sunday of next week, as the app shows; no further back than the history.
-    const last = addDays(weekStart(current), 2 * DAYS_IN_A_WEEK - 1);
-    if (date > last || date < addDays(current, -MEAL_HISTORY_DAYS)) {
-      throw invalidRequest(OUT_OF_REACH);
-    }
+    if (!slotInReach(date, mealsToday(db))) throw invalidRequest(OUT_OF_REACH);
     const body = mealSlotPutRequestSchema.safeParse(request.body);
     if (!body.success) throw invalidRequest(INVALID_SLOT);
     return write(() =>
@@ -149,20 +139,8 @@ export const mealRoutes: FastifyPluginCallback<MealRoutesOptions> = (app, { db }
   app.get('/meals/shopping', (request): MealShoppingResponse => {
     const query = mealShoppingQuerySchema.safeParse(request.query);
     if (!query.success) throw invalidRequest(INVALID_WEEK_DAY);
-    const current = today(db);
-    const start = mondayOf(query.data.start ?? current);
-    const asked = query.data.from ?? current;
-    const from = asked < start ? start : asked;
-    const { slots } = db.meals.week(start);
-    const counted = slots.filter((slot) => slot.recipe !== null && slot.date >= from);
-    const recipes = [...new Set(counted.flatMap((slot) => slot.recipe?.id ?? []))]
-      .map((id) => db.recipes.get(id))
-      .filter((recipe): recipe is Recipe => recipe !== undefined);
-    const needs = shoppingNeeds(slots, recipes, from).map((need) => ({
-      ...need,
-      staple: pantryStaple(need),
-    }));
-    return { start, from, meals: counted.length, needs };
+    const current = mealsToday(db);
+    return weekShopping(db, mondayOf(query.data.start ?? current), query.data.from ?? current);
   });
 
   app.post('/meals/shopping', (request): MealShoppingAddResponse => {

@@ -345,6 +345,8 @@ describe('startServer', { timeout: 20_000 }, () => {
         'recipes',
         'recipes_save',
         'recipes_delete',
+        'meals',
+        'meals_plan',
       ]);
     });
 
@@ -431,6 +433,8 @@ describe('startServer', { timeout: 20_000 }, () => {
         'recipes',
         'recipes_save',
         'recipes_delete',
+        'meals',
+        'meals_plan',
         'web_search',
         'read_page',
       ]);
@@ -471,6 +475,8 @@ describe('startServer', { timeout: 20_000 }, () => {
         'recipes',
         'recipes_save',
         'recipes_delete',
+        'meals',
+        'meals_plan',
       ]);
       expect(createPageReader).not.toHaveBeenCalled();
     });

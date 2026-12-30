@@ -537,6 +537,8 @@ describe('startE2eServer', { timeout: 20_000 }, () => {
       'recipes',
       'recipes_save',
       'recipes_delete',
+      'meals',
+      'meals_plan',
       'calendar_events',
       CALENDAR_CREATE_TOOL_NAME,
       CALENDAR_UPDATE_TOOL_NAME,

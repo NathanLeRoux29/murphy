@@ -138,6 +138,8 @@ const listCardItemSchema = z.object({
   id: z.uuid(),
   text: listItemTextSchema,
   checked: z.boolean().optional(),
+  /** The aisle of an item added with one (#599): the card of an addition shows it. */
+  aisle: aisleSchema.optional(),
 });
 
 /**

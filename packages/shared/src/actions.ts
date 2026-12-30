@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { calendarCardSchema } from './calendar';
 import { displayTextSchema, toolNameSchema } from './display';
 import { mailCardSchema } from './mailActionCards';
+import { mealActionCardSchema } from './mealCards';
 import { mcpCardSchema, mcpServiceErrorSchema } from './mcp';
 import { readEach } from './readEach';
 import { recipeActionCardSchema } from './recipeCards';
@@ -59,8 +60,9 @@ const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
  * owner's agenda comes with `calendar`, the part of the card that says what will change (a
  * `calendarCardSchema`); an app that does not know it reads the detail alone, which stays
  * complete. A write of the training comes with `training`, the same way (a `trainingCardSchema`),
- * a write in Gmail with `mail` (a `mailCardSchema`), and a write in the notebook of recipes with
- * `recipe` (a `recipeActionCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
+ * a write in Gmail with `mail` (a `mailCardSchema`), a write in the notebook of recipes with
+ * `recipe` (a `recipeActionCardSchema`), and a write in the week of meals with `meal` (a
+ * `mealActionCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
  */
 export const actionProposalSchema = z.object({
   title: displayTextSchema,
@@ -72,6 +74,8 @@ export const actionProposalSchema = z.object({
   mcp: mcpCardSchema.optional(),
   /** The card of a write in the notebook of recipes, `recipeActionCardSchema`. */
   recipe: recipeActionCardSchema.optional(),
+  /** The card of a write in the week of meals, `mealActionCardSchema`. */
+  meal: mealActionCardSchema.optional(),
 });
 
 /**
@@ -84,6 +88,7 @@ const actionProposalReadSchema = actionProposalSchema.extend({
   mail: mailCardSchema.optional().catch(undefined),
   mcp: mcpCardSchema.optional().catch(undefined),
   recipe: recipeActionCardSchema.optional().catch(undefined),
+  meal: mealActionCardSchema.optional().catch(undefined),
 });
 
 /**

@@ -23,6 +23,7 @@ import { CALENDAR_EVENTS_TOOL_NAME } from '../tools/calendarEvents.js';
 import { GMAIL_SEND_TOOL_NAME } from '../tools/gmailWrite.js';
 import { DOCUMENTS_TOOL_NAME } from '../tools/documents.js';
 import { gmailOffered, isGmailTool } from '../tools/gmailCommon.js';
+import { MEALS_TOOL_NAME } from '../tools/meals.js';
 import { RECIPES_TOOL_NAME } from '../tools/recipes.js';
 import { REPORT_ISSUE_TOOL_NAME } from '../tools/reportIssue.js';
 import { SEARCH_CONVERSATIONS_TOOL_NAME } from '../tools/searchConversations.js';
@@ -635,6 +636,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             offered(TRAINING_READ_TOOL_NAME) &&
             (heldTraining.every((name) => shown.has(name)) || 'read'),
           recipes: offered(RECIPES_TOOL_NAME),
+          meals: offered(MEALS_TOOL_NAME),
           // Their rules once a tool of a service is offered, or a service cannot be reached.
           mcp:
             external.length > 0 || services.some(({ state }) => state !== 'connected')
@@ -701,6 +703,7 @@ export async function streamAssistantReply(context: ReplyContext): Promise<void>
             ...(chunk.timer === undefined ? {} : { timer: chunk.timer }),
             ...(chunk.mail === undefined ? {} : { mail: chunk.mail }),
             ...(chunk.recipe === undefined ? {} : { recipe: chunk.recipe }),
+            ...(chunk.meal === undefined ? {} : { meal: chunk.meal }),
           };
           const detail = activity.detailOf(toolCallId);
           const label = activity.finish(toolCallId, chunk.label, state, cards);
