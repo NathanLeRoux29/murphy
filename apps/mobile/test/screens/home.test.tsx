@@ -533,8 +533,6 @@ describe('ouverture de l’appli', () => {
       'GET /training/program',
       'GET /training/profile',
       'GET /briefing/settings',
-      // Les notifications de la Cuisine (#602).
-      'GET /meals/settings',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
       // L'interrupteur des notifications des mails importants (#443).
@@ -543,6 +541,8 @@ describe('ouverture de l’appli', () => {
       'GET /app/latest',
       'GET /reminders',
       'GET /timers',
+      // Les notifications de la Cuisine (#602), derrière le verrou de la synchronisation des rappels.
+      'GET /meals/settings',
     ]);
   });
 
@@ -763,8 +763,6 @@ describe('premier envoi', () => {
       'GET /training/profile',
       // Le briefing du matin (#385) suit ses réglages.
       'GET /briefing/settings',
-      // Les notifications de la Cuisine (#602).
-      'GET /meals/settings',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
       // L'interrupteur des notifications des mails importants (#443).
@@ -774,6 +772,8 @@ describe('premier envoi', () => {
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
+      // Les notifications de la Cuisine (#602), derrière le verrou de la synchronisation des rappels.
+      'GET /meals/settings',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
@@ -894,8 +894,6 @@ describe('échec de la création', () => {
       'GET /training/program',
       'GET /training/profile',
       'GET /briefing/settings',
-      // Les notifications de la Cuisine (#602).
-      'GET /meals/settings',
       // Le micro de la barre de saisie suit les services vocaux du serveur (#413).
       'GET /voice',
       // L'interrupteur des notifications des mails importants (#443).
@@ -904,6 +902,8 @@ describe('échec de la création', () => {
       'GET /app/latest',
       'GET /reminders',
       'GET /timers',
+      // Les notifications de la Cuisine (#602), derrière le verrou de la synchronisation des rappels.
+      'GET /meals/settings',
       'POST /conversations',
     ]);
   });
