@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cuisine C — frigo et placard : maquette</title>
+<!-- Maquette de l'étape Cuisine, sous-étape C (frigo et placard), issue #615, validée par le propriétaire le 2026-12-30.
+     Décidé le 2026-12-30 : onglet Placard dans la page Cuisine, rangé Frigo / Congélateur / Placard ; quantité et date
+     limite facultatives ; rempli par les courses cochées, Murphy, une photo (carte) et à la main ; sert à « Faire les
+     courses », à la fin du mode cuisine, aux idées de Murphy et au briefing ; produits de base jamais suivis.
+     Aucune requête externe : police du système, icônes Lucide (ISC) en SVG. Couleurs d'après apps/mobile/src/theme.ts.
+     Produits et contenus inventés. -->
+<style>
+:root{color-scheme:dark;--bg:#000;--page:#050505;--surface:#0A0A0A;--bubble:#1A1A1A;--line:#1A1A1A;--line2:#262626;--ink:#EDEDED;--strong:#FFF;--muted:#A1A1A1;--accent:#A78BFA;--accent-dim:#2A2140;--face:#2E1065;--danger:#F87171;--bad-bg:#2A0F0F;--bad-soft:#FCA5A5;--bad-line:#4A1D1D;--bad-line2:#5A2323;--ok:#86EFAC;--ok-bg:#052E16;--warn:#FCD34D;--warn-bg:#2A2206}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--page);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(24px,4vw,56px) max(4vw,16px);max-width:1320px}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;color:var(--strong);font-weight:800}
+h2{font-size:clamp(22px,2.6vw,30px);margin:64px 0 6px;color:var(--strong)}
+h3{font-size:19px;margin:0 0 4px;color:var(--strong)}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+.lead b{color:var(--ink)}
+.toc{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0 0;padding:0;list-style:none}
+.toc a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line2);border-radius:999px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:600}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:28px;margin-top:24px}
+.tag{display:inline-block;font-size:12px;font-weight:700;color:#000;background:var(--accent);border-radius:6px;padding:1px 8px;margin-left:8px;vertical-align:2px}
+.note{font-size:13px;color:var(--muted);margin:10px 0 0;max-width:400px}
+.note b{color:var(--ink)}
+.phone{width:340px;max-width:100%;background:var(--bg);border-radius:26px;box-shadow:0 0 0 1px #ffffff1f;padding:18px 16px;min-height:640px;display:flex;flex-direction:column;gap:10px;position:relative;overflow:hidden}
+.i{width:1em;height:1em;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:inline-block;vertical-align:-.125em;flex:none}
+.top{display:flex;align-items:center;gap:10px;min-height:44px}
+.top .t{font-size:16px;font-weight:800;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.top .ic{width:44px;height:44px;display:grid;place-items:center;color:var(--ink);flex:none}
+.top .ic .i{width:20px;height:20px}
+.top .right{margin-left:auto}
+/* menu des outils (ToolsDrawer.tsx) */
+.drawer{background:var(--surface);margin:-18px -16px;padding:18px 12px;min-height:640px;display:flex;flex-direction:column;gap:2px;width:100%}
+.dh{padding:4px 12px 12px;font-weight:800;font-size:20px;color:var(--strong)}
+.entry{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 12px;border-radius:10px;color:var(--ink);font-size:16px;font-weight:600}
+.entry .i{width:20px;height:20px;color:var(--muted)}
+.entry .ct{margin-left:auto;color:var(--muted);font-weight:400;font-size:13px}
+.entry.new{background:#120e1f;box-shadow:inset 0 0 0 1px #3b2f5c}
+.entry.new .i{color:var(--accent)}
+/* page Cuisine */
+.search{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--muted);font-size:15px}
+.search .i{width:18px;height:18px}
+.chips{display:flex;gap:6px;overflow:hidden;flex-wrap:nowrap}
+.chip{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;font-size:13px;font-weight:600;color:var(--ink)}
+.chip.on{background:var(--accent-dim);border-color:#3b2f5c;color:var(--accent)}
+.chip .i{width:14px;height:14px}
+.rc{display:flex;gap:12px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--surface);min-height:76px}
+.ph{width:60px;height:60px;border-radius:8px;flex:none;display:grid;place-items:center;color:#0008}
+.ph .i{width:24px;height:24px}
+.ph.a{background:linear-gradient(135deg,#d97706,#facc15)}
+.ph.b{background:linear-gradient(135deg,#fde68a,#b45309)}
+.ph.c{background:linear-gradient(135deg,#16a34a,#a3e635)}
+.ph.d{background:linear-gradient(135deg,#f9a8d4,#fef3c7)}
+.ph.none{background:var(--bubble);color:var(--muted)}
+.rc .tx{flex:1;min-width:0}
+.rc .n{font-size:16px;font-weight:700;color:var(--strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rc .m{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-top:2px;flex-wrap:wrap}
+.rc .m .i{width:13px;height:13px}
+.rc .m span{display:inline-flex;align-items:center;gap:4px}
+.stars{color:var(--warn);letter-spacing:1px;font-size:13px}
+.again{color:var(--accent);font-weight:600}
+.fab{position:absolute;right:16px;bottom:18px;width:56px;height:56px;border-radius:16px;background:#fff;color:#000;display:grid;place-items:center;box-shadow:0 4px 16px #0008}
+.fab .i{width:24px;height:24px}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;color:var(--muted);padding:20px}
+.empty .i{width:40px;height:40px;color:var(--accent)}
+.empty b{color:var(--strong);font-size:17px}
+/* recette */
+.hero{height:150px;border-radius:12px;margin:0 -4px;display:flex;align-items:flex-end;justify-content:flex-end;padding:8px;color:#000a}
+.hero.a{background:linear-gradient(135deg,#d97706,#facc15)}
+.hero .pbtn{display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 10px;border-radius:999px;background:#000a;color:#fff;font-size:13px;font-weight:600}
+.hero .pbtn .i{width:14px;height:14px}
+.rt{font-size:22px;font-weight:800;color:var(--strong);line-height:1.2;margin:4px 0 0}
+.meta{display:flex;flex-wrap:wrap;gap:12px;font-size:14px;color:var(--muted)}
+.meta span{display:inline-flex;align-items:center;gap:5px}
+.meta .i{width:15px;height:15px}
+.src{font-size:13px;color:var(--muted)}
+.src u{color:var(--accent);text-decoration:none}
+.rate{display:flex;align-items:center;gap:8px}
+.rate .st{display:flex;gap:2px}
+.rate .st .i{width:22px;height:22px;color:var(--warn)}
+.rate .st .i.f{fill:var(--warn)}
+.rate .st .i.e{color:#5c5c5c}
+.tog{margin-left:auto;display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border-radius:999px;border:1px solid #3b2f5c;background:var(--accent-dim);color:var(--accent);font-size:13px;font-weight:700}
+.tog .i{width:14px;height:14px}
+.sect{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:700;color:var(--muted);margin-top:4px}
+.parts{display:flex;align-items:center;gap:4px}
+.parts .b{width:36px;height:36px;border:1px solid var(--line2);border-radius:8px;display:grid;place-items:center;color:var(--strong);font-size:18px;font-weight:700}
+.parts .v{min-width:70px;text-align:center;color:var(--strong);font-size:14px;font-weight:700}
+.ings{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.ings li{display:flex;gap:10px;padding:9px 12px;border-top:1px solid var(--line);font-size:15px}
+.ings li:first-child{border-top:0}
+.ings .q{width:74px;flex:none;color:var(--strong);font-weight:700;text-align:right}
+.ings .q.chg{color:var(--accent)}
+.ings .nm{color:var(--ink)}
+.ings .nm small{color:var(--muted)}
+.steps{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.steps li{display:flex;gap:10px;font-size:15px;line-height:1.45}
+.steps .k{width:24px;height:24px;border-radius:50%;background:var(--bubble);color:var(--strong);display:grid;place-items:center;font-size:13px;font-weight:700;flex:none}
+.steps .tm{display:inline-flex;align-items:center;gap:4px;color:var(--accent);font-weight:600;font-size:13px}
+.steps .tm .i{width:13px;height:13px}
+.mynote{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;font-size:14px;color:var(--ink);background:var(--surface)}
+.mynote b{display:block;font-size:12px;color:var(--muted);margin-bottom:2px}
+.cook{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;background:#fff;color:#000;font-weight:800;font-size:17px}
+.cook .i{width:20px;height:20px}
+.fade{position:relative}
+.fade::after{content:"";position:absolute;left:0;right:0;bottom:0;height:40px;background:linear-gradient(transparent,var(--bg))}
+/* mode cuisine */
+.ck{flex:1;display:flex;flex-direction:column;gap:14px}
+.prog{display:flex;gap:4px}
+.prog span{flex:1;height:4px;border-radius:2px;background:var(--line2)}
+.prog span.on{background:var(--accent)}
+.ckn{font-size:14px;font-weight:700;color:var(--muted)}
+.ckt{font-size:26px;line-height:1.3;color:var(--strong);font-weight:600}
+.ckt b{color:var(--accent)}
+.ckuse{border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:15px;background:var(--surface)}
+.ckuse b{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.tbtn{display:flex;align-items:center;justify-content:center;gap:8px;min-height:52px;border-radius:12px;border:1px solid #3b2f5c;background:var(--accent-dim);color:var(--accent);font-weight:700;font-size:17px}
+.tbtn .i{width:20px;height:20px}
+.trun{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 14px;border-radius:12px;background:var(--accent-dim);border:1px solid #3b2f5c;color:var(--strong)}
+.trun .big{font-size:24px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--accent)}
+.trun .i{width:18px;height:18px;color:var(--accent)}
+.trun .x{margin-left:auto;color:var(--muted);font-size:14px;font-weight:600}
+.cknav{margin-top:auto;display:flex;gap:10px}
+.cknav div{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:56px;border-radius:12px;font-weight:700;font-size:17px}
+.cknav .pv{border:1px solid var(--line2);color:var(--strong)}
+.cknav .nx{background:#fff;color:#000}
+.cknav .i{width:20px;height:20px}
+.voice{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border-radius:12px;background:var(--surface);border:1px solid var(--line2);font-size:14px;color:var(--muted)}
+.voice .i{width:18px;height:18px;color:var(--accent)}
+.voice b{color:var(--strong)}
+.voice .dot{width:10px;height:10px;border-radius:50%;background:var(--danger);box-shadow:0 0 0 4px #f8717133;flex:none}
+.heard{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:6px 10px;font-size:14px;color:var(--ink)}
+.said{font-size:14px;color:var(--ink);padding:2px 4px}
+.said b{color:var(--accent)}
+/* discussion */
+.chat{display:flex;flex-direction:column;gap:8px}
+.me{align-self:flex-end;background:var(--bubble);border-radius:10px;padding:8px 12px;max-width:85%;font-size:15px;line-height:22px;color:var(--ink);overflow-wrap:anywhere}
+.reply{padding:4px 4px;display:flex;flex-direction:column;gap:8px;font-size:15px;line-height:1.45}
+.reply p{margin:0}
+.bub{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);min-height:32px}
+.bub .i{width:14px;height:14px;color:var(--accent)}
+.bub b{color:var(--ink);font-weight:600}
+.ac{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border:1px solid var(--line2);border-radius:12px;background:var(--surface)}
+.ac.danger{border-color:var(--bad-line)}
+.ac .hd{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--muted)}
+.ac .hd .i{width:16px;height:16px;color:var(--accent)}
+.ac.danger .hd .i{color:var(--danger)}
+.ac .hd.ok,.ac .hd.ok .i{color:var(--ok)}
+.ac .ttl{display:flex;gap:10px;align-items:center}
+.ac .ttl .ph{width:48px;height:48px}
+.ac .ttl b{font-size:16px;color:var(--strong);display:block}
+.ac .ttl small{font-size:13px;color:var(--muted)}
+.ac .mini{font-size:13px;color:var(--ink);line-height:1.5}
+.ac .mini b{color:var(--muted);font-weight:600}
+.ac .warnl{display:flex;gap:6px;align-items:flex-start;font-size:13px;color:var(--warn);font-weight:600}
+.ac .warnl .i{width:14px;height:14px;margin-top:3px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.bt{min-height:44px;min-width:44px;display:flex;align-items:center;justify-content:center;gap:6px;padding:0 14px;border-radius:8px;font-weight:600;font-size:16px}
+.bt.p{flex-grow:1;background:#fff;color:#000}
+.bt.s{border:1px solid var(--line2);color:var(--strong)}
+.bt.q{color:var(--muted)}
+.bt.d{flex-grow:1;background:var(--bad-bg);border:1px solid var(--bad-line2);color:var(--bad-soft)}
+.bt .i{width:16px;height:16px}
+.composer{margin-top:auto;display:flex;align-items:center;gap:8px;padding:8px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);color:var(--muted);font-size:15px;min-height:60px}
+.composer .i{width:22px;height:22px;color:var(--ink)}
+.composer span{flex:1}
+.thumb{align-self:flex-end;width:150px;height:110px;border-radius:10px;background:repeating-linear-gradient(0deg,#e7dcc6 0 14px,#d8ccb3 14px 15px);position:relative}
+.thumb::after{content:"Gâteau de mamie — 3 œufs, 100 g de sucre…";position:absolute;inset:10px;font:italic 11px/1.5 Georgia,serif;color:#5b4a2e}
+/* formulaire */
+.lbl{font-size:13px;color:var(--muted);font-weight:600;margin-top:2px}
+.field{min-height:44px;padding:10px 12px;border:1px solid var(--line2);border-radius:8px;background:var(--surface);font-size:15px;color:var(--ink);line-height:1.5}
+.field.area{min-height:96px}
+.field.focus{border-color:var(--accent)}
+.parsed{display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--muted);padding:0 4px}
+.parsed span b{color:var(--ink);font-weight:600}
+.two{display:flex;gap:8px}
+.two>div{flex:1}
+/* encadrés */
+.note2{margin-top:16px;padding:16px 18px;border:1px solid var(--line2);border-radius:12px;background:var(--surface);max-width:900px}
+.note2 h2{margin:0 0 10px;font-size:20px}
+.note2 ul{margin:0;padding-left:20px}
+.note2 li{margin:0 0 6px}
+.note2 b{color:var(--strong)}
+.decided{border-color:#3b2f5c;background:linear-gradient(135deg,#2A2140,#0A0A0A);margin-top:24px}
+.safe{display:flex;gap:12px;align-items:flex-start;margin-top:16px;padding:14px 18px;border:1px solid #14532D;border-radius:12px;background:var(--ok-bg);color:var(--ok);max-width:900px;font-weight:600}
+.safe .i{width:22px;height:22px;flex:none;margin-top:1px}
+/* partie B */
+.tabs{display:flex;border:1px solid var(--line2);border-radius:10px;padding:3px;gap:3px}
+.tabs span{flex:1;text-align:center;min-height:38px;display:grid;place-items:center;border-radius:8px;font-weight:700;font-size:14px;color:var(--muted)}
+.tabs span.on{background:var(--accent-dim);color:var(--accent)}
+.wk{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--strong)}
+.wk b{flex:1;text-align:center}
+.wk .ar{width:44px;height:44px;display:grid;place-items:center;border:1px solid var(--line2);border-radius:10px;color:var(--ink)}
+.wk .ar.off{opacity:.35}
+.wk .ar .i{width:18px;height:18px}
+.grid{display:grid;grid-template-columns:44px 1fr 1fr;gap:4px}
+.gh{font-size:12px;font-weight:700;color:var(--muted);text-align:center}
+.grid .d{font-size:13px;font-weight:700;color:var(--ink);display:flex;flex-direction:column;justify-content:center;line-height:1.1}
+.grid .d small{color:var(--muted);font-weight:400}
+.grid .d.today{color:var(--accent)}
+.grid .d.today small{color:var(--accent)}
+.c{min-height:50px;border-radius:8px;background:var(--surface);border:1px solid var(--line);padding:6px 8px;font-size:13px;line-height:1.25;color:var(--strong);display:flex;flex-direction:column;justify-content:center;position:relative}
+.c small{color:var(--muted);font-size:11px}
+.c.r{padding-left:16px}
+.c .dot{position:absolute;left:6px;top:8px;bottom:8px;width:4px;border-radius:2px}
+.dot.k1{background:#facc15}.dot.k2{background:#d97706}.dot.k3{background:#a3e635}.dot.k4{background:#f9a8d4}
+.c.free{font-style:italic;color:var(--ink)}
+.c.lo{flex-direction:row;align-items:center;gap:5px;color:var(--ink)}
+.c.lo .i{width:14px;height:14px;color:var(--accent);flex:none}
+.c.empty2{color:#5c5c5c;font-size:18px;align-items:center;border-style:dashed;border-color:var(--line2)}
+.c.past{opacity:.5}
+.c.on{border-color:#3b2f5c;background:#120e1f}
+.phone.dim{background:linear-gradient(#0008,#0008),var(--bg);justify-content:flex-end}
+.sheet{background:var(--surface);border-radius:18px 18px 0 0;margin:0 -16px -18px;padding:10px 16px 18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 -1px 0 #ffffff1f}
+.grab{width:40px;height:4px;border-radius:2px;background:var(--line2);align-self:center}
+.sh-t{font-size:17px;font-weight:800;color:var(--strong)}
+.rc.sm{min-height:56px;padding:6px}
+.rc.sm .ph{width:40px;height:40px}
+.opt{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 12px;border:1px solid var(--line2);border-radius:10px;font-size:15px;color:var(--ink);font-weight:600}
+.opt .i{width:18px;height:18px;color:var(--accent)}
+.opt .dot{width:4px;height:22px;border-radius:2px}
+.opt.on{border-color:#3b2f5c;background:#120e1f}
+.opt .ok{margin-left:auto;color:var(--accent)}
+.hint{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);padding:2px 2px}
+.hint b{color:var(--ink)}
+.hint .i{width:15px;height:15px;color:var(--accent);margin-top:2px}
+.hint.warn{color:var(--warn);font-weight:600}
+.hint.warn .i{color:var(--warn)}
+.aisle{font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+.ck2,.li{display:flex;align-items:center;gap:10px;min-height:40px;font-size:15px;color:var(--ink)}
+.ck2 b{color:var(--strong)}
+.ck2 small{margin-left:auto;color:var(--muted);font-size:12px}
+.bx{width:20px;height:20px;border-radius:5px;border:2px solid var(--line2);flex:none;position:relative}
+.ck2.on .bx{background:var(--accent);border-color:var(--accent)}
+.ck2.on .bx::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #000;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.ck2:not(.on){color:var(--muted)}
+.li.done{color:var(--muted);text-decoration:line-through}
+.li.done .bx{background:var(--line2)}
+.chips.wrap{flex-wrap:wrap}
+.pl{display:grid;grid-template-columns:34px 34px 1fr 22px;align-items:center;gap:4px;font-size:13px;min-height:36px;border-top:1px solid var(--line)}
+.pl .pd{font-weight:700;color:var(--strong)}
+.pl .pm{color:var(--muted)}
+.pl .pn{color:var(--ink);line-height:1.3}
+.pl .pn small{color:var(--muted);display:block;font-size:11px}
+.pl .nw{width:12px;height:12px;color:var(--accent)}
+.pk{width:20px;height:20px;border-radius:5px;border:2px solid var(--line2);position:relative}
+.pk.on{background:var(--accent);border-color:var(--accent)}
+.pk.on::after{content:"";position:absolute;left:5px;top:1px;width:5px;height:10px;border:solid #000;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.pl.more{display:block;color:var(--muted);padding-top:8px}
+.notif{background:#1c1c1e;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:2px;font-size:14px;color:var(--ink)}
+.notif .nh{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.notif .nh .i{width:14px;height:14px;color:var(--accent)}
+.notif b{color:var(--strong)}
+.notif .na{display:flex;gap:18px;margin-top:6px;color:var(--accent);font-weight:700;font-size:13px}
+.set{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:56px;border-bottom:1px solid var(--line);font-size:15px}
+.set small{display:block;color:var(--muted);font-size:12px}
+.set b{color:var(--strong)}
+.set.sub{min-height:44px;padding-left:14px;color:var(--muted)}
+.sw{width:44px;height:26px;border-radius:13px;background:var(--line2);position:relative;flex:none}
+.sw.on{background:var(--accent)}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff}
+.sw.on::after{left:21px}
+.offline{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--warn);background:var(--warn-bg);border-radius:8px;padding:8px 10px}
+.offline .i{width:15px;height:15px}
+.hint span,.bub span{min-width:0}
+/* partie C */
+.place{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-top:8px}
+.place .i{width:16px;height:16px;color:var(--accent)}
+.place small{margin-left:auto;font-weight:600;letter-spacing:0}
+.st{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:15px}
+.st b{color:var(--strong);font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st .qt{color:var(--ink);font-weight:700;font-size:14px}
+.due{font-size:12px;font-weight:700;border-radius:999px;padding:2px 8px;color:var(--muted);background:var(--bubble)}
+.due.soon{color:var(--warn);background:var(--warn-bg)}
+.due.bad{color:var(--bad-soft);background:var(--bad-bg)}
+.st.more{color:var(--muted);border-style:dashed;margin-right:64px}
+.toast{position:absolute;left:16px;right:16px;bottom:18px;display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;border-radius:12px;background:#1c1c1e;font-size:14px;color:var(--ink)}
+.toast .i{width:18px;height:18px;color:var(--accent)}
+.toast span{flex:1;min-width:0}
+.toast b{color:var(--strong)}
+.toast u{color:var(--accent);text-decoration:none;font-weight:700}
+.ticket{align-self:flex-end;width:130px;height:120px;border-radius:8px;background:repeating-linear-gradient(0deg,#f4f4f0 0 12px,#e4e4de 12px 13px);position:relative}
+.ticket::after{content:"LAIT DEMI-ÉCR. 2L  JAMBON x4  ÉPINARDS 1KG…";position:absolute;inset:10px;font:10px/1.6 ui-monospace,monospace;color:#444}
+.pl3{display:grid;grid-template-columns:22px 1fr 22px;align-items:center;gap:8px;font-size:13px;min-height:38px;border-top:1px solid var(--line)}
+.pl3 .pn{color:var(--ink);line-height:1.3}
+.pl3 .pn small{color:var(--muted);display:block;font-size:11px}
+.pl3 .pw .i{width:16px;height:16px;color:var(--muted)}
+.pl3.more{display:block;color:var(--muted);padding-top:8px}
+.ck2 small.have{color:var(--ok)}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="chev-r" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="chef" viewBox="0 0 24 24"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+<symbol id="timer" viewBox="0 0 24 24"><path d="M10 2h4"/><path d="M12 14l3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+<symbol id="volume" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/></symbol>
+<symbol id="mic" viewBox="0 0 24 24"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></symbol>
+<symbol id="camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+<symbol id="pencil" viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></symbol>
+<symbol id="bookmark" viewBox="0 0 24 24"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+<symbol id="again" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="list" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/></symbol>
+<symbol id="bell" viewBox="0 0 24 24"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></symbol>
+<symbol id="dumbbell" viewBox="0 0 24 24"><path d="M17.596 12.768a2 2 0 1 0 2.829-2.829l-1.768-1.767a2 2 0 0 0 2.828-2.829l-2.828-2.828a2 2 0 0 0-2.829 2.828l-1.767-1.768a2 2 0 1 0-2.829 2.829z"/><path d="m2.5 21.5 1.4-1.4"/><path d="m20.1 3.9 1.4-1.4"/><path d="M5.343 21.485a2 2 0 1 0 2.829-2.828l1.767 1.768a2 2 0 1 0 2.829-2.829l-6.364-6.364a2 2 0 1 0-2.829 2.829l1.768 1.767a2 2 0 0 0-2.828 2.829z"/><path d="m9.6 14.4 4.8-4.8"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="send" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+<symbol id="cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+<symbol id="cal" viewBox="0 0 24 24"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></symbol>
+<symbol id="swap" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="snow" viewBox="0 0 24 24"><path d="M2 12h20"/><path d="M12 2v20"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></symbol>
+<symbol id="sliders" viewBox="0 0 24 24"><path d="M10 5H3"/><path d="M12 19H3"/><path d="M14 3v4"/><path d="M16 17v4"/><path d="M21 12h-9"/><path d="M21 19h-5"/><path d="M21 5h-7"/><path d="M8 10v4"/><path d="M8 12H3"/></symbol>
+<symbol id="box" viewBox="0 0 24 24"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 7.703 4.734a2 2 0 0 0 2.004 0L20.7 7"/></symbol>
+<symbol id="text" viewBox="0 0 24 24"><path d="M12 4v16"/><path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2"/><path d="M9 20h6"/></symbol>
+<symbol id="wifioff" viewBox="0 0 24 24"><path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/></symbol>
+<symbol id="fridge" viewBox="0 0 24 24"><path d="M5 6a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6Z"/><path d="M5 10h14"/><path d="M15 7v6"/></symbol>
+<symbol id="archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></symbol>
+<symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 17.5v-11"/></symbol>
+<symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+</svg>
+
+<main class="band">
+<h1>Le frigo et le placard</h1>
+<p class="lead">Maquette de l’étape <b>Cuisine</b>, sous-étape <b>C</b> (#615). La page Cuisine gagne un onglet <b>Placard</b> : ce que tu as au frigo, au congélateur et au placard, avec une quantité et une date limite si tu veux. Le stock se remplit <b>tout seul depuis les courses</b>, en le disant à Murphy, en photo ou à la main ; il sert aux courses, au mode cuisine, aux idées de Murphy et au briefing. Produits et contenus inventés.</p>
+
+<div class="note2 decided">
+<h2>Ce qui est décidé</h2>
+<ul>
+<li><b>Où</b> : un onglet « Placard » dans la page Cuisine (Carnet | Semaine | Placard), rangé en <b>Frigo</b>, <b>Congélateur</b> et <b>Placard</b>. L’endroit est deviné, et tu peux le changer.</li>
+<li><b>Un produit</b> : un nom, une <b>quantité facultative</b> (« 6 œufs », ou juste « riz »), une <b>date limite facultative</b>.</li>
+<li><b>Ce qui le remplit</b> : cocher « acheté » dans la liste Courses ; le dire à Murphy ; une photo du frigo ou du ticket (carte à valider) ; à la main.</li>
+<li><b>Ce qui s’en sert</b> : « Faire les courses » arrive déjà décoché pour ce que tu as ; la fin du mode cuisine propose de retirer ce que tu as utilisé ; Murphy propose des recettes avec ce que tu as et en tient compte pour la semaine ; « À finir vite » au briefing.</li>
+<li><b>Produits de base</b> (sel, poivre, huile, sucre…) : supposés toujours là ; « plus d’huile » les met dans Courses, sans passer par le stock.</li>
+<li><b>Hors de C</b> : nutrition, prix, codes-barres, partage avec d’autres personnes, notification dédiée aux dates (le briefing suffit).</li>
+</ul>
+</div>
+
+<div class="safe"><svg class="i" aria-hidden="true"><use href="#shield"/></svg><span>Rien ne sort du stock sans ton geste ou ta demande : la fin du mode cuisine propose, tu valides. Une photo passe par une carte ; une phrase à Murphy (« plus de lait ») se fait directement, avec une bulle.</span></div>
+
+<ul class="toc">
+<li><a href="#onglet">1. L’onglet Placard</a></li>
+<li><a href="#remplir">2. Ce qui remplit le stock</a></li>
+<li><a href="#servir">3. Ce qui s’en sert</a></li>
+<li><a href="#cas">4. Cas particuliers</a></li>
+<li><a href="#valider">Points à valider</a></li>
+</ul>
+
+<!-- ======================= 1. ONGLET ======================= -->
+<h2 id="onglet">1. L’onglet Placard</h2>
+<div class="row">
+
+<div><h3>Le stock <span class="tag">Nouveau</span></h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Cuisine</span><span class="ic right"><svg class="i"><use href="#search"/></svg></span></div>
+<div class="tabs"><span>Carnet</span><span>Semaine</span><span class="on">Placard</span></div>
+<div class="place"><svg class="i"><use href="#fridge"/></svg>Frigo<small>6</small></div>
+<div class="st"><b>Yaourts nature</b><span class="qt">4</span><span class="due bad">dépassé</span></div>
+<div class="st"><b>Courgettes</b><span class="qt">2</span><span class="due soon">demain</span></div>
+<div class="st"><b>Crème fraîche</b><span class="qt">20 cl</span><span class="due">dans 6 j</span></div>
+<div class="st"><b>Œufs</b><span class="qt">6</span></div>
+<div class="st"><b>Lardons</b><span class="qt">200 g</span></div>
+<div class="st"><b>Parmesan</b></div>
+<div class="place"><svg class="i"><use href="#snow"/></svg>Congélateur<small>2</small></div>
+<div class="st"><b>Blancs de poulet</b><span class="qt">600 g</span></div>
+<div class="st"><b>Petits pois</b></div>
+<div class="place"><svg class="i"><use href="#archive"/></svg>Placard<small>5</small></div>
+<div class="st"><b>Riz basmati</b><span class="qt">1 kg</span></div>
+<div class="st"><b>Pâtes</b></div>
+<div class="st more">+ 3 autres</div>
+<div class="fab"><svg class="i"><use href="#plus"/></svg></div>
+</div>
+<p class="note">Dans chaque endroit, ce qui a une date passe en premier, de la plus proche à la plus lointaine, puis le reste par nom. La pastille dit <b>« dépassé »</b> (rouge), <b>« aujourd’hui » / « demain »</b> (jaune), sinon « dans N j ». Un produit sans quantité est juste « là ». La loupe cherche un produit.</p>
+</div>
+
+<div><h3>Un produit</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Courgettes</div>
+<div class="sect" style="margin-top:0">Quantité<span class="parts"><span class="b">−</span><span class="v">2</span><span class="b">+</span></span></div>
+<div class="sect">Endroit</div>
+<div class="chips"><span class="chip on"><svg class="i"><use href="#fridge"/></svg>Frigo</span><span class="chip"><svg class="i"><use href="#snow"/></svg>Congélateur</span><span class="chip"><svg class="i"><use href="#archive"/></svg>Placard</span></div>
+<div class="sect">À consommer avant</div>
+<div class="chips wrap"><span class="chip">Aucune</span><span class="chip on">jeu. 31 déc.</span><span class="chip"><svg class="i"><use href="#cal"/></svg>Choisir</span></div>
+<div class="btns"><div class="bt s"><svg class="i"><use href="#check"/></svg>Fini</div><div class="bt s"><svg class="i"><use href="#cart"/></svg>Fini, à racheter</div></div>
+<div class="bt q" style="color:var(--danger);align-self:flex-start">Retirer du placard</div>
+</div>
+</div>
+<p class="note">Les changements s’enregistrent tout de suite. <b>« Fini »</b> retire le produit ; <b>« Fini, à racheter »</b> le retire et l’ajoute à la liste Courses, avec son rayon. Mettre la quantité à 0 revient à « Fini ». Toucher le nom permet de le corriger.</p>
+</div>
+
+<div><h3>Ajouter à la main</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Ajouter au placard</div>
+<div class="field focus">Lait demi-écrémé</div>
+<div class="two"><div><div class="lbl">Quantité</div><div class="field">2</div></div><div><div class="lbl">Unité</div><div class="field">l</div></div></div>
+<div class="sect">Endroit</div>
+<div class="chips"><span class="chip on"><svg class="i"><use href="#fridge"/></svg>Frigo</span><span class="chip"><svg class="i"><use href="#snow"/></svg>Congélateur</span><span class="chip"><svg class="i"><use href="#archive"/></svg>Placard</span></div>
+<div class="sect">À consommer avant</div>
+<div class="chips wrap"><span class="chip on">Aucune</span><span class="chip">Demain</span><span class="chip">Dans 3 j</span><span class="chip">Dans 1 sem.</span><span class="chip"><svg class="i"><use href="#cal"/></svg>Choisir</span></div>
+<div class="bt p">Ajouter</div>
+</div>
+</div>
+<p class="note">Seul le nom est obligatoire. L’endroit est <b>deviné d’après le nom</b> (lait → frigo, surgelés → congélateur, le reste → placard) et se change d’un appui. Si le produit est déjà là avec une unité compatible, les quantités s’additionnent (« 2 l » + « 1 l » = « 3 l »).</p>
+</div>
+
+</div>
+
+<div class="row">
+<div><h3>Placard vide</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Cuisine</span></div>
+<div class="tabs"><span>Carnet</span><span>Semaine</span><span class="on">Placard</span></div>
+<div class="empty">
+<svg class="i"><use href="#fridge"/></svg>
+<b>Rien dans le placard</b>
+<span>Ce que tu coches « acheté » dans Courses arrive ici tout seul. Tu peux aussi prendre ton frigo ou ton ticket en photo et l’envoyer à Murphy.</span>
+<div class="bt p" style="margin-top:8px;align-self:stretch;flex-grow:0"><svg class="i"><use href="#plus"/></svg>Ajouter un produit</div>
+</div>
+</div>
+<p class="note">Le compteur du menu des outils reste celui de la partie B (« ce soir : curry ») ; le placard n’y ajoute rien.</p>
+</div>
+</div>
+
+<!-- ======================= 2. REMPLIR ======================= -->
+<h2 id="remplir">2. Ce qui remplit le stock</h2>
+<div class="row">
+
+<div><h3>En cochant les courses</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Courses</span></div>
+<div class="aisle">Fruits et légumes</div>
+<div class="li"><span class="bx"></span>3 oignons</div>
+<div class="aisle">Crèmerie</div>
+<div class="li"><span class="bx"></span>45 cl crème fraîche</div>
+<div class="aisle">Hygiène</div>
+<div class="li"><span class="bx"></span>Dentifrice</div>
+<div class="aisle">Cochés</div>
+<div class="li done"><span class="bx"></span>600 g blancs de poulet</div>
+<div class="li done"><span class="bx"></span>4 œufs</div>
+<div class="toast"><svg class="i"><use href="#fridge"/></svg><span>4 œufs ajoutés au <b>frigo</b></span><u>Annuler</u></div>
+</div>
+<p class="note">Cocher un élément de la liste <b>Courses</b> le met dans le placard, à l’endroit deviné d’après son rayon (crèmerie, boucherie → frigo ; surgelés → congélateur ; épicerie → placard). <b>Hygiène, maison et « sans rayon » n’y vont pas.</b> Le décocher le retire. Cocher pour Murphy (« j’ai pris les œufs ») fait pareil. Les autres listes ne changent pas.</p>
+</div>
+
+<div><h3>En le disant à Murphy</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">J’ai fini le lait, et il me reste 2 courgettes à manger avant jeudi</div>
+<div class="reply">
+<div class="bub"><svg class="i"><use href="#fridge"/></svg><span>A retiré <b>Lait</b> du frigo</span></div>
+<div class="bub"><svg class="i"><use href="#fridge"/></svg><span>A changé <b>Courgettes</b> : 4 → <b>2</b>, avant jeu. 31</span></div>
+<p>C’est noté. Tu veux que je remette du lait dans les courses ?</p>
+</div>
+<div class="me">Oui, et plus d’huile d’olive aussi</div>
+<div class="reply">
+<div class="bub"><svg class="i"><use href="#cart"/></svg><span>A ajouté à <b>Courses</b> : Lait, Huile d’olive</span></div>
+</div>
+</div>
+<div class="composer"><span>Écrire à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">Ce que tu dis de <b>ton placard</b> se fait directement, avec une bulle avant → après, comme les petits changements du carnet. L’huile est un produit de base : elle va dans Courses sans passer par le stock. Les ajouts aux courses que tu demandes gardent la carte de la partie B ; ici, la réponse « oui » vaut validation.</p>
+</div>
+
+<div><h3>En photo (frigo ou ticket)</h3>
+<div class="phone">
+<div class="chat">
+<div class="ticket"></div>
+<div class="me">Mets ça dans le placard</div>
+<div class="reply">
+<div class="ac">
+<div class="hd"><svg class="i"><use href="#receipt"/></svg>Ajouter 6 produits au placard ?</div>
+<div class="pl3"><span class="pk on"></span><span class="pn">Lait demi-écrémé <small>2 l</small></span><span class="pw"><svg class="i"><use href="#fridge"/></svg></span></div>
+<div class="pl3"><span class="pk on"></span><span class="pn">Jambon <small>4 tranches</small></span><span class="pw"><svg class="i"><use href="#fridge"/></svg></span></div>
+<div class="pl3"><span class="pk on"></span><span class="pn">Épinards hachés <small>1 kg</small></span><span class="pw"><svg class="i"><use href="#snow"/></svg></span></div>
+<div class="pl3"><span class="pk on"></span><span class="pn">Riz basmati <small>1 kg · déjà 1 kg → 2 kg</small></span><span class="pw"><svg class="i"><use href="#archive"/></svg></span></div>
+<div class="pl3"><span class="pk"></span><span class="pn">Sac cabas <small>pas un aliment ?</small></span><span class="pw"></span></div>
+<div class="pl3 more">+ 2 autres</div>
+<div class="btns"><div class="bt p">Ajouter 5 produits</div><div class="bt s">Voir tout</div><div class="bt q">Non</div></div>
+</div>
+</div>
+</div>
+<div class="composer"><span>Écrire à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">Murphy lit la photo (comme une photo de recette) et propose <b>une ligne par produit</b>, avec la quantité et l’endroit devinés ; tu décoches ce qui est faux. Ce qui n’est pas un aliment arrive <b>décoché</b>. Un produit déjà là est additionné, et la ligne le dit. Pas de date devinée : tu en mets une ensuite si tu veux. La photo n’est pas gardée.</p>
+</div>
+
+</div>
+
+<!-- ======================= 3. SERVIR ======================= -->
+<h2 id="servir">3. Ce qui s’en sert</h2>
+<div class="row">
+
+<div><h3>Faire les courses</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#x"/></svg></span><span class="t">Faire les courses</span></div>
+<div class="src">5 repas, du mardi 29 au samedi 2 · décoche ce que tu as déjà</div>
+<div class="aisle">Fruits et légumes</div>
+<div class="ck2 on"><span class="bx"></span><b>3</b> oignons<small>curry, quiche</small></div>
+<div class="ck2"><span class="bx"></span><b>2</b> courgettes<small class="have">tu en as 2</small></div>
+<div class="aisle">Boucherie</div>
+<div class="ck2"><span class="bx"></span><b>600 g</b> blancs de poulet<small class="have">tu en as 600 g</small></div>
+<div class="aisle">Crèmerie</div>
+<div class="ck2 on"><span class="bx"></span><b>25 cl</b> crème fraîche<small>45 cl − 20 cl que tu as</small></div>
+<div class="ck2"><span class="bx"></span>parmesan<small class="have">tu en as</small></div>
+<div class="aisle">Épicerie</div>
+<div class="ck2"><span class="bx"></span>sel, poivre</div>
+<div class="bt p" style="margin-top:auto"><svg class="i"><use href="#cart"/></svg>Ajouter 2 éléments aux courses</div>
+</div>
+<p class="note">Ce que tu as <b>en quantité suffisante</b> arrive décoché, avec « tu en as » ; une quantité partielle est <b>déduite</b> (45 cl − 20 cl = 25 cl). Un produit du placard <b>sans quantité</b> compte comme suffisant. Tu peux toujours recocher. Seuls le même nom et une unité compatible comptent, comme pour l’addition des courses.</p>
+</div>
+
+<div><h3>À la fin du mode cuisine</h3>
+<div class="phone dim">
+<div class="sheet">
+<div class="grab"></div>
+<div class="sh-t">Bon appétit !</div>
+<div class="src">Retirer du placard ce que tu as utilisé ?</div>
+<div class="ck2 on"><span class="bx"></span><b>600 g</b> blancs de poulet<small>congélateur</small></div>
+<div class="ck2 on"><span class="bx"></span><b>2</b> courgettes<small>frigo</small></div>
+<div class="ck2 on"><span class="bx"></span><b>20 cl</b> crème fraîche<small>frigo · tout</small></div>
+<div class="ck2"><span class="bx"></span>parmesan<small>frigo · sans quantité</small></div>
+<div class="btns"><div class="bt p">Retirer 3 produits</div><div class="bt q">Ne rien retirer</div></div>
+</div>
+</div>
+<p class="note">Seuls les ingrédients de la recette <b>qui sont dans le placard</b> sont proposés, avec les quantités <b>des parts cuisinées</b>. Un produit <b>sans quantité</b> arrive décoché (cocher le retire entièrement). Si rien de la recette n’est dans le placard, la feuille ne s’ouvre pas.</p>
+</div>
+
+<div><h3>« Qu’est-ce que je fais avec ça ? »</h3>
+<div class="phone">
+<div class="chat">
+<div class="me">Qu’est-ce que je peux faire ce soir avec ce que j’ai ?</div>
+<div class="reply">
+<div class="bub"><svg class="i"><use href="#fridge"/></svg><span>A regardé <b>ton placard</b> et <b>ton carnet</b></span></div>
+<p>Avec tes <b>courgettes à finir demain</b> et tes œufs :</p>
+<div class="rc sm"><div class="ph c"></div><div class="tx"><div class="n">Quiche aux courgettes</div><div class="m"><span>45 min</span><span>du carnet · tout est là</span></div></div></div>
+<div class="rc sm"><div class="ph none"><svg class="i"><use href="#spark"/></svg></div><div class="tx"><div class="n">Omelette courgettes-parmesan</div><div class="m"><span>15 min</span><span>nouvelle idée</span></div></div></div>
+<p>Je la mets ce soir dans ta semaine ?</p>
+</div>
+</div>
+<div class="composer"><span>Écrire à Murphy…</span><svg class="i"><use href="#mic"/></svg></div>
+</div>
+<p class="note">Murphy part du <b>carnet</b>, en mettant en avant ce qui <b>expire bientôt</b>, et dit ce qui manque (« il te manque la crème »). Quand il <b>remplit la semaine</b> (partie B), il privilégie de la même façon ce qui est au placard.</p>
+</div>
+
+<div><h3>Dans le briefing du matin</h3>
+<div class="phone">
+<div class="top"><span class="ic"><svg class="i"><use href="#back"/></svg></span><span class="t">Briefing du jour</span></div>
+<div class="reply">
+<p><b>Mercredi 30 décembre.</b> 3 °C, ciel couvert.</p>
+<p><b>Repas</b> : restes du curry à midi ; ce soir, <b>pâtes au pesto</b>.</p>
+<div class="hint warn"><svg class="i"><use href="#alert"/></svg><span><b>À finir vite</b> : yaourts nature (dépassé hier), courgettes (demain).</span></div>
+<p><b>Entraînement</b> : séance haut du corps à 18 h.</p>
+</div>
+</div>
+<p class="note">« À finir vite » liste ce qui est <b>dépassé</b> ou expire <b>aujourd’hui, demain ou après-demain</b>, cinq produits au plus. Rien si aucune date n’approche. Pas de notification séparée.</p>
+</div>
+
+</div>
+
+<!-- ======================= 4. CAS ======================= -->
+<h2 id="cas">4. Cas particuliers</h2>
+<div class="row">
+
+<div><h3>Unités qui ne vont pas ensemble</h3>
+<div class="phone">
+<div class="place" style="margin-top:0"><svg class="i"><use href="#fridge"/></svg>Frigo<small>2</small></div>
+<div class="st"><b>Persil</b><span class="qt">1 botte</span></div>
+<div class="st"><b>Persil</b><span class="qt">20 g</span></div>
+<p class="note" style="max-width:none">Comme pour les courses : même nom et unités <b>compatibles</b> (g/kg, ml/cl/l, ou sans unité) s’additionnent ; sinon, deux lignes. Une recette qui demande « 20 g de persil » retire des 20 g, pas de la botte.</p>
+</div>
+</div>
+
+<div><h3>Une course décochée</h3>
+<div class="phone">
+<div class="li"><span class="bx"></span>4 œufs</div>
+<div class="toast" style="position:static"><svg class="i"><use href="#fridge"/></svg><span>4 œufs retirés du <b>frigo</b></span></div>
+<p class="note" style="max-width:none">Décocher un élément coché par erreur <b>reprend ce qu’il avait ajouté</b>, même si tu as changé l’endroit entre-temps. « Retirer les cochés » de la liste ne touche pas au placard : ce qui est acheté reste chez toi.</p>
+</div>
+</div>
+
+<div><h3>Sans réseau</h3>
+<div class="phone">
+<div class="offline"><svg class="i"><use href="#wifioff"/></svg>Sans réseau · le placard affiché est celui d’il y a 1 h</div>
+<div class="st"><b>Courgettes</b><span class="qt">2</span><span class="due soon">demain</span></div>
+<div class="st"><b>Œufs</b><span class="qt">6</span></div>
+<p class="note" style="max-width:none">Le placard garde sa dernière copie pour se lire au magasin. Ajouter, changer ou retirer un produit demande le réseau, comme la semaine.</p>
+</div>
+</div>
+
+</div>
+
+<div class="note2" id="valider">
+<h2>Points à valider</h2>
+<ul>
+<li><b>L’onglet</b> : Carnet | Semaine | Placard ; trois sections Frigo, Congélateur, Placard ; ce qui a une date d’abord.</li>
+<li><b>Les pastilles</b> : « dépassé » en rouge, « aujourd’hui » et « demain » en jaune, sinon « dans N j ».</li>
+<li><b>Les courses cochées</b> vont au placard, sauf hygiène, maison et « sans rayon » ; décocher reprend l’ajout ; « Retirer les cochés » n’y touche pas.</li>
+<li><b>Ce que tu dis à Murphy</b> se fait directement avec une bulle ; <b>une photo</b> passe par une carte, les non-aliments décochés, sans date devinée.</li>
+<li><b>Faire les courses</b> : décoché si tu en as assez, quantité partielle déduite, « sans quantité » = suffisant.</li>
+<li><b>Fin du mode cuisine</b> : seulement les ingrédients au placard, aux parts cuisinées ; les « sans quantité » décochés.</li>
+<li><b>Briefing</b> : « À finir vite » jusqu’à après-demain, cinq produits au plus.</li>
+<li><b>Produits de base</b> jamais au placard ; « plus d’huile » va dans Courses.</li>
+<li><b>Sans réseau</b> : lecture depuis la dernière copie.</li>
+</ul>
+</div>
+</main>
+</body>
+</html>
