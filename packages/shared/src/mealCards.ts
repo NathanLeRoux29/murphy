@@ -1,36 +1,49 @@
 import { z } from 'zod';
 import { calendarDaySchema, DAYS_IN_A_WEEK } from './days';
-import { MAX_MEAL_TEXT_LENGTH, MEALS, mealSchema, type MealSlot } from './meals';
 import {
-  MAX_RECIPE_SERVINGS,
-  MAX_RECIPE_TITLE_LENGTH,
-  MIN_RECIPE_SERVINGS,
-  recipeContentSchema,
-} from './recipes';
+  MAX_MEAL_TEXT_LENGTH,
+  MEALS,
+  mealSchema,
+  mealServingsSchema,
+  mealSlotKeySchema,
+  type MealSlot,
+} from './meals';
+import { MAX_RECIPE_TITLE_LENGTH, recipeContentSchema } from './recipes';
 import { cleanLineSchema } from './text';
 
 /** The most lines a card « Remplir la semaine » holds: the two meals of each day of a week. */
 export const MAX_MEAL_PLAN_LINES = DAYS_IN_A_WEEK * MEALS.length;
 
-const servingsSchema = z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS);
+const servingsSchema = mealServingsSchema;
 
 /** The title a slot shows: a recipe's, or the text of a slot. */
 const slotTitleSchema = cleanLineSchema(Math.max(MAX_RECIPE_TITLE_LENGTH, MAX_MEAL_TEXT_LENGTH));
 
 /**
  * A filled slot as a card or a bubble names it: what it holds (`recipe`, `text`, or the
- * `leftovers` of another meal) and its title — the recipe's, the text, or the title of the meal
- * the leftovers come from. The app words it (« Gratin dauphinois », « Restes du gratin »).
+ * `leftovers` of another meal), its title — the recipe's, the text, or the title of the meal the
+ * leftovers come from — and, for a recipe or leftovers, its servings. The app words it
+ * (« Gratin dauphinois, 4 parts », « Restes du gratin, 2 parts »); a bubble of a change shows the
+ * servings that changed (« 2 → 4 parts »).
  */
-export const mealSlotShownSchema = z.object({
-  kind: z.enum(['recipe', 'text', 'leftovers']),
-  title: slotTitleSchema,
-});
+export const mealSlotShownSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('recipe'), title: slotTitleSchema, servings: servingsSchema }),
+  z.object({ kind: z.literal('leftovers'), title: slotTitleSchema, servings: servingsSchema }),
+  z.object({ kind: z.literal('text'), title: slotTitleSchema }),
+]);
 
 /** A filled slot as a card or a bubble names it (`mealSlotShownSchema`). */
 export function mealSlotShown(slot: MealSlot): MealSlotShown {
-  if (slot.recipe !== null) return { kind: 'recipe', title: slot.recipe.title };
-  if (slot.leftoversOf !== null) return { kind: 'leftovers', title: slot.leftoversOf.title };
+  if (slot.recipe !== null) {
+    return { kind: 'recipe', title: slot.recipe.title, servings: slot.recipe.servings };
+  }
+  if (slot.leftoversOf !== null) {
+    return {
+      kind: 'leftovers',
+      title: slot.leftoversOf.title,
+      servings: slot.leftoversOf.servings,
+    };
+  }
   return { kind: 'text', title: slot.text ?? '' };
 }
 
@@ -60,7 +73,7 @@ export const mealPlanContentSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('text'), text: cleanLineSchema(MAX_MEAL_TEXT_LENGTH) }),
   z.object({
     kind: z.literal('leftovers'),
-    of: z.object({ date: calendarDaySchema, meal: mealSchema }),
+    of: mealSlotKeySchema,
     title: slotTitleSchema,
     servings: servingsSchema,
   }),
@@ -104,7 +117,8 @@ export const mealActionCardSchema = z.discriminatedUnion('kind', [mealPlanCardSc
 /**
  * The card of the bubble of Murphy's tool of the week (`meals`), under `meal` of the bubble:
  * - `changed`: one slot Murphy changed directly (`set`, `clear`), with what stood before and what
- *   stands after (`null` for an empty slot), for the bubble that opens on before and after;
+ *   stands after (`null` for an empty slot), servings included, for the bubble that opens on
+ *   before and after: the same recipe for other servings shows « 2 → 4 parts »;
  * - `shopping`: the mark of `meals shopping`: the app shows the button « Faire les courses » under
  *   the reply, which opens the screen of the shopping of the week of `start`, from the day `from`.
  *   `meals` counts the recipe slots counted and `needs` the ingredients to buy: without any, no

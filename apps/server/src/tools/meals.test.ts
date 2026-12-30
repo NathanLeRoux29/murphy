@@ -11,7 +11,9 @@ import {
   MEAL_ORIGIN_EMPTY,
   MEAL_OUT_OF_REACH,
   MEAL_RECIPE_UNKNOWN,
+  MAX_MEAL_CHANGES_PER_REPLY,
   MEAL_SLOT_EMPTY,
+  MEAL_TOO_MANY_CHANGES,
   MEALS_TOOL_NAME,
 } from './meals.js';
 import { createToolRegistry, toSdkTools, type ToolContext } from './registry.js';
@@ -209,7 +211,7 @@ describe('meals', () => {
         date: TOMORROW,
         meal: 'dinner',
         before: null,
-        after: { kind: 'recipe', title: 'Curry de poulet' },
+        after: { kind: 'recipe', title: 'Curry de poulet', servings: 2 },
       });
       expect(db.meals.slot(TOMORROW, 'dinner')?.recipe).toMatchObject({ id: curry, servings: 2 });
     });
@@ -223,7 +225,7 @@ describe('meals', () => {
       // The SDK may run the call before the reply words its bubble: the same words after it.
       expect(labels(args)).toEqual(before);
       expect(card(value)).toMatchObject({
-        before: { kind: 'recipe', title: 'Soupe de potiron' },
+        before: { kind: 'recipe', title: 'Soupe de potiron', servings: 2 },
         after: { kind: 'text', title: 'Pizza' },
       });
     });
@@ -255,8 +257,30 @@ describe('meals', () => {
     it('changes only the servings of the same recipe, its leftovers kept', async () => {
       db.meals.put(TODAY, 'dinner', { recipeId: curry, servings: 2 });
       db.meals.put(TOMORROW, 'lunch', { leftoversOf: db.meals.slot(TODAY, 'dinner')?.id ?? '' });
-      await ok({ action: 'set', date: TODAY, meal: 'dinner', recipeId: curry, servings: 4 });
+      const value = await ok({
+        action: 'set',
+        date: TODAY,
+        meal: 'dinner',
+        recipeId: curry,
+        servings: 4,
+      });
+      // The bubble shows the servings that changed: « 2 → 4 parts ».
+      expect(card(value)).toMatchObject({
+        before: { kind: 'recipe', title: 'Curry de poulet', servings: 2 },
+        after: { kind: 'recipe', title: 'Curry de poulet', servings: 4 },
+      });
       expect(db.meals.slot(TODAY, 'dinner')?.recipe?.servings).toBe(4);
+      expect(db.meals.slot(TOMORROW, 'lunch')).toBeDefined();
+    });
+
+    it('keeps the servings and the leftovers of the same recipe set again without servings', async () => {
+      db.meals.put(TODAY, 'dinner', { recipeId: curry, servings: 4 });
+      db.meals.put(TOMORROW, 'lunch', { leftoversOf: db.meals.slot(TODAY, 'dinner')?.id ?? '' });
+      await ok({ action: 'set', date: TODAY, meal: 'dinner', recipeId: curry });
+      expect(db.meals.slot(TODAY, 'dinner')).toMatchObject({
+        recipe: { servings: 4 },
+        leftoverServings: 2,
+      });
       expect(db.meals.slot(TOMORROW, 'lunch')).toBeDefined();
     });
 
@@ -298,6 +322,40 @@ describe('meals', () => {
       expect(
         (await run({ action: 'set', date: TODAY, meal: 'lunch' })) as { ok: boolean },
       ).toMatchObject({ ok: false });
+      // A meal without recipe has no servings.
+      expect(
+        (await run({ action: 'set', date: TODAY, meal: 'lunch', text: 'x', servings: 2 })) as {
+          ok: boolean;
+        },
+      ).toMatchObject({ ok: false });
+      expect(db.meals.slot(TODAY, 'lunch')).toBeUndefined();
+    });
+  });
+
+  describe('in one reply', () => {
+    it(`changes ${String(MAX_MEAL_CHANGES_PER_REPLY)} slots directly at most, then points to meals_plan`, async () => {
+      const reply = toSdkTools([tool], context())[MEALS_TOOL_NAME];
+      const change = (args: unknown) =>
+        reply?.execute?.(args, NO_OPTIONS) as Promise<{ ok: boolean; error?: string }>;
+      db.meals.put(TODAY, 'dinner', { text: 'Resto' });
+      expect((await change({ action: 'clear', date: TODAY, meal: 'dinner' })).ok).toBe(true);
+      for (const day of [TOMORROW, addDays(TOMORROW, 1)]) {
+        expect((await change({ action: 'set', date: day, meal: 'lunch', text: 'Soupe' })).ok).toBe(
+          true,
+        );
+      }
+      expect(await change({ action: 'set', date: TODAY, meal: 'lunch', text: 'Soupe' })).toEqual({
+        ok: false,
+        error: MEAL_TOO_MANY_CHANGES,
+      });
+      expect(db.meals.slot(TODAY, 'lunch')).toBeUndefined();
+      // Reading stays open, and the next reply changes slots again.
+      expect((await change({ action: 'read' })).ok).toBe(true);
+      expect(
+        (await run({ action: 'set', date: TODAY, meal: 'lunch', text: 'Soupe' })) as {
+          ok: boolean;
+        },
+      ).toMatchObject({ ok: true });
     });
   });
 

@@ -163,6 +163,15 @@ describe('Murphy and the week of meals', () => {
     expect(proposed?.action.args).toEqual(args);
     const id = proposed?.action.id ?? '';
 
+    // The app only unchecks: other slots are refused, the card left as it was.
+    const otherSlots = await server.app.inject({
+      method: 'PATCH',
+      url: `/actions/${id}`,
+      headers: server.authHeaders,
+      payload: { args: { ...args, slots: args.slots.slice(0, 1) } },
+    });
+    expect(otherSlots.statusCode).toBe(400);
+
     const edited = await server.app.inject({
       method: 'PATCH',
       url: `/actions/${id}`,

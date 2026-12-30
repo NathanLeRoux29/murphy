@@ -2,18 +2,18 @@ import {
   addDays,
   calendarDaySchema,
   cleanLine,
-  daysBetween,
   DAYS_IN_A_WEEK,
+  leftoversInReach,
   MAX_MEAL_PLAN_LINES,
   MAX_MEAL_TEXT_LENGTH,
-  MAX_RECIPE_SERVINGS,
   MAX_RECIPES,
   MEAL_LEFTOVERS_DAYS,
   mealPlanContentSchema,
   mealSchema,
+  mealServingsSchema,
+  mealSlotKeySchema,
   mealSlotShown,
   mealSlotShownSchema,
-  MIN_RECIPE_SERVINGS,
   recipeSearchKey,
   type ActionProposal,
   type Meal,
@@ -31,7 +31,7 @@ import { frenchDayTitle } from '../greetings/dates.js';
 import { mealsToday, mondayOf, slotInReach } from '../meals/week.js';
 import { absentIfBlank } from './blankArgument.js';
 import { slotName } from './meals.js';
-import { ProposalRefusal } from './proposeAction.js';
+import { canonical, ProposalRefusal } from './proposeAction.js';
 import { draftContent, FULL_FOR_OWNER, RECIPES_FULL, recipeDraftSchema } from './recipesSave.js';
 import type { ToolContext, ToolDefinition, ToolResult } from './registry.js';
 
@@ -52,6 +52,8 @@ export const MEAL_PLAN_RECIPE_UNKNOWN =
 export const MEAL_PLAN_KNOWN_TITLE =
   'Not proposed: the notebook already holds a recipe of that title. Use it with its recipeId ' +
   '(recipes, action search) rather than a newRecipe. Nothing was done.';
+export const MEAL_PLAN_TEXT_SERVINGS =
+  'Not proposed: a meal without recipe (text) has no servings. Nothing was done.';
 export const MEAL_PLAN_TEXT = `Not proposed: a meal without recipe is 1 to ${String(MAX_MEAL_TEXT_LENGTH)} characters. Nothing was done.`;
 export const MEAL_PLAN_LEFTOVERS =
   'Not proposed: leftovers come from a filled slot or another slot of the card, never from other ' +
@@ -63,18 +65,19 @@ export const MEAL_PLAN_HAS_LEFTOVERS =
 export const MEAL_PLAN_CHANGED =
   'Not carried out: every slot checked changed since the card. Nothing was written; the owner ' +
   'reviews the card.';
+const MEAL_PLAN_UNCHECKED =
+  'Not proposed: unchecked is for the owner, on the card. Propose only the slots to fill. Nothing ' +
+  'was done.';
 const NOTHING_CHECKED = 'Not carried out: the owner unchecked every slot. Nothing was written.';
 const NO_ACTION = 'Not carried out: no action to carry out.';
 
 // For the owner, when a modification or a review brings the refusal: French.
 const PLAN_FOR_OWNER = 'Cette semaine ne peut plus être proposée telle quelle : redemande-la.';
 const UNCHECKED_FOR_OWNER = 'Une case décochée n’est pas sur la carte.';
+const EDITED_FOR_OWNER = 'Sur cette carte, on ne peut que décocher des cases.';
 
 /** The key the server arguments live under: the model never sends it. */
 const SERVER_ARGS_KEY = 'target';
-
-const servingsSchema = z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS);
-const slotKeySchema = z.object({ date: calendarDaySchema, meal: mealSchema });
 
 /** A slot of the card as the model writes it: exactly one content, checked when collected. */
 const slotDraftSchema = z.object({
@@ -92,10 +95,10 @@ const slotDraftSchema = z.object({
   text: z
     .preprocess(absentIfBlank, z.string().nullish())
     .describe('A meal without recipe (« Resto », « Pizza maison »).'),
-  leftoversOf: slotKeySchema
+  leftoversOf: mealSlotKeySchema
     .nullish()
     .describe('The leftovers of another meal: a filled slot, or another slot of this card.'),
-  servings: servingsSchema
+  servings: mealServingsSchema
     .nullish()
     .describe('The servings of a recipe or of leftovers; those by default without them.'),
 });
@@ -130,7 +133,7 @@ const planParameters = z.object({
     .max(MAX_MEAL_PLAN_LINES)
     .describe('The slots to fill, one per date and meal.'),
   /** The slots the owner unchecked on the card: never the model's. */
-  unchecked: z.array(slotKeySchema).max(MAX_MEAL_PLAN_LINES).optional(),
+  unchecked: z.array(mealSlotKeySchema).max(MAX_MEAL_PLAN_LINES).optional(),
 });
 
 /** The model's schema: neither what the server froze nor what the owner unchecks. */
@@ -150,13 +153,6 @@ function byDay<T extends { date: string; meal: Meal }>(lines: readonly T[]): T[]
   return [...lines].sort((a, b) =>
     a.date === b.date ? mealRank(a.meal) - mealRank(b.meal) : a.date < b.date ? -1 : 1,
   );
-}
-
-/** Whether leftovers on `date`, `meal` may come from a meal on `origin`: 1 to 3 days after, or its dinner. */
-function inReach(origin: { date: string; meal: Meal }, date: string, meal: Meal): boolean {
-  const days = daysBetween(origin.date, date);
-  if (days === 0) return origin.meal === 'lunch' && meal === 'dinner';
-  return days >= 1 && days <= MEAL_LEFTOVERS_DAYS;
 }
 
 function refuse(forModel: string): never {
@@ -232,6 +228,7 @@ function collectTarget(args: ModelArgs, db: Db): Target {
     keys.add(keyOf(draft));
     const given = [draft.recipeId, draft.newRecipe, draft.text, draft.leftoversOf];
     if (given.filter((part) => part != null).length !== 1) refuse(MEAL_PLAN_ONE_CONTENT);
+    if (draft.text != null && draft.servings != null) refuse(MEAL_PLAN_TEXT_SERVINGS);
   }
   const defaultServings = db.meals.settings().defaultServings;
   const lines: FrozenLine[] = [];
@@ -248,7 +245,7 @@ function collectTarget(args: ModelArgs, db: Db): Target {
       continue;
     }
     const of = draft.leftoversOf;
-    if (!inReach(of, draft.date, draft.meal)) refuse(MEAL_PLAN_LEFTOVERS);
+    if (!leftoversInReach(of, draft.date, draft.meal)) refuse(MEAL_PLAN_LEFTOVERS);
     // A slot of the card first: it is what the slot will hold.
     const line = lines.find((other) => keyOf(other) === keyOf(of));
     const origin = line === undefined ? db.meals.slot(of.date, of.meal) : undefined;
@@ -322,10 +319,32 @@ function weekTitle(start: string): string {
   }).format(new Date(`${start}T00:00:00Z`));
 }
 
+/** The week and the slots the model asked, as they read whatever their order and their keys'. */
+function askedOf(args: unknown): string {
+  const { start, slots } = modelParameters.parse(args);
+  return canonical({ start, slots: byDay(slots) });
+}
+
+/**
+ * The model's call proposes the card: it never unchecks a slot. The app's edit of the action only
+ * unchecks: its week and its slots stay the ones saved, or the card is refused.
+ */
+function checkEdit(args: PlanArgs, { db, actionId }: ToolContext): void {
+  if (actionId === undefined) {
+    if (args.unchecked !== undefined) refuse(MEAL_PLAN_UNCHECKED);
+    return;
+  }
+  const saved = db.actions.get(actionId);
+  if (saved === undefined || askedOf(saved.args) !== askedOf(args)) {
+    throw new ProposalRefusal(PLAN_FOR_OWNER, EDITED_FOR_OWNER);
+  }
+}
+
 /** The card « Remplir la semaine du … ? », its lines checked but those the owner left out. */
-function proposalOf(args: PlanArgs): ActionProposal {
+function proposalOf(args: PlanArgs, context: ToolContext): ActionProposal {
   const target = args.target;
   if (target === undefined) throw new Error(`No server arguments: ${MEALS_PLAN_TOOL_NAME}`);
+  checkEdit(args, context);
   const unchecked = uncheckedKeys(args, target);
   const lines: MealPlanLine[] = target.lines.map((line) => ({
     date: line.date,
@@ -356,7 +375,9 @@ function holds(slot: MealSlot, content: MealPlanContent): boolean {
       return slot.text === content.text;
     case 'leftovers':
       return (
-        slot.leftoversOf?.date === content.of.date && slot.leftoversOf.meal === content.of.meal
+        slot.leftoversOf?.date === content.of.date &&
+        slot.leftoversOf.meal === content.of.meal &&
+        slot.leftoversOf.servings === content.servings
       );
   }
 }
@@ -409,7 +430,7 @@ function write(db: Db, target: Target, unchecked: ReadonlySet<string>): ToolResu
         throw new Stop({ ok: false, error: RECIPES_FULL });
       }
       const written = new Map<string, string>();
-      const added = new Set<string>();
+      let added = 0;
       const skipped: string[] = [];
       let filled = 0;
       for (const line of kept) {
@@ -417,8 +438,6 @@ function write(db: Db, target: Target, unchecked: ReadonlySet<string>): ToolResu
         const current = db.meals.slot(line.date, line.meal);
         if (current !== undefined && holds(current, line.content)) {
           written.set(key, current.id);
-          if (line.content.kind === 'newRecipe')
-            added.add(recipeSearchKey(line.content.recipe.title));
           filled++;
           continue;
         }
@@ -427,23 +446,23 @@ function write(db: Db, target: Target, unchecked: ReadonlySet<string>): ToolResu
             ? line.replaces === null
             : current.id === line.replaces?.id && current.updatedAt === line.replaces.updatedAt;
         // A new recipe and its slot, together or not at all: a slot the week refuses keeps none.
-        let slotId: string | undefined;
+        let done: WrittenLine | undefined;
         try {
-          slotId = same ? db.transaction(() => writeLine(db, line, written, titles)) : undefined;
+          done = same ? db.transaction(() => writeLine(db, line, written, titles)) : undefined;
         } catch (error) {
           if (!(error instanceof MealError)) throw error;
         }
-        if (slotId === undefined) {
+        if (done === undefined) {
           skipped.push(slotName(line.date, line.meal, today));
           continue;
         }
-        written.set(key, slotId);
-        if (line.content.kind === 'newRecipe')
-          added.add(recipeSearchKey(line.content.recipe.title));
+        written.set(key, done.slotId);
+        // Only a recipe this confirmation created counts: one an earlier attempt kept does not.
+        if (done.created) added++;
         filled++;
       }
       if (filled === 0) throw new Stop({ ok: false, error: MEAL_PLAN_CHANGED, failure: 'changed' });
-      return { ok: true, value: { label: resultLabel(filled, added.size, skipped) } };
+      return { ok: true, value: { label: resultLabel(filled, added, skipped) } };
     });
   } catch (error) {
     if (error instanceof Stop) return error.result;
@@ -454,18 +473,24 @@ function write(db: Db, target: Target, unchecked: ReadonlySet<string>): ToolResu
   }
 }
 
+/** A line written: the id of its slot, and whether a new recipe entered the notebook with it. */
+interface WrittenLine {
+  slotId: string;
+  created: boolean;
+}
+
 /**
- * Writes one line, a new recipe kept in the notebook first: the id of the slot written, or
- * `undefined` when the line can no longer be written — its recipe gone, its leftovers without their
- * meal. A refusal of the week (`MealError`) throws: the caller's savepoint takes the new recipe
- * back with it. `titles` learns a new recipe once its slot is written.
+ * Writes one line, a new recipe kept in the notebook first; `undefined` when the line can no
+ * longer be written — its recipe gone, its leftovers without their meal. A refusal of the week
+ * (`MealError`) throws: the caller's savepoint takes the new recipe back with it. `titles` learns a
+ * new recipe once its slot is written.
  */
 function writeLine(
   db: Db,
   line: FrozenLine,
   written: ReadonlyMap<string, string>,
   titles: Map<string, string>,
-): string | undefined {
+): WrittenLine | undefined {
   const { content } = line;
   let body: MealSlotPutRequest | undefined;
   let created: [string, string] | undefined;
@@ -503,7 +528,7 @@ function writeLine(
   if (body === undefined) return undefined;
   const slot = db.meals.put(line.date, line.meal, body);
   if (created !== undefined) titles.set(...created);
-  return slot.id;
+  return { slotId: slot.id, created: created !== undefined };
 }
 
 /**
@@ -535,7 +560,7 @@ export function createMealsPlanTool(): ToolDefinition<typeof planParameters> {
       key: SERVER_ARGS_KEY,
       collect: (context, modelArgs) => collectTarget(modelParameters.parse(modelArgs), context.db),
     },
-    proposal: (rawArgs) => proposalOf(rawArgs as PlanArgs),
+    proposal: (rawArgs, context) => proposalOf(rawArgs as PlanArgs, context),
     execute: (args: PlanArgs, context: ToolContext): Promise<ToolResult> => {
       const target = args.target;
       if (context.actionId === undefined || target === undefined) {

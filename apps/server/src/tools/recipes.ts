@@ -241,9 +241,24 @@ function labels(running: string, done: string, failed: string): ToolLabels {
   return { running, done, failed };
 }
 
-/** The wording of an update, from the recipe as it stands before it. */
+/**
+ * The wording of an update, from the arguments and from what the change leaves as it is (the
+ * title, but for a renaming), never from what it changes: the SDK may run the call before the
+ * reply words its bubble, the recipe already changed. What stood before rides the card
+ * (`change.before`), for the bubble the app opens on before and after.
+ */
 function updateWording(change: Change, recipe: Recipe | undefined): ToolLabels {
   const failed = "n'a pas pu modifier la recette";
+  if (change.field === 'title') {
+    const renamed = quoted(change.value);
+    return labels(`renomme la recette en ${renamed}`, `a renommé la recette en ${renamed}`, failed);
+  }
+  if (change.field === 'ingredient') {
+    const after = parseIngredientLine(change.value);
+    const name = shown(after.name);
+    const amount = amountOf(after) === '—' ? '' : ` : ${shown(amountOf(after))}`;
+    return labels(`corrige ${name}${amount}`, `a corrigé ${name}${amount}`, failed);
+  }
   if (recipe === undefined) return labels('modifie une recette', 'a modifié une recette', failed);
   const title = quoted(recipe.title);
   switch (change.field) {
@@ -262,29 +277,6 @@ function updateWording(change: Change, recipe: Recipe | undefined): ToolLabels {
     case 'servings': {
       const servings = servingsOf(change.value);
       return labels(`passe ${title} à ${servings}`, `a passé ${title} à ${servings}`, failed);
-    }
-    case 'title':
-      return labels(
-        `renomme ${title} en ${quoted(change.value)}`,
-        `a renommé ${title} en ${quoted(change.value)}`,
-        failed,
-      );
-    case 'ingredient': {
-      const before = recipe.ingredients[change.position - 1];
-      const after = parseIngredientLine(change.value);
-      if (before !== undefined && cleanLine(before.name) === cleanLine(after.name)) {
-        const name = shown(after.name);
-        const amounts =
-          amountOf(before) === amountOf(after)
-            ? ''
-            : ` : ${shown(amountOf(before))} → ${shown(amountOf(after))}`;
-        return labels(`corrige ${name}${amounts}`, `a corrigé ${name}${amounts}`, failed);
-      }
-      return labels(
-        `corrige un ingrédient de ${title}`,
-        `a corrigé un ingrédient de ${title}`,
-        failed,
-      );
     }
     case 'step': {
       const step = `l’étape ${String(change.position)}`;

@@ -22,10 +22,11 @@ import {
   MEAL_PLAN_OUT_OF_WEEK,
   MEAL_PLAN_RECIPE_UNKNOWN,
   MEAL_PLAN_TEXT,
+  MEAL_PLAN_TEXT_SERVINGS,
   MEAL_PLAN_TWICE,
   MEALS_PLAN_TOOL_NAME,
 } from './mealsPlan.js';
-import { ACTION_PROPOSED, ProposalRefusal } from './proposeAction.js';
+import { ACTION_PROPOSED, ProposalRefusal, proposeAction } from './proposeAction.js';
 import { RECIPES_FULL } from './recipesSave.js';
 import {
   createToolRegistry,
@@ -138,9 +139,12 @@ describe('meals_plan', () => {
     );
   }
 
-  /** The card of the arguments, as an edit of the owner builds it again. */
+  /** The card of the arguments, as an edit of the owner builds it again: the action's own. */
   async function proposal(args: unknown) {
-    return tool.proposal?.(tool.parameters.parse(args), replyContext());
+    return tool.proposal?.(tool.parameters.parse(args), {
+      ...replyContext(),
+      actionId: action()?.id ?? MISSING_ID,
+    });
   }
 
   /** The week Murphy proposes: read once the notebook holds the pesto. */
@@ -261,6 +265,27 @@ describe('meals_plan', () => {
       ).rejects.toBeInstanceOf(ProposalRefusal);
     });
 
+    it('never takes unchecked slots from the model: only the owner unchecks, on the card', async () => {
+      const asked = { ...week(), unchecked: [{ date: NEXT, meal: 'dinner' }] };
+      expect(await proposeAction(tool, asked, replyContext())).toMatchObject({ ok: false });
+      expect(action()).toBeUndefined();
+    });
+
+    it('refuses an edit that changes anything but the slots unchecked', async () => {
+      await call(week());
+      const [first, ...others] = week().slots;
+      const changedSlots = { ...savedArgs(), slots: [{ ...first, text: 'Resto' }, ...others] };
+      const fewer = { ...savedArgs(), slots: others };
+      const otherStart = { ...savedArgs(), start: addDays(NEXT, 1) };
+      for (const edit of [changedSlots, fewer, otherStart]) {
+        await expect(proposal(edit)).rejects.toBeInstanceOf(ProposalRefusal);
+      }
+      // The same slots, in another order, are the same card.
+      expect(
+        (await proposal({ ...savedArgs(), slots: [...others, first] }))?.meal?.lines,
+      ).toHaveLength(4);
+    });
+
     it('refuses a slot out of the week or past, and the same slot twice', async () => {
       expect(
         await call({ start: NEXT, slots: [{ date: addDays(NEXT, 7), meal: 'lunch', text: 'x' }] }),
@@ -280,7 +305,7 @@ describe('meals_plan', () => {
       expect(action()).toBeUndefined();
     });
 
-    it('refuses a slot without exactly one content, and a text too long', async () => {
+    it('refuses a slot without exactly one content, a text too long or with servings', async () => {
       expect(
         await call({
           start: NEXT,
@@ -294,6 +319,9 @@ describe('meals_plan', () => {
       expect(
         await call({ start: NEXT, slots: [{ date: NEXT, meal: 'lunch', text: 'a'.repeat(121) }] }),
       ).toEqual({ ok: false, error: MEAL_PLAN_TEXT });
+      expect(
+        await call({ start: NEXT, slots: [{ date: NEXT, meal: 'lunch', text: 'x', servings: 2 }] }),
+      ).toEqual({ ok: false, error: MEAL_PLAN_TEXT_SERVINGS });
       expect(action()).toBeUndefined();
     });
 
@@ -486,12 +514,21 @@ describe('meals_plan', () => {
     it('writes nothing twice when carried out again', async () => {
       await call(week());
       await run(savedArgs());
-      expect(await run(savedArgs())).toEqual({
-        ok: true,
-        value: { label: '4 cases remplies, 1 recette ajoutée au carnet' },
-      });
+      // Nothing entered the notebook this time: the label says so.
+      expect(await run(savedArgs())).toEqual({ ok: true, value: { label: '4 cases remplies' } });
       expect(db.recipes.count()).toBe(2);
       expect(db.meals.week(NEXT).slots).toHaveLength(4);
+    });
+
+    it('leaves leftovers whose servings changed since as they are, and names them', async () => {
+      await call(week());
+      await run(savedArgs());
+      db.meals.setServings(addDays(NEXT, 1), 'lunch', 1);
+      expect(await run(savedArgs())).toEqual({
+        ok: true,
+        value: { label: '3 cases remplies ; laissée telle quelle : mardi midi' },
+      });
+      expect(db.meals.slot(addDays(NEXT, 1), 'lunch')?.leftoversOf?.servings).toBe(1);
     });
 
     it('keeps no new recipe past the ceiling of the notebook: nothing is written', async () => {

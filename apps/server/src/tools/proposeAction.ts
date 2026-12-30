@@ -247,7 +247,7 @@ function refusalOf(first: Action): ToolResult {
 }
 
 /** JSON with the keys of every object sorted: two arguments that say the same read the same. */
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, inner: unknown) =>
     typeof inner === 'object' && inner !== null && !Array.isArray(inner)
       ? Object.fromEntries(

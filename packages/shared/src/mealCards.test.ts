@@ -65,7 +65,7 @@ const planCard = {
       meal: 'lunch',
       checked: true,
       content: { kind: 'text', text: 'Cantine' },
-      replaces: { kind: 'leftovers', title: 'Soupe de potiron' },
+      replaces: { kind: 'leftovers', title: 'Soupe de potiron', servings: 1 },
     },
   ],
 };
@@ -123,19 +123,29 @@ describe('mealActionCardSchema', () => {
 });
 
 describe('mealToolResultSchema', () => {
-  it('reads the change of one slot, with what stood before and after', () => {
+  it('reads the change of one slot, with what stood before and after, servings included', () => {
     const changed = {
       action: 'changed',
       date: '2027-01-05',
       meal: 'dinner',
-      before: { kind: 'recipe', title: 'Soupe de potiron' },
-      after: { kind: 'recipe', title: 'Gratin dauphinois' },
+      before: { kind: 'recipe', title: 'Gratin dauphinois', servings: 2 },
+      after: { kind: 'recipe', title: 'Gratin dauphinois', servings: 4 },
     };
     expect(mealToolResultSchema.parse(changed)).toEqual(changed);
-    const filled = { ...changed, before: null, after: { kind: 'leftovers', title: 'Gratin' } };
+    const filled = {
+      ...changed,
+      before: null,
+      after: { kind: 'leftovers', title: 'Gratin', servings: 2 },
+    };
     expect(mealToolResultSchema.parse(filled)).toEqual(filled);
     const emptied = { ...changed, after: null };
     expect(mealToolResultSchema.parse(emptied)).toEqual(emptied);
+    // A recipe or leftovers say their servings.
+    for (const kind of ['recipe', 'leftovers']) {
+      expect(
+        mealToolResultSchema.safeParse({ ...changed, after: { kind, title: 'Gratin' } }).success,
+      ).toBe(false);
+    }
   });
 
   it('reads the mark of « Faire les courses »: the week, from which day, how many meals and needs', () => {
@@ -195,13 +205,13 @@ describe('mealSlotShown', () => {
     updatedAt: DATE,
   };
 
-  it('says a slot by its kind and its title: a recipe, a text, or the meal of its leftovers', () => {
+  it('says a slot by its kind, its title and its servings: a recipe, a text, or leftovers', () => {
     expect(
       mealSlotShown({
         ...base,
         recipe: { id: OTHER_ID, title: 'Gratin', totalMinutes: 80, hasPhoto: false, servings: 2 },
       }),
-    ).toEqual({ kind: 'recipe', title: 'Gratin' });
+    ).toEqual({ kind: 'recipe', title: 'Gratin', servings: 2 });
     expect(mealSlotShown({ ...base, text: 'Resto' })).toEqual({ kind: 'text', title: 'Resto' });
     expect(
       mealSlotShown({
@@ -214,7 +224,7 @@ describe('mealSlotShown', () => {
           servings: 2,
         },
       }),
-    ).toEqual({ kind: 'leftovers', title: 'Soupe' });
+    ).toEqual({ kind: 'leftovers', title: 'Soupe', servings: 2 });
   });
 
   it('reads a slot that holds nothing, which no store gives, as an empty text', () => {

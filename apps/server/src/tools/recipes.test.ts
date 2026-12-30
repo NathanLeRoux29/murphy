@@ -268,15 +268,26 @@ describe('recipes', () => {
       });
     });
 
-    it('says what it corrected in the bubble: the ingredient, its quantity before and after', () => {
+    it('says what it corrected in the bubble, from the arguments: before and after ride the card', async () => {
       const id = seed();
-      expect(
-        labels({ action: 'update', id, position: 2, ingredient: '25 cl de lait de coco' }),
-      ).toMatchObject({
-        running: 'corrige lait de coco : 20 cl → 25 cl',
-        done: 'a corrigé lait de coco : 20 cl → 25 cl',
+      const args = { action: 'update', id, position: 2, ingredient: '25 cl de lait de coco' };
+      const before = labels(args);
+      expect(before).toMatchObject({
+        running: 'corrige lait de coco : 25 cl',
+        done: 'a corrigé lait de coco : 25 cl',
         failed: "n'a pas pu modifier la recette",
       });
+      await ok(args);
+      // The SDK may run the call before the reply words its bubble: the same words after it.
+      expect(labels(args)).toEqual(before);
+      expect(labels({ action: 'update', id, position: 3, ingredient: 'sel' })?.done).toBe(
+        'a corrigé sel',
+      );
+      const rename = { action: 'update', id, title: 'Curry coco' };
+      const renaming = labels(rename);
+      expect(renaming?.done).toBe('a renommé la recette en « Curry coco »');
+      await ok(rename);
+      expect(labels(rename)).toEqual(renaming);
     });
 
     it('corrects a step, its duration read again', async () => {
