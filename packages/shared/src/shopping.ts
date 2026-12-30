@@ -30,7 +30,7 @@ export const SHOPPING_LIST_NAME = 'Courses';
 export type ShoppingRecipe = Pick<Recipe, 'id' | 'title' | 'servings' | 'ingredients'>;
 
 /** A quantity and its unit: either may be missing (« sel », « 3 œufs »). */
-interface Amount {
+export interface Amount {
   quantity: number | null;
   unit: string | null;
 }
@@ -108,9 +108,10 @@ function readable(amount: Amount): Amount {
 /**
  * The sum of two amounts, in the unit that reads best; `undefined` when they do not add up: the
  * same unit (or none on both sides), grams and kilograms, millilitres to litres. Two missing
- * quantities make one (« sel » and « sel »), a missing one and a quantity never do.
+ * quantities make one (« sel » and « sel »), a missing one and a quantity never do. The rule of
+ * the shopping, and of the pantry (`mergePantryAmount`).
  */
-function addAmounts(a: Amount, b: Amount): Amount | undefined {
+export function addAmounts(a: Amount, b: Amount): Amount | undefined {
   const keyA = unitKey(a.unit);
   const keyB = unitKey(b.unit);
   if (a.quantity === null || b.quantity === null) {
@@ -126,6 +127,35 @@ function addAmounts(a: Amount, b: Amount): Amount | undefined {
   if (measureA.family !== measureB.family) return undefined;
   const base = a.quantity * measureA.factor + b.quantity * measureB.factor;
   return readableMeasure(base, measureA.family);
+}
+
+/**
+ * The quantity of `amount` in `unit`, not rounded (500 g in `kg` is 0,5): the same unit (or none
+ * on both sides) as it is, grams and kilograms, millilitres to litres converted. `undefined`
+ * without a quantity, or when the units do not go together, as `addAmounts` says.
+ */
+export function amountIn(amount: Amount, unit: string | null): number | undefined {
+  if (amount.quantity === null) return undefined;
+  const keyFrom = unitKey(amount.unit);
+  const keyTo = unitKey(unit);
+  if (keyFrom === keyTo) return amount.quantity;
+  const measureFrom = keyFrom === null ? undefined : MEASURES.get(keyFrom);
+  const measureTo = keyTo === null ? undefined : MEASURES.get(keyTo);
+  if (measureFrom === undefined || measureTo === undefined) return undefined;
+  if (measureFrom.family !== measureTo.family) return undefined;
+  return (amount.quantity * measureFrom.factor) / measureTo.factor;
+}
+
+/**
+ * What is left of `from` once `taken` is gone, in the unit of `from` (« 45 cl » less « 20 cl » is
+ * 25 cl, « 1 l » less « 25 cl » 0,75 l), to the thousandth: zero or less when `taken` is as much
+ * or more. `undefined` when either has no quantity, or when their units do not go together
+ * (`amountIn`).
+ */
+export function subtractAmounts(from: Amount, taken: Amount): Amount | undefined {
+  const gone = amountIn(taken, from.unit);
+  if (from.quantity === null || gone === undefined) return undefined;
+  return { quantity: tidy(from.quantity - gone), unit: from.unit };
 }
 
 /**
@@ -233,18 +263,33 @@ const STAPLES = [
   'piment d’Espelette',
 ].map(ingredientNameKey);
 
+/** Whether a name is of the aisles of the house or of the bathroom (« sel régénérant »). */
+function notFood(name: string): boolean {
+  const aisle = guessAisle(name);
+  return aisle === 'home' || aisle === 'hygiene';
+}
+
+/**
+ * Whether a name begins with one of `STAPLES` — salt, pepper, oil, vinegar, the spices — or with
+ * one of `also` (folded by `ingredientNameKey`): « huile d'olive » is oil. Never a name of the
+ * aisles of the house or of the bathroom. The one list of the staples: the pantry adds the sugar
+ * and the flour to it (`alwaysInStock`).
+ */
+export function stapleName(name: string, also: readonly string[] = []): boolean {
+  if (notFood(name)) return false;
+  const key = ingredientNameKey(name);
+  return [...STAPLES, ...also].some((staple) => key === staple || key.startsWith(`${staple} `));
+}
+
 /**
  * Whether an ingredient comes unchecked in « Faire les courses », as what one usually has: one
- * without a quantity (« sel, poivre »), salt, pepper, oil, vinegar and the spices; never one of
- * the aisles of the house or of the bathroom.
+ * without a quantity (« sel, poivre »), salt, pepper, oil, vinegar and the spices (`stapleName`);
+ * never one of the aisles of the house or of the bathroom.
  */
 export function pantryStaple(ingredient: { quantity: number | null; name: string }): boolean {
   // Never what the house or the bathroom asks (« sel régénérant »).
-  const aisle = guessAisle(ingredient.name);
-  if (aisle === 'home' || aisle === 'hygiene') return false;
-  if (ingredient.quantity === null) return true;
-  const key = ingredientNameKey(ingredient.name);
-  return STAPLES.some((staple) => key === staple || key.startsWith(`${staple} `));
+  if (notFood(ingredient.name)) return false;
+  return ingredient.quantity === null || stapleName(ingredient.name);
 }
 
 /**
@@ -280,7 +325,27 @@ export function mergeShoppingItem(
   return shoppingItemText({ ...sum, name: existing.name });
 }
 
-/** An ingredient to buy as the routes answer it, with whether it comes unchecked (`pantryStaple`). */
+/** An amount as the routes answer it: a positive quantity or none, a unit or none. */
+export const amountSchema = z.object({
+  quantity: z.number().positive().nullable(),
+  unit: z.string().nullable(),
+});
+
+/**
+ * What the stock covers of a need of the shopping (`pantryCover`): all of it (`covered`, a product
+ * without a quantity or enough of it), or part of it, `toBuy` being what is left to buy in the
+ * unit of the need. `have` is what the stock holds of it.
+ */
+export const pantryCoverSchema = z.discriminatedUnion('covered', [
+  z.object({ covered: z.literal(true), have: amountSchema }),
+  z.object({ covered: z.literal(false), have: amountSchema, toBuy: amountSchema }),
+]);
+
+/**
+ * An ingredient to buy as the routes answer it, with whether it comes unchecked (`pantryStaple`),
+ * and what the stock covers of it (#617), `null` when nothing of it is in stock. The server always
+ * sends `stock`; an answer without it reads as nothing in stock.
+ */
 export const shoppingNeedSchema = z.object({
   quantity: z.number().positive().nullable(),
   unit: z.string().nullable(),
@@ -288,6 +353,7 @@ export const shoppingNeedSchema = z.object({
   aisle: aisleSchema.nullable(),
   from: z.array(z.string()),
   staple: z.boolean(),
+  stock: pantryCoverSchema.nullable().optional(),
 });
 
 /** The days `GET /meals/shopping` covers: a week (any day of it) from a day on, both optional. */
@@ -332,6 +398,7 @@ export const mealShoppingAddResponseSchema = z.object({
 });
 
 export type ShoppingNeedResponse = z.infer<typeof shoppingNeedSchema>;
+export type PantryCover = z.infer<typeof pantryCoverSchema>;
 export type MealShoppingQuery = z.infer<typeof mealShoppingQuerySchema>;
 export type MealShoppingResponse = z.infer<typeof mealShoppingResponseSchema>;
 export type ShoppingItemRequest = z.infer<typeof shoppingItemRequestSchema>;

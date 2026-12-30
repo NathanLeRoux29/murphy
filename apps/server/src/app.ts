@@ -24,6 +24,7 @@ import { greetingRoutes } from './routes/greetings.js';
 import { healthRoutes } from './routes/health.js';
 import { listRoutes } from './routes/lists.js';
 import { mealRoutes, purgeOldMeals } from './routes/meals.js';
+import { pantryRoutes } from './routes/pantry.js';
 import { recipeRoutes } from './routes/recipes.js';
 import type { RecipePhotos } from './recipes/photos.js';
 import { mailAlertRoutes } from './routes/mailAlerts.js';
@@ -349,6 +350,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(listRoutes, { db: deps.db });
   await app.register(recipeRoutes, { db: deps.db, photos: recipePhotos });
   await app.register(mealRoutes, { db: deps.db });
+  await app.register(pantryRoutes, { db: deps.db });
   await app.register(exerciseRoutes, { db: deps.db, dataDir: deps.dataDir });
   await app.register(trainingRoutes, { db: deps.db });
   await app.register(greetingRoutes, { greetings });

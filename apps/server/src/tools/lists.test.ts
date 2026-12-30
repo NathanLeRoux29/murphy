@@ -881,6 +881,34 @@ describe('createListsTool: the untrusted text', () => {
   });
 });
 
+describe('createListsTool: « Courses » and the pantry (#617)', () => {
+  it('checks an item of « Courses » into the pantry the way the route does, and says so', async () => {
+    const list = db.lists.create('Courses');
+    db.lists.addItems(list.id, [{ text: '4 œufs', aisle: 'dairy' }]);
+    const checked = await ok({ action: 'check', list: 'Courses', itemText: '4 œufs' });
+    expect(checked).toMatchObject({
+      action: 'checked',
+      items: [{ untrustedText: '4 œufs', checked: true }],
+      pantry: { action: 'added', untrustedName: 'œufs', place: 'fridge', quantity: 4, unit: null },
+    });
+    expect(db.pantry.list()).toMatchObject([{ name: 'œufs', quantity: 4 }]);
+    const unchecked = await ok({ action: 'uncheck', list: 'Courses', itemText: '4 œufs' });
+    expect(unchecked).toMatchObject({
+      action: 'unchecked',
+      pantry: { action: 'removed', untrustedName: 'œufs', place: 'fridge', quantity: 4 },
+    });
+    expect(db.pantry.list()).toEqual([]);
+  });
+
+  it('says nothing of the pantry when it did not change', async () => {
+    const list = db.lists.create('Courses');
+    db.lists.addItems(list.id, [{ text: 'Savon', aisle: 'hygiene' }]);
+    const checked = await ok({ action: 'check', list: 'Courses', itemText: 'Savon' });
+    expect(checked).not.toHaveProperty('pantry');
+    expect(db.pantry.list()).toEqual([]);
+  });
+});
+
 describe('createListsTool: an item gone meanwhile', () => {
   it('says the item is no longer there when it was removed since the reading', async () => {
     seedList('Courses', ['Du lait', '6 œufs']);

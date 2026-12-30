@@ -353,6 +353,7 @@ describe('meals routes', () => {
             aisle: 'butcher',
             from: ['Curry de poulet'],
             staple: false,
+            stock: null,
           },
           {
             quantity: 65,
@@ -361,6 +362,7 @@ describe('meals routes', () => {
             aisle: 'grocery',
             from: ['Curry de poulet', 'Soupe'],
             staple: false,
+            stock: null,
           },
           {
             quantity: null,
@@ -369,9 +371,48 @@ describe('meals routes', () => {
             aisle: 'grocery',
             from: ['Curry de poulet'],
             staple: true,
+            stock: null,
           },
         ],
       });
+    });
+
+    it('says what the pantry covers of each need (#617)', async () => {
+      const { app: server, db, authHeaders } = await app();
+      const curry = db.recipes.create(content(), MANUAL);
+      db.meals.put(TODAY, 'dinner', { recipeId: curry.id, servings: 4 });
+      db.pantry.add({
+        name: 'blanc de poulet',
+        quantity: 1,
+        unit: 'kg',
+        place: 'freezer',
+        expiresOn: null,
+      });
+      db.pantry.add({
+        name: 'lait de coco',
+        quantity: 20,
+        unit: 'cl',
+        place: 'pantry',
+        expiresOn: null,
+      });
+      const response = await server.inject({
+        method: 'GET',
+        url: '/meals/shopping',
+        headers: authHeaders,
+      });
+      const { needs } = mealShoppingResponseSchema.parse(response.json());
+      expect(needs.map(({ name, stock }) => [name, stock])).toEqual([
+        ['blancs de poulet', { covered: true, have: { quantity: 1, unit: 'kg' } }],
+        [
+          'lait de coco',
+          {
+            covered: false,
+            have: { quantity: 20, unit: 'cl' },
+            toBuy: { quantity: 20, unit: 'cl' },
+          },
+        ],
+        ['sel', null],
+      ]);
     });
 
     it('covers the week and the first day asked, never before the Monday', async () => {

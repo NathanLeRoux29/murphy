@@ -3,6 +3,7 @@ import {
   calendarDaySchema,
   DAYS_IN_A_WEEK,
   MEAL_HISTORY_DAYS,
+  pantryCover,
   pantryStaple,
   shoppingNeeds,
   weekStart,
@@ -35,7 +36,8 @@ export function mondayOf(day: string): string | undefined {
 /**
  * The shopping of the week of `start` (its Monday) from the day `from` on, never before the
  * Monday: the ingredients of its recipe slots added up (`shoppingNeeds`), each with whether it
- * comes unchecked (`pantryStaple`), and how many recipe slots were counted.
+ * comes unchecked (`pantryStaple`) and what the stock covers of it (`pantryCover`, #617), and how
+ * many recipe slots were counted.
  */
 export function weekShopping(db: Db, start: string, asked: string): MealShoppingResponse {
   const from = asked < start ? start : asked;
@@ -44,9 +46,11 @@ export function weekShopping(db: Db, start: string, asked: string): MealShopping
   const recipes = [...new Set(counted.flatMap((slot) => slot.recipe?.id ?? []))]
     .map((id) => db.recipes.get(id))
     .filter((recipe): recipe is Recipe => recipe !== undefined);
+  const stock = db.pantry.list();
   const needs = shoppingNeeds(slots, recipes, from).map((need) => ({
     ...need,
     staple: pantryStaple(need),
+    stock: pantryCover(need, stock),
   }));
   return { start, from, meals: counted.length, needs };
 }
