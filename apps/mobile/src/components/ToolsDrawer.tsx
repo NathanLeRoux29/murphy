@@ -493,7 +493,9 @@ function ToolsDrawer({
               <Icon icon={ListChecks} size={iconSize.menu} color={colors.accent} />
               <Text style={styles.entryText}>Listes</Text>
               {count.stage === 'ready' && (
-                <Text style={styles.entryCount}>{todoCountLabel(count.total)}</Text>
+                <Text numberOfLines={1} style={styles.entryCount}>
+                  {todoCountLabel(count.total)}
+                </Text>
               )}
             </Pressable>
             {count.stage === 'failed' && (
@@ -516,7 +518,11 @@ function ToolsDrawer({
                 testID="tools-reminders-icon"
               />
               <Text style={styles.entryText}>Rappels</Text>
-              {remindersCount !== null && <Text style={styles.entryCount}>{remindersCount}</Text>}
+              {remindersCount !== null && (
+                <Text numberOfLines={1} style={styles.entryCount}>
+                  {remindersCount}
+                </Text>
+              )}
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -533,7 +539,11 @@ function ToolsDrawer({
                 testID="tools-training-icon"
               />
               <Text style={styles.entryText}>Entraînement</Text>
-              {trainingCount !== null && <Text style={styles.entryCount}>{trainingCount}</Text>}
+              {trainingCount !== null && (
+                <Text numberOfLines={1} style={styles.entryCount}>
+                  {trainingCount}
+                </Text>
+              )}
             </Pressable>
             <Pressable
               accessibilityRole="button"
@@ -548,7 +558,11 @@ function ToolsDrawer({
                 testID="tools-recipes-icon"
               />
               <Text style={styles.entryText}>Cuisine</Text>
-              {recipesCount !== null && <Text style={styles.entryCount}>{recipesCount}</Text>}
+              {recipesCount !== null && (
+                <Text numberOfLines={1} style={styles.entryCount}>
+                  {recipesCount}
+                </Text>
+              )}
             </Pressable>
           </View>
         </Animated.View>
@@ -608,13 +622,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
   },
   entryText: {
-    // Le nom occupe la place : le compteur va à droite, comme dans la maquette.
-    flex: 1,
+    // Le nom occupe la place : le compteur va à droite, comme dans la maquette. Il ne rétrécit
+    // jamais : un compteur long (« ce soir : … », #600) se coupe à sa place.
+    flexGrow: 1,
+    flexShrink: 0,
     color: colors.text,
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
   entryCount: {
+    flexShrink: 1,
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,
     fontSize: fontSize.caption,

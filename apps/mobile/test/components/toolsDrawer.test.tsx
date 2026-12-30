@@ -280,7 +280,7 @@ describe('le menu des outils', () => {
     await setup();
     await openDrawer();
 
-    expect(flatStyle(screen.getByText('Listes'))).toMatchObject({ flex: 1 });
+    expect(flatStyle(screen.getByText('Listes'))).toMatchObject({ flexGrow: 1 });
   });
 
   it('glisse depuis la droite plutôt que d’apparaître en fondu', async () => {
@@ -628,6 +628,18 @@ describe('le menu des outils', () => {
       labels.indexOf('Entraînement, séance du jour'),
     );
     expect(flatStyle(recipes)).toMatchObject({ minHeight: MIN_TOUCH });
+  });
+
+  it('un compteur long (« ce soir : … ») tient sur une ligne sans écraser le nom de l’entrée (#600)', async () => {
+    await setup(undefined, undefined, undefined, () =>
+      Promise.resolve('ce soir : restes de Soupe de semaine'),
+    );
+    await openDrawer();
+
+    const count = screen.getByText('ce soir : restes de Soupe de semaine');
+    expect(count.props['numberOfLines']).toBe(1);
+    expect(flatStyle(count)).toMatchObject({ flexShrink: 1 });
+    expect(flatStyle(screen.getByText('Cuisine'))).toMatchObject({ flexShrink: 0 });
   });
 
   it('pose la toque de Lucide sur l’entrée « Cuisine »', async () => {
