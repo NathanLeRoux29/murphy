@@ -1,7 +1,9 @@
 import {
   addDays,
+  MEAL_HISTORY_DAYS,
   MEAL_LEFTOVERS_DAYS,
   shortenedLine,
+  weekStart,
   type Meal,
   type MealSlot,
   type MealSlotLeftovers,
@@ -228,4 +230,14 @@ export function hasLeftovers(slot: MealSlot, slots: readonly MealSlot[]): boolea
 /** Where the leftovers of a slot come from: « Restes de Curry de poulet · mardi soir ». */
 export function leftoversOfLabel(origin: MealSlotLeftovers): string {
   return `Restes de ${origin.title} · ${slotWords(origin.date, origin.meal)}`;
+}
+
+/**
+ * The oldest week the tab shows (#600): the first one the server lets change whole, its Monday no
+ * further back than `MEAL_HISTORY_DAYS` before `today` (older slots are erased).
+ */
+export function firstMealWeek(today: string): string {
+  const oldest = addDays(today, -MEAL_HISTORY_DAYS);
+  const monday = weekStart(oldest);
+  return monday === oldest ? monday : addDays(monday, 7);
 }

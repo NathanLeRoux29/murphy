@@ -8,7 +8,7 @@ import { mealWeekCopy, mealWeekCopyFile } from '../../src/meals/weekCopy';
 import { useSettingsStore } from '../../src/settings/store';
 import { useSharedFilesStore } from '../../src/share/store';
 import { useConversationStore } from '../../src/state/conversations';
-import { json, serve, type Request } from '../fakeServer';
+import { hang, json, serve, type Request } from '../fakeServer';
 import {
   leftoversSlot,
   mealsHandler,
@@ -55,7 +55,7 @@ function mockupSlots(): MealsState['slots'] {
 /** Opens the Cuisine page on the tab Semaine; the requests the fake server received come back. */
 async function openWeek(
   meals: MealsState = mealsState(mockupSlots(), NOTEBOOK),
-  override?: (request: Request) => Response | undefined,
+  override?: (request: Request) => Response | Promise<Response> | undefined,
 ): Promise<Request[]> {
   const notebook = recipesHandler(recipesState(NOTEBOOK));
   const week = mealsHandler(meals, TODAY, override);
@@ -532,5 +532,104 @@ describe('feuille d’une case remplie (#600)', () => {
     await press('Vider');
 
     expect(await screen.findByText('Cette case est vide.')).toBeOnTheScreen();
+  });
+});
+
+describe('relecture de la PR #604', () => {
+  /** A pizza on Sunday evening whose leftovers are on Monday, in the next week. */
+  function pizzaWeek(): MealsState {
+    const pizza = textSlot(20, '2027-01-03', 'dinner', 'Pizza');
+    return mealsState(
+      [...mockupSlots(), pizza, leftoversSlot(21, '2027-01-04', 'lunch', pizza)],
+      NOTEBOOK,
+    );
+  }
+
+  it('vider une case dont les restes sont la semaine suivante : le refus du serveur mène à la confirmation', async () => {
+    const requests = await openWeek(pizzaWeek());
+    await openSlot('Dimanche 3, soir : Pizza');
+
+    await press('Vider');
+
+    expect(await screen.findByText('Ses restes partiront aussi.')).toBeOnTheScreen();
+    expect(screen.queryByTestId('meal-slot-error')).toBeNull();
+
+    await press('Vider avec les restes');
+
+    await waitFor(() => {
+      expect(writes(requests)).toEqual([
+        { method: 'DELETE', path: '/meals/slots/2027-01-03/dinner', body: undefined },
+        {
+          method: 'DELETE',
+          path: '/meals/slots/2027-01-03/dinner?withLeftovers=true',
+          body: undefined,
+        },
+      ]);
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Dimanche 3, soir : rien de prévu' }),
+    ).toBeOnTheScreen();
+  });
+
+  it('changer une telle case : le refus mène à la confirmation, puis le même choix part avec ses restes', async () => {
+    const requests = await openWeek(pizzaWeek());
+    await openSlot('Dimanche 3, soir : Pizza');
+
+    await press('Changer');
+    const rows = await screen.findAllByTestId('meal-recipe-choice');
+    const gratin = rows.find((row) =>
+      String(row.props['accessibilityLabel']).startsWith('Gratin dauphinois'),
+    );
+    expect(gratin).toBeDefined();
+    if (gratin === undefined) return;
+    await fireEvent.press(gratin);
+
+    expect(await screen.findByText('Ses restes partiront aussi.')).toBeOnTheScreen();
+
+    await press('Changer avec les restes');
+
+    await waitFor(() => {
+      expect(writes(requests)).toEqual([
+        { method: 'PUT', path: '/meals/slots/2027-01-03/dinner', body: { recipeId: GRATIN.id } },
+        {
+          method: 'PUT',
+          path: '/meals/slots/2027-01-03/dinner?withLeftovers=true',
+          body: { recipeId: GRATIN.id },
+        },
+      ]);
+    });
+    expect(await screen.findByTestId('meal-servings')).toHaveTextContent('2 parts');
+  });
+
+  it('relit le jour au retour sur la page : après minuit, la nouvelle semaine', async () => {
+    await openWeek();
+    await openSlot('Mardi 29, soir : Curry de poulet, 4 parts');
+    await press('Ouvrir la recette');
+    await screen.findByTestId('recipe-content');
+
+    // Le lundi suivant, l'appli restée ouverte.
+    jest.setSystemTime(new Date('2027-01-04T00:00:00.000Z'));
+    await press('Retour à la Cuisine');
+
+    expect(await screen.findByText('Cette semaine · 4 – 10 janv.')).toBeOnTheScreen();
+    // Cette semaine-là est encore vide.
+    await press('Voir les cases');
+    expect(within(screen.getByTestId('meal-day-today')).getByText('Lun.')).toBeOnTheScreen();
+  });
+
+  it('« Cuisiner » et « Ouvrir la recette » attendent la fin d’un changement de parts', async () => {
+    await openWeek(mealsState(mockupSlots(), NOTEBOOK), (request) =>
+      request.method === 'PATCH' ? hang(request) : undefined,
+    );
+    await openSlot('Mardi 29, soir : Curry de poulet, 4 parts');
+
+    await press('Une part de plus');
+
+    expect(
+      screen.getByRole('button', { name: 'Cuisiner' }).props['accessibilityState'],
+    ).toMatchObject({ disabled: true });
+    expect(
+      screen.getByRole('button', { name: 'Ouvrir la recette' }).props['accessibilityState'],
+    ).toMatchObject({ disabled: true });
   });
 });

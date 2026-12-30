@@ -1,12 +1,6 @@
-import {
-  RECIPE_CATEGORIES,
-  RECIPE_CATEGORY_LABELS,
-  type RecipeCategory,
-  type RecipeFilters,
-  type RecipeSummary,
-} from '@murphy/shared';
+import { RECIPE_CATEGORIES, RECIPE_CATEGORY_LABELS, type RecipeSummary } from '@murphy/shared';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -29,6 +23,12 @@ import { MealWeek } from '../../components/MealWeek';
 import { RecipePhoto, RecipeStars } from '../../components/RecipeParts';
 import { RecipeAddSheet, type RecipePhotoSource } from '../../components/RecipeSheets';
 import { Tabs } from '../../components/Tabs';
+import {
+  NO_RECIPE_CHIPS,
+  recipeFiltersOf,
+  useDebouncedSearch,
+  type RecipeChips,
+} from '../../components/recipeSearch';
 import { useCuisineTab } from '../../components/useCuisineTab';
 import {
   minutesLabel,
@@ -42,9 +42,6 @@ import { pickFromGallery, takePhoto } from '../../photos/picker';
 import { RECIPE_LINK_MESSAGE, useSharedFilesStore } from '../../share/store';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
-/** How long the search waits after the last key, in ms (design of #582). */
-const SEARCH_DELAY_MS = 300;
-
 /** The message made ready with the photo of « Depuis une photo ». */
 const RECIPE_PHOTO_MESSAGE = 'Garde cette recette';
 
@@ -54,33 +51,12 @@ const TABS = [
   { key: 'week', label: 'Semaine' },
 ] as const;
 
-/** The filters on, as the chips show them. */
-interface Chips {
-  favorites: boolean;
-  again: boolean;
-  quick: boolean;
-  category: RecipeCategory | null;
-}
-
-const NO_CHIPS: Chips = { favorites: false, again: false, quick: false, category: null };
-
 /** How the page's read stands: redone on focus and at each change of the search or filters. */
 type Load =
   | { stage: 'loading' }
   | { stage: 'failed'; message: string }
   /** `read` counts the reads: a photo that failed is tried again at each one. */
   | { stage: 'ready'; recipes: RecipeSummary[]; read: number };
-
-/** The filters of the listing (`GET /recipes`) from the search and the chips. */
-function filtersOf(search: string, chips: Chips): RecipeFilters {
-  return {
-    ...(search.trim() !== '' && { query: search.trim() }),
-    ...(chips.category !== null && { category: chips.category }),
-    ...(chips.favorites && { favorites: true }),
-    ...(chips.again && { again: true }),
-    ...(chips.quick && { maxMinutes: QUICK_RECIPE_MINUTES }),
-  };
-}
 
 /**
  * Starts a new discussion with Murphy, its message ready and not sent, and the photo if any: the
@@ -108,8 +84,9 @@ export default function RecipesScreen() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useCuisineTab();
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  const [chips, setChips] = useState<Chips>(NO_CHIPS);
+  // La recherche part 300 ms après la dernière frappe.
+  const search = useDebouncedSearch(query);
+  const [chips, setChips] = useState<RecipeChips>(NO_RECIPE_CHIPS);
   const [load, setLoad] = useState<Load>({ stage: 'loading' });
   /** The presses of « Réessayer »: each one reads the page again. */
   const [retries, setRetries] = useState(0);
@@ -117,19 +94,9 @@ export default function RecipesScreen() {
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // La recherche part 300 ms après la dernière frappe.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(query);
-    }, SEARCH_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [query]);
-
   // A read of the page: its filters, and the presses of « Réessayer », that each make a new one.
   const read = useMemo(
-    () => ({ filters: filtersOf(search, chips), retries }),
+    () => ({ filters: recipeFiltersOf(search, chips), retries }),
     [search, chips, retries],
   );
   const filtered = Object.keys(read.filters).length > 0;

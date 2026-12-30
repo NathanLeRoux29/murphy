@@ -71,6 +71,46 @@ env:
       id: meals-grid
     timeout: 10000
 
+# Un passage d'avant a pu laisser les cases d'aujourd'hui remplies : elles sont vidées d'abord.
+- runFlow:
+    when:
+      visible:
+        id: meal-slot-today-lunch
+        text: '.*midi : (?!rien de prévu).*'
+    commands:
+      - tapOn:
+          id: meal-slot-today-lunch
+      - tapOn: Vider
+      - runFlow:
+          when:
+            visible: Vider avec les restes
+          commands:
+            - tapOn: Vider avec les restes
+      - extendedWaitUntil:
+          visible:
+            id: meal-slot-today-lunch
+            text: '.*midi : rien de prévu'
+          timeout: 10000
+- runFlow:
+    when:
+      visible:
+        id: meal-slot-today-dinner
+        text: '.*soir : (?!rien de prévu).*'
+    commands:
+      - tapOn:
+          id: meal-slot-today-dinner
+      - tapOn: Vider
+      - runFlow:
+          when:
+            visible: Vider avec les restes
+          commands:
+            - tapOn: Vider avec les restes
+      - extendedWaitUntil:
+          visible:
+            id: meal-slot-today-dinner
+            text: '.*soir : rien de prévu'
+          timeout: 10000
+
 # Le midi d'aujourd'hui : la recette, choisie dans la feuille de la case.
 - tapOn:
     id: meal-slot-today-lunch
@@ -78,7 +118,9 @@ env:
     visible:
       id: meal-slot-sheet
     timeout: 10000
-- tapOn: 'Soupe de semaine.*'
+- tapOn:
+    text: 'Soupe de semaine.*'
+    index: 0
 - extendedWaitUntil:
     visible:
       id: meal-servings

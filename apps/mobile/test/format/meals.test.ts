@@ -1,4 +1,5 @@
 import {
+  firstMealWeek,
   hasLeftovers,
   leftoversCandidates,
   leftoversChoiceLabel,
@@ -215,5 +216,15 @@ describe('leftoversOfLabel', () => {
     expect(leftovers.leftoversOf).not.toBeNull();
     if (leftovers.leftoversOf === null) return;
     expect(leftoversOfLabel(leftovers.leftoversOf)).toBe('Restes de Curry de poulet · mardi soir');
+  });
+});
+
+describe('firstMealWeek', () => {
+  it('donne la première semaine entièrement modifiable, à 400 jours au plus', () => {
+    // 400 jours avant le mardi 29 décembre 2026 : le lundi 24 novembre 2025, gardé.
+    expect(firstMealWeek('2026-12-29')).toBe('2025-11-24');
+    // 400 jours avant le lundi 29 novembre 2027 : le dimanche 25 octobre 2026 ; sa semaine
+    // commence trop tôt, la première est celle du lundi 26.
+    expect(firstMealWeek('2027-11-29')).toBe('2026-10-26');
   });
 });

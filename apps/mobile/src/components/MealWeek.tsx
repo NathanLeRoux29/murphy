@@ -1,6 +1,5 @@
 import {
   addDays,
-  MEAL_HISTORY_DAYS,
   MEALS,
   MEAL_LABELS,
   weekDays,
@@ -9,12 +8,14 @@ import {
   type MealSlot,
   type MealWeek as Week,
 } from '@murphy/shared';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { recipePhotoSource } from '../api/photos';
 import { localDateOf } from '../format/greetings';
 import {
+  firstMealWeek,
   mealDayLabel,
   mealSlotLabel,
   mealWeekLabel,
@@ -83,10 +84,24 @@ function proposeWeek(start: string): void {
  * the band « Hors connexion ».
  */
 export function MealWeek() {
-  // The phone's day, read once as the tab opens: the page is opened anew each day.
-  const [today] = useState(() => localDateOf(new Date()));
+  // The phone's day and the week shown: the day is read again each time the page comes on focus,
+  // so that an app left open past midnight shows the new one, and the new week if it was on the
+  // current one.
+  const [{ today, start }, setView] = useState(() => {
+    const day = localDateOf(new Date());
+    return { today: day, start: weekStart(day) };
+  });
   const current = weekStart(today);
-  const [start, setStart] = useState(current);
+  useFocusEffect(
+    useCallback(() => {
+      setView((view) => {
+        const day = localDateOf(new Date());
+        if (day === view.today) return view;
+        const wasCurrent = view.start === weekStart(view.today);
+        return { today: day, start: wasCurrent ? weekStart(day) : view.start };
+      });
+    }, []),
+  );
   const [gridAsked, setGridAsked] = useState(false);
   const [open, setOpen] = useState<{ date: string; meal: Meal } | null>(null);
   const read = useCallback(() => readWeek(start, current), [start, current]);
@@ -102,12 +117,13 @@ export function MealWeek() {
   useOwnOfflineBand();
   useRereadOnReconnect(reread);
 
-  const first = weekStart(addDays(today, -MEAL_HISTORY_DAYS));
+  // The weeks the server lets change whole, no further back.
+  const first = firstMealWeek(today);
   const last = addDays(current, 7);
 
   function goTo(next: string): void {
     setGridAsked(false);
-    setStart(next);
+    setView((view) => ({ ...view, start: next }));
   }
 
   const shown = load.stage === 'ready' && load.value.week.start === start ? load.value : null;

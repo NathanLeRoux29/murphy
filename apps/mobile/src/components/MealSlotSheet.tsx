@@ -7,7 +7,6 @@ import {
   type Meal,
   type MealSlot,
   type MealSlotPutRequest,
-  type RecipeFilters,
   type RecipeSummary,
 } from '@murphy/shared';
 import { router } from 'expo-router';
@@ -51,21 +50,15 @@ import {
   Star,
 } from './icons';
 import { openRecipeScreen, RecipePhoto } from './RecipeParts';
-
-/** How long the search waits after the last key, in ms, as on the Cuisine page. */
-const SEARCH_DELAY_MS = 300;
+import {
+  NO_RECIPE_CHIPS,
+  recipeFiltersOf,
+  useDebouncedSearch,
+  type RecipeChips,
+} from './recipeSearch';
 
 /** The most recipes the sheet proposes at once. */
 const MAX_CHOICES = 6;
-
-/** The filters of the sheet, as its chips show them. */
-interface Chips {
-  again: boolean;
-  favorites: boolean;
-  quick: boolean;
-}
-
-const NO_CHIPS: Chips = { again: false, favorites: false, quick: false };
 
 /**
  * What the sheet shows: the slot (`view`), the notebook to choose from (`choose`), a meal written
@@ -97,13 +90,18 @@ async function suggestions(): Promise<RecipeSummary[]> {
   return [...again, ...[...all].reverse().filter((recipe) => !seen.has(recipe.id))];
 }
 
-function filtersOf(search: string, chips: Chips): RecipeFilters {
-  return {
-    ...(search.trim() !== '' && { query: search.trim() }),
-    ...(chips.again && { again: true }),
-    ...(chips.favorites && { favorites: true }),
-    ...(chips.quick && { maxMinutes: QUICK_RECIPE_MINUTES }),
-  };
+/**
+ * Whether the server refused a write because the slot has leftovers planned that the week shown
+ * does not hold (a pizza on Sunday evening, its leftovers on Monday): `409`. Emptying, or putting a
+ * recipe or a text, is refused with `409` for that alone; leftovers can be refused for other
+ * reasons (too far), told apart by the server's message, which asks to confirm.
+ */
+function refusedForLeftovers(failure: unknown, content?: MealSlotPutRequest): boolean {
+  const reason = failureOf(failure);
+  if (reason.kind !== 'server' || reason.status !== 409) return false;
+  return (
+    content === undefined || !('leftoversOf' in content) || reason.message.includes('confirme')
+  );
 }
 
 export interface MealSlotSheetProps {
@@ -143,6 +141,8 @@ export function MealSlotSheet({
   const [confirming, setConfirming] = useState<'clear' | 'change'>('clear');
   /** A slot with leftovers is replaced, its leftovers with it, once confirmed. */
   const [withLeftovers, setWithLeftovers] = useState(false);
+  /** The content the server refused for leftovers it knew of: sent again once confirmed. */
+  const [pending, setPending] = useState<MealSlotPutRequest | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -151,8 +151,14 @@ export function MealSlotSheet({
     setMode(next);
   }
 
-  /** Runs a write; the slot it gives is shown (`null`: the slot is empty, the sheet closes). */
-  async function write(job: () => Promise<MealSlot | null>): Promise<void> {
+  /**
+   * Runs a write; the slot it gives is shown (`null`: the slot is empty, the sheet closes). A
+   * refusal `onLeftovers` takes (it gives `true`) is not said as a failure.
+   */
+  async function write(
+    job: () => Promise<MealSlot | null>,
+    onLeftovers?: (failure: unknown) => boolean,
+  ): Promise<void> {
     setBusy(true);
     setError(null);
     try {
@@ -165,24 +171,40 @@ export function MealSlotSheet({
       }
       setShown(written);
       setWithLeftovers(false);
+      setPending(null);
       setMode('view');
     } catch (failure) {
       setBusy(false);
-      setError(messageOf(failure));
+      if (onLeftovers?.(failure) !== true) setError(messageOf(failure));
     }
   }
 
-  function put(content: MealSlotPutRequest): void {
-    void write(() =>
-      mealsApi.putSlot(date, meal, content, withLeftovers ? { withLeftovers: true } : undefined),
+  function put(content: MealSlotPutRequest, confirmed = withLeftovers): void {
+    void write(
+      () => mealsApi.putSlot(date, meal, content, confirmed ? { withLeftovers: true } : undefined),
+      (failure) => {
+        if (confirmed || !refusedForLeftovers(failure, content)) return false;
+        setPending(content);
+        setConfirming('change');
+        show('confirm');
+        return true;
+      },
     );
   }
 
   function clear(confirmed: boolean): void {
-    void write(async () => {
-      await mealsApi.clearSlot(date, meal, confirmed ? { withLeftovers: true } : undefined);
-      return null;
-    });
+    void write(
+      async () => {
+        await mealsApi.clearSlot(date, meal, confirmed ? { withLeftovers: true } : undefined);
+        return null;
+      },
+      (failure) => {
+        if (confirmed || !refusedForLeftovers(failure)) return false;
+        setConfirming('clear');
+        show('confirm');
+        return true;
+      },
+    );
   }
 
   function change(): void {
@@ -265,6 +287,7 @@ export function MealSlotSheet({
             <SheetAction
               label="Annuler"
               onPress={() => {
+                setPending(null);
                 show('view');
               }}
             />
@@ -281,7 +304,12 @@ export function MealSlotSheet({
               <SheetAction
                 label="Changer avec les restes"
                 danger
+                busy={busy}
                 onPress={() => {
+                  if (pending !== null) {
+                    put(pending, true);
+                    return;
+                  }
                   setWithLeftovers(true);
                   show('choose');
                 }}
@@ -377,7 +405,9 @@ function FilledSlot({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Cuisiner"
-          style={styles.primary}
+          accessibilityState={{ disabled: busy }}
+          disabled={busy}
+          style={[styles.primary, busy && styles.off]}
           onPress={() => {
             onClose();
             router.push({
@@ -394,6 +424,7 @@ function FilledSlot({
         {recipe !== null && (
           <SecondaryButton
             label="Ouvrir la recette"
+            disabled={busy}
             onPress={() => {
               onClose();
               openRecipeScreen(recipe.id);
@@ -420,22 +451,13 @@ function ChooseRecipe({
   onLeftovers: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  const [chips, setChips] = useState<Chips>(NO_CHIPS);
+  const search = useDebouncedSearch(query);
+  const [chips, setChips] = useState<RecipeChips>(NO_RECIPE_CHIPS);
   const [choices, setChoices] = useState<Choices>({ stage: 'loading' });
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(query);
-    }, SEARCH_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [query]);
-
-  useEffect(() => {
     let current = true;
-    const filters = filtersOf(search, chips);
+    const filters = recipeFiltersOf(search, chips);
     const read =
       Object.keys(filters).length === 0 ? suggestions() : recipesApi.listRecipes(filters);
     read.then(
@@ -451,7 +473,7 @@ function ChooseRecipe({
     };
   }, [search, chips]);
 
-  function toggle(key: keyof Chips): void {
+  function toggle(key: 'again' | 'favorites' | 'quick'): void {
     setChips((shown) => ({ ...shown, [key]: !shown[key] }));
   }
 

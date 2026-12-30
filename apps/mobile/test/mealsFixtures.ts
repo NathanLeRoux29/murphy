@@ -159,8 +159,8 @@ function moveServings(state: MealsState, originId: string, count: number): void 
 export function mealsHandler(
   state: MealsState,
   today: string,
-  override?: (request: Request) => Response | undefined,
-): (request: Request) => Response {
+  override?: (request: Request) => Response | Promise<Response> | undefined,
+): (request: Request) => Response | Promise<Response> {
   return (request) => {
     const forced = override?.(request);
     if (forced !== undefined) return forced;

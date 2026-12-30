@@ -922,6 +922,7 @@
     "apps/mobile/src/components/MealWeek.tsx": ["cuisine"],
     "apps/mobile/src/components/MealSlotSheet.tsx": ["cuisine"],
     "apps/mobile/src/components/FilterChip.tsx": ["cuisine"],
+    "apps/mobile/src/components/recipeSearch.ts": ["cuisine"],
     "apps/mobile/src/components/useCuisineTab.ts": ["cuisine"],
     "apps/mobile/src/meals/weekCopy.ts": ["cuisine"],
     "apps/mobile/src/meals/offline.ts": ["cuisine"],
@@ -1073,7 +1074,18 @@
     ],
     "apps/mobile/src/app/reminders.tsx": ["listes"],
     "apps/mobile/src/components/ReminderPanel.tsx": ["listes"],
-    "apps/mobile/src/app/mails/": ["gmail"]
+    "apps/mobile/src/app/mails/": ["gmail"],
+    "apps/mobile/src/training/offline.ts": [
+      "listes",
+      "entrainement",
+      "reglages",
+      "agenda",
+      "gmail",
+      "services",
+      "cuisine",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/training/weekCopy.ts": ["*"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",
