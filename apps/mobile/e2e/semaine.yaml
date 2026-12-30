@@ -1,7 +1,9 @@
 # L'onglet Semaine de la page Cuisine (#600) : une recette écrite à la main est posée dans le midi
 # d'aujourd'hui depuis la feuille de la case, ses parts passent de 2 à 3 ; le soir prend ses
 # restes, qui lui ajoutent 2 parts (3 + 2 = 5) ; le menu des outils dit « ce soir : restes de… »
-# et la page rouvre sur l'onglet Semaine ; vider le midi demande confirmation et retire les restes.
+# et la page rouvre sur l'onglet Semaine ; « Faire les courses » envoie le potiron dans la liste
+# Courses, rangée par rayon, où son rayon se change (#601) ; vider le midi demande confirmation et
+# retire les restes.
 # « Proposer » et la copie hors connexion sont couverts par les tests de l'appli.
 # Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
 appId: dev.murphy.app
@@ -176,6 +178,62 @@ env:
     visible:
       id: meals-grid
     timeout: 15000
+
+# « Faire les courses » (#601) : le potiron de la soupe, pour ses 5 parts, rangé dans Fruits et
+# légumes et coché ; il part dans la liste Courses, que « Voir la liste » ouvre, rangée par rayon.
+# Les titres des rayons sont en capitales à l'écran.
+- tapOn: Faire les courses
+- extendedWaitUntil:
+    visible:
+      id: shopping-screen
+    timeout: 10000
+- extendedWaitUntil:
+    visible: '\d+ repas, .* · décoche ce que tu as déjà'
+    timeout: 10000
+- assertVisible: '(?i)fruits et l.gumes'
+- assertVisible: '.*potiron.*'
+- takeScreenshot: semaine-courses
+- tapOn: 'Ajouter \d+ éléments? aux courses'
+- extendedWaitUntil:
+    visible: '(\d+ ajoutés?.*|\d+ mis à jour|Déjà dans la liste)'
+    timeout: 10000
+- tapOn: Voir la liste
+- extendedWaitUntil:
+    visible:
+      id: list-screen
+    timeout: 10000
+- assertVisible:
+    id: list-title
+    text: Courses
+- extendedWaitUntil:
+    visible: '.* potiron'
+    timeout: 10000
+# Un passage d'avant arrêté avant la fin a pu laisser le potiron, déjà passé en Épicerie : l'ajout
+# le complète sans changer son rayon. La liste est rangée par rayon dans les deux cas.
+- assertVisible: '(?i)(fruits et l.gumes|.picerie)'
+- takeScreenshot: semaine-courses-liste
+
+# Le rayon d'un élément se change dans sa feuille ; l'élément est ensuite retiré, pour qu'un
+# passage suivant reparte d'une liste sans potiron.
+- longPressOn: '.* potiron'
+- tapOn: Modifier
+- tapOn: Épicerie
+- tapOn: Enregistrer
+- extendedWaitUntil:
+    notVisible:
+      id: list-item-panel
+    timeout: 10000
+- assertVisible: '(?i).picerie'
+- longPressOn: '.* potiron'
+- tapOn: Supprimer
+- extendedWaitUntil:
+    notVisible: '.* potiron'
+    timeout: 10000
+- tapOn: Retour aux listes
+- extendedWaitUntil:
+    visible:
+      id: meals-grid
+    timeout: 10000
 
 # Vider le midi : ses restes du soir partent aussi, après confirmation.
 - tapOn:

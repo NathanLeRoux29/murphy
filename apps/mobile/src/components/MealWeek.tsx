@@ -8,7 +8,7 @@ import {
   type MealSlot,
   type MealWeek as Week,
 } from '@murphy/shared';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -33,7 +33,15 @@ import { useConversationStore } from '../state/conversations';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
 import { isOffline } from '../training/offline';
 import { Icon } from './Icon';
-import { CalendarDays, ChevronLeft, ChevronRight, Package, Plus, Sparkle } from './icons';
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Package,
+  Plus,
+  ShoppingCart,
+  Sparkle,
+} from './icons';
 import { MealSlotSheet } from './MealSlotSheet';
 import { OfflineBand, useOffline, useOwnOfflineBand, useRereadOnReconnect } from './OfflineBand';
 import { RefreshFailed } from './RefreshFailed';
@@ -78,7 +86,8 @@ function proposeWeek(start: string): void {
  * The tab Semaine of the Cuisine page (#600, mockup section 1): the week from Monday to Sunday,
  * a row a day and two slots, lunch and dinner; today in violet, the days gone by dimmed but still
  * open. The arrows lead to the weeks gone by (as far as the history goes) and to the next one, no
- * further. A week without a meal says « Rien de prévu » and proposes Murphy; « Proposer » opens a
+ * further. A week without a meal says « Rien de prévu » and proposes Murphy; « Faire les courses »
+ * opens the shopping of the week shown (#601), its Monday in the address; « Proposer » opens a
  * new discussion with the request ready. A slot opens its sheet. Read again as the page comes on
  * focus and after each change. Without the network, the current week is read from its copy, under
  * the band « Hors connexion ».
@@ -245,7 +254,15 @@ export function MealWeek() {
       </ScrollView>
       {shown !== null && !empty && (
         <View style={styles.bottom}>
-          {/* « Faire les courses » arrive avec son écran (#601). */}
+          <WideButton
+            label="Faire les courses"
+            icon={ShoppingCart}
+            primary
+            grow
+            onPress={() => {
+              router.push({ pathname: '/recipes/shopping', params: { start } });
+            }}
+          />
           <WideButton
             label="Proposer"
             icon={Sparkle}
@@ -377,23 +394,32 @@ function SlotCell({
   );
 }
 
-/** A button the width of the screen: violet (`primary`) or bordered. */
+/**
+ * A button the width of the screen: white (`primary`) or bordered; in a row, `grow` takes the room
+ * the other leaves.
+ */
 function WideButton({
   label,
   icon,
   primary = false,
+  grow = false,
   onPress,
 }: {
   label: string;
   icon?: typeof Sparkle;
   primary?: boolean;
+  grow?: boolean;
   onPress: () => void;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={[styles.wide, primary ? styles.widePrimary : styles.wideSecondary]}
+      style={[
+        styles.wide,
+        primary ? styles.widePrimary : styles.wideSecondary,
+        grow && styles.wideGrow,
+      ]}
       onPress={onPress}
     >
       {icon !== undefined && (
@@ -502,7 +528,13 @@ const styles = StyleSheet.create({
   cellMeta: { color: colors.textSecondary, fontFamily: fontFamily.regular, fontSize: 11 },
   stroke: { width: 4, alignSelf: 'stretch', borderRadius: 2 },
   strokeNone: { backgroundColor: colors.accent },
-  bottom: { paddingHorizontal: spacing[4], paddingTop: spacing[2] },
+  // « Faire les courses » prend la place, « Proposer » garde la sienne, comme dans la maquette.
+  bottom: {
+    flexDirection: 'row',
+    gap: spacing[2],
+    paddingHorizontal: spacing[4],
+    paddingTop: spacing[2],
+  },
   wide: {
     minHeight: 48,
     alignSelf: 'stretch',
@@ -514,6 +546,7 @@ const styles = StyleSheet.create({
     borderRadius: radii.card,
   },
   widePrimary: { backgroundColor: colors.primaryButton },
+  wideGrow: { flexGrow: 1 },
   wideSecondary: { borderWidth: 1, borderColor: colors.borderStrong },
   widePrimaryText: {
     color: colors.onPrimaryButton,

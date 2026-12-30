@@ -1,12 +1,17 @@
 import {
   mealSettingsSchema,
+  mealShoppingAddResponseSchema,
+  mealShoppingResponseSchema,
   mealSlotSchema,
   mealWeekSchema,
   type Meal,
   type MealSettings,
+  type MealShoppingAddResponse,
+  type MealShoppingResponse,
   type MealSlot,
   type MealSlotPutRequest,
   type MealWeek,
+  type ShoppingItemRequest,
 } from '@murphy/shared';
 
 import { createRequester, validate, type ApiClientDeps } from './client';
@@ -38,6 +43,10 @@ export interface MealsClient {
   clearSlot(date: string, meal: Meal, options?: LeftoversOption): Promise<void>;
   getSettings(): Promise<MealSettings>;
   putSettings(settings: MealSettings): Promise<MealSettings>;
+  /** The ingredients to buy for the week of `start` (any day of it), from the day `from` on (#601). */
+  getShopping(start: string, from: string): Promise<MealShoppingResponse>;
+  /** Adds the ingredients kept checked to the list « Courses », created when there is none. */
+  addShopping(items: ShoppingItemRequest[]): Promise<MealShoppingAddResponse>;
 }
 
 /** `/meals/slots/:date/:meal`, with `?withLeftovers=true` when asked. */
@@ -106,6 +115,26 @@ export function createMealsClient(deps: ApiClientDeps): MealsClient {
         conversationRoute: false,
       });
       return validate(mealSettingsSchema, data);
+    },
+    async getShopping(start, from) {
+      const query = new URLSearchParams({ start, from });
+      const data = await request({
+        method: 'GET',
+        path: `/meals/shopping?${query.toString()}`,
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(mealShoppingResponseSchema, data);
+    },
+    async addShopping(items) {
+      const data = await request({
+        method: 'POST',
+        path: '/meals/shopping',
+        body: { items },
+        status: 200,
+        conversationRoute: false,
+      });
+      return validate(mealShoppingAddResponseSchema, data);
     },
   };
 }

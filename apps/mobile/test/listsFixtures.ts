@@ -30,8 +30,9 @@ export function item(
   text: string,
   checked = false,
   checkedAt: string | null = null,
+  aisle: ListItem['aisle'] = null,
 ): ListItem {
-  return { id: id(n), listId, text, checked, checkedAt, aisle: null };
+  return { id: id(n), listId, text, checked, checkedAt, aisle };
 }
 
 /**
@@ -209,7 +210,12 @@ function handle(request: Request): Response {
       return json(target);
     }
     if (method === 'PATCH') {
-      const changed: ListItem = { ...target, text: clean((body as { text: string }).text) };
+      const { text, aisle } = body as { text?: string; aisle?: ListItem['aisle'] };
+      const changed: ListItem = {
+        ...target,
+        ...(text !== undefined && { text: clean(text) }),
+        ...(aisle !== undefined && { aisle }),
+      };
       state.items = state.items.map((i) => (i === target ? changed : i));
       state.lists = state.lists.map((l) => (l.id === listId ? touched(listId) : l));
       return json(changed);

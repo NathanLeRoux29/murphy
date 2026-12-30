@@ -1,4 +1,11 @@
-import { DEFAULT_MEAL_SETTINGS, type MealSlot, type MealWeek } from '@murphy/shared';
+import {
+  DEFAULT_MEAL_SETTINGS,
+  type MealShoppingAddResponse,
+  type MealShoppingResponse,
+  type MealSlot,
+  type MealWeek,
+  type ShoppingItemRequest,
+} from '@murphy/shared';
 
 import { ApiError, type ApiFailure } from '../../src/api/errors';
 import { createMealsClient, type MealsClient } from '../../src/api/meals';
@@ -12,6 +19,27 @@ const BASE = 'http://h:3000';
 const CURRY = recipe(1);
 const slot: MealSlot = recipeSlot(1, '2026-12-29', 'dinner', CURRY, 4);
 const week: MealWeek = { start: '2026-12-28', slots: [slot] };
+const shopping: MealShoppingResponse = {
+  start: '2026-12-28',
+  from: '2026-12-29',
+  meals: 1,
+  needs: [
+    {
+      quantity: 3,
+      unit: null,
+      name: 'oignons',
+      aisle: 'produce',
+      from: [CURRY.title],
+      staple: false,
+    },
+  ],
+};
+const onions: ShoppingItemRequest = { quantity: 3, unit: null, name: 'oignons', aisle: 'produce' };
+const added: MealShoppingAddResponse = {
+  listId: '9b3f2c1d-4e5a-4b6c-8d7e-0f1a2b3c4d5e',
+  added: 1,
+  updated: 0,
+};
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -120,6 +148,25 @@ const routes: RouteCase[] = [
     success: () => json({ ...DEFAULT_MEAL_SETTINGS, defaultServings: 3 }),
     expected: { ...DEFAULT_MEAL_SETTINGS, defaultServings: 3 },
     nonConforming: () => json({ defaultServings: 3 }),
+  },
+  {
+    name: 'getShopping',
+    args: ['2026-12-28', '2026-12-29'],
+    method: 'GET',
+    path: '/meals/shopping?start=2026-12-28&from=2026-12-29',
+    success: () => json(shopping),
+    expected: shopping,
+    nonConforming: () => json({ ...shopping, needs: [{ name: 'oignons' }] }),
+  },
+  {
+    name: 'addShopping',
+    args: [[onions]],
+    method: 'POST',
+    path: '/meals/shopping',
+    body: { items: [onions] },
+    success: () => json(added),
+    expected: added,
+    nonConforming: () => json({ ...added, added: -1 }),
   },
 ];
 
