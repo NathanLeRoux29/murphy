@@ -19,7 +19,7 @@
     "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier",
     "services": "Serveurs MCP : Réglages › Services (ligne, liste vide, ajout refusé en http://, « Notes de test » en ligne, ses outils et badges, « Demander une validation » coupée, serveur local arrêté au démarrage avec sa dernière ligne puis connecté), outils d’un service dans la discussion (étape sans validation et ses arguments, carte, « Voir tel quel », « Fait », « Annulé », « Échec » sans « Réessayer »), description changée, « J’ai lu », retrait du serveur",
     "mises-a-jour": "Mises à jour de l’appli : Réglages › Application « À jour », nouvelle version téléchargée par « Vérifier maintenant » puis « Installer la version … », bandeau de l’accueil, explication de l’autorisation et « Pas maintenant », croix du bandeau",
-    "cuisine": "Cuisine : entrée « Cuisine » du menu des outils et son compteur, page Cuisine, « + » et « À la main », formulaire et sa ligne « Compris », écran d’une recette (parts recalculées), mode cuisine (étapes, glisser, « Pour cette étape », minuteur lancé et arrêté, « Terminé » et ses étoiles), suppression confirmée, onglets Carnet | Semaine, semaine des repas (grille, semaines passée et suivante, feuille d’une case : recette du carnet, parts, restes, vider), compteur « ce soir » du menu, « Faire les courses » (besoins par rayon, ajout à la liste Courses, message et « Voir la liste ») et liste Courses rangée par rayon (rayon changé dans la feuille d’un élément)"
+    "cuisine": "Cuisine : entrée « Cuisine » du menu des outils et son compteur, page Cuisine, « + » et « À la main », formulaire et sa ligne « Compris », écran d’une recette (parts recalculées), mode cuisine (étapes, glisser, « Pour cette étape », minuteur lancé et arrêté, « Terminé » et ses étoiles), suppression confirmée, onglets Carnet | Semaine | Placard, semaine des repas (grille, semaines passée et suivante, feuille d’une case : recette du carnet, parts, restes, vider), compteur « ce soir » du menu, « Faire les courses » (besoins par rayon, ajout à la liste Courses, message et « Voir la liste ») et liste Courses rangée par rayon (rayon changé dans la feuille d’un élément), placard (produit ajouté à la main, quantité et date changées dans sa feuille, « Fini »)"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -900,6 +900,10 @@
     ],
     "apps/mobile/src/components/recipeSearch.ts": ["cuisine"],
     "apps/mobile/src/components/useCuisineTab.ts": ["cuisine"],
+    "apps/mobile/src/components/PantryTab.tsx": ["cuisine"],
+    "apps/mobile/src/components/PantrySheets.tsx": ["cuisine"],
+    "apps/mobile/src/format/pantry.ts": ["cuisine"],
+    "apps/mobile/src/pantry/": ["cuisine"],
     "apps/mobile/src/meals/weekCopy.ts": ["cuisine"],
     "apps/mobile/src/meals/offline.ts": ["cuisine"],
     "apps/mobile/src/offline/keptCopy.ts": [
@@ -1222,6 +1226,7 @@
     "outils-echec.yaml": 70,
     "outils-etapes.yaml": 80,
     "photos.yaml": 57,
+    "placard.yaml": 90,
     "rappels-discussion.yaml": 100,
     "rappels-page.yaml": 70,
     "recherche-discussions.yaml": 100,

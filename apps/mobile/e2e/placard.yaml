@@ -1,0 +1,136 @@
+# L'onglet Placard de la page Cuisine (#619) : un produit ajouté à la main (« Ajouter au
+# placard »), son endroit deviné, avec une quantité et la date « Demain » ; sa feuille passe sa
+# quantité de 2 à 3 et lui retire sa date ; « Fini » le retire du placard.
+# Un passage d'avant arrêté en route a pu laisser le produit : il est retiré d'abord.
+# La recherche, les autres dates et la copie hors connexion sont couvertes par les tests de
+# l'appli. Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
+appId: dev.murphy.app
+name: Placard
+tags:
+  - cuisine
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir les outils
+- tapOn: Cuisine
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 15000
+- tapOn: Placard
+- extendedWaitUntil:
+    visible:
+      id: pantry-tab
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: '(pantry-add|pantry-add-first)'
+    timeout: 15000
+
+# Ce qu'un passage d'avant a laissé est retiré.
+- repeat:
+    times: 5
+    while:
+      visible:
+        id: pantry-row
+        text: 'Yaourts de test.*'
+    commands:
+      - tapOn:
+          id: pantry-row
+          text: 'Yaourts de test.*'
+      - extendedWaitUntil:
+          visible:
+            id: pantry-item-sheet
+          timeout: 10000
+      - tapOn: Retirer du placard
+      - extendedWaitUntil:
+          notVisible:
+            id: pantry-item-sheet
+          timeout: 10000
+
+# « Ajouter au placard » : le bouton du placard vide, ou le « + ».
+- runFlow:
+    when:
+      visible:
+        id: pantry-add-first
+    commands:
+      - takeScreenshot: placard-vide
+      - tapOn:
+          id: pantry-add-first
+- runFlow:
+    when:
+      visible:
+        id: pantry-add
+    commands:
+      - tapOn:
+          id: pantry-add
+- extendedWaitUntil:
+    visible:
+      id: pantry-add-sheet
+    timeout: 10000
+- tapOn:
+    id: pantry-add-name
+- inputText: Yaourts de test
+- tapOn:
+    id: pantry-add-quantity
+- inputText: '2'
+- hideKeyboard
+- tapOn: Demain
+- takeScreenshot: placard-ajouter
+- tapOn:
+    id: pantry-add-submit
+- extendedWaitUntil:
+    notVisible:
+      id: pantry-add-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: pantry-row
+      text: 'Yaourts de test, 2, demain'
+    timeout: 10000
+- takeScreenshot: placard-produit-ajoute
+
+# Sa feuille : la quantité passe à 3, la date est retirée ; chaque changement s'enregistre.
+- tapOn:
+    id: pantry-row
+    text: 'Yaourts de test.*'
+- extendedWaitUntil:
+    visible:
+      id: pantry-item-sheet
+    timeout: 10000
+- tapOn: Un de plus
+- extendedWaitUntil:
+    visible:
+      id: pantry-quantity
+      text: '3'
+    timeout: 10000
+- tapOn: Aucune
+- takeScreenshot: placard-feuille
+- back
+- extendedWaitUntil:
+    visible:
+      id: pantry-row
+      text: 'Yaourts de test, 3'
+    timeout: 10000
+
+# « Fini » retire le produit du placard.
+- tapOn:
+    id: pantry-row
+    text: 'Yaourts de test.*'
+- extendedWaitUntil:
+    visible:
+      id: pantry-item-sheet
+    timeout: 10000
+- tapOn: Fini
+- extendedWaitUntil:
+    notVisible:
+      id: pantry-item-sheet
+    timeout: 10000
+- extendedWaitUntil:
+    notVisible:
+      id: pantry-row
+      text: 'Yaourts de test.*'
+    timeout: 10000
+- takeScreenshot: placard-fini

@@ -5,6 +5,7 @@
  * The types stay on the package: `import type { LucideIcon } from 'lucide-react-native'` erases.
  */
 import AlignLeft from 'lucide-react-native/icons/align-left';
+import Archive from 'lucide-react-native/icons/archive';
 import ArrowDown from 'lucide-react-native/icons/arrow-down';
 import ArrowRight from 'lucide-react-native/icons/arrow-right';
 import ArrowUp from 'lucide-react-native/icons/arrow-up';
@@ -60,6 +61,7 @@ import Plus from 'lucide-react-native/icons/plus';
 import RefreshCw from 'lucide-react-native/icons/refresh-cw';
 import Repeat from 'lucide-react-native/icons/repeat';
 import Redo2 from 'lucide-react-native/icons/redo-2';
+import Refrigerator from 'lucide-react-native/icons/refrigerator';
 import Reply from 'lucide-react-native/icons/reply';
 import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import ScanText from 'lucide-react-native/icons/scan-text';
@@ -68,6 +70,7 @@ import Settings from 'lucide-react-native/icons/settings';
 import ShoppingCart from 'lucide-react-native/icons/shopping-cart';
 import SkipForward from 'lucide-react-native/icons/skip-forward';
 import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
+import Snowflake from 'lucide-react-native/icons/snowflake';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
@@ -85,6 +88,7 @@ import X from 'lucide-react-native/icons/x';
 
 export {
   AlignLeft,
+  Archive,
   ArrowDown,
   ArrowRight,
   ArrowUp,
@@ -138,6 +142,7 @@ export {
   Plug,
   Plus,
   Redo2,
+  Refrigerator,
   RefreshCw,
   Repeat,
   Reply,
@@ -148,6 +153,7 @@ export {
   ShoppingCart,
   SkipForward,
   SlidersHorizontal,
+  Snowflake,
   Sparkle,
   Square,
   SquarePen,
