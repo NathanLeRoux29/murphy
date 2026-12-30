@@ -6,7 +6,7 @@ import {
   mealShoppingAddRequestSchema,
   mealShoppingQuerySchema,
   mealSlotDeleteQuerySchema,
-  mealSlotParamsSchema,
+  mealSlotKeySchema,
   mealSlotPatchRequestSchema,
   mealSlotPutRequestSchema,
   mealWeekQuerySchema,
@@ -14,7 +14,7 @@ import {
   type MealShoppingAddResponse,
   type MealShoppingResponse,
   type MealSlot,
-  type MealSlotParams,
+  type MealSlotKey,
   type MealWeek,
 } from '@murphy/shared';
 import type { FastifyPluginCallback } from 'fastify';
@@ -90,8 +90,8 @@ function mondayOf(day: string): string {
 }
 
 /** The slot of the route, or the refusal of a day or a meal it cannot read. */
-function slotParams(params: unknown): MealSlotParams {
-  const parsed = mealSlotParamsSchema.safeParse(params);
+function slotParams(params: unknown): MealSlotKey {
+  const parsed = mealSlotKeySchema.safeParse(params);
   if (!parsed.success) throw invalidRequest(INVALID_DAY);
   return parsed.data;
 }

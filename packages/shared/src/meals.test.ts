@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   advancePrep,
   DEFAULT_MEAL_SETTINGS,
+  leftoversInReach,
   mealSettingsSchema,
   mealSlotDeleteQuerySchema,
   mealSlotPutRequestSchema,
@@ -46,6 +47,24 @@ describe('weekDays', () => {
 const ID = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
 const DATES = { createdAt: '2026-12-29T10:00:00.000Z', updatedAt: '2026-12-29T10:00:00.000Z' };
+
+describe('leftoversInReach', () => {
+  const dinner = { date: '2026-12-28', meal: 'dinner' } as const;
+
+  it.each([
+    // The lunch's leftovers for the dinner of the same day, never the reverse.
+    [{ date: '2026-12-28', meal: 'lunch' } as const, '2026-12-28', 'dinner', true],
+    [dinner, '2026-12-28', 'lunch', false],
+    [dinner, '2026-12-28', 'dinner', false],
+    // 1 to 3 days after, any meal.
+    [dinner, '2026-12-29', 'lunch', true],
+    [dinner, '2026-12-31', 'dinner', true],
+    [dinner, '2027-01-01', 'lunch', false],
+    [dinner, '2026-12-27', 'dinner', false],
+  ] as const)('leftovers of %o on %s %s: %s', (origin, date, meal, expected) => {
+    expect(leftoversInReach(origin, date, meal)).toBe(expected);
+  });
+});
 
 describe('mealSlotSchema', () => {
   const base = { id: ID, date: '2026-12-29', meal: 'dinner', leftoverServings: 0, ...DATES };

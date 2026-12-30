@@ -33,7 +33,7 @@ export const MEAL_HISTORY_DAYS = 400;
 export const mealServingsSchema = z.int().min(MIN_RECIPE_SERVINGS).max(MAX_RECIPE_SERVINGS);
 const servingsSchema = mealServingsSchema;
 
-/** A slot of the week, by its day and its meal. */
+/** A slot of the week, by its day and its meal: the one a route names (`/meals/slots/:date/:meal`). */
 export const mealSlotKeySchema = z.object({ date: calendarDaySchema, meal: mealSchema });
 
 /**
@@ -124,9 +124,6 @@ export const mealWeekSchema = z.object({
 /** The week asked (`GET /meals/week?start=`): any day of it; the current week without one. */
 export const mealWeekQuerySchema = z.object({ start: calendarDaySchema.optional() });
 
-/** The slot a route names (`/meals/slots/:date/:meal`). */
-export const mealSlotParamsSchema = mealSlotKeySchema;
-
 /**
  * The body of `PUT /meals/slots/:date/:meal`: a recipe of the notebook, a text, or the leftovers
  * of another slot. Without servings, a recipe or leftovers get the servings by default
@@ -212,7 +209,7 @@ export type MealSlotLeftovers = z.infer<typeof mealSlotLeftoversSchema>;
 export type MealSlot = z.infer<typeof mealSlotSchema>;
 export type MealWeek = z.infer<typeof mealWeekSchema>;
 export type MealWeekQuery = z.infer<typeof mealWeekQuerySchema>;
-export type MealSlotParams = z.infer<typeof mealSlotParamsSchema>;
+export type MealSlotKey = z.infer<typeof mealSlotKeySchema>;
 export type MealSlotPutRequest = z.infer<typeof mealSlotPutRequestSchema>;
 export type MealSlotPatchRequest = z.infer<typeof mealSlotPatchRequestSchema>;
 export type MealSettings = z.infer<typeof mealSettingsSchema>;
