@@ -3,6 +3,7 @@ import {
   MAX_LIST_ITEMS_PER_LIST,
   MAX_LIST_NAME_LENGTH,
   MAX_LISTS,
+  listToolResultSchema,
 } from '@murphy/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -487,6 +488,63 @@ describe('createListsTool: adding items', () => {
       'Du lait',
       '6 œufs',
     ]);
+  });
+
+  it('adds an item with the aisle Murphy guessed, which the card shows (#599)', async () => {
+    seedList('Courses');
+    const result = await ok({
+      action: 'add',
+      list: 'Courses',
+      items: [{ text: 'Lait', aisle: 'dairy' }, 'Pile AA', { text: 'Papier toilette' }],
+    });
+    expect(result).toEqual({
+      action: 'added',
+      list: { id: expect.any(String) as unknown, untrustedName: 'Courses' },
+      items: [
+        {
+          id: expect.any(String) as unknown,
+          untrustedText: 'Lait',
+          checked: false,
+          aisle: 'dairy',
+        },
+        { id: expect.any(String) as unknown, untrustedText: 'Pile AA', checked: false },
+        { id: expect.any(String) as unknown, untrustedText: 'Papier toilette', checked: false },
+      ],
+    });
+    const card = listToolResultSchema.parse(
+      JSON.parse(
+        JSON.stringify(result).replace(
+          /"untrusted(Name|Text)"/g,
+          (_, key: string) => `"${key.toLowerCase()}"`,
+        ),
+      ),
+    );
+    expect(card.action === 'added' && card.items.map(({ aisle }) => aisle)).toEqual([
+      'dairy',
+      undefined,
+      undefined,
+    ]);
+    expect(
+      db.lists.get(ownLists()[0]?.id ?? '')?.items.map(({ text, aisle }) => ({ text, aisle })),
+    ).toEqual([
+      { text: 'Lait', aisle: 'dairy' },
+      { text: 'Pile AA', aisle: null },
+      { text: 'Papier toilette', aisle: null },
+    ]);
+  });
+
+  it('refuses an aisle it does not know', async () => {
+    seedList('Courses');
+    expect(
+      (await run({
+        action: 'add',
+        list: 'Courses',
+        items: [{ text: 'Lait', aisle: 'fromagerie' }],
+      })) as {
+        ok: boolean;
+      },
+    ).toMatchObject({ ok: false });
+    expect(db.lists.get(ownLists()[0]?.id ?? '')?.items).toHaveLength(0);
   });
 
   it('adds no second copy of an item still to do, and tells the model which ones were there (#518)', async () => {

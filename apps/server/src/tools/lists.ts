@@ -1,4 +1,5 @@
 import {
+  aisleSchema,
   cleanListText,
   MAX_LIST_ITEM_LENGTH,
   MAX_LIST_ITEMS_PER_LIST,
@@ -86,8 +87,24 @@ const listsParameters = z
     list: listNameArgumentSchema.describe('The name of the list.'),
     /** `rename` only: the new name of the list. */
     name: listNameArgumentSchema.describe('rename: the new name.'),
-    /** `add` only: the texts of the items, one at least. */
-    items: z.array(z.string()).nullish().describe('add: the texts of the items, one at least.'),
+    /**
+     * `add` only: the items, one at least: a text, or a text with the aisle of a shop it is found
+     * in (#599).
+     */
+    items: z
+      .array(
+        z.union([
+          z.string(),
+          z.object({
+            text: z.string(),
+            aisle: z
+              .preprocess(absentIfBlank, aisleSchema.nullish())
+              .describe('The aisle of a shop the item is found in, when you can tell.'),
+          }),
+        ]),
+      )
+      .nullish()
+      .describe('add: the items, one at least: a text, or { text, aisle } for something to buy.'),
     itemText: z
       .preprocess(absentIfBlank, z.string().nullish())
       .describe('check, uncheck, remove: the exact text of the item.'),
@@ -120,7 +137,13 @@ const listsParameters = z
             items: missing('items'),
           };
         }
-        return { action: 'add' as const, list: args.list ?? missing('list'), items: args.items };
+        return {
+          action: 'add' as const,
+          list: args.list ?? missing('list'),
+          items: args.items.map((item) =>
+            typeof item === 'string' ? item : { text: item.text, aisle: item.aisle ?? null },
+          ),
+        };
       case 'check':
       case 'uncheck':
       case 'remove': {
@@ -376,7 +399,12 @@ function act(
       const already = given.filter(({ id }) => before.has(id));
       // Nothing new: no failure, the bubble says all was already there (#538).
       if (added.length === 0) return { ...refusal(LIST_ITEMS_ALREADY_TO_DO), unchanged: true };
-      const modelItem = ({ id, text, checked }: ListItem) => ({ id, untrustedText: text, checked });
+      const modelItem = ({ id, text, checked, aisle }: ListItem) => ({
+        id,
+        untrustedText: text,
+        checked,
+        ...(aisle === null ? {} : { aisle }),
+      });
       return {
         ok: true,
         value: {
@@ -459,7 +487,9 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       "Read and change the owner's lists of items (shopping, to-do…). action list lists the " +
       'lists, with their counts of items still to do and in all; read gives one list, its items ' +
       'to do first, then the checked ones; create makes a new list; add appends items at the ' +
-      'end, never a second copy of one still to do (alreadyToDo names those); check and uncheck ' +
+      'end, never a second copy of one still to do (alreadyToDo names those), each item a text ' +
+      'or, for something to buy, { text, aisle } with the aisle of a shop you guess (the list ' +
+      '« Courses » is shown by aisle); check and uncheck ' +
       'tick or untick one item, among items of the same text the one to do or the checked one; ' +
       'remove takes one item out; rename renames ' +
       'a list. Find a list by its name, whatever the case or the accents; once nothing matches, ' +

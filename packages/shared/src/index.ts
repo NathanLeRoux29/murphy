@@ -19,6 +19,7 @@ export * from './mailAlerts';
 export * from './mailResults';
 export * from './mcp';
 export * from './mcpLocal';
+export * from './mealCards';
 export * from './meals';
 export * from './memory';
 export * from './occurrences';
