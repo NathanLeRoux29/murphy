@@ -10,7 +10,7 @@ import {
 import { json, type Request } from './fakeServer';
 
 /** A UUID built from a counter, so that each product of the fixtures keeps its own. */
-export function pantryId(n: number): string {
+function pantryId(n: number): string {
   return `${String(n).padStart(8, '0')}-5555-4555-8555-555555555555`;
 }
 
