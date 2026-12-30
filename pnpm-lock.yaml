@@ -219,6 +219,7 @@ catalogs:
 
 overrides:
   minimatch@>=11.0.6 <11.0.10: 11.0.10
+  node-forge@<1.4.5: 1.4.5
   '@esbuild-kit/core-utils>esbuild': ^0.25.12
   glob@13: ^14.0.6
   glob@10: ^14.0.6
@@ -5662,8 +5663,8 @@ packages:
     resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
     engines: {node: ^18 || ^20 || >= 21}
 
-  node-forge@1.4.4:
-    resolution: {integrity: sha512-T6VRRpF3+czIGcXW/LOeoD7Ej28d8CF1UMEAbJyJRUtYMvyXAgxUPW2kbUibumvV9LiUQAznJOFyeYclzSJMMg==}
+  node-forge@1.4.5:
+    resolution: {integrity: sha512-z5BfO63F15VDXH2JaidFCClCyILPNIKoy1IewBTLXecAmQGNsSGbepQR+jOpam3QXvs94vj1VP6j6i4QtOojmA==}
     engines: {node: '>= 6.13.0'}
 
   node-int64@0.4.0:
@@ -7914,7 +7915,7 @@ snapshots:
       fetch-nodeshim: 0.4.11
       lan-network: 0.2.1
       multitars: 1.0.3
-      node-forge: 1.4.4
+      node-forge: 1.4.5
       npm-package-arg: 11.0.3
       ora: 3.4.0
       picomatch: 4.0.7
@@ -7951,7 +7952,7 @@ snapshots:
 
   '@expo/code-signing-certificates@0.0.7':
     dependencies:
-      node-forge: 1.4.4
+      node-forge: 1.4.5
 
   '@expo/config-plugins@58.0.14(supports-color@8.1.1)(typescript@6.0.3)':
     dependencies:
@@ -12473,7 +12474,7 @@ snapshots:
 
   node-addon-api@8.9.2: {}
 
-  node-forge@1.4.4: {}
+  node-forge@1.4.5: {}
 
   node-int64@0.4.0: {}
 
