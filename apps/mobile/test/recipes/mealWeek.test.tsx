@@ -476,6 +476,18 @@ describe('feuille d’une case remplie (#600)', () => {
     expect(screen.queryByTestId('meal-slot-sheet')).toBeNull();
   });
 
+  it('vider la dernière case de la semaine garde la grille', async () => {
+    await openWeek(mealsState([textSlot(3, TODAY, 'lunch', 'Cantine')], NOTEBOOK));
+    await openSlot('Mardi 29, midi : Cantine');
+
+    await press('Vider');
+
+    expect(
+      await screen.findByRole('button', { name: 'Mardi 29, midi : rien de prévu' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Rien de prévu')).toBeNull();
+  });
+
   it('demande confirmation pour vider une case qui a des restes', async () => {
     const requests = await openWeek();
     await openSlot('Mardi 29, soir : Curry de poulet, 4 parts');

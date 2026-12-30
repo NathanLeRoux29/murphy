@@ -262,7 +262,11 @@ export function MealWeek() {
           slot={slotOf(open.date, open.meal)}
           slots={slots}
           weekStart={start}
-          onChanged={reread}
+          onChanged={() => {
+            // The grid stays once a slot was changed here, even when the week is left empty.
+            setGridAsked(true);
+            reread();
+          }}
           onClose={() => {
             setOpen(null);
           }}
