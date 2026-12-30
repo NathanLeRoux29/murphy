@@ -5,6 +5,7 @@ import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { mealWeekCopy, mealWeekCopyFile } from '../../src/meals/weekCopy';
+import * as remindersApp from '../../src/reminders/app';
 import { useSettingsStore } from '../../src/settings/store';
 import { useSharedFilesStore } from '../../src/share/store';
 import { useConversationStore } from '../../src/state/conversations';
@@ -132,6 +133,62 @@ describe('onglets de la page Cuisine (#600)', () => {
 
     expect(await screen.findByTestId('recipes-add')).toBeOnTheScreen();
     expect(SecureStore.getItem('murphy.cuisineTab')).toBe('notebook');
+  });
+});
+
+describe('réglages et notifications de la Cuisine (#602)', () => {
+  it('le bouton des réglages de l’onglet Semaine ouvre les Réglages de la Cuisine', async () => {
+    await openWeek();
+
+    await press('Réglages de la Cuisine');
+
+    expect(await screen.findByTestId('meal-settings-screen')).toBeOnTheScreen();
+  });
+
+  it('le Carnet n’a pas le bouton des réglages', async () => {
+    await openWeek();
+    await fireEvent.press(screen.getByRole('tab', { name: 'Carnet' }));
+
+    expect(screen.queryByRole('button', { name: 'Réglages de la Cuisine' })).toBeNull();
+  });
+
+  it('ouverte par « Voir la semaine » (`?tab=week`), la page montre l’onglet Semaine', async () => {
+    const meals = mealsHandler(mealsState(mockupSlots(), NOTEBOOK), TODAY);
+    serve(fetchMock, TEST_SETTINGS.serverUrl, (request) => {
+      if (request.path.startsWith('/meals')) return meals(request);
+      if (request.path.startsWith('/recipes'))
+        return recipesHandler(recipesState(NOTEBOOK))(request);
+      return json({});
+    });
+    jest.setSystemTime(PHONE_NOW);
+    await renderRouter('./src/app', { initialUrl: '/recipes?tab=week' });
+
+    expect(await screen.findByTestId('meals-week')).toBeOnTheScreen();
+    expect(SecureStore.getItem('murphy.cuisineTab')).toBe('week');
+  });
+
+  it('chaque lecture de la semaine réaligne les notifications, avec la semaine lue', async () => {
+    const sync = jest.spyOn(remindersApp, 'syncMeals').mockResolvedValue();
+    await openWeek();
+
+    await waitFor(() => {
+      expect(sync).toHaveBeenCalledWith({
+        week: expect.objectContaining({ start: '2026-12-28' }) as unknown,
+      });
+    });
+  });
+
+  it('une semaine passée ne sert pas aux notifications : sa lecture ne les réaligne pas', async () => {
+    const sync = jest.spyOn(remindersApp, 'syncMeals').mockResolvedValue();
+    await openWeek();
+    await press('Semaine précédente');
+    await press('Semaine suivante');
+    await press('Semaine suivante');
+
+    const weeksGiven = sync.mock.calls.flatMap(([known]) =>
+      known?.week === undefined ? [] : [known.week.start],
+    );
+    expect(weeksGiven).toEqual(['2026-12-28', '2026-12-28', '2027-01-04']);
   });
 });
 

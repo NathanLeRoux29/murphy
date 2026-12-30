@@ -866,6 +866,33 @@ describe('découpage du flux', () => {
     ]);
   });
 
+  it('transmet la carte de la semaine des repas avec son résultat (#602)', async () => {
+    const meal = {
+      action: 'shopping' as const,
+      start: '2027-01-04',
+      from: '2027-01-04',
+      meals: 5,
+      needs: 9,
+    };
+    const text = sse(
+      start,
+      { type: 'tool-result', toolCallId: ID, tool: 'meals', label: 'a compté', meal },
+      done,
+    );
+    const harness = setup((call) => sseText(text, call));
+    const rec = recorder();
+    rec.handlers.onToolResult = (event) => {
+      rec.events.push(['tool-result', event]);
+    };
+    send(harness, rec);
+    await expectEnd(rec, harness, [
+      ['start', { userMessageId: USER_ID, assistantMessageId: ASSISTANT_ID }],
+      ['tool-result', { toolCallId: ID, tool: 'meals', label: 'a compté', meal }],
+      ['done', ASSISTANT_ID],
+      ['end', 'done'],
+    ]);
+  });
+
   it('transmet les événements d’outil au gestionnaire fourni', async () => {
     const toolStart: StreamEvent = {
       type: 'tool-start',

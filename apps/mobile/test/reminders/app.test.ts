@@ -27,6 +27,7 @@ import {
   SYNC_WAIT_MS,
   syncAppReminders,
   syncBriefing,
+  syncMeals,
   syncTrainingReview,
 } from '../../src/reminders/app';
 import { askReminderPermissions } from '../../src/reminders/sync';
@@ -47,6 +48,11 @@ import {
 import { weekCopy } from '../../src/training/weekCopy';
 import { useTrainingQueueStore } from '../../src/state/trainingQueue';
 import { resetSecureStore, secureStoreData, seedSettings } from '../secureStore';
+import { useSharedFilesStore } from '../../src/share/store';
+import { notifyMealsChanged } from '../../src/state/mealsRefresh';
+import { DEFAULT_MEAL_SETTINGS, type MealSettings, type MealWeek } from '@murphy/shared';
+import { recipeSlot } from '../mealsFixtures';
+import { recipe } from '../recipesFixtures';
 
 /**
  * L'appli reliée au vrai client et au vrai stockage : le module `expo-notifications` est la
@@ -115,6 +121,8 @@ jest.mock('../../src/api', () => {
     jest.requireActual<typeof import('../../src/api/training')>('../../src/api/training');
   const { createBriefingClient } =
     jest.requireActual<typeof import('../../src/api/briefing')>('../../src/api/briefing');
+  const { createMealsClient } =
+    jest.requireActual<typeof import('../../src/api/meals')>('../../src/api/meals');
   const clientDeps = {
     // Comme le vrai client : les réglages viennent du store, lus à chaque demande. Le store
     // n'est pas chargé, la demande est crue hors ligne — c'est ce que la tâche doit éviter.
@@ -130,6 +138,7 @@ jest.mock('../../src/api', () => {
     remindersApi: createRemindersClient(clientDeps),
     trainingApi: createTrainingClient(clientDeps),
     briefingApi: createBriefingClient(clientDeps),
+    mealsApi: createMealsClient(clientDeps),
   };
 });
 
@@ -1370,6 +1379,193 @@ describe('le briefing du matin (#385)', () => {
     });
     await syncBriefing({ enabled: false, time: '07:30' });
     expect(expoNotificationsMemory.scheduled.size).toBe(1);
+  });
+});
+
+describe('les notifications de la Cuisine (#602)', () => {
+  /** Mardi 29 décembre 2026, 9:00, sur l'horloge du téléphone. */
+  const NOW = new Date(2026, 11, 29, 9, 0).getTime();
+  const CURRY = recipe(1, { title: 'Curry de poulet' });
+  const BOTH: MealSettings = {
+    ...DEFAULT_MEAL_SETTINGS,
+    prepareWeek: { ...DEFAULT_MEAL_SETTINGS.prepareWeek, enabled: true },
+    beforeCooking: { ...DEFAULT_MEAL_SETTINGS.beforeCooking, enabled: true },
+  };
+  const thisWeek = {
+    start: '2026-12-28',
+    slots: [recipeSlot(1, '2026-12-30', 'dinner', CURRY, 2, 2)],
+  };
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Le serveur simulé des repas : ses réglages, et des semaines vides sauf celle-ci. */
+  function serveMeals(settings: MealSettings, filled: MealWeek = thisWeek): void {
+    serve(({ url }) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/meals/settings') return Promise.resolve(json(settings));
+      if (pathname === '/meals/week') {
+        const start = searchParams.get('start');
+        return Promise.resolve(json(start === filled.start ? filled : { start, slots: [] }));
+      }
+      throw new Error(`route inattendue : ${url}`);
+    });
+  }
+
+  /** Les notifications de la Cuisine programmées sur la doublure, par identifiant. */
+  function scheduledMeals(): string[] {
+    return [...expoNotificationsMemory.scheduled.values()]
+      .filter((request) =>
+        String((request.content as { data?: { murphy?: string } }).data?.murphy).startsWith(
+          'meals-',
+        ),
+      )
+      .map((request) => (request as { identifier?: string }).identifier ?? '')
+      .sort();
+  }
+
+  it('lit les réglages et les semaines utiles, puis programme « Je te prépare la semaine ? » et « Ce soir : … »', async () => {
+    serveMeals(BOTH);
+    await syncMeals();
+    expect(scheduledMeals()).toEqual(['meals-prepare', 'meals-tonight:2026-12-30']);
+    expect(seen.map((call) => new URL(call.url).search)).toEqual([
+      '',
+      '?start=2026-12-28',
+      '?start=2027-01-04',
+    ]);
+  });
+
+  it('la semaine et les réglages donnés ne sont pas relus', async () => {
+    serveMeals(BOTH);
+    await syncMeals({ settings: BOTH, week: thisWeek });
+    expect(seen.map((call) => new URL(call.url).search)).toEqual(['?start=2027-01-04']);
+    expect(scheduledMeals()).toEqual(['meals-prepare', 'meals-tonight:2026-12-30']);
+  });
+
+  it('les deux réglages coupés : tout part, sans lire de semaine', async () => {
+    serveMeals(BOTH);
+    await syncMeals();
+    await syncMeals({ settings: DEFAULT_MEAL_SETTINGS });
+    expect(scheduledMeals()).toEqual([]);
+  });
+
+  it('deux alignements entrelacés : le plus ancien ne l’emporte pas sur un réglage coupé depuis', async () => {
+    let answerSettings: (response: Response) => void = () => undefined;
+    serve(({ url }) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/meals/settings') {
+        // Les anciens réglages, lus avant que le propriétaire coupe tout.
+        return new Promise((resolve) => {
+          answerSettings = resolve;
+        });
+      }
+      if (pathname === '/meals/week') {
+        const start = searchParams.get('start');
+        return Promise.resolve(json(start === thisWeek.start ? thisWeek : { start, slots: [] }));
+      }
+      throw new Error(`route inattendue : ${url}`);
+    });
+
+    const older = syncMeals();
+    await flush();
+    const newer = syncMeals({ settings: DEFAULT_MEAL_SETTINGS });
+    await flush();
+    answerSettings(json(BOTH));
+    await Promise.all([older, newer]);
+
+    expect(scheduledMeals()).toEqual([]);
+  });
+
+  it('hors ligne : rien ne change et rien ne lève', async () => {
+    serveMeals(BOTH);
+    await syncMeals();
+    offline();
+    await expect(syncMeals()).resolves.toBeUndefined();
+    expect(scheduledMeals()).toEqual(['meals-prepare', 'meals-tonight:2026-12-30']);
+  });
+
+  it('une semaine changée par Murphy (une case, une carte confirmée) réaligne les notifications', async () => {
+    startReminders();
+    serveMeals(BOTH);
+    notifyMealsChanged();
+    await flush();
+    expect(scheduledMeals()).toEqual(['meals-prepare', 'meals-tonight:2026-12-30']);
+  });
+
+  /** Une touche sur une notification de la Cuisine. */
+  function touch(actionIdentifier: string, data: Record<string, unknown>) {
+    return {
+      actionIdentifier,
+      notification: { request: { identifier: 'meals-x', content: { data } } },
+    };
+  }
+
+  const tonight = {
+    murphy: 'meals-tonight',
+    date: '2026-12-30',
+    recipeId: CURRY.id,
+    servings: 4,
+    at: 1,
+    title: 'Ce soir : Curry de poulet',
+    body: '35 min, 4 parts.',
+  };
+  const prepare = {
+    murphy: 'meals-prepare',
+    start: '2027-01-04',
+    at: 1,
+    title: 'Je te prépare la semaine ?',
+    body: 'Rien n’est prévu du 4 au 10 janvier.',
+  };
+
+  it('« Cuisiner » ouvre le mode cuisine avec les parts, « Voir la semaine » l’onglet Semaine', async () => {
+    await respondToResponse(touch('meals-cook', tonight), respondDeps());
+    await respondToResponse(touch('meals-week', tonight), respondDeps());
+    expect((router.push as jest.Mock).mock.calls).toEqual([
+      [{ pathname: '/recipes/[id]/cook', params: { id: CURRY.id, servings: '4' } }],
+      [{ pathname: '/recipes', params: { tab: 'week' } }],
+    ]);
+  });
+
+  it('« Proposer » prépare la demande dans une nouvelle discussion, sans l’envoyer', async () => {
+    await respondToResponse(touch('meals-propose', prepare), respondDeps());
+    expect(useSharedFilesStore.getState().take()).toEqual({
+      files: [],
+      text: 'Prépare-moi la semaine du lundi 4 janvier.',
+    });
+  });
+
+  it('« Plus tard » la reprogramme 3 h plus tard', async () => {
+    await respondToResponse(touch('meals-later', prepare), respondDeps());
+    expect(scheduledMeals()).toEqual(['meals-prepare-later:2027-01-04']);
+  });
+
+  it('« Plus tard » après la sonnerie : sa semaine remplie depuis est relue, et il part', async () => {
+    // Dimanche 3 janvier à 10:30 : la notification a sonné pour la semaine du 4, la suivante
+    // parle de celle du 11.
+    jest.spyOn(Date, 'now').mockReturnValue(new Date(2027, 0, 3, 10, 30).getTime());
+    const prepareOnly: MealSettings = {
+      ...BOTH,
+      beforeCooking: DEFAULT_MEAL_SETTINGS.beforeCooking,
+    };
+    await respondToResponse(touch('meals-later', prepare), respondDeps());
+    serveMeals(prepareOnly, {
+      start: '2027-01-04',
+      slots: [recipeSlot(1, '2027-01-05', 'dinner', CURRY, 2, 0)],
+    });
+
+    await syncMeals();
+
+    expect(seen.map((call) => new URL(call.url).search)).toEqual([
+      '',
+      '?start=2027-01-11',
+      '?start=2027-01-04',
+    ]);
+    expect(scheduledMeals()).toEqual(['meals-prepare']);
   });
 });
 

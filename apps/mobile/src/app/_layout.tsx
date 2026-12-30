@@ -26,6 +26,7 @@ import {
   startReminders,
   syncAppReminders,
   syncBriefing,
+  syncMeals,
   syncTrainingReview,
 } from '../reminders/app';
 import { syncMailAlerts } from '../mail/app';
@@ -78,6 +79,8 @@ function useRefresh(settings: Settings | null | undefined): void {
       void syncAppReminders();
       void syncTrainingReview();
       void syncBriefing();
+      // Les notifications de la Cuisine (#602).
+      void syncMeals();
       // La tâche de fond des mails importants suit l'interrupteur, et une relève part tout de
       // suite (#443).
       void syncMailAlerts();
@@ -246,6 +249,14 @@ export default function RootLayout() {
             name="recipes/[id]/cook"
             // Le mode cuisine dessine son en-tête : la croix, le titre et les parts, le haut-parleur.
             options={{ headerShown: false }}
+          />
+          <Stack.Screen
+            name="recipes/settings"
+            options={{
+              title: 'Réglages de la Cuisine',
+              // Same reason as the settings screen.
+              unstable_nativeProps: { headerConfig: { disableTopInsetApplication: offline } },
+            }}
           />
           <Stack.Screen
             name="recipes/shopping"

@@ -28,6 +28,7 @@ import {
 } from '../../src/state/messages';
 import { memoryChatOutbox, type ChatOutbox } from '../../src/state/chatOutbox';
 import { onListsChanged } from '../../src/state/listsRefresh';
+import { onMealsChanged } from '../../src/state/mealsRefresh';
 import { onRemindersChanged } from '../../src/state/remindersRefresh';
 import {
   ACTION_ID,
@@ -63,7 +64,17 @@ import {
 import { TEST_SETTINGS } from '../secureStore';
 import { mailShowCard } from '../mailFixtures';
 import { recipeSummary } from '../recipesFixtures';
+
 import { manualTimers, type ManualTimers } from '../timers';
+
+/** The card of a slot Murphy changed directly (#602). */
+const MEAL_CHANGED = {
+  action: 'changed' as const,
+  date: '2027-01-05',
+  meal: 'dinner' as const,
+  before: null,
+  after: { kind: 'text' as const, title: 'Resto' },
+};
 
 const BASE = TEST_SETTINGS.serverUrl;
 const OFFLINE_ERROR = () => Promise.reject(new TypeError('Network request failed'));
@@ -720,6 +731,74 @@ describe('envoi d’un message', () => {
     const { keys, messages } = harness.store.getState();
     const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
     expect(activity[0]?.recipe).toEqual(recipe);
+  });
+
+  it('garde la carte de la semaine des repas sur son étape (#602)', async () => {
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'change mardi soir', 'meals'),
+      toolResult(1, 'a mis « Resto » mardi soir', { tool: 'meals', meal: MEAL_CHANGED }),
+      delta('C’est fait.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    const { keys, messages } = harness.store.getState();
+    const activity = messages[keys.at(-1) ?? '']?.activity ?? [];
+    expect(activity[0]?.meal).toEqual(MEAL_CHANGED);
+  });
+
+  it('prévient que la semaine a bougé, une fois, à la fin d’une réponse qui a changé une case (#602)', async () => {
+    const listener = jest.fn();
+    const stop = onMealsChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'lit la semaine', 'meals'),
+      toolResult(1, 'a lu la semaine', { tool: 'meals' }),
+      toolStart(2, 'change mardi soir', 'meals'),
+      toolResult(2, 'a mis « Resto » mardi soir', { tool: 'meals', meal: MEAL_CHANGED }),
+    );
+    await waitFor(() => {
+      const { keys, messages } = harness.store.getState();
+      expect(messages[keys.at(-1) ?? '']?.activity?.[1]?.state).toBe('done');
+    });
+    expect(listener).not.toHaveBeenCalled();
+    stream.push(delta('C’est fait.'), done);
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('ne prévient pas la semaine d’une réponse qui n’a fait que la lire', async () => {
+    const listener = jest.fn();
+    const stop = onMealsChanged(listener);
+    const harness = setup();
+    await openConversation(harness);
+    const stream = await sendAndConnect(harness);
+
+    stream.push(
+      start,
+      toolStart(1, 'lit la semaine', 'meals'),
+      toolResult(1, 'a lu la semaine', { tool: 'meals' }),
+      delta('Rien de prévu.'),
+      done,
+    );
+    await waitFor(() => {
+      expect(harness.store.getState().replying).toBe(false);
+    });
+    expect(listener).not.toHaveBeenCalled();
+    stop();
   });
 
   it.each([

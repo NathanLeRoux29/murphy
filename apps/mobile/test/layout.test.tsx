@@ -404,6 +404,26 @@ describe('layout racine', () => {
       expect(briefingReads()).toHaveLength(2);
     });
 
+    it('aligne les notifications de la Cuisine au démarrage et au retour au premier plan (#602)', async () => {
+      mockedUseFonts.mockReturnValue([true, null]);
+      jest.mocked(appFetch).mockClear();
+      const mealsReads = () =>
+        jest
+          .mocked(appFetch)
+          .mock.calls.filter(([input]) => new URL(input as string).pathname === '/meals/settings');
+
+      await renderRouter('./src/app');
+      expect(mealsReads()).toHaveLength(1);
+
+      await act(() => {
+        for (const change of changes) change('background');
+      });
+      await act(() => {
+        for (const change of changes) change('active');
+      });
+      expect(mealsReads()).toHaveLength(2);
+    });
+
     it('fait partir les messages écrits hors connexion au démarrage et au retour au premier plan (#463)', async () => {
       mockedUseFonts.mockReturnValue([true, null]);
       useSettingsStore.setState({ settings: { ...TEST_SETTINGS } });

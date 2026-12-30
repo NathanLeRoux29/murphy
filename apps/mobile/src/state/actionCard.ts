@@ -6,6 +6,7 @@ import { failureMessage, failureOf } from '../api/errors';
 import { isServiceTool } from '../format/mcp';
 import { syncTrainingReview } from '../reminders/app';
 import { notifyListsChanged } from './listsRefresh';
+import { notifyMealsChanged } from './mealsRefresh';
 import { useMessageStore, type ActionDecision, type MessageStore } from './messages';
 
 /**
@@ -84,6 +85,8 @@ export function createActionCardHandlers(
     if (action.tool === 'lists_delete') notifyListsChanged();
     // A program created (#357): the review of its week is scheduled now, not at the next start.
     if (action.proposal.training?.kind === 'program') void syncTrainingReview();
+    // A week of meals filled (#602): the notifications of the Cuisine align on it.
+    if (action.proposal.meal !== undefined) notifyMealsChanged();
     // A week validated (#337): Murphy proposes its sessions in the agenda, in the conversation of
     // its card, the one open.
     const { conversationId } = store();

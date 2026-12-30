@@ -13,6 +13,14 @@ import {
 } from 'expo-notifications';
 
 import {
+  MEALS_COOK_ACTION,
+  MEALS_LATER_ACTION,
+  MEALS_PREPARE_CATEGORY,
+  MEALS_PROPOSE_ACTION,
+  MEALS_TONIGHT_CATEGORY,
+  MEALS_WEEK_ACTION,
+} from './meals';
+import {
   OLD_TIMERS_CHANNEL,
   planNotifications,
   REMINDERS_CHANNEL,
@@ -107,6 +115,32 @@ export async function ensureCategories({ notifications }: NotifierDeps): Promise
     {
       identifier: NEXT_MORNING_WORSE_ACTION,
       buttonTitle: 'Moins bien',
+      options: { opensAppToForeground: true },
+    },
+  ]);
+  // Les notifications de la Cuisine (#602) : « Plus tard » agit sans ouvrir l'appli, les autres
+  // boutons l'ouvrent, sur la discussion, le mode cuisine ou l'onglet Semaine.
+  await notifications.setNotificationCategoryAsync(MEALS_PREPARE_CATEGORY, [
+    {
+      identifier: MEALS_PROPOSE_ACTION,
+      buttonTitle: 'Proposer',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: MEALS_LATER_ACTION,
+      buttonTitle: 'Plus tard',
+      options: { opensAppToForeground: false },
+    },
+  ]);
+  await notifications.setNotificationCategoryAsync(MEALS_TONIGHT_CATEGORY, [
+    {
+      identifier: MEALS_COOK_ACTION,
+      buttonTitle: 'Cuisiner',
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: MEALS_WEEK_ACTION,
+      buttonTitle: 'Voir la semaine',
       options: { opensAppToForeground: true },
     },
   ]);

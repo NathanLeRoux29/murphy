@@ -541,6 +541,8 @@ describe('ouverture de l’appli', () => {
       'GET /app/latest',
       'GET /reminders',
       'GET /timers',
+      // Les notifications de la Cuisine (#602), derrière le verrou de la synchronisation des rappels.
+      'GET /meals/settings',
     ]);
   });
 
@@ -770,10 +772,12 @@ describe('premier envoi', () => {
       // La synchronisation des notifications (#281) lit les rappels et les minuteurs au démarrage.
       'GET /reminders',
       'GET /timers',
+      // Les notifications de la Cuisine (#602), derrière le verrou de la synchronisation des rappels.
+      'GET /meals/settings',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,
     ]);
-    expect(server.requests[10]?.body).toEqual({ content: 'Bonjour Murphy' });
+    expect(server.requests[11]?.body).toEqual({ content: 'Bonjour Murphy' });
 
     server.streams[0]?.push(delta('content de te voir !'), done);
 
@@ -898,6 +902,8 @@ describe('échec de la création', () => {
       'GET /app/latest',
       'GET /reminders',
       'GET /timers',
+      // Les notifications de la Cuisine (#602), derrière le verrou de la synchronisation des rappels.
+      'GET /meals/settings',
       'POST /conversations',
     ]);
   });
@@ -917,7 +923,7 @@ describe('échec de la création', () => {
     await waitFor(() => {
       expect(screen).toHavePathname(`/c/${NEW_ID}`);
     });
-    expect(summary(server.requests).slice(9)).toEqual([
+    expect(summary(server.requests).slice(10)).toEqual([
       'POST /conversations',
       'POST /conversations',
       `POST ${NEW_MESSAGES_PATH}`,

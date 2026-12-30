@@ -15,6 +15,7 @@ import {
   slotSheetTitle,
   slotTitle,
   tonightLabel,
+  weekRangeWords,
 } from '../../src/format/meals';
 import { leftoversSlot, recipeSlot, textSlot } from '../mealsFixtures';
 import { recipe } from '../recipesFixtures';
@@ -227,6 +228,16 @@ describe('firstMealWeek', () => {
     // 400 jours avant le lundi 29 novembre 2027 : le dimanche 25 octobre 2026 ; sa semaine
     // commence trop tôt, la première est celle du lundi 26.
     expect(firstMealWeek('2027-11-29')).toBe('2026-10-26');
+  });
+});
+
+describe('weekRangeWords', () => {
+  it.each([
+    ['2027-01-04', '4 au 10 janvier'],
+    ['2026-12-28', '28 décembre au 3 janvier'],
+    ['2027-03-01', '1er au 7 mars'],
+  ])('la semaine du %s : « %s »', (start, words) => {
+    expect(weekRangeWords(start)).toBe(words);
   });
 });
 

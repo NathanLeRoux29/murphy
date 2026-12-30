@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { listCardKey, listCardValue } from '../format/lists';
+import { listCardAisles, listCardKey, listCardValue } from '../format/lists';
 import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../theme';
 
 /** Opens a list's page: what « Voir la liste » does, unless the tests give their own. */
@@ -31,7 +31,8 @@ export const ListCards = memo(function ListCards({
   return (
     <View testID="list-cards">
       {cards.map((card, index) => {
-        const value = listCardValue(card);
+        const aisles = listCardAisles(card);
+        const value = aisles === null ? listCardValue(card) : undefined;
         return (
           // The cards are only ever added at the end: their place is their key. Not `accessible`
           // as a whole: the pill would disappear from screen readers — the key line, the items
@@ -41,6 +42,13 @@ export const ListCards = memo(function ListCards({
             <Text testID={`list-card-${String(index + 1)}`} style={styles.key}>
               {listCardKey(card)}
             </Text>
+            {aisles?.map((item, line) => (
+              // The items of a card never move: their place is their key.
+              <Text key={line} style={styles.value}>
+                {item.aisle !== null && <Text style={styles.aisle}>{`${item.aisle} · `}</Text>}
+                {item.text}
+              </Text>
+            ))}
             {value !== undefined && (
               <Text testID={`list-card-value-${String(index + 1)}`} style={styles.value}>
                 {value}
@@ -88,6 +96,8 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.semiBold,
     fontSize: fontSize.body,
   },
+  // Le rayon d'un élément ajouté (#602), en gras devant lui, comme la maquette de la semaine.
+  aisle: { fontFamily: fontFamily.bold },
   pill: {
     alignSelf: 'flex-start',
     minHeight: MIN_TOUCH,

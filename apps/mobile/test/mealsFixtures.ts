@@ -3,14 +3,19 @@ import {
   DEFAULT_MEAL_SETTINGS,
   mealSlotPutRequestSchema,
   weekStart,
+  type Action,
   type Meal,
+  type MealPlanCard,
+  type MealPlanContent,
+  type MealPlanLine,
   type MealSettings,
   type MealSlot,
   type MealWeek,
   type Recipe,
 } from '@murphy/shared';
 
-import { json, type Request } from './fakeServer';
+import { ACTION_ID, json, type Request } from './fakeServer';
+import { recipeId as recipeIdOf } from './recipesFixtures';
 
 /** A UUID built from a counter, so that each slot of the fixtures keeps its own. */
 function slotId(n: number): string {
@@ -244,5 +249,56 @@ export function mealsHandler(
     }
     state.slots.push(slot);
     return json(slot);
+  };
+}
+
+/** A line of the card « Remplir la semaine » of the fixtures: checked, an empty slot at first. */
+export function planLine(
+  date: string,
+  meal: Meal,
+  content: MealPlanContent,
+  change: Partial<MealPlanLine> = {},
+): MealPlanLine {
+  return { date, meal, checked: true, content, replaces: null, ...change };
+}
+
+/** A recipe of the notebook a line puts in its slot. */
+export function planRecipe(
+  n: number,
+  title: string,
+  totalMinutes: number | null = 15,
+  servings = 2,
+): MealPlanContent {
+  return { kind: 'recipe', recipeId: recipeIdOf(n), title, totalMinutes, servings };
+}
+
+/** The card « Remplir la semaine du … ? » of the fixtures, for the week of `start`. */
+export function planCard(lines: MealPlanLine[], start = '2027-01-04'): MealPlanCard {
+  return { kind: 'plan', start, lines };
+}
+
+/**
+ * The action of a card « Remplir la semaine » (`meals_plan`), its arguments as the model gave
+ * them: one slot per line, the lines unchecked in `unchecked`.
+ */
+export function planAction(card: MealPlanCard, more: Partial<Action> = {}): Action {
+  const unchecked = card.lines
+    .filter((line) => !line.checked)
+    .map(({ date, meal }) => ({ date, meal }));
+  return {
+    id: ACTION_ID,
+    tool: 'meals_plan',
+    state: 'pending',
+    proposal: {
+      title: 'Remplir la semaine du 4 janv. ?',
+      detail: 'Le détail complet, pour une appli plus ancienne.',
+      meal: card,
+    },
+    args: {
+      start: card.start,
+      slots: card.lines.map(({ date, meal }) => ({ date, meal, recipeId: recipeIdOf(1) })),
+      ...(unchecked.length > 0 && { unchecked }),
+    },
+    ...more,
   };
 }

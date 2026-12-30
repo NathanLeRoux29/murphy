@@ -2504,3 +2504,78 @@ describe('cartes du carnet de recettes (#587)', () => {
     expect(screen.queryByTestId('recipe-cards')).toBeNull();
   });
 });
+
+describe('cartes de la semaine des repas (#602)', () => {
+  it('une case changée et « Faire les courses » prennent la place de leurs bulles', async () => {
+    await render(
+      <AssistantMessage
+        content="C’est fait."
+        status="complete"
+        onCopy={jest.fn()}
+        stepsExpanded
+        activity={[
+          { tool: 'meals', label: 'a lu la semaine', state: 'done' },
+          {
+            tool: 'meals',
+            label: 'a mis « Resto » mardi soir',
+            state: 'done',
+            meal: {
+              action: 'changed',
+              date: '2027-01-05',
+              meal: 'dinner',
+              before: null,
+              after: { kind: 'text', title: 'Resto' },
+            },
+          },
+          {
+            tool: 'meals',
+            label: 'a compté les courses',
+            state: 'done',
+            meal: {
+              action: 'shopping',
+              start: '2027-01-04',
+              from: '2027-01-04',
+              meals: 5,
+              needs: 9,
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('meal-change-1')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Faire les courses' })).toBeOnTheScreen();
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    const labels = screen
+      .getAllByTestId('step-label')
+      .map((row) => row.props['children'] as string);
+    expect(labels).toEqual(['A lu la semaine']);
+  });
+
+  it('des courses sans rien à acheter restent une bulle, sans bouton', async () => {
+    await render(
+      <AssistantMessage
+        content="Rien à acheter."
+        status="complete"
+        onCopy={jest.fn()}
+        activity={[
+          {
+            tool: 'meals',
+            label: 'a compté les courses',
+            state: 'done',
+            meal: {
+              action: 'shopping',
+              start: '2027-01-04',
+              from: '2027-01-04',
+              meals: 0,
+              needs: 0,
+            },
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText('1 étape')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Faire les courses' })).toBeNull();
+  });
+});

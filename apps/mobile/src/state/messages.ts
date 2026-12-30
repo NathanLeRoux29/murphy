@@ -42,6 +42,7 @@ import {
 } from './chatOutbox';
 import { useConversationStore } from './conversations';
 import { notifyListsChanged } from './listsRefresh';
+import { notifyMealsChanged } from './mealsRefresh';
 import { notifyRemindersChanged } from './remindersRefresh';
 import { messageContent } from './messageContent';
 
@@ -1427,6 +1428,8 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
       let listsTouched = false;
       /** A tool of this reply changed the reminders or the timers (#283). */
       let remindersTouched = false;
+      /** A tool of this reply changed a slot of the week of meals (#602). */
+      let mealsTouched = false;
       const current = () => followGeneration === generation;
       const visible = () => VISIBLE.test(received);
 
@@ -1526,6 +1529,16 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
         notifyRemindersChanged();
       }
 
+      /**
+       * Once the reply is over, done or not: if one of its tools changed a slot of the week of
+       * meals, what follows the week aligns on it again (#602), once.
+       */
+      function tellMealsChanged(): void {
+        if (!mealsTouched) return;
+        mealsTouched = false;
+        notifyMealsChanged();
+      }
+
       /** The reply is over for the user: the send button comes back. */
       function release(): void {
         if (active !== control) return;
@@ -1597,6 +1610,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           timer,
           mail,
           recipe,
+          meal,
           detail,
         }) {
           const index =
@@ -1615,6 +1629,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
               timer !== undefined)
           )
             remindersTouched = true;
+          if (state === 'done' && meal?.action === 'changed') mealsTouched = true;
           showSteps(
             steps.with(index, {
               ...step,
@@ -1625,6 +1640,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
               ...(timer !== undefined && { timer }),
               ...(mail !== undefined && { mail }),
               ...(recipe !== undefined && { recipe }),
+              ...(meal !== undefined && { meal }),
               ...(detail !== undefined && { detail }),
             }),
           );
@@ -1637,6 +1653,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           deps.onReplyComplete?.();
           tellListsChanged();
           tellRemindersChanged();
+          tellMealsChanged();
           if (staleRead) {
             staleRead = false;
             void read(true);
@@ -1666,6 +1683,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
             if (remindersTouched) deps.onReplyComplete?.();
             tellListsChanged();
             tellRemindersChanged();
+            tellMealsChanged();
             return;
           }
           flush();
@@ -1676,6 +1694,7 @@ export function createMessageStore(deps: MessageStoreDeps): MessageStore {
           // tools created still has to ring.
           if (reason !== 'done' && remindersTouched) deps.onReplyComplete?.();
           tellRemindersChanged();
+          tellMealsChanged();
           if (reason === 'done' || failed) return;
           if (previousStatus !== null && !visible()) {
             // A retry with no visible text yet: the server kept the reply as it was, its steps
