@@ -208,7 +208,9 @@ env:
 - extendedWaitUntil:
     visible: '.* potiron'
     timeout: 10000
-- assertVisible: '(?i)fruits et l.gumes'
+# Un passage d'avant arrêté avant la fin a pu laisser le potiron, déjà passé en Épicerie : l'ajout
+# le complète sans changer son rayon. La liste est rangée par rayon dans les deux cas.
+- assertVisible: '(?i)(fruits et l.gumes|.picerie)'
 - takeScreenshot: semaine-courses-liste
 
 # Le rayon d'un élément se change dans sa feuille ; l'élément est ensuite retiré, pour qu'un

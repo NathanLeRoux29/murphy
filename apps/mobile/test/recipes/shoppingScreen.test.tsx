@@ -1,6 +1,7 @@
 import type { MealShoppingResponse, ShoppingNeedResponse } from '@murphy/shared';
+import { router } from 'expo-router';
 import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-router/testing-library';
-import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
+import { AccessibilityInfo, StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
 import { NOTICE_MS } from '../../src/components/Notice';
@@ -54,16 +55,22 @@ const NEEDS: ShoppingNeedResponse[] = [
   need(1, null, 'bouquet garni', null, ['Curry de poulet']),
 ];
 
-function shoppingOf(start: string, from: string): MealShoppingResponse {
-  return { start, from: from < start ? start : from, meals: 5, needs: NEEDS };
+function shoppingOf(
+  start: string,
+  from: string,
+  needs: ShoppingNeedResponse[] = NEEDS,
+): MealShoppingResponse {
+  return { start, from: from < start ? start : from, meals: 5, needs };
 }
 
 interface Setup {
+  /** The needs the server gives, read at each request: the mockup's by default. */
+  needs?: () => ShoppingNeedResponse[];
   shopping?: (request: Request) => Response | Promise<Response> | undefined;
 }
 
 /** Serves the meals, the notebook, the lists and the shopping; the requests come back. */
-function serveAll({ shopping }: Setup = {}): Request[] {
+function serveAll({ shopping, needs }: Setup = {}): Request[] {
   const week = mealsHandler(
     mealsState(
       [recipeSlot(1, TODAY, 'dinner', CURRY, 2), recipeSlot(2, '2026-12-31', 'lunch', QUICHE)],
@@ -87,7 +94,11 @@ function serveAll({ shopping }: Setup = {}): Request[] {
       if (forced !== undefined) return forced;
       if (request.method === 'GET') {
         return json(
-          shoppingOf(url.searchParams.get('start') ?? '', url.searchParams.get('from') ?? ''),
+          shoppingOf(
+            url.searchParams.get('start') ?? '',
+            url.searchParams.get('from') ?? '',
+            needs?.(),
+          ),
         );
       }
       return json({ listId: COURSES.id, added: 6, updated: 1 });
@@ -296,6 +307,45 @@ describe('Faire les courses (#601)', () => {
     expect(await screen.findByTestId('list-screen')).toBeOnTheScreen();
     expect(await screen.findByText('500 g farine')).toBeOnTheScreen();
     expect(screen.queryByText('6 ajoutés, 1 mis à jour')).toBeNull();
+  });
+
+  it('annonce le message et son bouton aux lecteurs d’écran', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility');
+    await openFromWeek();
+    await screen.findByText(/^5 repas/u);
+
+    await press('Ajouter 6 éléments aux courses');
+
+    await screen.findByText('6 ajoutés, 1 mis à jour');
+    expect(announce).toHaveBeenCalledWith('6 ajoutés, 1 mis à jour. Voir la liste');
+  });
+
+  it.each([
+    ['d’autres besoins remettent les coches à zéro', true],
+    ['les mêmes besoins gardent les coches', false],
+  ])('à la relecture au retour sur l’écran, %s', async (_case, changes) => {
+    let needs = NEEDS;
+    await openFromWeek({ needs: () => needs });
+    await screen.findByText(/^5 repas/u);
+    await fireEvent.press(needRow(/^3 oignons/u));
+    await fireEvent.press(needRow(/^sel/u));
+    // Le poulet laisse sa place aux poireaux : les oignons et le sel gardent la leur.
+    if (changes) {
+      needs = [need(2, null, 'poireaux', 'produce', ['Quiche lorraine']), ...NEEDS.slice(1)];
+    }
+
+    await act(() => {
+      router.push(`/lists/${COURSES.id}`);
+    });
+    await screen.findByTestId('list-screen');
+    await act(() => {
+      router.back();
+    });
+    await screen.findByTestId('shopping-screen');
+    if (changes) await screen.findByRole('checkbox', { name: /^2 poireaux/u });
+
+    expect(checkedOf(/^3 oignons/u)).toBe(changes);
+    expect(checkedOf(/^sel/u)).toBe(!changes);
   });
 
   it('le message s’efface de lui-même, ou par sa croix', async () => {

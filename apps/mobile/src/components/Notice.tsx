@@ -22,7 +22,10 @@ export function Notice() {
 
   useEffect(() => {
     if (notice === null) return undefined;
-    AccessibilityInfo.announceForAccessibility(notice.text);
+    // Le bouton est dit aussi : sans lui, rien n'apprend au lecteur d'écran qu'il y en a un.
+    AccessibilityInfo.announceForAccessibility(
+      notice.action === null ? notice.text : `${notice.text}. ${notice.action.label}`,
+    );
     const timer = setTimeout(() => {
       useNoticeStore.getState().hide();
     }, NOTICE_MS);

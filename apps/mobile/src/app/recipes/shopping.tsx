@@ -49,8 +49,13 @@ export default function ShoppingScreen() {
   const start = weekStart(dayParam(params.start) ?? today);
   const read = useCallback(() => mealsApi.getShopping(start, today), [start, today]);
   const { load, retry } = useFocusLoad(read);
-  // The checks the owner changed, by need: the others follow `staple`.
-  const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(new Map());
+  // The checks the owner changed, by need, for the needs `of` (their names, in order): the
+  // others follow `staple`. A read that gives other needs (back on the screen) starts again from
+  // there; the same needs (« Réessayer ») keep them.
+  const [changed, setChanged] = useState<{ of: string; checks: ReadonlyMap<string, boolean> }>({
+    of: '',
+    checks: new Map(),
+  });
   const [sending, setSending] = useState(false);
   // Tenu à jour aussitôt : un second appui dans la même image n'envoie rien.
   const sendingNow = useRef(false);
@@ -61,12 +66,18 @@ export default function ShoppingScreen() {
       ? load.value.needs.map((need, index) => ({ ...need, key: `${String(index)}:${need.name}` }))
       : [];
   const groups = aisleGroups(rows);
-  const isChecked = (row: Row): boolean => changed.get(row.key) ?? !row.staple;
+  const needsOf = JSON.stringify(rows.map((row) => row.name));
+  const checks = changed.of === needsOf ? changed.checks : new Map<string, boolean>();
+  const isChecked = (row: Row): boolean => checks.get(row.key) ?? !row.staple;
   // In the order they are shown: by aisle.
   const checked = groups.flatMap((group) => group.items.filter(isChecked));
 
   function toggle(row: Row): void {
-    setChanged((current) => new Map(current).set(row.key, !isChecked(row)));
+    setChanged((current) => {
+      const base = current.of === needsOf ? current.checks : new Map<string, boolean>();
+      const was = base.get(row.key) ?? !row.staple;
+      return { of: needsOf, checks: new Map(base).set(row.key, !was) };
+    });
     setError(null);
   }
 

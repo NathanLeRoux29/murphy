@@ -12,8 +12,10 @@ import { phoneClock, shortDate } from './training';
 
 /*
  * The texts of the shopping of the week (#601, mockup section 3): the screen « Faire les courses »
- * and the list « Courses », shown by aisle (the head of the screen is in `meals.ts`). The names of the ingredients and the items come from
- * recipes or from the owner: shown as plain text only.
+ * and the list « Courses », shown by aisle. The head of the screen is in `meals.ts`.
+ *
+ * The names of the ingredients and the items come from recipes or from the owner: they are shown
+ * as plain text only.
  */
 
 /**
