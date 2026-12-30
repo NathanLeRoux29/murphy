@@ -286,9 +286,9 @@ describe('pantry routes', () => {
         headers: authHeaders,
         payload: {
           items: [
-            { id: chicken.item.id, quantity: 0.6 },
-            { id: cheese.item.id, quantity: null },
-            { id: UNKNOWN_ID, quantity: 1 },
+            { id: chicken.item.id, quantity: 600, unit: 'g' },
+            { id: cheese.item.id, quantity: null, unit: null },
+            { id: UNKNOWN_ID, quantity: 1, unit: null },
           ],
         },
       });
@@ -310,7 +310,12 @@ describe('pantry routes', () => {
         place: 'fridge',
         expiresOn: null,
       });
-      for (const payload of [{}, { items: [] }, { items: [{ id: item.id, quantity: 0 }] }]) {
+      for (const payload of [
+        {},
+        { items: [] },
+        { items: [{ id: item.id, quantity: 0, unit: null }] },
+        { items: [{ id: item.id, quantity: 100 }] },
+      ]) {
         const refused = await app.inject({
           method: 'POST',
           url: '/pantry/use',

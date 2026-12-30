@@ -86,6 +86,32 @@ describe('setListItemChecked', () => {
     expect(db.pantry.list().map(({ name }) => name)).toEqual(['petits pois surgelés', 'semoule']);
   });
 
+  it('adds an interval without a quantity', () => {
+    const { listId, itemId } = itemOn('Courses', '2 à 3 tomates', 'produce');
+    expect(setListItemChecked(db, listId, itemId, true).pantry).toEqual({
+      action: 'added',
+      name: 'tomates',
+      place: 'fridge',
+      quantity: null,
+      unit: null,
+    });
+    expect(db.pantry.list()).toMatchObject([{ name: 'tomates', quantity: null, unit: null }]);
+  });
+
+  it('takes back what the check added after the list was renamed', () => {
+    const { listId, itemId } = itemOn('Courses', '4 œufs', 'dairy');
+    setListItemChecked(db, listId, itemId, true);
+    db.lists.rename(listId, 'Marché');
+    expect(setListItemChecked(db, listId, itemId, false).pantry).toEqual({
+      action: 'removed',
+      name: 'œufs',
+      place: 'fridge',
+      quantity: 4,
+      unit: null,
+    });
+    expect(db.pantry.list()).toEqual([]);
+  });
+
   it('adds nothing for the bathroom, the house, an item without an aisle, a staple', () => {
     for (const [text, aisle] of [
       ['Dentifrice', 'hygiene'],

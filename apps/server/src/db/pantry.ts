@@ -107,11 +107,15 @@ export interface PantryStore {
   /** Removes a product: `false` when it was not there. */
   remove(id: string): boolean;
   /**
-   * Takes what a recipe used, in one transaction: each quantity from its product, in the unit of
-   * the product, a product falling to 0 or below removed; `null`, or any quantity from a product
-   * without one, removes it all. A product no longer there is counted `missing`.
+   * Takes what a recipe used, in one transaction: each quantity in the unit sent, converted to the
+   * one the product has now (`subtractAmounts`: 500 g from 1 kg leaves 0,5 kg), a product falling
+   * to 0 or below, to the thousandth, removed; a quantity `null`, or any quantity from a product
+   * without one, removes it all. A product no longer there, or whose unit does not go with the one
+   * sent, is left untouched and counted `missing`.
    */
-  use(items: readonly { id: string; quantity: number | null }[]): PantryUseResponse;
+  use(
+    items: readonly { id: string; quantity: number | null; unit: string | null }[],
+  ): PantryUseResponse;
   /** Writes what a check of an item of « Courses » added to a product. */
   link(listItemId: string, pantryItemId: string, added: Amount): void;
   /**
@@ -260,17 +264,23 @@ export function createPantryStore(
     use(items) {
       const counts = db.transaction(() => {
         const result = { removed: 0, updated: 0, missing: 0 };
-        for (const { id, quantity } of items) {
+        for (const { id, quantity, unit } of items) {
           const row = findRow(id);
           if (row === undefined) {
             result.missing++;
             continue;
           }
-          const left =
-            quantity === null || row.quantity === null
-              ? undefined
-              : leftOf(row, { quantity, unit: row.unit });
-          if (left?.quantity == null || left.quantity <= 0) {
+          if (quantity === null || row.quantity === null) {
+            deleteRow(id);
+            result.removed++;
+            continue;
+          }
+          const left = leftOf(row, { quantity, unit });
+          if (left === undefined) {
+            result.missing++;
+            continue;
+          }
+          if (left.quantity === null || left.quantity <= 0) {
             deleteRow(id);
             result.removed++;
             continue;

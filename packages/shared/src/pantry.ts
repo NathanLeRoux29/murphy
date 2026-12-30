@@ -11,6 +11,7 @@ import {
 } from './recipes';
 import {
   addAmounts,
+  amountIn,
   guessAisle,
   stapleName,
   subtractAmounts,
@@ -128,19 +129,21 @@ export const pantryFinishResponseSchema = z.object({
 });
 
 /**
- * The body of `POST /pantry/use`: the products used, each with the quantity gone in its own unit,
- * or `null` for all of it; 1 to `MAX_RECIPE_INGREDIENTS`, as many as a recipe has ingredients.
+ * The body of `POST /pantry/use`: the products used, each with the quantity gone and its unit (the
+ * `take` of `pantryUse`), or a quantity `null` for all of it; 1 to `MAX_RECIPE_INGREDIENTS`, as many as a recipe has ingredients.
  */
 export const pantryUseRequestSchema = z.object({
   items: z
-    .array(z.object({ id: z.uuid(), quantity: quantitySchema.nullable() }))
+    .array(
+      z.object({ id: z.uuid(), quantity: quantitySchema.nullable(), unit: unitSchema.nullable() }),
+    )
     .min(1)
     .max(MAX_RECIPE_INGREDIENTS),
 });
 
 /**
  * The answer of `POST /pantry/use`: how many products went, how many have less, and how many were
- * no longer there.
+ * left untouched — no longer there, or their quantity in a unit that does not go with the one sent.
  */
 export const pantryUseResponseSchema = z.object({
   removed: z.int().min(0),
@@ -157,7 +160,7 @@ export const pantryCheckEffectSchema = z.object({
   name: pantryNameSchema,
   place: pantryPlaceSchema,
   quantity: quantitySchema.nullable(),
-  unit: z.string().nullable(),
+  unit: unitSchema.nullable(),
 });
 
 /**
@@ -300,6 +303,11 @@ export interface PantryUse {
   all: boolean;
 }
 
+/** A quantity to the thousandth, as the sums of the shopping are. */
+function thousandth(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
 /** The products by their date, the nearest first, those without a date last. */
 function byDate<T extends { expiresOn: string | null }>(a: T, b: T): number {
   if (a.expiresOn === b.expiresOn) return 0;
@@ -337,15 +345,18 @@ export function pantryUse(
       }
       // Named already without an amount: it stays so.
       if (known?.take === null) continue;
+      const asked = amountIn(wanted, item.unit);
       const there = left.get(item.id) ?? item.quantity;
-      // What the product holds beyond what the ingredient asks, in its own unit.
-      const beyond = subtractAmounts({ quantity: there, unit: item.unit }, wanted)?.quantity;
-      if (beyond == null || there <= 0) continue;
-      const taken = there - Math.max(beyond, 0);
-      left.set(item.id, there - taken);
-      const total = (known?.take?.quantity ?? 0) + taken;
-      use(item, { quantity: Math.round(total * 1000) / 1000, unit: item.unit }, beyond <= 0);
-      if (beyond >= 0) break;
+      if (asked === undefined || there <= 0) continue;
+      // What the product holds beyond what the ingredient asks, in its own unit: not rounded while
+      // it is counted (three thirds leave nothing), to the thousandth once it is told.
+      const beyond = there - asked;
+      const gone = thousandth(beyond) <= 0;
+      const rest = gone ? 0 : beyond;
+      left.set(item.id, rest);
+      // All that the ingredients took of it so far.
+      use(item, { quantity: thousandth(item.quantity - rest), unit: item.unit }, gone);
+      if (!gone || thousandth(beyond) === 0) break;
       // Still some to find elsewhere: what this product lacked, in its own unit.
       wanted = { quantity: -beyond, unit: item.unit };
     }

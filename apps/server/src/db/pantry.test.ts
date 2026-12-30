@@ -210,11 +210,11 @@ describe('PantryStore', () => {
       const lait = db.pantry.add(product({ name: 'lait', quantity: 1, unit: 'l' })).item;
       expect(
         db.pantry.use([
-          { id: poulet.id, quantity: 0.6 },
-          { id: courgettes.id, quantity: 2 },
-          { id: parmesan.id, quantity: null },
-          { id: lait.id, quantity: 1.5 },
-          { id: UNKNOWN_ID, quantity: 1 },
+          { id: poulet.id, quantity: 600, unit: 'g' },
+          { id: courgettes.id, quantity: 2, unit: null },
+          { id: parmesan.id, quantity: null, unit: null },
+          { id: lait.id, quantity: 150, unit: 'cl' },
+          { id: UNKNOWN_ID, quantity: 1, unit: null },
         ]),
       ).toEqual({ removed: 3, updated: 1, missing: 1 });
       expect(itemOf(poulet.id)).toMatchObject({ quantity: 0.4, unit: 'kg' });
@@ -223,11 +223,43 @@ describe('PantryStore', () => {
 
     it('removes a product without a quantity even when a quantity is given', () => {
       const parmesan = db.pantry.add(product({ name: 'parmesan', quantity: null })).item;
-      expect(db.pantry.use([{ id: parmesan.id, quantity: 50 }])).toEqual({
+      expect(db.pantry.use([{ id: parmesan.id, quantity: 50, unit: 'g' }])).toEqual({
         removed: 1,
         updated: 0,
         missing: 0,
       });
+    });
+  });
+
+  describe('use, the unit sent', () => {
+    it('takes in the unit sent, the product written in another since', () => {
+      const flour = db.pantry.add(product({ name: 'semoule', quantity: 500, unit: 'g' })).item;
+      // Added to meanwhile: 500 g and 500 g read 1 kg.
+      db.pantry.add(product({ name: 'semoule', quantity: 500, unit: 'g' }));
+      expect(db.pantry.use([{ id: flour.id, quantity: 500, unit: 'g' }])).toEqual({
+        removed: 0,
+        updated: 1,
+        missing: 0,
+      });
+      expect(itemOf(flour.id)).toMatchObject({ quantity: 0.5, unit: 'kg' });
+    });
+
+    it('leaves a product whose unit does not go with the one sent, counted missing', () => {
+      const parsley = db.pantry.add(product({ name: 'persil', quantity: 1, unit: 'botte' })).item;
+      expect(db.pantry.use([{ id: parsley.id, quantity: 20, unit: 'g' }])).toEqual({
+        removed: 0,
+        updated: 0,
+        missing: 1,
+      });
+      expect(itemOf(parsley.id)).toMatchObject({ quantity: 1, unit: 'botte' });
+    });
+
+    it('removes a product whose rest, to the thousandth, is nothing', () => {
+      const rice = db.pantry.add(product({ name: 'riz', quantity: 100, unit: 'g' })).item;
+      expect(db.pantry.use([{ id: rice.id, quantity: 99.9996, unit: 'g' }])).toMatchObject({
+        removed: 1,
+      });
+      expect(db.pantry.get(rice.id)).toBeUndefined();
     });
   });
 

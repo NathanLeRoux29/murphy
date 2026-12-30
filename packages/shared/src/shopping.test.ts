@@ -9,6 +9,7 @@ import {
   mergeShoppingItem,
   pantryStaple,
   shoppingItemText,
+  amountIn,
   shoppingNeeds,
   stapleName,
   subtractAmounts,
@@ -308,6 +309,22 @@ describe('stapleName', () => {
     ['courgettes', [], false],
   ])('%s (%o) → %s', (name, also, expected) => {
     expect(stapleName(name, also)).toBe(expected);
+  });
+});
+
+describe('amountIn', () => {
+  it.each([
+    [{ quantity: 500, unit: 'g' }, 'kg', 0.5],
+    [{ quantity: 1, unit: 'l' }, 'cl', 100],
+    [{ quantity: 100 / 3, unit: 'g' }, 'g', 100 / 3],
+    [{ quantity: 2, unit: 'pots' }, 'pot', 2],
+    [{ quantity: 3, unit: null }, null, 3],
+    [{ quantity: null, unit: null }, null, undefined],
+    [{ quantity: 3, unit: null }, 'g', undefined],
+    [{ quantity: 200, unit: 'g' }, 'cl', undefined],
+    [{ quantity: 1, unit: 'botte' }, 'g', undefined],
+  ])('%o in %s → %s', (amount, unit, expected) => {
+    expect(amountIn(amount, unit)).toBe(expected);
   });
 });
 

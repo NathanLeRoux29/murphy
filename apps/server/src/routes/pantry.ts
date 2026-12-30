@@ -32,7 +32,7 @@ interface PantryRoutesOptions {
 
 const INVALID_PANTRY_ID = 'Identifiant de produit invalide.';
 const INVALID_FINISH = '« restock » doit être vrai ou faux.';
-const INVALID_USE = `Il faut de 1 à ${String(MAX_RECIPE_INGREDIENTS)} produits, chacun avec son identifiant et une quantité positive ou null.`;
+const INVALID_USE = `Il faut de 1 à ${String(MAX_RECIPE_INGREDIENTS)} produits, chacun avec son identifiant, une quantité positive ou null, et une unité ou null.`;
 
 /** A refusal of the stock as the HTTP error the app shows. */
 function httpError(reason: PantryRefusal, message: string): AppError {

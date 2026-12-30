@@ -109,22 +109,18 @@ describe('pantryUpdateRequestSchema', () => {
 });
 
 describe('pantryUseRequestSchema', () => {
-  it('takes 1 to 60 products, each with a quantity or null', () => {
-    expect(pantryUseRequestSchema.safeParse({ items: [{ id: ID, quantity: null }] }).success).toBe(
-      true,
-    );
-    expect(pantryUseRequestSchema.safeParse({ items: [{ id: ID, quantity: 20 }] }).success).toBe(
-      true,
-    );
-    expect(pantryUseRequestSchema.safeParse({ items: [] }).success).toBe(false);
-    expect(pantryUseRequestSchema.safeParse({ items: [{ id: ID, quantity: 0 }] }).success).toBe(
+  it('takes 1 to 60 products, each with a quantity and its unit, or null', () => {
+    const parse = (items: unknown[]) => pantryUseRequestSchema.safeParse({ items }).success;
+    expect(parse([{ id: ID, quantity: null, unit: null }])).toBe(true);
+    expect(parse([{ id: ID, quantity: 20, unit: 'g' }])).toBe(true);
+    expect(parse([{ id: ID, quantity: 2, unit: null }])).toBe(true);
+    expect(parse([])).toBe(false);
+    expect(parse([{ id: ID, quantity: 20 }])).toBe(false);
+    expect(parse([{ id: ID, quantity: 0, unit: null }])).toBe(false);
+    expect(parse([{ id: ID, quantity: 1, unit: 'x'.repeat(31) }])).toBe(false);
+    expect(parse(Array.from({ length: 61 }, () => ({ id: ID, quantity: null, unit: null })))).toBe(
       false,
     );
-    expect(
-      pantryUseRequestSchema.safeParse({
-        items: Array.from({ length: 61 }, () => ({ id: ID, quantity: null })),
-      }).success,
-    ).toBe(false);
   });
 });
 
@@ -497,6 +493,22 @@ describe('pantryUse', () => {
     ]);
   });
 
+  it('takes all of a product in thirds, without a crumb left by the rounding', () => {
+    const third = 100 / 3;
+    expect(
+      pantryUse(
+        [
+          ingredient(third, 'g', 'riz'),
+          ingredient(third, 'g', 'riz'),
+          ingredient(third, 'g', 'riz'),
+        ],
+        [item({ name: 'riz', quantity: 100, unit: 'g', place: 'pantry' })],
+      ),
+    ).toEqual([
+      { itemId: ID, name: 'riz', place: 'pantry', take: { quantity: 100, unit: 'g' }, all: true },
+    ]);
+  });
+
   it('gives nothing when nothing of the recipe is in stock', () => {
     expect(pantryUse([ingredient(2, null, 'courgettes')], [])).toEqual([]);
   });
@@ -568,6 +580,18 @@ describe('the answers that gain the pantry', () => {
   };
 
   it('a check of « Courses » says what went to the pantry or came back from it', () => {
+    expect(
+      listItemCheckedResponseSchema.safeParse({
+        ...listItem,
+        pantry: {
+          action: 'added',
+          name: 'œufs',
+          place: 'fridge',
+          quantity: 4,
+          unit: 'x'.repeat(31),
+        },
+      }).success,
+    ).toBe(false);
     const pantry = { action: 'added', name: 'œufs', place: 'fridge', quantity: 4, unit: null };
     expect(listItemCheckedResponseSchema.parse({ ...listItem, pantry })).toEqual({
       ...listItem,

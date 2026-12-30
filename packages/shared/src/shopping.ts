@@ -130,22 +130,32 @@ export function addAmounts(a: Amount, b: Amount): Amount | undefined {
 }
 
 /**
+ * The quantity of `amount` in `unit`, not rounded (500 g in `kg` is 0,5): the same unit (or none
+ * on both sides) as it is, grams and kilograms, millilitres to litres converted. `undefined`
+ * without a quantity, or when the units do not go together, as `addAmounts` says.
+ */
+export function amountIn(amount: Amount, unit: string | null): number | undefined {
+  if (amount.quantity === null) return undefined;
+  const keyFrom = unitKey(amount.unit);
+  const keyTo = unitKey(unit);
+  if (keyFrom === keyTo) return amount.quantity;
+  const measureFrom = keyFrom === null ? undefined : MEASURES.get(keyFrom);
+  const measureTo = keyTo === null ? undefined : MEASURES.get(keyTo);
+  if (measureFrom === undefined || measureTo === undefined) return undefined;
+  if (measureFrom.family !== measureTo.family) return undefined;
+  return (amount.quantity * measureFrom.factor) / measureTo.factor;
+}
+
+/**
  * What is left of `from` once `taken` is gone, in the unit of `from` (« 45 cl » less « 20 cl » is
- * 25 cl, « 1 l » less « 25 cl » 0,75 l): zero or less when `taken` is as much or more. `undefined`
- * when either has no quantity, or when their units do not go together, as `addAmounts` says.
+ * 25 cl, « 1 l » less « 25 cl » 0,75 l), to the thousandth: zero or less when `taken` is as much
+ * or more. `undefined` when either has no quantity, or when their units do not go together
+ * (`amountIn`).
  */
 export function subtractAmounts(from: Amount, taken: Amount): Amount | undefined {
-  if (from.quantity === null || taken.quantity === null) return undefined;
-  const keyFrom = unitKey(from.unit);
-  const keyTaken = unitKey(taken.unit);
-  if (keyFrom === keyTaken)
-    return { quantity: tidy(from.quantity - taken.quantity), unit: from.unit };
-  const measureFrom = keyFrom === null ? undefined : MEASURES.get(keyFrom);
-  const measureTaken = keyTaken === null ? undefined : MEASURES.get(keyTaken);
-  if (measureFrom === undefined || measureTaken === undefined) return undefined;
-  if (measureFrom.family !== measureTaken.family) return undefined;
-  const left = from.quantity - (taken.quantity * measureTaken.factor) / measureFrom.factor;
-  return { quantity: tidy(left), unit: from.unit };
+  const gone = amountIn(taken, from.unit);
+  if (from.quantity === null || gone === undefined) return undefined;
+  return { quantity: tidy(from.quantity - gone), unit: from.unit };
 }
 
 /**
