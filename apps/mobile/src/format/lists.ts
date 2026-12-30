@@ -1,4 +1,4 @@
-import type { ListToolResult } from '@murphy/shared';
+import { AISLE_LABELS, type ListToolResult } from '@murphy/shared';
 
 /**
  * The French labels of the lists' counts, as the mockup writes them: « 4 à faire » on a row of
@@ -43,4 +43,19 @@ export function listCardKey(card: ListToolResult): string {
 export function listCardValue(card: ListToolResult): string | undefined {
   if (!('items' in card)) return undefined;
   return card.items.map(({ text }) => text).join(', ');
+}
+
+/**
+ * The items an addition put with an aisle (#602): one line each, its aisle first — « Crèmerie ·
+ * Lait » — as the mockup of the week shows the card; `null` when no item has one, the value line
+ * then says them all.
+ */
+export function listCardAisles(
+  card: ListToolResult,
+): { aisle: string | null; text: string }[] | null {
+  if (!('items' in card) || !card.items.some((item) => item.aisle !== undefined)) return null;
+  return card.items.map(({ text, aisle }) => ({
+    aisle: aisle === undefined ? null : AISLE_LABELS[aisle],
+    text,
+  }));
 }

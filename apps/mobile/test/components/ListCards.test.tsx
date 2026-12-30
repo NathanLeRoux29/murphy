@@ -22,6 +22,24 @@ describe('les cartes des listes dans la discussion (#277)', () => {
     expect(screen.getByText('Lait, 6 œufs')).toBeOnTheScreen();
   });
 
+  it('un ajout avec des rayons (#602) : une ligne par élément, « Crèmerie · Lait »', async () => {
+    await render(
+      <ListCards
+        cards={[
+          listCard('added', 'Courses', [
+            { text: 'Lait', aisle: 'dairy' },
+            { text: 'Papier toilette', aisle: 'hygiene' },
+          ]),
+        ]}
+        onOpenList={jest.fn()}
+      />,
+    );
+
+    expect(screen.getByText('Crèmerie · Lait')).toBeOnTheScreen();
+    expect(screen.getByText('Hygiène · Papier toilette')).toBeOnTheScreen();
+    expect(screen.queryByText('Lait, Papier toilette')).toBeNull();
+  });
+
   it.each([
     ['checked', 'Courses · coché', 'Tomates'],
     ['unchecked', 'Courses · décoché', 'Tomates'],

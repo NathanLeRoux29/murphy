@@ -390,6 +390,7 @@ describe('écran d’une liste', () => {
         (request) =>
           !request.path.startsWith('/training/') &&
           request.path !== '/briefing/settings' &&
+          request.path !== '/meals/settings' &&
           request.path !== '/google/status' &&
           request.path !== '/voice',
       ),
@@ -1423,6 +1424,7 @@ describe('écran d’une liste', () => {
         (request) =>
           !request.path.startsWith('/training/') &&
           request.path !== '/briefing/settings' &&
+          request.path !== '/meals/settings' &&
           request.path !== '/google/status' &&
           request.path !== '/voice',
       ),

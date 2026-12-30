@@ -65,7 +65,9 @@ import RotateCcw from 'lucide-react-native/icons/rotate-ccw';
 import ScanText from 'lucide-react-native/icons/scan-text';
 import Search from 'lucide-react-native/icons/search';
 import Settings from 'lucide-react-native/icons/settings';
+import ShoppingCart from 'lucide-react-native/icons/shopping-cart';
 import SkipForward from 'lucide-react-native/icons/skip-forward';
+import SlidersHorizontal from 'lucide-react-native/icons/sliders-horizontal';
 import Sparkle from 'lucide-react-native/icons/sparkle';
 import Square from 'lucide-react-native/icons/square';
 import SquarePen from 'lucide-react-native/icons/square-pen';
@@ -143,7 +145,9 @@ export {
   ScanText,
   Search,
   Settings,
+  ShoppingCart,
   SkipForward,
+  SlidersHorizontal,
   Sparkle,
   Square,
   SquarePen,

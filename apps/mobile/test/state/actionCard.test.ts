@@ -4,10 +4,12 @@ import type { ActionClient } from '../../src/api/actions';
 import { ApiError } from '../../src/api/errors';
 import { createActionCardHandlers, type ActionCardStore } from '../../src/state/actionCard';
 import { onListsChanged } from '../../src/state/listsRefresh';
+import { onMealsChanged } from '../../src/state/mealsRefresh';
 import { createMessageStore } from '../../src/state/messages';
 import { syncTrainingReview } from '../../src/reminders/app';
 import { ACTION_ID, createdIssue, issueAction, listDeleteAction } from '../fakeServer';
 import { MCP_ACTION_ID, mcpAction, mcpCard } from '../mcpFixtures';
+import { planAction, planCard, planLine, planRecipe } from '../mealsFixtures';
 import { manualTimers } from '../timers';
 import { programCard, trainingAction, weekCard } from '../trainingCardFixtures';
 
@@ -387,6 +389,36 @@ describe('« Créer le programme » validé (#357)', () => {
     await handlers.confirm(ACTION_ID);
 
     expect(sync).not.toHaveBeenCalled();
+  });
+});
+
+describe('« Remplir la semaine » confirmée (#602)', () => {
+  const card = planCard([planLine('2027-01-04', 'dinner', planRecipe(1, 'Pâtes au pesto'))]);
+
+  it('prévient que la semaine a changé, pour réaligner les notifications de la Cuisine', async () => {
+    const listener = jest.fn();
+    const stop = onMealsChanged(listener);
+    const { client, handlers } = setup();
+    client.decideAction.mockResolvedValue(planAction(card, { state: 'done' }));
+
+    await handlers.confirm(ACTION_ID);
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('rien pour une semaine refusée, ni pour une autre carte', async () => {
+    const listener = jest.fn();
+    const stop = onMealsChanged(listener);
+    const { client, handlers } = setup();
+    client.decideAction.mockResolvedValueOnce(planAction(card, { state: 'cancelled' }));
+    client.decideAction.mockResolvedValueOnce(createdIssue());
+
+    await handlers.cancel(ACTION_ID);
+    await handlers.confirm(ACTION_ID);
+
+    expect(listener).not.toHaveBeenCalled();
+    stop();
   });
 });
 

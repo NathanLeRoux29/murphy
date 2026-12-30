@@ -16,6 +16,7 @@ import {
 } from '../fakeServer';
 import { draftCard, mailAction, organizeCard, sendCard } from '../mailFixtures';
 import { mcpAction } from '../mcpFixtures';
+import { planAction, planCard, planLine, planRecipe } from '../mealsFixtures';
 
 const TITLE = 'fix(mobile): la liste des sources ne défile pas';
 
@@ -243,4 +244,14 @@ describe('carte qui supprime, pour la confirmation à la voix (#415)', () => {
       ).toBe(false);
     },
   );
+});
+
+describe('contenu de la carte « Remplir la semaine » (#602)', () => {
+  it('prend les mots de la semaine, pas ceux d’une action quelconque', () => {
+    const card = planCard([planLine('2027-01-04', 'dinner', planRecipe(1, 'Pâtes au pesto'))]);
+    const content = actionContent(planAction(card));
+    expect(content.heading).toBe('Remplir la semaine du 4 janv. ?');
+    expect(content.confirmLabel).toBe('Remplir 1 case');
+    expect(content.cancelLabel).toBe('Non');
+  });
 });

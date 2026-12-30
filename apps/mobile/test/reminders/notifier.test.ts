@@ -67,6 +67,8 @@ describe('les catégories de boutons demandées à Android', () => {
       'rappel',
       'minuteur',
       'lendemain',
+      'cuisine-semaine',
+      'cuisine-soir',
     ]);
     expect(notifications.categories[0]?.actions).toEqual([
       {
@@ -97,6 +99,42 @@ describe('la catégorie du lendemain matin (#335)', () => {
       { identifier: 'same', buttonTitle: 'Pareil', options: { opensAppToForeground: false } },
       // La discussion des douleurs suit la réponse « Moins bien » (#528).
       { identifier: 'worse', buttonTitle: 'Moins bien', options: { opensAppToForeground: true } },
+    ]);
+  });
+});
+
+describe('les catégories de la Cuisine (#602)', () => {
+  it('« Je te prépare la semaine ? » : « Proposer » ouvre l’appli, « Plus tard » non', async () => {
+    const notifications = fakeNotifications();
+    await ensureCategories({ notifications });
+    expect(notifications.categories[3]?.actions).toEqual([
+      {
+        identifier: 'meals-propose',
+        buttonTitle: 'Proposer',
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: 'meals-later',
+        buttonTitle: 'Plus tard',
+        options: { opensAppToForeground: false },
+      },
+    ]);
+  });
+
+  it('« Ce soir : … » : « Cuisiner » et « Voir la semaine » ouvrent l’appli', async () => {
+    const notifications = fakeNotifications();
+    await ensureCategories({ notifications });
+    expect(notifications.categories[4]?.actions).toEqual([
+      {
+        identifier: 'meals-cook',
+        buttonTitle: 'Cuisiner',
+        options: { opensAppToForeground: true },
+      },
+      {
+        identifier: 'meals-week',
+        buttonTitle: 'Voir la semaine',
+        options: { opensAppToForeground: true },
+      },
     ]);
   });
 });

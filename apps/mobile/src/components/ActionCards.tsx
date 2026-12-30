@@ -26,12 +26,13 @@ import {
 import { openWebLink } from '../format/links';
 import { mailActionCard } from '../format/mailCard';
 import { mcpActionCard } from '../format/mcpCard';
+import { mealPlanArgs, mealPlanCard, mealPlanCheckedCount } from '../format/mealCards';
 import { recipeActionCard } from '../format/recipeCards';
 import { trainingCard } from '../format/trainingCard';
 import type { ActionCardHandlers, ActionOutcome } from '../state/actionCard';
 import type { ActionDecision } from '../state/messages';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../theme';
-import { ArrowUpRight, Bookmark, Check, ExternalLink, Plug, Trash2 } from './icons';
+import { ArrowUpRight, Bookmark, CalendarDays, Check, ExternalLink, Plug, Trash2 } from './icons';
 import {
   ActionBody,
   ActionCard,
@@ -48,6 +49,7 @@ import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
 import { MailCardBody } from './MailCardBody';
 import { McpCardBody } from './McpCardBody';
+import { MealPlanCardBody, MealPlanSheet } from './MealPlanCard';
 import { RecipeCardBody, RecipeWholeSheet } from './RecipeCardBody';
 import { openRecipeScreen } from './RecipeParts';
 import { TrainingCardBody } from './TrainingCardBody';
@@ -429,7 +431,8 @@ function ProposedAction({
   const mcp =
     calendar === null && training === null && mail === null ? mcpActionCard(action) : null;
   const recipe = recipeActionCard(action);
-  /** « Voir tout » of a recipe to keep: the whole recipe in a sheet. */
+  const plan = mealPlanCard(action);
+  /** « Voir tout » of a recipe to keep, or of a week to fill: the whole of it in a sheet. */
   const [whole, setWhole] = useState(false);
   const [failure, setFailure] = useState<CardFailure | null>(null);
   const error =
@@ -502,6 +505,18 @@ function ProposedAction({
     // The card is about to change: the note of a rereading it may carry has no sense any more.
     setReviewed(false);
     keep(await handlers.edit(action.id, { ...action.args, scope }));
+    changingRef.current = false;
+    setChanging(false);
+  }
+
+  /** A line of « Remplir la semaine » checked or unchecked: sent as an edit of the arguments. */
+  async function toggleLine(line: Parameters<typeof mealPlanArgs>[2]): Promise<void> {
+    if (plan === null || changingRef.current) return;
+    changingRef.current = true;
+    setChanging(true);
+    setFailure(null);
+    setReviewed(false);
+    keep(await handlers.edit(action.id, mealPlanArgs(action, plan, line)));
     changingRef.current = false;
     setChanging(false);
   }
@@ -633,6 +648,8 @@ function ProposedAction({
         testID: 'action-card-confirm',
         onPress: () => void send('confirm'),
       };
+  // A week whose lines are all unchecked has nothing to fill: no « Remplir ».
+  const nothingToFill = plan !== null && !changed && mealPlanCheckedCount(plan) === 0;
   const buttons: CardButton[] = [
     ...(duplicateId === null
       ? []
@@ -646,8 +663,8 @@ function ProposedAction({
             },
           } as const,
         ]),
-    ...(final ? [] : [confirm]),
-    ...(recipe?.kind === 'save' && recipe.duplicate === null
+    ...(final || nothingToFill ? [] : [confirm]),
+    ...((recipe?.kind === 'save' && recipe.duplicate === null) || plan !== null
       ? [
           {
             label: 'Voir tout',
@@ -690,6 +707,9 @@ function ProposedAction({
         {...(mcp !== null && {
           headingIcon: { icon: Plug, testID: 'action-card-plug' },
         })}
+        {...(plan !== null && {
+          headingIcon: { icon: CalendarDays, testID: 'action-card-calendar' },
+        })}
         {...(recipe !== null && {
           headingIcon:
             recipe.kind === 'delete'
@@ -701,23 +721,36 @@ function ProposedAction({
             ? { body: <TrainingCardBody testID="action-card" card={training} titleHidden /> }
             : recipe !== null
               ? { body: <RecipeCardBody testID="action-card" card={recipe} titleHidden /> }
-              : mcp !== null
-                ? { body: <McpCardBody testID="action-card" card={mcp} toolHidden /> }
-                : mail !== null
-                  ? {
-                      body: (
-                        <MailCardBody
-                          testID="action-card"
-                          card={mail}
-                          title={action.proposal.title}
-                        />
-                      ),
-                    }
-                  : {
-                      title: action.proposal.title,
-                      labels: content.labels,
-                      detail: action.proposal.detail,
-                    }
+              : plan !== null
+                ? {
+                    body: (
+                      <MealPlanCardBody
+                        testID="action-card"
+                        card={plan}
+                        disabled={running || sending !== undefined || changing}
+                        {...(action.state === 'pending' && {
+                          onToggle: (line) => void toggleLine(line),
+                        })}
+                      />
+                    ),
+                  }
+                : mcp !== null
+                  ? { body: <McpCardBody testID="action-card" card={mcp} toolHidden /> }
+                  : mail !== null
+                    ? {
+                        body: (
+                          <MailCardBody
+                            testID="action-card"
+                            card={mail}
+                            title={action.proposal.title}
+                          />
+                        ),
+                      }
+                    : {
+                        title: action.proposal.title,
+                        labels: content.labels,
+                        detail: action.proposal.detail,
+                      }
           : {
               body: (
                 <CalendarCardBody
@@ -752,6 +785,16 @@ function ProposedAction({
         disabled={running || sending !== undefined || changing}
         danger={deletion}
       />
+      {whole && plan !== null && (
+        <MealPlanSheet
+          card={plan}
+          disabled={running || sending !== undefined || changing}
+          {...(action.state === 'pending' && { onToggle: (line) => void toggleLine(line) })}
+          onClose={() => {
+            setWhole(false);
+          }}
+        />
+      )}
       {whole && recipe?.kind === 'save' && (
         <RecipeWholeSheet
           recipe={recipe.recipe}
@@ -853,6 +896,7 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
   const training = card === null ? trainingCard(action) : null;
   const mail = card === null && training === null ? mailActionCard(action) : null;
   const recipe = recipeActionCard(action);
+  const plan = mealPlanCard(action);
   const gone = action.state === 'failed' && action.failure === 'gone';
   const url = action.result?.url;
   return (
@@ -865,6 +909,8 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
           card={recipe}
           struck={content.lineStruck ?? cancelled}
         />
+      ) : plan !== null ? (
+        <MealPlanCardBody testID="action-detail" card={plan} whole struck={cancelled} />
       ) : mail !== null ? (
         <MailCardBody testID="action-detail" card={mail} title={action.proposal.title} />
       ) : card === null ? (

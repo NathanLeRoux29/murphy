@@ -27,6 +27,7 @@ import { servingsLabel } from '../format/recipes';
 import { keptWeekLabel } from '../format/training';
 import { readMeals } from '../meals/offline';
 import { mealWeekCopy } from '../meals/weekCopy';
+import { syncMeals } from '../reminders/app';
 import { useSettingsStore } from '../settings/store';
 import { useSharedFilesStore } from '../share/store';
 import { useConversationStore } from '../state/conversations';
@@ -61,6 +62,8 @@ async function readWeek(start: string, current: string): Promise<WeekRead> {
   try {
     const week = await readMeals((api) => api.getWeek(start));
     if (week.start === current) void mealWeekCopy.keepWeek(started, week);
+    // Les notifications de la Cuisine suivent chaque lecture des semaines qu'elles regardent (#602).
+    if (week.start === current || week.start === addDays(current, 7)) void syncMeals({ week });
     return { week, keptAt: null };
   } catch (error) {
     const kept = start === current && isOffline(error) ? await weekFromCopy(current) : null;

@@ -1,4 +1,10 @@
-import { listCardKey, listCardValue, listCountLabel, todoCountLabel } from '../../src/format/lists';
+import {
+  listCardAisles,
+  listCardKey,
+  listCardValue,
+  listCountLabel,
+  todoCountLabel,
+} from '../../src/format/lists';
 import { listCard } from '../fakeServer';
 
 describe('les compteurs des listes', () => {
@@ -50,6 +56,26 @@ describe('la carte d’une action de Murphy sur une liste (#277)', () => {
     it('ne dit rien d’une création ni d’un renommage : la clé porte déjà le nom', () => {
       expect(listCardValue(listCard('created', 'Courses'))).toBeUndefined();
       expect(listCardValue(listCard('renamed', 'Épicerie'))).toBeUndefined();
+    });
+  });
+
+  describe('listCardAisles (#602)', () => {
+    it('un ajout avec des rayons : une ligne par élément, son rayon devant', () => {
+      const card = listCard('added', 'Courses', [
+        { text: 'Lait', aisle: 'dairy' },
+        { text: 'Papier toilette', aisle: 'hygiene' },
+        { text: 'Piles' },
+      ]);
+      expect(listCardAisles(card)).toEqual([
+        { aisle: 'Crèmerie', text: 'Lait' },
+        { aisle: 'Hygiène', text: 'Papier toilette' },
+        { aisle: null, text: 'Piles' },
+      ]);
+    });
+
+    it('sans aucun rayon, ou sans élément : rien, la ligne de valeur reste', () => {
+      expect(listCardAisles(listCard('added', 'Noël', [{ text: 'Guirlande' }]))).toBeNull();
+      expect(listCardAisles(listCard('created', 'Courses'))).toBeNull();
     });
   });
 });

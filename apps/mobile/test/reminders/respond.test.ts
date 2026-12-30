@@ -967,3 +967,128 @@ describe('toucher la notification d’une mise à jour prête (#509)', () => {
     expect(responseOfTask(payload('later'))?.actionIdentifier).toBe('later');
   });
 });
+
+describe('toucher les notifications de la Cuisine (#602)', () => {
+  const RECIPE_ID = '00000001-1111-4111-8111-111111111111';
+  const prepareData = {
+    murphy: 'meals-prepare',
+    start: '2027-01-04',
+    at: 1,
+    title: 'Je te prépare la semaine ?',
+    body: 'Rien n’est prévu du 4 au 10 janvier.',
+  };
+  const tonightData = {
+    murphy: 'meals-tonight',
+    date: '2027-01-05',
+    recipeId: RECIPE_ID,
+    servings: 4,
+    at: 1,
+    title: 'Ce soir : Curry de poulet',
+    body: '35 min, 4 parts.',
+  };
+
+  function withMeals() {
+    const built = deps();
+    const calls: unknown[][] = [];
+    built.openMealsPrepare = (start) => {
+      calls.push(['propose', start]);
+    };
+    built.snoozeMealsPrepare = (prepare) => {
+      calls.push(['later', prepare]);
+      return Promise.resolve();
+    };
+    built.openCooking = (recipeId, servings) => {
+      calls.push(['cook', recipeId, servings]);
+    };
+    built.openMealsWeek = () => {
+      calls.push(['week']);
+    };
+    return { built, calls };
+  }
+
+  it.each([
+    ['le corps', 'expo.modules.notifications.actions.DEFAULT'],
+    ['« Proposer »', 'meals-propose'],
+  ])(
+    '« Je te prépare la semaine ? » : %s ouvre la discussion avec la demande prête, et la referme',
+    async (_case, action) => {
+      const { built, calls } = withMeals();
+      await expect(respondToData(prepareData, action, built, NOTIFICATION_ID)).resolves.toBe(
+        'opened',
+      );
+      expect(calls).toEqual([['propose', '2027-01-04']]);
+      expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    },
+  );
+
+  it('« Plus tard » la décale, la referme, sans rien ouvrir ni envoyer', async () => {
+    const { built, calls } = withMeals();
+    await expect(respondToData(prepareData, 'meals-later', built, NOTIFICATION_ID)).resolves.toBe(
+      'acted',
+    );
+    expect(calls).toEqual([
+      [
+        'later',
+        {
+          start: '2027-01-04',
+          title: 'Je te prépare la semaine ?',
+          body: 'Rien n’est prévu du 4 au 10 janvier.',
+        },
+      ],
+    ]);
+    expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+    expect(built.actions).toEqual([]);
+  });
+
+  it.each([
+    ['le corps', 'expo.modules.notifications.actions.DEFAULT'],
+    ['« Cuisiner »', 'meals-cook'],
+  ])('« Ce soir : … » : %s ouvre le mode cuisine avec les parts', async (_case, action) => {
+    const { built, calls } = withMeals();
+    await expect(respondToData(tonightData, action, built, NOTIFICATION_ID)).resolves.toBe(
+      'opened',
+    );
+    expect(calls).toEqual([['cook', RECIPE_ID, 4]]);
+    expect(built.dismissed).toEqual([NOTIFICATION_ID]);
+  });
+
+  it('« Voir la semaine » ouvre l’onglet Semaine', async () => {
+    const { built, calls } = withMeals();
+    await expect(respondToData(tonightData, 'meals-week', built, NOTIFICATION_ID)).resolves.toBe(
+      'opened',
+    );
+    expect(calls).toEqual([['week']]);
+  });
+
+  it('des données abîmées ne font rien', async () => {
+    const { built, calls } = withMeals();
+    await expect(respondToData({ ...prepareData, start: 'demain' }, null, built)).resolves.toBe(
+      'ignored',
+    );
+    await expect(respondToData({ ...tonightData, recipeId: '../x' }, null, built)).resolves.toBe(
+      'ignored',
+    );
+    await expect(respondToData({ ...tonightData, servings: 0 }, null, built)).resolves.toBe(
+      'ignored',
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it('sans ouverture branchée, ne fait rien', async () => {
+    await expect(respondToData(prepareData, null, deps())).resolves.toBe('ignored');
+    await expect(respondToData(tonightData, null, deps())).resolves.toBe('ignored');
+  });
+
+  it('la tâche d’arrière-plan prend « Plus tard », et laisse à l’appli ce qui l’ouvre', () => {
+    const payload = (actionIdentifier: string, data: unknown) => ({
+      actionIdentifier,
+      notification: { request: { identifier: NOTIFICATION_ID, content: { data } } },
+    });
+    expect(responseOfTask(payload('meals-later', prepareData))?.actionIdentifier).toBe(
+      'meals-later',
+    );
+    expect(responseOfTask(payload('meals-propose', prepareData))).toBeUndefined();
+    expect(responseOfTask(payload('meals-cook', tonightData))).toBeUndefined();
+    expect(responseOfTask(payload('meals-week', tonightData))).toBeUndefined();
+  });
+});

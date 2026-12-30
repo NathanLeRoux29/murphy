@@ -5,6 +5,7 @@ import { calendarCard, calendarContent } from './calendarCard';
 import { mailActionCard, mailContent } from './mailCard';
 import { isServiceTool } from './mcp';
 import { mcpActionCard, mcpContent } from './mcpCard';
+import { mealPlanCard, mealPlanContent } from './mealCards';
 import { recipeActionCard, recipeContent } from './recipeCards';
 import { countedLength } from './textLength';
 import { trainingCard, trainingContent } from './trainingCard';
@@ -224,6 +225,8 @@ export function actionContent(action: Action): ActionContent {
   if (mcp !== null) return mcpContent(action, mcp);
   const recipe = recipeActionCard(action);
   if (recipe !== null) return recipeContent(action, recipe);
+  const meal = mealPlanCard(action);
+  if (meal !== null) return mealPlanContent(action, meal);
   const issue = action.tool === REPORT_ISSUE;
   const words = action.tool === LISTS_DELETE ? LISTS_DELETE_WORDS : issue ? ISSUE : GENERIC;
   const { title } = action.proposal;

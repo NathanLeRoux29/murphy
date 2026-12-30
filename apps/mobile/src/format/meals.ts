@@ -70,13 +70,24 @@ function capitalized(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** « 4 janv. », « 1er mars »: a day of a month, short, as the card of a week names its Monday. */
+export function shortDayWords(day: string): string {
+  const { month, date } = monthAndDate(day);
+  return `${ordinal(date)} ${MONTHS_SHORT[month - 1] ?? ''}`;
+}
+
+/** The meal as a sentence says it: « midi », « soir ». */
+export function mealWords(meal: Meal): string {
+  return MEAL_WORDS[meal];
+}
+
 /** « mardi soir »: a slot, in a sentence. */
 function slotWords(day: string, meal: Meal): string {
   return `${WEEKDAYS[weekdayOf(day)] ?? ''} ${MEAL_WORDS[meal]}`;
 }
 
 /** « Mardi 29 »: a day of the week, as the sheet and screen readers say it. */
-function dayWords(day: string): string {
+export function dayWords(day: string): string {
   return `${capitalized(WEEKDAYS[weekdayOf(day)] ?? '')} ${ordinal(monthAndDate(day).date)}`;
 }
 
@@ -196,6 +207,18 @@ export function leftoversNote(slot: MealSlot, slots: readonly MealSlot[]): strin
     .map((one) => slotWords(one.date, one.meal));
   const meals = where.length === 0 ? '' : ` de ${where.join(' et ')}`;
   return `${kept}${meals} : tu cuisines ${servingsLabel(slot.recipe.servings + count)}.`;
+}
+
+/**
+ * The days of a week in a sentence, for the notification « Je te prépare la semaine ? »: « 4 au
+ * 10 janvier », « 28 décembre au 3 janvier ».
+ */
+export function weekRangeWords(start: string): string {
+  const first = monthAndDate(start);
+  const last = monthAndDate(addDays(start, 6));
+  const lastWords = `${ordinal(last.date)} ${MONTHS[last.month - 1] ?? ''}`;
+  if (first.month === last.month) return `${ordinal(first.date)} au ${lastWords}`;
+  return `${ordinal(first.date)} ${MONTHS[first.month - 1] ?? ''} au ${lastWords}`;
 }
 
 /** The request « Proposer » makes ready: « Prépare-moi la semaine du lundi 4 janvier. ». */

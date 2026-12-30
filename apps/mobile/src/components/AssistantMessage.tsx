@@ -17,7 +17,13 @@ import {
 } from 'react-native';
 import { useMarkdown } from 'react-native-marked';
 
-import { currentStep, pickAccessory, shownRecipeCard, workingStep } from '../format/activity';
+import {
+  currentStep,
+  pickAccessory,
+  shownMealCard,
+  shownRecipeCard,
+  workingStep,
+} from '../format/activity';
 import { withoutRepeatedSources } from '../format/repeatedSources';
 import { streamedBlocks } from '../format/streamedBlocks';
 import type { ActionCardHandlers } from '../state/actionCard';
@@ -37,6 +43,7 @@ import { announcePolitely } from './announcePolitely';
 import { CitedSources } from './CitedSources';
 import { ListCards } from './ListCards';
 import { MailCards } from './MailCards';
+import { MealCards, type MealCardItem } from './MealCards';
 import {
   markdownStyles,
   markdownTheme,
@@ -460,23 +467,27 @@ export const AssistantMessage = memo(function AssistantMessage({
   // in « N étapes » nor shows in the list of what Murphy did.
   // The cards of the reminders and the timers (section 6, #283) do the same, and those of the
   // mails Murphy shows (maquette de Gmail, section 2, #441), and those of the notebook of recipes
-  // (#587): the recipes a search found, or a small change made directly.
-  const [bubbles, listCards, reminderCards, mailCards, recipeCards] = useMemo(() => {
+  // (#587): the recipes a search found, or a small change made directly; and those of the week of
+  // meals (#602): a slot changed directly, or « Faire les courses ».
+  const [bubbles, listCards, reminderCards, mailCards, recipeCards, mealCards] = useMemo(() => {
     const withoutCards: ActivityStep[] = [];
     const cards: ListToolResult[] = [];
     const reminders: ReminderCardItem[] = [];
     const mails: MailCardResult[] = [];
     const recipes: RecipeCardItem[] = [];
+    const meals: MealCardItem[] = [];
     for (const step of activity) {
       const recipe = shownRecipeCard(step.recipe);
+      const meal = shownMealCard(step.meal);
       if (step.list !== undefined) cards.push(step.list);
       else if (step.reminder !== undefined) reminders.push({ reminder: step.reminder });
       else if (step.timer !== undefined) reminders.push({ timer: step.timer });
       else if (step.mail !== undefined) mails.push(step.mail);
       else if (recipe !== null) recipes.push({ label: step.label, card: recipe });
+      else if (meal !== null) meals.push({ label: step.label, card: meal });
       else withoutCards.push(step);
     }
-    return [withoutCards, cards, reminders, mails, recipes] as const;
+    return [withoutCards, cards, reminders, mails, recipes, meals] as const;
   }, [activity]);
   const accessory =
     working === undefined ? undefined : pickAccessory(working.kind, draw, working.rank);
@@ -596,6 +607,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       {reminderCards.length > 0 && <ReminderCards cards={reminderCards} />}
       {mailCards.length > 0 && <MailCards cards={mailCards} />}
       {recipeCards.length > 0 && <RecipeCards cards={recipeCards} />}
+      {mealCards.length > 0 && <MealCards cards={mealCards} />}
       {memoryActions !== undefined && (
         // Last under the reply, outside the cell. A recycled cell starts afresh: its panel closed,
         // and nothing of the new message said.

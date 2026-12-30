@@ -1,6 +1,6 @@
 import { RECIPE_CATEGORIES, RECIPE_CATEGORY_LABELS, type RecipeSummary } from '@murphy/shared';
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -18,7 +18,16 @@ import { failureMessage, failureOf } from '../../api/errors';
 import { BackButton } from '../../components/BackButton';
 import { FilterChip } from '../../components/FilterChip';
 import { Icon } from '../../components/Icon';
-import { ChefHat, Clock, Plus, RotateCcw, Search, Star, Users } from '../../components/icons';
+import {
+  ChefHat,
+  Clock,
+  Plus,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Star,
+  Users,
+} from '../../components/icons';
 import { MealWeek } from '../../components/MealWeek';
 import { RecipePhoto, RecipeStars } from '../../components/RecipeParts';
 import { RecipeAddSheet, type RecipePhotoSource } from '../../components/RecipeSheets';
@@ -83,6 +92,12 @@ function startRecipeDiscussion(text: string, photoUri?: string): void {
 export default function RecipesScreen() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useCuisineTab();
+  // « Voir la semaine » (une bulle de Murphy, la notification « Ce soir », #602) ouvre l'onglet
+  // Semaine, quel que soit celui retenu.
+  const { tab: asked } = useLocalSearchParams<{ tab?: string }>();
+  useEffect(() => {
+    if (asked === 'week') setTab('week');
+  }, [asked, setTab]);
   const [query, setQuery] = useState('');
   // La recherche part 300 ms après la dernière frappe.
   const search = useDebouncedSearch(query);
@@ -161,6 +176,18 @@ export default function RecipesScreen() {
         <Text accessibilityRole="header" numberOfLines={1} style={styles.title}>
           Cuisine
         </Text>
+        {tab === 'week' && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Réglages de la Cuisine"
+            style={styles.headerButton}
+            onPress={() => {
+              router.push('/recipes/settings');
+            }}
+          >
+            <Icon icon={SlidersHorizontal} size={iconSize.header} color={colors.textStrong} />
+          </Pressable>
+        )}
       </View>
       <View style={styles.tabs}>
         <Tabs testID="recipes-tabs" tabs={TABS} tab={tab} onChange={setTab} />
@@ -380,6 +407,12 @@ const styles = StyleSheet.create({
     color: colors.textStrong,
     fontFamily: fontFamily.bold,
     fontSize: fontSize.heading,
+  },
+  headerButton: {
+    minWidth: MIN_TOUCH,
+    minHeight: MIN_TOUCH,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   tabs: { paddingHorizontal: spacing[4], paddingBottom: spacing[3] },
   tools: { paddingHorizontal: spacing[4], gap: spacing[2], paddingBottom: spacing[2] },

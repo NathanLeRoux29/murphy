@@ -3,15 +3,25 @@ import { router } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 import { Alert, AppState, Platform } from 'react-native';
 
-import type { BriefingSettings, TrainingPain, TrainingSessionDetail } from '@murphy/shared';
+import type {
+  BriefingSettings,
+  MealSettings,
+  MealWeek,
+  TrainingPain,
+  TrainingSessionDetail,
+} from '@murphy/shared';
 
+import { proposeWeekMessage } from '../format/meals';
+import { useSharedFilesStore } from '../share/store';
+import { onMealsChanged } from '../state/mealsRefresh';
 import { reminderCardsStore } from '../state/reminderCards';
 import { setTrainingQueueSending, trainingQueueChanged } from '../state/trainingQueue';
 import type { TrainingTurnResult } from '../state/trainingTurn';
 import { weekCopy } from '../training/weekCopy';
-import { briefingApi, remindersApi, trainingApi } from '../api';
+import { briefingApi, mealsApi, remindersApi, trainingApi } from '../api';
 import { createFeedbackFollowUp } from './feedbackFollowUp';
 import { alignBriefing } from './briefing';
+import { alignMeals, laterPrepareStarts, mealWeeksToRead, snoozeMealsPrepare } from './meals';
 import { scheduleNextMorning } from './nextMorning';
 import { cancelWorkRing, scheduleWorkRing } from './trainingWork';
 import { ensureCategories, ensureChannels, type NotificationsModule } from './notifier';
@@ -435,6 +445,21 @@ export function respondDeps(): RespondDeps {
     openGoogleSettings: () => {
       router.push('/google-settings');
     },
+    // La Cuisine (#602) : la demande prête dans une nouvelle discussion, comme « Proposer » de
+    // l'onglet Semaine ; le mode cuisine avec les parts ; l'onglet Semaine.
+    openMealsPrepare: (start) => {
+      useSharedFilesStore.getState().receive([], proposeWeekMessage(start));
+    },
+    snoozeMealsPrepare: (prepare) => snoozeMealsPrepare({ notifications }, prepare, Date.now()),
+    openCooking: (recipeId, servings) => {
+      router.push({
+        pathname: '/recipes/[id]/cook',
+        params: { id: recipeId, servings: String(servings) },
+      });
+    },
+    openMealsWeek: () => {
+      router.push({ pathname: '/recipes', params: { tab: 'week' } });
+    },
     openPage: () => {
       router.push('/reminders');
     },
@@ -501,6 +526,11 @@ export function startReminders(): void {
       }),
   });
   void ExpoNotifications.registerTaskAsync(RESPONSE_TASK);
+  // Une semaine changée par Murphy, une case ou une carte confirmée (#602) : les notifications de
+  // la Cuisine suivent.
+  onMealsChanged(() => {
+    void syncMeals();
+  });
   ExpoNotifications.addNotificationResponseReceivedListener((response) => {
     // Un bouton, hors du premier plan, revient à la tâche ci-dessus. Le toucher du corps, lui,
     // ramène l'appli au premier plan : il arrive avant qu'elle ne soit active, et la tâche ne le
@@ -602,6 +632,36 @@ export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
     if (wanted.enabled) void askReminderPermissions(syncDeps).catch(() => undefined);
   } catch {
     // Jamais au propriétaire : la prochaine synchronisation refera l'essai.
+  }
+}
+
+/**
+ * Aligns the notifications of the Cuisine (#602) on their settings and on the week: at the
+ * start-up, at the return to the foreground, after a change of the settings (those the server gave
+ * back), after each read of the tab Semaine (the week it read) and after a change of the week by
+ * Murphy. The weeks the notifications need are read from the server, unless given. Behind the
+ * synchronisation's lock. Never throws: out of reach, the phone keeps what it has. A notification
+ * switched on asks the notification permission, like a reminder does.
+ */
+export async function syncMeals(
+  known: { settings?: MealSettings; week?: MealWeek } = {},
+): Promise<void> {
+  try {
+    const settings = known.settings ?? (await mealsApi.getSettings());
+    const now = Date.now();
+    const later = await laterPrepareStarts({ notifications });
+    const weeks = await Promise.all(
+      mealWeeksToRead(settings, now, later).map((start) =>
+        known.week?.start === start ? Promise.resolve(known.week) : mealsApi.getWeek(start),
+      ),
+    );
+    await runner.locked(() => alignMeals({ notifications }, { settings, weeks, now }));
+    if (settings.prepareWeek.enabled || settings.beforeCooking.enabled) {
+      // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
+      void askReminderPermissions(syncDeps).catch(() => undefined);
+    }
+  } catch {
+    // Jamais au propriétaire : la prochaine lecture refera l'essai.
   }
 }
 

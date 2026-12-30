@@ -1,4 +1,4 @@
-import type { TrainingTurnRequest } from '@murphy/shared';
+import { MAX_RECIPE_SERVINGS, type TrainingTurnRequest } from '@murphy/shared';
 import * as ExpoNotifications from 'expo-notifications';
 
 import { GOOGLE_EXPIRED_MARK, MAIL_MARK } from '../mail/alerts';
@@ -7,6 +7,14 @@ import {
   APP_UPDATE_LATER_ACTION,
   APP_UPDATE_MARK,
 } from '../updates/check';
+import {
+  MEALS_COOK_ACTION,
+  MEALS_LATER_ACTION,
+  MEALS_PREPARE_MARK,
+  MEALS_PROPOSE_ACTION,
+  MEALS_TONIGHT_MARK,
+  MEALS_WEEK_ACTION,
+} from './meals';
 import { NEXT_MORNING_WORSE_ACTION } from './notifier';
 import {
   capQueue,
@@ -62,6 +70,17 @@ export interface RespondDeps {
    * button « Installer ». Never throws: a failure is told to the owner.
    */
   openAppUpdate?(): Promise<void>;
+  /**
+   * Opens a new discussion with the request « Prépare-moi la semaine du … » ready, not sent
+   * (#602): the body of « Je te prépare la semaine ? », or its « Proposer ».
+   */
+  openMealsPrepare?(start: string): void;
+  /** « Plus tard » on « Je te prépare la semaine ? » (#602): the same notification, 3 h later. */
+  snoozeMealsPrepare?(prepare: { start: string; title: string; body: string }): Promise<void>;
+  /** Opens the cooking mode of a recipe for its servings: the body of « Ce soir : … », or « Cuisiner ». */
+  openCooking?(recipeId: string, servings: number): void;
+  /** Opens the tab Semaine of the Cuisine: « Voir la semaine » of « Ce soir : … » (#602). */
+  openMealsWeek?(): void;
   /**
    * Sends the action now, or queues it (`act` below). The title is the notification's own. A list
    * is one press with several answers (the pains of the next morning, #435): all queued before the
@@ -163,6 +182,45 @@ function isAppUpdate(data: unknown): boolean {
   if (typeof data !== 'object' || data === null) return false;
   const { murphy } = data as Record<string, unknown>;
   return murphy === APP_UPDATE_MARK;
+}
+
+/**
+ * The most servings « Ce soir : … » carries: those of the meal and those kept for its leftovers,
+ * each up to `MAX_RECIPE_SERVINGS` (the cooking mode keeps its own bounds).
+ */
+const MAX_SERVINGS = 2 * MAX_RECIPE_SERVINGS;
+
+/** A day `YYYY-MM-DD`, as the app writes it in the data of a notification of the Cuisine. */
+const DAY = /^\d{4}-\d{2}-\d{2}$/u;
+
+/** The week « Je te prépare la semaine ? » speaks of (#602), when the data are the app's own. */
+function mealsPrepareOfData(
+  data: unknown,
+): { start: string; title: string; body: string } | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, start, title, body } = data as Record<string, unknown>;
+  return murphy === MEALS_PREPARE_MARK &&
+    typeof start === 'string' &&
+    DAY.test(start) &&
+    typeof title === 'string' &&
+    typeof body === 'string'
+    ? { start, title, body }
+    : undefined;
+}
+
+/** The recipe and servings of « Ce soir : … » (#602), when the data are the app's own. */
+function mealsTonightOfData(data: unknown): { recipeId: string; servings: number } | undefined {
+  if (typeof data !== 'object' || data === null) return undefined;
+  const { murphy, recipeId, servings } = data as Record<string, unknown>;
+  return murphy === MEALS_TONIGHT_MARK &&
+    typeof recipeId === 'string' &&
+    UUID.test(recipeId) &&
+    typeof servings === 'number' &&
+    Number.isInteger(servings) &&
+    servings >= 1 &&
+    servings <= MAX_SERVINGS
+    ? { recipeId, servings }
+    : undefined;
 }
 
 /** The buttons of the next morning's notification, and the answer each one gives. */
@@ -274,6 +332,26 @@ export async function respondToData(
     deps.openGoogleSettings();
     return 'opened';
   }
+  const prepare = mealsPrepareOfData(data);
+  if (prepare !== undefined && deps.openMealsPrepare !== undefined) {
+    if (actionIdentifier === MEALS_LATER_ACTION) {
+      await deps.snoozeMealsPrepare?.(prepare);
+      if (notificationId !== '') await deps.dismiss(notificationId);
+      return 'acted';
+    }
+    // Le corps, ou « Proposer » : la discussion s'ouvre avec la demande prête ; la notification,
+    // qui ne se referme pas seule sous un bouton qui ouvre l'appli, est refermée.
+    if (notificationId !== '') await deps.dismiss(notificationId);
+    deps.openMealsPrepare(prepare.start);
+    return 'opened';
+  }
+  const tonight = mealsTonightOfData(data);
+  if (tonight !== undefined && deps.openCooking !== undefined) {
+    if (notificationId !== '') await deps.dismiss(notificationId);
+    if (actionIdentifier === MEALS_WEEK_ACTION) deps.openMealsWeek?.();
+    else deps.openCooking(tonight.recipeId, tonight.servings);
+    return 'opened';
+  }
   if (isAppUpdate(data) && deps.openAppUpdate !== undefined) {
     // « Plus tard » ferme la notification : elle ne revient pas pour cette version.
     if (actionIdentifier === APP_UPDATE_LATER_ACTION) {
@@ -364,14 +442,18 @@ export async function respondToResponse(
 
 /**
  * Whether a touch brings the app to the foreground, and is answered there once the screens are
- * ready: the body of any notification, « Installer » of a version ready (#509), and « Moins
- * bien » of the next morning (#528).
+ * ready: the body of any notification, « Installer » of a version ready (#509), « Moins bien » of
+ * the next morning (#528), and « Proposer », « Cuisiner », « Voir la semaine » of the Cuisine
+ * (#602).
  */
 export function opensApp(actionIdentifier: string | null | undefined): boolean {
   return (
     actionIdentifier === ExpoNotifications.DEFAULT_ACTION_IDENTIFIER ||
     actionIdentifier === APP_UPDATE_INSTALL_ACTION ||
-    actionIdentifier === NEXT_MORNING_WORSE_ACTION
+    actionIdentifier === NEXT_MORNING_WORSE_ACTION ||
+    actionIdentifier === MEALS_PROPOSE_ACTION ||
+    actionIdentifier === MEALS_COOK_ACTION ||
+    actionIdentifier === MEALS_WEEK_ACTION
   );
 }
 

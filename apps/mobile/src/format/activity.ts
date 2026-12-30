@@ -1,4 +1,4 @@
-import type { RecipeToolResult } from '@murphy/shared';
+import type { MealToolResult, RecipeToolResult } from '@murphy/shared';
 
 import type { ActivityStep } from '../state/messages';
 import { isServiceTool } from './mcp';
@@ -60,19 +60,32 @@ export function shownRecipeCard(card: RecipeToolResult | undefined): RecipeToolR
 }
 
 /**
+ * The card of Murphy's tool of the week a step carries, when it shows under the reply: a slot
+ * changed, or « Faire les courses » with something to buy. Without anything to buy, the bubble
+ * stays.
+ */
+export function shownMealCard(card: MealToolResult | undefined): MealToolResult | null {
+  if (card === undefined) return null;
+  if (card.action === 'shopping' && card.needs === 0) return null;
+  return card;
+}
+
+/**
  * Whether a step became a card under the reply — of the lists (#277), of a reminder or of a timer
  * (#283), of the mails Murphy shows (#441), of the notebook of recipes (#587, a search that found
- * nothing aside): it no longer shows as a bubble, nor counts among the steps.
+ * nothing aside), of the week of meals (#602, a shopping with nothing to buy aside): it no longer
+ * shows as a bubble, nor counts among the steps.
  */
 function isCardStep(
-  step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail' | 'recipe'>,
+  step: Pick<ActivityStep, 'list' | 'reminder' | 'timer' | 'mail' | 'recipe' | 'meal'>,
 ): boolean {
   return (
     step.list !== undefined ||
     step.reminder !== undefined ||
     step.timer !== undefined ||
     step.mail !== undefined ||
-    shownRecipeCard(step.recipe) !== null
+    shownRecipeCard(step.recipe) !== null ||
+    shownMealCard(step.meal) !== null
   );
 }
 

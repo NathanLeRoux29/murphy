@@ -29,6 +29,7 @@ export function preloadRoutes(): void {
   jest.requireActual('../src/app/recipes/index');
   jest.requireActual('../src/app/recipes/[id]');
   jest.requireActual('../src/app/recipes/edit');
+  jest.requireActual('../src/app/recipes/settings');
   jest.requireActual('../src/app/recipes/[id]/cook');
   jest.requireActual('../src/app/exercises/[id]');
   jest.requireActual('../src/app/credits');

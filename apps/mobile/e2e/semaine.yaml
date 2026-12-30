@@ -2,6 +2,8 @@
 # d'aujourd'hui depuis la feuille de la case, ses parts passent de 2 à 3 ; le soir prend ses
 # restes, qui lui ajoutent 2 parts (3 + 2 = 5) ; le menu des outils dit « ce soir : restes de… »
 # et la page rouvre sur l'onglet Semaine ; vider le midi demande confirmation et retire les restes.
+# Puis les réglages de la Cuisine (#602), ouverts depuis l'onglet : les parts par défaut changent
+# et reviennent, enregistrées sans erreur (les notifications restent coupées : pas de permission).
 # « Proposer » et la copie hors connexion sont couverts par les tests de l'appli.
 # Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
 appId: dev.murphy.app
@@ -197,3 +199,32 @@ env:
 - assertVisible:
     id: meal-slot-today-dinner
     text: '.*soir : rien de prévu'
+
+# Les réglages de la Cuisine, depuis l'onglet Semaine.
+- tapOn: Réglages de la Cuisine
+- extendedWaitUntil:
+    visible:
+      id: meal-settings-screen
+    timeout: 10000
+- assertVisible: Préparer la semaine
+- assertVisible: Avant de cuisiner
+- takeScreenshot: semaine-reglages
+- tapOn: Plus de parts
+- extendedWaitUntil:
+    visible:
+      text: Moins de parts
+      enabled: true
+    timeout: 10000
+- assertNotVisible: 'Réglage non enregistré.*'
+- tapOn: Moins de parts
+- extendedWaitUntil:
+    visible:
+      text: Plus de parts
+      enabled: true
+    timeout: 10000
+- assertNotVisible: 'Réglage non enregistré.*'
+- back
+- extendedWaitUntil:
+    visible:
+      id: meals-grid
+    timeout: 10000

@@ -1,10 +1,12 @@
 import {
   encodeStreamEvent,
   type Action,
+  type Aisle,
   type Conversation,
   type ConversationSource,
   type ListToolResult,
   type MailCardResult,
+  type MealToolResult,
   type Message,
   type RecipeToolResult,
   type ReminderRepeat,
@@ -144,6 +146,7 @@ export function toolResult(
     timer?: TimerToolResult;
     mail?: MailCardResult;
     recipe?: RecipeToolResult;
+    meal?: MealToolResult;
     detail?: string;
   } = {},
 ): StreamEvent {
@@ -167,13 +170,14 @@ function cardItemId(n: number): string {
 export function listCard(
   action: ListToolResult['action'],
   name = 'Courses',
-  items: { text: string; checked?: boolean }[] = [],
+  items: { text: string; checked?: boolean; aisle?: Aisle }[] = [],
 ): ListToolResult {
   const list: ListToolResult['list'] = { id: listId(1), name };
   const touched = items.map((item, index) => ({
     id: cardItemId(index + 1),
     text: item.text,
     ...(item.checked !== undefined && { checked: item.checked }),
+    ...(item.aisle !== undefined && { aisle: item.aisle }),
   }));
   switch (action) {
     case 'created':

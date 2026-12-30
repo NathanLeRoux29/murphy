@@ -108,6 +108,32 @@ describe('étape en cours', () => {
 
     expect(currentStep([found, none, search])).toEqual({ step: search, number: 2 });
   });
+
+  it('ne compte pas les cartes de la semaine, mais des courses sans rien à acheter restent une bulle (#602)', () => {
+    const changed = {
+      ...step('done', 'a mis « Resto » mardi soir', 'meals'),
+      meal: {
+        action: 'changed' as const,
+        date: '2027-01-05',
+        meal: 'dinner' as const,
+        before: null,
+        after: { kind: 'text' as const, title: 'Resto' },
+      },
+    };
+    const nothing = {
+      ...step('done', 'a compté les courses', 'meals'),
+      meal: {
+        action: 'shopping' as const,
+        start: '2027-01-04',
+        from: '2027-01-04',
+        meals: 0,
+        needs: 0,
+      },
+    };
+    const search = step('running', 'cherche', 'web_search');
+
+    expect(currentStep([changed, nothing, search])).toEqual({ step: search, number: 2 });
+  });
 });
 
 describe('étape de la mascotte', () => {
