@@ -4,12 +4,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Modal, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { listsApi, recipesApi, remindersApi, trainingApi } from '../api';
+import { listsApi, mealsApi, recipesApi, remindersApi, trainingApi } from '../api';
 import { failureMessage, failureOf } from '../api/errors';
+import { localDateOf } from '../format/greetings';
 import { todoCountLabel } from '../format/lists';
-import { recipeCountLabel } from '../format/recipes';
 import { remindersTodayLabel, todayReminderCount } from '../format/reminders';
 import { trainingCountLabel } from '../format/training';
+import { cuisineCount } from '../meals/tonight';
 import { openBriefing } from '../state/briefing';
 import { onListsChanged } from '../state/listsRefresh';
 import { onRemindersChanged } from '../state/remindersRefresh';
@@ -151,11 +152,15 @@ function openRemindersScreen(): void {
 }
 
 /**
- * The count of the entry « Cuisine » (#586): how many recipes the notebook holds, read from the
- * server each time the menu opens.
+ * The count of the entry « Cuisine » (#586), read from the server each time the menu opens: the
+ * dinner planned tonight (« ce soir : curry », #600), else how many recipes the notebook holds.
  */
-async function readRecipesCountFromServer(): Promise<string | null> {
-  return recipeCountLabel(await recipesApi.countRecipes());
+function readRecipesCountFromServer(): Promise<string | null> {
+  return cuisineCount(
+    () => recipesApi.countRecipes(),
+    (day) => mealsApi.getWeek(day),
+    localDateOf(new Date()),
+  );
 }
 
 /** The Cuisine page, over the screen on show. */

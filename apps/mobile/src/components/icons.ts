@@ -50,6 +50,7 @@ import MicOff from 'lucide-react-native/icons/mic-off';
 import Minus from 'lucide-react-native/icons/minus';
 import Moon from 'lucide-react-native/icons/moon';
 import Mountain from 'lucide-react-native/icons/mountain';
+import Package from 'lucide-react-native/icons/package';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import Pencil from 'lucide-react-native/icons/pencil';
 import PersonStanding from 'lucide-react-native/icons/person-standing';
@@ -127,6 +128,7 @@ export {
   Minus,
   Moon,
   Mountain,
+  Package,
   Paperclip,
   Pencil,
   PersonStanding,

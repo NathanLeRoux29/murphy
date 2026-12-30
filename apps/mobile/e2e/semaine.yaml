@@ -1,0 +1,157 @@
+# L'onglet Semaine de la page Cuisine (#600) : une recette écrite à la main est posée dans le midi
+# d'aujourd'hui depuis la feuille de la case, ses parts passent de 2 à 3 ; le soir prend ses
+# restes, qui lui ajoutent 2 parts (3 + 2 = 5) ; le menu des outils dit « ce soir : restes de… »
+# et la page rouvre sur l'onglet Semaine ; vider le midi demande confirmation et retire les restes.
+# « Proposer » et la copie hors connexion sont couverts par les tests de l'appli.
+# Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
+appId: dev.murphy.app
+name: Semaine
+tags:
+  - cuisine
+env:
+  SERVER_URL: http://10.0.2.2:3000
+---
+- runFlow: common/reglages.yaml
+- tapOn: Enregistrer
+- tapOn: Ouvrir les outils
+- tapOn: Cuisine
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 15000
+
+# Une recette du carnet, écrite à la main.
+- tapOn: Ajouter une recette
+- extendedWaitUntil:
+    visible:
+      id: recipes-add-sheet
+    timeout: 10000
+- tapOn: À la main
+- extendedWaitUntil:
+    visible:
+      id: recipe-edit-screen
+    timeout: 10000
+- tapOn:
+    id: recipe-edit-title
+- inputText: Soupe de semaine
+- hideKeyboard
+- tapOn:
+    id: recipe-edit-ingredients
+- inputText: 500 g de potiron
+- hideKeyboard
+- tapOn:
+    id: recipe-edit-steps
+- inputText: Cuire 30 min.
+- hideKeyboard
+- tapOn: Garder
+- extendedWaitUntil:
+    visible:
+      id: recipe-content
+    timeout: 15000
+- tapOn: Retour à la Cuisine
+- extendedWaitUntil:
+    visible:
+      id: recipes-screen
+    timeout: 10000
+
+# L'onglet Semaine ; une semaine encore vide montre d'abord « Rien de prévu ».
+- tapOn: Semaine
+- extendedWaitUntil:
+    visible:
+      id: meals-week
+    timeout: 10000
+- runFlow:
+    when:
+      visible: Voir les cases
+    commands:
+      - takeScreenshot: semaine-vide
+      - tapOn: Voir les cases
+- extendedWaitUntil:
+    visible:
+      id: meals-grid
+    timeout: 10000
+
+# Le midi d'aujourd'hui : la recette, choisie dans la feuille de la case.
+- tapOn:
+    id: meal-slot-today-lunch
+- extendedWaitUntil:
+    visible:
+      id: meal-slot-sheet
+    timeout: 10000
+- tapOn: 'Soupe de semaine.*'
+- extendedWaitUntil:
+    visible:
+      id: meal-servings
+      text: 2 parts
+    timeout: 10000
+- tapOn: Une part de plus
+- extendedWaitUntil:
+    visible:
+      id: meal-servings
+      text: 3 parts
+    timeout: 10000
+- takeScreenshot: semaine-case-remplie
+- back
+- extendedWaitUntil:
+    visible:
+      id: meal-slot-today-lunch
+      text: '.*midi : Soupe de semaine, 3 parts'
+    timeout: 10000
+
+# Le soir d'aujourd'hui : les restes du midi, qui lui ajoutent leurs parts.
+- tapOn:
+    id: meal-slot-today-dinner
+- extendedWaitUntil:
+    visible:
+      id: meal-slot-sheet
+    timeout: 10000
+- tapOn: Restes d’un autre repas
+- tapOn: 'Soupe de semaine · .* midi'
+- extendedWaitUntil:
+    visible: 'Rien de plus dans les courses : Soupe de semaine \(.* midi\) passe de 3 à 5 parts\.'
+    timeout: 10000
+- takeScreenshot: semaine-restes
+- tapOn: Mettre les restes
+- extendedWaitUntil:
+    visible: 'Restes de Soupe de semaine · .* midi'
+    timeout: 10000
+- back
+- extendedWaitUntil:
+    visible:
+      id: meal-slot-today-lunch
+      text: '.*midi : Soupe de semaine, 5 parts'
+    timeout: 10000
+- takeScreenshot: semaine-grille
+
+# Le menu des outils dit le repas de ce soir ; la page rouvre sur l'onglet Semaine.
+- tapOn: Retour
+- tapOn: Ouvrir les outils
+- extendedWaitUntil:
+    visible: 'ce soir : restes de Soupe de semaine'
+    timeout: 10000
+- tapOn: Cuisine
+- extendedWaitUntil:
+    visible:
+      id: meals-grid
+    timeout: 15000
+
+# Vider le midi : ses restes du soir partent aussi, après confirmation.
+- tapOn:
+    id: meal-slot-today-lunch
+- extendedWaitUntil:
+    visible:
+      id: meal-slot-sheet
+    timeout: 10000
+- tapOn: Vider
+- extendedWaitUntil:
+    visible: 'Ses restes de .* soir partiront aussi\.'
+    timeout: 10000
+- tapOn: Vider avec les restes
+- extendedWaitUntil:
+    visible:
+      id: meal-slot-today-lunch
+      text: '.*midi : rien de prévu'
+    timeout: 10000
+- assertVisible:
+    id: meal-slot-today-dinner
+    text: '.*soir : rien de prévu'

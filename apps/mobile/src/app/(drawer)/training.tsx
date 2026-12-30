@@ -1,13 +1,6 @@
 import type { TrainingActiveProgramResponse, TrainingProfile as Profile } from '@murphy/shared';
 import { useRef, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  type ScrollViewInstance,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { trainingApi } from '../../api';
@@ -21,6 +14,7 @@ import {
 } from '../../components/OfflineBand';
 import { TrainingHistory } from '../../components/TrainingHistory';
 import { StartDiscussionButton } from '../../components/StartDiscussionButton';
+import { Tabs } from '../../components/Tabs';
 import { RetryButton, trainingStyles } from '../../components/TrainingParts';
 import { TrainingProfile, type ProfileRead } from '../../components/TrainingProfile';
 import { TrainingWeek } from '../../components/TrainingWeek';
@@ -30,7 +24,7 @@ import { useConversationStore } from '../../state/conversations';
 import { isOffline, keptWeek, readTraining } from '../../training/offline';
 import { exerciseCopy, exerciseIdsOf } from '../../training/exerciseCopy';
 import { weekCopy } from '../../training/weekCopy';
-import { colors, fontFamily, fontSize, MIN_TOUCH, radii, spacing } from '../../theme';
+import { colors, fontFamily, fontSize, spacing } from '../../theme';
 
 /** The first message of the discussion that builds the program (mockup section 8). */
 const BUILD_PROGRAM_MESSAGE = 'Aide-moi à construire mon programme d’entraînement.';
@@ -193,7 +187,7 @@ export default function TrainingScreen() {
                 contentY.current = event.nativeEvent.layout.y;
               }}
             >
-              <Tabs tab={tab} onChange={changeTab} />
+              <Tabs testID="training-tabs" tabs={TABS} tab={tab} onChange={changeTab} />
               {offline && (
                 <OfflineBand
                   detail={
@@ -242,28 +236,6 @@ export default function TrainingScreen() {
   );
 }
 
-/** The three tabs, as one control: the one chosen is lit. */
-function Tabs({ tab, onChange }: { tab: Tab; onChange: (tab: Tab) => void }) {
-  return (
-    <View testID="training-tabs" accessibilityRole="tablist" style={styles.tabs}>
-      {TABS.map(({ key, label }) => (
-        <Pressable
-          key={key}
-          accessibilityRole="tab"
-          accessibilityLabel={label}
-          accessibilityState={{ selected: tab === key }}
-          style={[styles.tab, tab === key && styles.tabOn]}
-          onPress={() => {
-            onChange(key);
-          }}
-        >
-          <Text style={[styles.tabText, tab === key && styles.tabTextOn]}>{label}</Text>
-        </Pressable>
-      ))}
-    </View>
-  );
-}
-
 /**
  * The page without a program (mockup section 8): « Construire mon programme avec Murphy » opens a
  * discussion with a first message, ready made; Murphy asks its questions from there.
@@ -306,27 +278,6 @@ const styles = StyleSheet.create({
   scrollContent: { padding: spacing[4], gap: spacing[3] },
   content: { gap: spacing[3] },
   errorText: { color: colors.danger, fontFamily: fontFamily.medium, fontSize: fontSize.body },
-  tabs: {
-    flexDirection: 'row',
-    gap: spacing[1],
-    padding: spacing[1],
-    borderRadius: radii.card,
-    backgroundColor: colors.surface,
-  },
-  tab: {
-    flex: 1,
-    minHeight: MIN_TOUCH,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 9,
-  },
-  tabOn: { backgroundColor: colors.userBubble },
-  tabText: {
-    color: colors.textSecondary,
-    fontFamily: fontFamily.semiBold,
-    fontSize: fontSize.caption,
-  },
-  tabTextOn: { color: colors.textStrong },
   empty: { gap: spacing[3], paddingTop: spacing[8] },
   emptyTitle: {
     color: colors.textStrong,

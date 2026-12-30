@@ -15,6 +15,7 @@ import { createGreetingsClient, GREETINGS_TIMEOUT_MS } from './greetings';
 import { createListsClient } from './lists';
 import { createMailAlertsClient } from './mailAlerts';
 import { createMcpClient } from './mcp';
+import { createMealsClient } from './meals';
 import { createMemoryClient } from './memory';
 import { createRecipesClient } from './recipes';
 import { createRemindersClient } from './reminders';
@@ -92,6 +93,12 @@ export const listsApi = createListsClient({ getSettings: currentSettings, fetch 
  * screen, its form, and the count of its entry in the tools menu.
  */
 export const recipesApi = createRecipesClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the week of meals' routes (`/meals`, #600): the tab Semaine of the Cuisine
+ * page and the count of its entry in the tools menu.
+ */
+export const mealsApi = createMealsClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the training's routes (`/training`, #325): the Entraînement page and the

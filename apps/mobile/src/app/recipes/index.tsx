@@ -22,10 +22,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { recipesApi } from '../../api';
 import { failureMessage, failureOf } from '../../api/errors';
 import { BackButton } from '../../components/BackButton';
+import { FilterChip } from '../../components/FilterChip';
 import { Icon } from '../../components/Icon';
 import { ChefHat, Clock, Plus, RotateCcw, Search, Star, Users } from '../../components/icons';
+import { MealWeek } from '../../components/MealWeek';
 import { RecipePhoto, RecipeStars } from '../../components/RecipeParts';
 import { RecipeAddSheet, type RecipePhotoSource } from '../../components/RecipeSheets';
+import { Tabs } from '../../components/Tabs';
+import { useCuisineTab } from '../../components/useCuisineTab';
 import {
   minutesLabel,
   QUICK_RECIPE_MINUTES,
@@ -43,6 +47,12 @@ const SEARCH_DELAY_MS = 300;
 
 /** The message made ready with the photo of « Depuis une photo ». */
 const RECIPE_PHOTO_MESSAGE = 'Garde cette recette';
+
+/** The tabs of the page, in their order (#600). */
+const TABS = [
+  { key: 'notebook', label: 'Carnet' },
+  { key: 'week', label: 'Semaine' },
+] as const;
 
 /** The filters on, as the chips show them. */
 interface Chips {
@@ -91,10 +101,12 @@ function startRecipeDiscussion(text: string, photoUri?: string): void {
  * The Cuisine page (#586, mockup of the notebook, section 1): the search, in the titles and the
  * ingredients, the filters that combine, the recipes the most recently cooked or added first, the
  * empty notebook, and the « + » that adds one by hand, from a link or from a photo. The page is
- * read again each time it comes on focus, so that what changed meanwhile shows.
+ * read again each time it comes on focus, so that what changed meanwhile shows. Two tabs (#600):
+ * « Carnet », the notebook, and « Semaine », the meals of the week; the tab opened is kept.
  */
 export default function RecipesScreen() {
   const insets = useSafeAreaInsets();
+  const [tab, setTab] = useCuisineTab();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
   const [chips, setChips] = useState<Chips>(NO_CHIPS);
@@ -124,6 +136,8 @@ export default function RecipesScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      // The notebook is read only while its tab is open.
+      if (tab !== 'notebook') return undefined;
       let current = true;
       recipesApi.listRecipes(read.filters).then(
         (recipes) => {
@@ -138,7 +152,7 @@ export default function RecipesScreen() {
       return () => {
         current = false;
       };
-    }, [read]),
+    }, [read, tab]),
   );
 
   function retry(): void {
@@ -181,173 +195,155 @@ export default function RecipesScreen() {
           Cuisine
         </Text>
       </View>
-      <View style={styles.tools}>
-        <View style={styles.search}>
-          <Icon icon={Search} size={iconSize.small} color={colors.textSecondary} />
-          <TextInput
-            testID="recipes-search"
-            accessibilityLabel="Chercher une recette"
-            style={styles.searchInput}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Chercher une recette, un ingrédient…"
-            placeholderTextColor={colors.textSecondary}
-            returnKeyType="search"
-          />
-        </View>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chips}
-          keyboardShouldPersistTaps="handled"
-        >
-          <Chip
-            label="Favoris"
-            icon={Star}
-            on={chips.favorites}
+      <View style={styles.tabs}>
+        <Tabs testID="recipes-tabs" tabs={TABS} tab={tab} onChange={setTab} />
+      </View>
+      {tab === 'week' && <MealWeek />}
+      {tab === 'notebook' && (
+        <>
+          <View style={styles.tools}>
+            <View style={styles.search}>
+              <Icon icon={Search} size={iconSize.small} color={colors.textSecondary} />
+              <TextInput
+                testID="recipes-search"
+                accessibilityLabel="Chercher une recette"
+                style={styles.searchInput}
+                value={query}
+                onChangeText={setQuery}
+                placeholder="Chercher une recette, un ingrédient…"
+                placeholderTextColor={colors.textSecondary}
+                returnKeyType="search"
+              />
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chips}
+              keyboardShouldPersistTaps="handled"
+            >
+              <FilterChip
+                label="Favoris"
+                icon={Star}
+                on={chips.favorites}
+                onPress={() => {
+                  setChips((shown) => ({ ...shown, favorites: !shown.favorites }));
+                }}
+              />
+              <FilterChip
+                label="À refaire"
+                icon={RotateCcw}
+                on={chips.again}
+                onPress={() => {
+                  setChips((shown) => ({ ...shown, again: !shown.again }));
+                }}
+              />
+              <FilterChip
+                label={`≤ ${String(QUICK_RECIPE_MINUTES)} min`}
+                icon={Clock}
+                on={chips.quick}
+                onPress={() => {
+                  setChips((shown) => ({ ...shown, quick: !shown.quick }));
+                }}
+              />
+              {RECIPE_CATEGORIES.map((category) => (
+                <FilterChip
+                  key={category}
+                  label={RECIPE_CATEGORY_LABELS[category]}
+                  on={chips.category === category}
+                  onPress={() => {
+                    setChips((shown) => ({
+                      ...shown,
+                      category: shown.category === category ? null : category,
+                    }));
+                  }}
+                />
+              ))}
+            </ScrollView>
+            {notice !== null && (
+              <Text accessibilityLiveRegion="polite" style={styles.errorText}>
+                {notice}
+              </Text>
+            )}
+          </View>
+          {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
+          {load.stage === 'failed' && (
+            <View style={styles.failed}>
+              <Text
+                testID="recipes-failed"
+                accessibilityLiveRegion="polite"
+                style={styles.errorText}
+              >
+                {load.message}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Réessayer"
+                style={styles.retryButton}
+                onPress={retry}
+              >
+                <Text style={styles.retryText}>Réessayer</Text>
+              </Pressable>
+            </View>
+          )}
+          {load.stage === 'ready' && (
+            <FlatList
+              testID="recipes-content"
+              data={load.recipes}
+              keyExtractor={(summary) => summary.id}
+              renderItem={renderRow}
+              style={styles.body}
+              // La place du + en bas : la dernière recette n'est jamais dessous.
+              contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 96 }]}
+              keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={
+                filtered ? (
+                  <Text style={styles.noMatch}>Aucune recette ne correspond.</Text>
+                ) : (
+                  <View style={styles.empty}>
+                    <Icon icon={ChefHat} size={40} color={colors.accent} />
+                    <Text style={styles.emptyTitle}>Ton carnet est vide</Text>
+                    <Text style={styles.emptyText}>
+                      Demande une idée de plat à Murphy, envoie-lui le lien d’une recette ou une
+                      photo, ou écris-la toi-même avec +.
+                    </Text>
+                  </View>
+                )
+              }
+            />
+          )}
+          <Pressable
+            testID="recipes-add"
+            accessibilityRole="button"
+            accessibilityLabel="Ajouter une recette"
+            style={[styles.fab, { bottom: insets.bottom + spacing[4] }]}
             onPress={() => {
-              setChips((shown) => ({ ...shown, favorites: !shown.favorites }));
+              setNotice(null);
+              setAdding(true);
             }}
-          />
-          <Chip
-            label="À refaire"
-            icon={RotateCcw}
-            on={chips.again}
-            onPress={() => {
-              setChips((shown) => ({ ...shown, again: !shown.again }));
-            }}
-          />
-          <Chip
-            label={`≤ ${String(QUICK_RECIPE_MINUTES)} min`}
-            icon={Clock}
-            on={chips.quick}
-            onPress={() => {
-              setChips((shown) => ({ ...shown, quick: !shown.quick }));
-            }}
-          />
-          {RECIPE_CATEGORIES.map((category) => (
-            <Chip
-              key={category}
-              label={RECIPE_CATEGORY_LABELS[category]}
-              on={chips.category === category}
-              onPress={() => {
-                setChips((shown) => ({
-                  ...shown,
-                  category: shown.category === category ? null : category,
-                }));
+          >
+            <Icon icon={Plus} size={24} color={colors.onPrimaryButton} />
+          </Pressable>
+          {adding && (
+            <RecipeAddSheet
+              onManual={() => {
+                setAdding(false);
+                router.push('/recipes/edit');
+              }}
+              onLink={() => {
+                setAdding(false);
+                startRecipeDiscussion(RECIPE_LINK_MESSAGE);
+              }}
+              onPhoto={(source) => {
+                void fromPhoto(source);
+              }}
+              onClose={() => {
+                setAdding(false);
               }}
             />
-          ))}
-        </ScrollView>
-        {notice !== null && (
-          <Text accessibilityLiveRegion="polite" style={styles.errorText}>
-            {notice}
-          </Text>
-        )}
-      </View>
-      {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
-      {load.stage === 'failed' && (
-        <View style={styles.failed}>
-          <Text testID="recipes-failed" accessibilityLiveRegion="polite" style={styles.errorText}>
-            {load.message}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Réessayer"
-            style={styles.retryButton}
-            onPress={retry}
-          >
-            <Text style={styles.retryText}>Réessayer</Text>
-          </Pressable>
-        </View>
-      )}
-      {load.stage === 'ready' && (
-        <FlatList
-          testID="recipes-content"
-          data={load.recipes}
-          keyExtractor={(summary) => summary.id}
-          renderItem={renderRow}
-          style={styles.body}
-          // La place du + en bas : la dernière recette n'est jamais dessous.
-          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 96 }]}
-          keyboardShouldPersistTaps="handled"
-          ListEmptyComponent={
-            filtered ? (
-              <Text style={styles.noMatch}>Aucune recette ne correspond.</Text>
-            ) : (
-              <View style={styles.empty}>
-                <Icon icon={ChefHat} size={40} color={colors.accent} />
-                <Text style={styles.emptyTitle}>Ton carnet est vide</Text>
-                <Text style={styles.emptyText}>
-                  Demande une idée de plat à Murphy, envoie-lui le lien d’une recette ou une photo,
-                  ou écris-la toi-même avec +.
-                </Text>
-              </View>
-            )
-          }
-        />
-      )}
-      <Pressable
-        testID="recipes-add"
-        accessibilityRole="button"
-        accessibilityLabel="Ajouter une recette"
-        style={[styles.fab, { bottom: insets.bottom + spacing[4] }]}
-        onPress={() => {
-          setNotice(null);
-          setAdding(true);
-        }}
-      >
-        <Icon icon={Plus} size={24} color={colors.onPrimaryButton} />
-      </Pressable>
-      {adding && (
-        <RecipeAddSheet
-          onManual={() => {
-            setAdding(false);
-            router.push('/recipes/edit');
-          }}
-          onLink={() => {
-            setAdding(false);
-            startRecipeDiscussion(RECIPE_LINK_MESSAGE);
-          }}
-          onPhoto={(source) => {
-            void fromPhoto(source);
-          }}
-          onClose={() => {
-            setAdding(false);
-          }}
-        />
+          )}
+        </>
       )}
     </View>
-  );
-}
-
-/** A filter of the page: on, it is violet. */
-function Chip({
-  label,
-  icon,
-  on,
-  onPress,
-}: {
-  label: string;
-  icon?: typeof Star;
-  on: boolean;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityState={{ selected: on }}
-      // 36 px de haut comme la maquette ; la zone tactile atteint 44 px.
-      hitSlop={4}
-      style={[styles.chip, on && styles.chipOn]}
-      onPress={onPress}
-    >
-      {icon !== undefined && (
-        <Icon icon={icon} size={14} color={on ? colors.accent : colors.text} />
-      )}
-      <Text style={[styles.chipText, on && styles.chipTextOn]}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -418,6 +414,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.bold,
     fontSize: fontSize.heading,
   },
+  tabs: { paddingHorizontal: spacing[4], paddingBottom: spacing[3] },
   tools: { paddingHorizontal: spacing[4], gap: spacing[2], paddingBottom: spacing[2] },
   search: {
     minHeight: MIN_TOUCH,
@@ -438,19 +435,6 @@ const styles = StyleSheet.create({
     fontSize: fontSize.body,
   },
   chips: { gap: 6 },
-  chip: {
-    minHeight: 36,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: spacing[3],
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    borderRadius: 999,
-  },
-  chipOn: { backgroundColor: colors.accentDim, borderColor: colors.accentBorder },
-  chipText: { color: colors.text, fontFamily: fontFamily.semiBold, fontSize: fontSize.caption },
-  chipTextOn: { color: colors.accent },
   body: { flex: 1 },
   content: { paddingHorizontal: spacing[4], paddingTop: spacing[2], gap: spacing[2] },
   hint: {
