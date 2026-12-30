@@ -192,6 +192,27 @@ describe('mealPlanContent', () => {
     const content = mealPlanContent(planAction(card, { state: 'failed' }), card);
     expect(content.failedText).toBe('La semaine n’a pas été remplie. Ta proposition est gardée.');
     expect(content.failedAnnouncement).toBe('La semaine n’a pas été remplie, réessaie.');
+    expect(content.final).toBeUndefined();
+  });
+
+  it('une proposition qui n’est plus valable, un refus du serveur : définitifs, sans « Réessayer »', () => {
+    const gone = mealPlanContent(planAction(card, { state: 'failed', failure: 'gone' }), card);
+    expect(gone.failedText).toBe('Cette proposition n’est plus valable.');
+    expect(gone.failedAnnouncement).toBe('Cette proposition n’est plus valable');
+    expect(gone.final).toBe(true);
+
+    const refused = mealPlanContent(
+      planAction(card, { state: 'failed', failure: 'refused' }),
+      card,
+    );
+    expect(refused.failedText).toBe('Le serveur a refusé de remplir la semaine.');
+    expect(refused.final).toBe(true);
+
+    const changed = mealPlanContent(
+      planAction(card, { state: 'failed', failure: 'changed' }),
+      card,
+    );
+    expect(changed.final).toBeUndefined();
   });
 });
 

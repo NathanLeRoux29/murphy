@@ -47,6 +47,12 @@ export interface MealNotice {
   body: string;
   category: string;
   at: number;
+  /**
+   * For « Je te prépare la semaine ? »: rings every week on that day and hour of the phone's clock
+   * (Expo's weekday, 1 for Sunday), so a change of the hour is followed. Each alignment still
+   * schedules it or takes it off by the week it speaks of. Without it, rings once at `at`.
+   */
+  weekly?: { weekday: number; hour: number; minute: number };
   data: Record<string, string | number | boolean>;
 }
 
@@ -62,6 +68,12 @@ function isoWeekday(day: string): number {
   const [year = 0, month = 1, date = 1] = day.split('-').map(Number);
   const weekday = new Date(year, month - 1, date).getDay();
   return weekday === 0 ? 7 : weekday;
+}
+
+/** The weekly ring of « Je te prépare la semaine ? »: the settings' day (1 for Monday) for Expo's. */
+function weeklyOf(prepare: MealSettings['prepareWeek']): NonNullable<MealNotice['weekly']> {
+  const [hour = 0, minute = 0] = prepare.time.split(':').map(Number);
+  return { weekday: (prepare.day % 7) + 1, hour, minute };
 }
 
 /** When « Je te prépare la semaine ? » rings next: the day and hour chosen, strictly after `now`. */
@@ -136,6 +148,7 @@ export function mealNotices(
         body,
         category: MEALS_PREPARE_CATEGORY,
         at,
+        weekly: weeklyOf(settings.prepareWeek),
         data: { murphy: MEALS_PREPARE_MARK, start, at, title: PREPARE_TITLE, body },
       });
     }
@@ -202,11 +215,14 @@ async function schedule(deps: NotifierDeps, notice: MealNotice): Promise<void> {
       data: notice.data,
       categoryIdentifier: notice.category,
     },
-    trigger: {
-      type: SchedulableTriggerInputTypes.DATE,
-      date: notice.at,
-      channelId: REMINDERS_CHANNEL,
-    },
+    trigger:
+      notice.weekly === undefined
+        ? { type: SchedulableTriggerInputTypes.DATE, date: notice.at, channelId: REMINDERS_CHANNEL }
+        : {
+            type: SchedulableTriggerInputTypes.WEEKLY,
+            ...notice.weekly,
+            channelId: REMINDERS_CHANNEL,
+          },
   });
 }
 

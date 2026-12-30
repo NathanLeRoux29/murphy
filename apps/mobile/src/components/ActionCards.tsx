@@ -4,6 +4,7 @@ import {
   type ActionState,
   type CalendarCard,
   type MailCard,
+  type MealPlanLine,
 } from '@murphy/shared';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -49,7 +50,7 @@ import { CalendarEditPanel } from './CalendarEditPanel';
 import { IssueEditPanel } from './IssueEditPanel';
 import { MailCardBody } from './MailCardBody';
 import { McpCardBody } from './McpCardBody';
-import { MealPlanCardBody, MealPlanSheet } from './MealPlanCard';
+import { MealPlanCardBody, MealPlanRecipeSheet, MealPlanSheet } from './MealPlanCard';
 import { RecipeCardBody, RecipeWholeSheet } from './RecipeCardBody';
 import { openRecipeScreen } from './RecipeParts';
 import { TrainingCardBody } from './TrainingCardBody';
@@ -887,6 +888,8 @@ interface ActionDetailPanelProps {
  * the link to the result (`https` only). Modal: the system's back closes it.
  */
 function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps) {
+  // La recette entière d'une ligne nouvelle de la semaine, comme dans « Voir tout ».
+  const [planRecipe, setPlanRecipe] = useState<MealPlanLine | null>(null);
   const mcp = mcpActionCard(action);
   if (mcp !== null) {
     return <McpDetailPanel action={action} card={mcp} content={content} onClose={onClose} />;
@@ -900,65 +903,79 @@ function ActionDetailPanel({ action, content, onClose }: ActionDetailPanelProps)
   const gone = action.state === 'failed' && action.failure === 'gone';
   const url = action.result?.url;
   return (
-    <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
-      {training !== null ? (
-        <TrainingCardBody testID="action-detail" card={training} struck={cancelled || gone} />
-      ) : recipe !== null ? (
-        <RecipeCardBody
-          testID="action-detail"
-          card={recipe}
-          struck={content.lineStruck ?? cancelled}
-        />
-      ) : plan !== null ? (
-        <MealPlanCardBody testID="action-detail" card={plan} whole struck={cancelled} />
-      ) : mail !== null ? (
-        <MailCardBody testID="action-detail" card={mail} title={action.proposal.title} />
-      ) : card === null ? (
-        <ActionBody
-          testID="action-detail"
-          title={action.proposal.title}
-          struck={cancelled}
-          labels={content.labels}
-          detail={action.proposal.detail}
-        />
-      ) : (
-        <CalendarCardBody
-          testID="action-detail"
-          card={card}
-          title={cardTitle(action, card)}
-          struck={calendarStruck(action, card)}
-        />
-      )}
-      {cancelled ? (
-        <Text style={styles.cancelled}>{content.cancelledText}</Text>
-      ) : gone ? (
-        <Text style={styles.cancelled}>{content.failedText}</Text>
-      ) : (
-        <View style={styles.doneRow}>
-          <Icon icon={Check} size={iconSize.step} color={colors.success} />
-          <Text testID="action-detail-done" style={styles.done}>
-            {card === null ? (content.doneText ?? content.line?.lead ?? '') : doneText(card)}
-          </Text>
-        </View>
-      )}
-      {url !== undefined && opensResult(url, mail) && (
-        <Pressable
-          testID="action-detail-link"
-          accessibilityRole="link"
-          accessibilityLabel={content.linkLabel}
-          style={styles.link}
-          onPress={() => {
-            openWebLink(url);
-          }}
-        >
-          <View style={styles.linkRow}>
-            <Text style={styles.linkText}>{content.linkLabel}</Text>
-            <Icon icon={ArrowUpRight} size={iconSize.small} color={colors.onPrimaryButton} />
+    <>
+      <BottomSheet testID="action-detail" title={content.heading} onClose={onClose}>
+        {training !== null ? (
+          <TrainingCardBody testID="action-detail" card={training} struck={cancelled || gone} />
+        ) : recipe !== null ? (
+          <RecipeCardBody
+            testID="action-detail"
+            card={recipe}
+            struck={content.lineStruck ?? cancelled}
+          />
+        ) : plan !== null ? (
+          <MealPlanCardBody
+            testID="action-detail"
+            card={plan}
+            whole
+            struck={cancelled}
+            onOpenRecipe={setPlanRecipe}
+          />
+        ) : mail !== null ? (
+          <MailCardBody testID="action-detail" card={mail} title={action.proposal.title} />
+        ) : card === null ? (
+          <ActionBody
+            testID="action-detail"
+            title={action.proposal.title}
+            struck={cancelled}
+            labels={content.labels}
+            detail={action.proposal.detail}
+          />
+        ) : (
+          <CalendarCardBody
+            testID="action-detail"
+            card={card}
+            title={cardTitle(action, card)}
+            struck={calendarStruck(action, card)}
+          />
+        )}
+        {cancelled ? (
+          <Text style={styles.cancelled}>{content.cancelledText}</Text>
+        ) : gone ? (
+          <Text style={styles.cancelled}>{content.failedText}</Text>
+        ) : (
+          <View style={styles.doneRow}>
+            <Icon icon={Check} size={iconSize.step} color={colors.success} />
+            <Text testID="action-detail-done" style={styles.done}>
+              {card === null ? (content.doneText ?? content.line?.lead ?? '') : doneText(card)}
+            </Text>
           </View>
-        </Pressable>
-      )}
-      <SheetAction testID="action-detail-close" label="Fermer" onPress={onClose} />
-    </BottomSheet>
+        )}
+        {url !== undefined && opensResult(url, mail) && (
+          <Pressable
+            testID="action-detail-link"
+            accessibilityRole="link"
+            accessibilityLabel={content.linkLabel}
+            style={styles.link}
+            onPress={() => {
+              openWebLink(url);
+            }}
+          >
+            <View style={styles.linkRow}>
+              <Text style={styles.linkText}>{content.linkLabel}</Text>
+              <Icon icon={ArrowUpRight} size={iconSize.small} color={colors.onPrimaryButton} />
+            </View>
+          </Pressable>
+        )}
+        <SheetAction testID="action-detail-close" label="Fermer" onPress={onClose} />
+      </BottomSheet>
+      <MealPlanRecipeSheet
+        line={planRecipe}
+        onClose={() => {
+          setPlanRecipe(null);
+        }}
+      />
+    </>
   );
 }
 

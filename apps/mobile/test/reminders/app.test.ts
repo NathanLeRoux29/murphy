@@ -1454,6 +1454,33 @@ describe('les notifications de la Cuisine (#602)', () => {
     expect(scheduledMeals()).toEqual([]);
   });
 
+  it('deux alignements entrelacés : le plus ancien ne l’emporte pas sur un réglage coupé depuis', async () => {
+    let answerSettings: (response: Response) => void = () => undefined;
+    serve(({ url }) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname === '/meals/settings') {
+        // Les anciens réglages, lus avant que le propriétaire coupe tout.
+        return new Promise((resolve) => {
+          answerSettings = resolve;
+        });
+      }
+      if (pathname === '/meals/week') {
+        const start = searchParams.get('start');
+        return Promise.resolve(json(start === thisWeek.start ? thisWeek : { start, slots: [] }));
+      }
+      throw new Error(`route inattendue : ${url}`);
+    });
+
+    const older = syncMeals();
+    await flush();
+    const newer = syncMeals({ settings: DEFAULT_MEAL_SETTINGS });
+    await flush();
+    answerSettings(json(BOTH));
+    await Promise.all([older, newer]);
+
+    expect(scheduledMeals()).toEqual([]);
+  });
+
   it('hors ligne : rien ne change et rien ne lève', async () => {
     serveMeals(BOTH);
     await syncMeals();

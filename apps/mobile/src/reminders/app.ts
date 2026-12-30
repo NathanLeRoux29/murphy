@@ -639,23 +639,28 @@ export async function syncBriefing(settings?: BriefingSettings): Promise<void> {
  * Aligns the notifications of the Cuisine (#602) on their settings and on the week: at the
  * start-up, at the return to the foreground, after a change of the settings (those the server gave
  * back), after each read of the tab Semaine (the week it read) and after a change of the week by
- * Murphy. The weeks the notifications need are read from the server, unless given. Behind the
- * synchronisation's lock. Never throws: out of reach, the phone keeps what it has. A notification
- * switched on asks the notification permission, like a reminder does.
+ * Murphy. The weeks the notifications need are read from the server, unless given. The reads and
+ * the alignment run together behind the synchronisation's lock: two alignments one after the
+ * other, the later one always wins, never a stale read finishing late. Never throws: out of
+ * reach, the phone keeps what it has. A notification switched on asks the notification
+ * permission, like a reminder does.
  */
 export async function syncMeals(
   known: { settings?: MealSettings; week?: MealWeek } = {},
 ): Promise<void> {
   try {
-    const settings = known.settings ?? (await mealsApi.getSettings());
-    const now = Date.now();
-    const later = await laterPrepareStarts({ notifications });
-    const weeks = await Promise.all(
-      mealWeeksToRead(settings, now, later).map((start) =>
-        known.week?.start === start ? Promise.resolve(known.week) : mealsApi.getWeek(start),
-      ),
-    );
-    await runner.locked(() => alignMeals({ notifications }, { settings, weeks, now }));
+    const settings = await runner.locked(async () => {
+      const wanted = known.settings ?? (await mealsApi.getSettings());
+      const now = Date.now();
+      const later = await laterPrepareStarts({ notifications });
+      const weeks = await Promise.all(
+        mealWeeksToRead(wanted, now, later).map((start) =>
+          known.week?.start === start ? Promise.resolve(known.week) : mealsApi.getWeek(start),
+        ),
+      );
+      await alignMeals({ notifications }, { settings: wanted, weeks, now });
+      return wanted;
+    });
     if (settings.prepareWeek.enabled || settings.beforeCooking.enabled) {
       // Non attendue, comme dans la synchronisation : la question attend le propriétaire.
       void askReminderPermissions(syncDeps).catch(() => undefined);

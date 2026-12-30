@@ -117,6 +117,7 @@ describe('mealNotices', () => {
         body: 'Rien n’est prévu du 4 au 10 janvier.',
         category: 'cuisine-semaine',
         at: local(2027, 1, 3, 10, 0),
+        weekly: { weekday: 1, hour: 10, minute: 0 },
         data: {
           murphy: 'meals-prepare',
           start: '2027-01-04',
@@ -222,11 +223,35 @@ describe('alignMeals', () => {
           body: 'Rien n’est prévu du 4 au 10 janvier.',
           categoryIdentifier: 'cuisine-semaine',
         }) as unknown,
+        // Chaque semaine au jour et à l'heure choisis, sur l'horloge du téléphone : le changement
+        // d'heure est suivi. Expo compte les jours à partir du dimanche (1).
         trigger: {
-          type: SchedulableTriggerInputTypes.DATE,
-          date: local(2027, 1, 3, 10, 0),
+          type: SchedulableTriggerInputTypes.WEEKLY,
+          weekday: 1,
+          hour: 10,
+          minute: 0,
           channelId: 'rappels',
         },
+      },
+    ]);
+  });
+
+  it('« Je te prépare la semaine ? » un lundi à 7 h 15 : le jour 2 d’Expo', async () => {
+    const notifications = fakeNotifications();
+    const monday = settings({ prepareWeek: { enabled: true, day: 1, time: '07:15' } });
+
+    await alignMeals(
+      { notifications },
+      { settings: monday, weeks: [week('2027-01-11')], now: NOW },
+    );
+
+    expect(notifications.scheduleCalls.map((call) => call.trigger)).toEqual([
+      {
+        type: SchedulableTriggerInputTypes.WEEKLY,
+        weekday: 2,
+        hour: 7,
+        minute: 15,
+        channelId: 'rappels',
       },
     ]);
   });

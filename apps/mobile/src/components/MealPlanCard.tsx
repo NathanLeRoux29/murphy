@@ -187,7 +187,7 @@ export function MealPlanSheet({
       <BottomSheet testID="meal-plan-sheet" title="Toute la semaine proposée" onClose={onClose}>
         <ScrollView contentContainerStyle={styles.sheet}>
           <MealPlanCardBody
-            testID="meal-plan-sheet"
+            testID="meal-plan-sheet-body"
             card={card}
             whole
             onToggle={onToggle}
@@ -197,16 +197,34 @@ export function MealPlanSheet({
         </ScrollView>
         <SheetAction testID="meal-plan-close" label="Fermer" onPress={onClose} />
       </BottomSheet>
-      {recipe?.content.kind === 'newRecipe' && (
-        <RecipeWholeSheet
-          // Une recette nouvelle de Murphy : elle entrera au carnet avec cette origine.
-          recipe={{ ...recipe.content.recipe, source: { kind: 'murphy' } }}
-          onClose={() => {
-            setRecipe(null);
-          }}
-        />
-      )}
+      <MealPlanRecipeSheet
+        line={recipe}
+        onClose={() => {
+          setRecipe(null);
+        }}
+      />
     </>
+  );
+}
+
+/**
+ * The whole recipe of a line Murphy proposes (« Voir la recette »), from « Voir tout » or from the
+ * detail of a decided card. Nothing for any other line.
+ */
+export function MealPlanRecipeSheet({
+  line,
+  onClose,
+}: {
+  line: MealPlanLine | null;
+  onClose: () => void;
+}) {
+  if (line?.content.kind !== 'newRecipe') return null;
+  return (
+    <RecipeWholeSheet
+      // Une recette nouvelle de Murphy : elle entrera au carnet avec cette origine.
+      recipe={{ ...line.content.recipe, source: { kind: 'murphy' } }}
+      onClose={onClose}
+    />
   );
 }
 

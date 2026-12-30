@@ -2,8 +2,9 @@
 # d'aujourd'hui depuis la feuille de la case, ses parts passent de 2 à 3 ; le soir prend ses
 # restes, qui lui ajoutent 2 parts (3 + 2 = 5) ; le menu des outils dit « ce soir : restes de… »
 # et la page rouvre sur l'onglet Semaine ; vider le midi demande confirmation et retire les restes.
-# Puis les réglages de la Cuisine (#602), ouverts depuis l'onglet : les parts par défaut changent
-# et reviennent, enregistrées sans erreur (les notifications restent coupées : pas de permission).
+# Puis les réglages de la Cuisine (#602), ouverts depuis l'onglet : les parts par défaut, ramenées
+# à 2 si un passage d'avant les a laissées autrement, passent à 3 et reviennent à 2, enregistrées
+# sans erreur (les notifications restent coupées : pas de permission).
 # « Proposer » et la copie hors connexion sont couverts par les tests de l'appli.
 # Textes sans accents : la saisie de Maestro sur Android ne les tape pas.
 appId: dev.murphy.app
@@ -209,7 +210,46 @@ env:
 - assertVisible: Préparer la semaine
 - assertVisible: Avant de cuisiner
 - takeScreenshot: semaine-reglages
+
+# Un passage d'avant a pu s'arrêter sur d'autres parts par défaut : elles reviennent d'abord à 2.
+- repeat:
+    times: 50
+    while:
+      visible:
+        id: meal-settings-servings
+        text: '([3-9]|[1-4][0-9]|50)'
+    commands:
+      - tapOn: Moins de parts
+      - extendedWaitUntil:
+          visible:
+            text: Plus de parts
+            enabled: true
+          timeout: 10000
+- runFlow:
+    when:
+      visible:
+        id: meal-settings-servings
+        text: '1'
+    commands:
+      - tapOn: Plus de parts
+      - extendedWaitUntil:
+          visible:
+            text: Moins de parts
+            enabled: true
+          timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: meal-settings-servings
+      text: '2'
+    timeout: 10000
+
+# Une part de plus, puis une de moins : chacune enregistrée sans erreur.
 - tapOn: Plus de parts
+- extendedWaitUntil:
+    visible:
+      id: meal-settings-servings
+      text: '3'
+    timeout: 10000
 - extendedWaitUntil:
     visible:
       text: Moins de parts
@@ -223,6 +263,9 @@ env:
       enabled: true
     timeout: 10000
 - assertNotVisible: 'Réglage non enregistré.*'
+- assertVisible:
+    id: meal-settings-servings
+    text: '2'
 - back
 - extendedWaitUntil:
     visible:

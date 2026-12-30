@@ -123,23 +123,49 @@ function fillLabel(count: number): string {
   return count === 1 ? 'Remplir 1 case' : `Remplir ${String(count)} cases`;
 }
 
+/** Why the week was not filled, as the card says it; `final` when a retry would meet it again. */
+function mealPlanFailure(failure: Action['failure']): {
+  text: string;
+  announcement: string;
+  final: boolean;
+} {
+  const of = (text: string, final = false) => ({
+    text,
+    announcement: text.replace(/\.$/u, ''),
+    final,
+  });
+  switch (failure) {
+    case 'changed':
+      return of('La semaine a changé depuis la proposition.');
+    case 'gone':
+      return of('Cette proposition n’est plus valable.', true);
+    case 'refused':
+      return of('Le serveur a refusé de remplir la semaine.', true);
+    case 'outage':
+    case 'disconnected':
+    case undefined:
+      return {
+        text: 'La semaine n’a pas été remplie. Ta proposition est gardée.',
+        announcement: 'La semaine n’a pas été remplie, réessaie.',
+        final: false,
+      };
+  }
+}
+
 /**
  * The content of the card « Remplir la semaine », by its state. Done, it folds into the server's
  * result (« 3 cases remplies, 1 recette ajoutée au carnet »); refused, into « Pas remplie ». A
- * week changed since the card is not retried: « Revoir » builds it again.
+ * week changed since the card is not retried: « Revoir » builds it again. A proposal no longer
+ * valid, or refused by the server, is final: no « Réessayer ».
  */
 export function mealPlanContent(action: Action, card: MealPlanCard): ActionContent {
   const heading = mealPlanHeading(card.start);
   const lineTitle = `Semaine du ${shortDayWords(card.start)}`;
   const doneLead = action.result?.label ?? 'Semaine remplie';
   const cancelledLead = 'Pas remplie';
-  const changed = action.failure === 'changed';
-  const failedText = changed
-    ? 'La semaine a changé depuis la proposition.'
-    : 'La semaine n’a pas été remplie. Ta proposition est gardée.';
-  const failedAnnouncement = changed
-    ? 'La semaine a changé depuis la proposition'
-    : 'La semaine n’a pas été remplie, réessaie.';
+  const failure = mealPlanFailure(action.failure);
+  const failedText = failure.text;
+  const failedAnnouncement = failure.announcement;
   const day = shortDayWords(card.start);
   // « 4 janv. » finit déjà la phrase ; « 1er mars » demande son point.
   const sentence = day.endsWith('.') ? day : `${day}.`;
@@ -179,5 +205,6 @@ export function mealPlanContent(action: Action, card: MealPlanCard): ActionConte
     editable: false,
     reviewNote: 'Refaite avec la semaine telle qu’elle est maintenant.',
     doneText: doneLead,
+    ...(action.state === 'failed' && failure.final && { final: true }),
   };
 }

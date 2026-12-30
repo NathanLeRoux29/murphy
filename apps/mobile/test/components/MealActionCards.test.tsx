@@ -179,7 +179,10 @@ describe('carte « Remplir la semaine du … ? » (#602)', () => {
 
     await fireEvent.press(screen.getByRole('button', { name: 'Voir tout' }));
 
+    // Un seul élément porte le nom de la feuille ; ses lignes, celui de son corps.
+    expect(screen.getAllByTestId('meal-plan-sheet')).toHaveLength(1);
     const sheet = screen.getByTestId('meal-plan-sheet');
+    expect(screen.getByTestId('meal-plan-sheet-body-plan-new-4', HIDDEN_TOO)).toBeOnTheScreen();
     expect(within(sheet).getAllByRole('checkbox')).toHaveLength(7);
     await fireEvent.press(within(sheet).getByRole('checkbox', { name: /^Dimanche 10 soir/u }));
     expect(handlers.edit).toHaveBeenCalledWith(ACTION_ID, {
@@ -200,6 +203,24 @@ describe('carte « Remplir la semaine du … ? » (#602)', () => {
 
     await fireEvent.press(within(sheet).getByRole('button', { name: 'Fermer' }));
     expect(screen.queryByTestId('meal-plan-sheet')).toBeNull();
+  });
+
+  it('le détail d’une carte faite ouvre aussi la recette nouvelle entière', async () => {
+    await renderCards([planAction(planCard([PESTO, KALE]), { state: 'done' })]);
+
+    await fireEvent.press(screen.getByTestId('action-line'));
+    await fireEvent.press(
+      within(screen.getByTestId('action-detail')).getByRole('button', {
+        name: 'Voir la recette Poêlée de chou kale au chorizo',
+      }),
+    );
+
+    const whole = screen.getByTestId('recipe-whole-sheet');
+    expect(
+      within(whole).getByRole('header', { name: 'Poêlée de chou kale au chorizo' }),
+    ).toBeOnTheScreen();
+    await fireEvent.press(within(whole).getByRole('button', { name: 'Fermer' }));
+    expect(screen.queryByTestId('recipe-whole-sheet')).toBeNull();
   });
 
   it('faite : repliée sur le résultat du serveur, qui ouvre le détail des lignes', async () => {
@@ -229,5 +250,12 @@ describe('carte « Remplir la semaine du … ? » (#602)', () => {
 
     expect(screen.getByText('La semaine a changé depuis la proposition.')).toBeOnTheScreen();
     expect(buttonNames()).toEqual(['Revoir', 'Voir tout', 'Non']);
+  });
+
+  it('une proposition qui n’est plus valable : pas de « Réessayer »', async () => {
+    await renderCards([planAction(planCard([PESTO]), { state: 'failed', failure: 'gone' })]);
+
+    expect(screen.getByText('Cette proposition n’est plus valable.')).toBeOnTheScreen();
+    expect(buttonNames()).not.toContain('Réessayer');
   });
 });
