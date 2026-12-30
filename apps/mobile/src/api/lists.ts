@@ -7,6 +7,7 @@ import {
   type List,
   type ListDetailResponse,
   type ListItem,
+  type ListItemUpdateRequest,
   type ListSummary,
 } from '@murphy/shared';
 
@@ -33,6 +34,8 @@ export interface ListsClient {
   addItems(id: string, items: string[]): Promise<ListItem[]>;
   /** Changes the text of an item. */
   setItemText(listId: string, itemId: string, text: string): Promise<ListItem>;
+  /** Changes the text of an item, its aisle (`null` takes it away), or both (#601). */
+  updateItem(listId: string, itemId: string, changes: ListItemUpdateRequest): Promise<ListItem>;
   /** Checks or unchecks an item. */
   setItemChecked(listId: string, itemId: string, checked: boolean): Promise<ListItem>;
   /** Removes one item. */
@@ -53,6 +56,21 @@ function itemPath(listId: string, itemId: string): string {
 
 export function createListsClient(deps: ApiClientDeps): ListsClient {
   const request = createRequester(deps);
+
+  async function updateItem(
+    listId: string,
+    itemId: string,
+    changes: ListItemUpdateRequest,
+  ): Promise<ListItem> {
+    const data = await request({
+      method: 'PATCH',
+      path: itemPath(listId, itemId),
+      body: changes,
+      status: 200,
+      conversationRoute: false,
+    });
+    return validate(listItemSchema, data);
+  }
 
   return {
     async listLists() {
@@ -111,16 +129,10 @@ export function createListsClient(deps: ApiClientDeps): ListsClient {
       });
       return validate(listItemsAddResponseSchema, data).items;
     },
-    async setItemText(listId, itemId, text) {
-      const data = await request({
-        method: 'PATCH',
-        path: itemPath(listId, itemId),
-        body: { text },
-        status: 200,
-        conversationRoute: false,
-      });
-      return validate(listItemSchema, data);
+    setItemText(listId, itemId, text) {
+      return updateItem(listId, itemId, { text });
     },
+    updateItem,
     async setItemChecked(listId, itemId, checked) {
       const data = await request({
         method: 'PATCH',

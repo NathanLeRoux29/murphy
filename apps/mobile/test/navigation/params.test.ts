@@ -1,4 +1,4 @@
-import { uuidParam } from '../../src/navigation/params';
+import { dayParam, uuidParam } from '../../src/navigation/params';
 import { CONVERSATION_ID } from '../fakeServer';
 
 describe('paramètre d’identifiant', () => {
@@ -15,5 +15,21 @@ describe('paramètre d’identifiant', () => {
     ['répété une seule fois', [CONVERSATION_ID]],
   ])('ignore un paramètre %s', (_case, value) => {
     expect(uuidParam(value)).toBeUndefined();
+  });
+});
+
+describe('paramètre de jour', () => {
+  it('garde un jour au format du serveur', () => {
+    expect(dayParam('2026-12-28')).toBe('2026-12-28');
+  });
+
+  it.each([
+    ['absent', undefined],
+    ['vide', ''],
+    ['qui n’est pas un jour', 'lundi'],
+    ['qui n’existe pas', '2026-02-30'],
+    ['répété dans l’adresse', ['2026-12-28', '2026-12-28']],
+  ])('ignore un paramètre %s', (_case, value) => {
+    expect(dayParam(value)).toBeUndefined();
   });
 });

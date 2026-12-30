@@ -75,9 +75,14 @@ function slotWords(day: string, meal: Meal): string {
   return `${WEEKDAYS[weekdayOf(day)] ?? ''} ${MEAL_WORDS[meal]}`;
 }
 
+/** « mardi 29 », « vendredi 1er »: a day of the week, inside a sentence. */
+export function dayInSentence(day: string): string {
+  return `${WEEKDAYS[weekdayOf(day)] ?? ''} ${ordinal(monthAndDate(day).date)}`;
+}
+
 /** « Mardi 29 »: a day of the week, as the sheet and screen readers say it. */
 function dayWords(day: string): string {
-  return `${capitalized(WEEKDAYS[weekdayOf(day)] ?? '')} ${ordinal(monthAndDate(day).date)}`;
+  return capitalized(dayInSentence(day));
 }
 
 /** The dates of a week: « 28 déc. – 3 janv. », « 4 – 10 janv. ». */

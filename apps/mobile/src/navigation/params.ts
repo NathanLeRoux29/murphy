@@ -1,3 +1,4 @@
+import { calendarDaySchema } from '@murphy/shared';
 import { z } from 'zod';
 
 /** The identifiers of the server, as the shared schemas check them. */
@@ -11,4 +12,13 @@ const uuidSchema = z.uuid();
 export function uuidParam(value: string | string[] | undefined): string | undefined {
   if (typeof value !== 'string') return undefined;
   return uuidSchema.safeParse(value).success ? value : undefined;
+}
+
+/**
+ * A day read from the parameters of an address (`YYYY-MM-DD`, as the shared schemas check it):
+ * anything else is ignored, as for `uuidParam`.
+ */
+export function dayParam(value: string | string[] | undefined): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  return calendarDaySchema.safeParse(value).success ? value : undefined;
 }

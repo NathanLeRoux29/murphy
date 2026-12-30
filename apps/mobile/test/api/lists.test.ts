@@ -160,6 +160,16 @@ const routes: RouteCase[] = [
     nonConforming: () => json({ text: 'Lait demi-écrémé' }),
   },
   {
+    name: 'updateItem',
+    args: [LIST_ID, ITEM_ID, { text: 'Bananes', aisle: 'produce' }],
+    method: 'PATCH',
+    path: `/lists/${LIST_ID}/items/${ITEM_ID}`,
+    body: { text: 'Bananes', aisle: 'produce' },
+    success: () => json({ ...toDoItem, text: 'Bananes', aisle: 'produce' }),
+    expected: { ...toDoItem, text: 'Bananes', aisle: 'produce' },
+    nonConforming: () => json({ ...toDoItem, aisle: 'garage' }),
+  },
+  {
     name: 'setItemChecked',
     args: [LIST_ID, ITEM_ID, true],
     method: 'PATCH',
