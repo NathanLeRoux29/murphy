@@ -1,5 +1,5 @@
 import type { MealToolResult } from '@murphy/shared';
-import { router, type Href } from 'expo-router';
+import { router } from 'expo-router';
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -25,8 +25,7 @@ function openMealWeek(): void {
  * week, from today.
  */
 function openShopping(start: string): void {
-  // L'écran des courses arrive avec #601 : la route n'est pas encore connue des routes typées.
-  router.push(`/recipes/shopping?start=${encodeURIComponent(start)}` as Href);
+  router.push({ pathname: '/recipes/shopping', params: { start } });
 }
 
 export interface MealCardsProps {

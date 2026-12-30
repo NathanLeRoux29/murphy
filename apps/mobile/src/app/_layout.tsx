@@ -9,6 +9,7 @@ import { AppState } from 'react-native';
 import type { Settings } from '../api/client';
 import { offlineBannerLayout } from '../components/OfflineBanner';
 import { AppUpdateSheet } from '../components/AppUpdateSheet';
+import { Notice } from '../components/Notice';
 import { StartupSplash } from '../components/StartupSplash';
 import { useTrainingReplay } from '../components/useTrainingReplay';
 import { fontMap } from '../fonts';
@@ -258,6 +259,11 @@ export default function RootLayout() {
             }}
           />
           <Stack.Screen
+            name="recipes/shopping"
+            // « Faire les courses » dessine son en-tête : la croix et son titre (#601).
+            options={{ headerShown: false }}
+          />
+          <Stack.Screen
             name="recipes/edit"
             // Le formulaire dessine son en-tête : la croix, son titre et « Garder ».
             options={{ headerShown: false }}
@@ -368,6 +374,8 @@ export default function RootLayout() {
   return (
     <>
       {screens}
+      {/* Le message d'une action finie (« 6 ajoutés, 1 mis à jour », #601), par-dessus tout écran. */}
+      {!settingsMissing && <Notice />}
       {/* L'explication avant le réglage d'Android des installations (#509), par-dessus tout écran. */}
       <AppUpdateSheet />
       {!startupDone && <StartupSplash onDone={finishStartup} />}

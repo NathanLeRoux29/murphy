@@ -1,5 +1,6 @@
 import type { MealToolResult } from '@murphy/shared';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { router } from 'expo-router';
 
 import { MealCards } from '../../src/components/MealCards';
 
@@ -73,6 +74,22 @@ describe('cartes de la semaine sous la réponse (#602)', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Faire les courses' }));
 
     expect(onShopping).toHaveBeenCalledWith('2027-01-04');
+  });
+
+  it('par défaut, « Faire les courses » ouvre l’écran des courses (#601) au lundi de la semaine', async () => {
+    const push = jest.spyOn(router, 'push').mockImplementation(() => undefined);
+    try {
+      await render(<MealCards cards={[{ label: 'a compté les courses', card: SHOPPING }]} />);
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Faire les courses' }));
+
+      expect(push).toHaveBeenCalledWith({
+        pathname: '/recipes/shopping',
+        params: { start: '2027-01-04' },
+      });
+    } finally {
+      push.mockRestore();
+    }
   });
 
   it('sans carte, rien', async () => {

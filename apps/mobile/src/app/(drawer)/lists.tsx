@@ -6,27 +6,55 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { List, ListSummary } from '@murphy/shared';
 
 import { listsApi } from '../../api';
-import { attemptListChange, type ListOutcome } from '../../api/lists';
+import { attemptListChange, createListsClient, type ListOutcome } from '../../api/lists';
 import { failureMessage, failureOf } from '../../api/errors';
 import { ChevronRight, Plus } from '../../components/icons';
 import { Icon } from '../../components/Icon';
 import { ListNamePanel } from '../../components/ListNamePanel';
 import { MenuButton } from '../../components/MenuButton';
+import {
+  OfflineBand,
+  useOffline,
+  useOwnOfflineBand,
+  useRereadOnReconnect,
+} from '../../components/OfflineBand';
 import { listCountLabel } from '../../format/lists';
+import { keptListLabel } from '../../format/shopping';
+import { shoppingListCopy } from '../../lists/shoppingCopy';
 import { onListsChanged } from '../../state/listsRefresh';
+import { isOffline, readReported } from '../../training/offline';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** How the page's read stands: redone each time the screen comes on focus. */
 type Load =
   | { stage: 'loading' }
   | { stage: 'failed'; message: string }
-  | { stage: 'ready'; lists: ListSummary[] };
+  | {
+      stage: 'ready';
+      lists: ListSummary[];
+      /** Without the network, when the copy of « Courses » shown alone was kept (#601). */
+      keptAt: string | null;
+    };
+
+/** The list « Courses » kept on the phone (#601), as the only row of the page. */
+async function keptShoppingList(): Promise<Load | null> {
+  const copy = await shoppingListCopy.read();
+  if (copy === null) return null;
+  const { list, items } = copy.value;
+  const todoCount = items.filter((item) => !item.checked).length;
+  return {
+    stage: 'ready',
+    lists: [{ ...list, todoCount, itemCount: items.length }],
+    keptAt: copy.savedAt,
+  };
+}
 
 /**
  * The Lists screen (issue #276, maquette de l'étape 6, section 2) : the lists, with how many items
  * each still has to do, « Nouvelle liste », and the empty state of the mockup. The page is read
  * again each time it comes on focus (as Réglages re-read the agenda), so that what Murphy changed
- * in the meantime shows. The rows open the list's own screen.
+ * in the meantime shows. The rows open the list's own screen. Without the network, the list
+ * « Courses » kept on the phone (#601) is the only row, under the band « Hors connexion ».
  */
 export default function ListsScreen() {
   const insets = useSafeAreaInsets();
@@ -52,8 +80,7 @@ export default function ListsScreen() {
     const attempt = (): void => {
       const startedBefore = changes.current.started;
       const busyAtStart = changes.current.pending > 0;
-      listsApi
-        .listLists()
+      readReported(createListsClient, (api) => api.listLists())
         .then((lists) => {
           if (!current) return;
           const stale =
@@ -61,17 +88,23 @@ export default function ListsScreen() {
             (busyAtStart ||
               changes.current.started !== startedBefore ||
               changes.current.pending > 0);
-          if (!stale) setLoad({ stage: 'ready', lists });
+          if (!stale) setLoad({ stage: 'ready', lists, keptAt: null });
           else if (changes.current.pending === 0) attempt();
           else changes.current.again = attempt;
         })
-        .catch((error: unknown) => {
-          if (!current) return;
-          const failed: Load = { stage: 'failed', message: failureMessage(failureOf(error)) };
-          // Nothing stale is kept from an earlier read: the failure is said instead — but for a
-          // read in the background, which keeps the lists shown.
-          setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
-        });
+        .catch((error: unknown) =>
+          // Sans réseau, la liste « Courses » gardée sur le téléphone reste ouvrable (#601).
+          (isOffline(error) ? keptShoppingList() : Promise.resolve(null)).then((kept) => {
+            if (!current) return;
+            const failed: Load = kept ?? {
+              stage: 'failed',
+              message: failureMessage(failureOf(error)),
+            };
+            // Nothing stale is kept from an earlier read: the failure is said instead — but for a
+            // read in the background, which keeps the lists shown.
+            setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
+          }),
+        );
     };
     attempt();
     return () => {
@@ -115,6 +148,12 @@ export default function ListsScreen() {
     [read],
   );
 
+  // Le bandeau « Hors connexion » de la page remplace celui du haut ; le réseau revenu, les listes
+  // sont relues (#601).
+  const offline = useOffline();
+  useOwnOfflineBand();
+  useRereadOnReconnect(reread);
+
   // Une réponse de Murphy a touché les listes pendant que l'écran restait ouvert : il les relit
   // de lui-même, en fond, comme au focus (#277).
   useEffect(
@@ -157,7 +196,7 @@ export default function ListsScreen() {
     void listsApi
       .listLists()
       .then((lists) => {
-        setLoad({ stage: 'ready', lists });
+        setLoad({ stage: 'ready', lists, keptAt: null });
       })
       .catch(() => {
         // The row was added from the creation's answer; a failed read keeps it there.
@@ -182,6 +221,13 @@ export default function ListsScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
         keyboardShouldPersistTaps="handled"
       >
+        {offline && (
+          <OfflineBand
+            detail={
+              load.stage === 'ready' && load.keptAt !== null ? keptListLabel(load.keptAt) : null
+            }
+          />
+        )}
         {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
         {load.stage === 'failed' && (
           <>
@@ -213,6 +259,9 @@ export default function ListsScreen() {
                   <ListRow key={summary.id} summary={summary} />
                 ))}
               </View>
+            )}
+            {load.keptAt !== null && (
+              <Text style={styles.hint}>Les autres listes s’afficheront avec le réseau.</Text>
             )}
           </View>
         )}

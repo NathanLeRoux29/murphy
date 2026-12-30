@@ -11,6 +11,7 @@ import {
   mealSlotLabel,
   mealWeekLabel,
   proposeWeekMessage,
+  shoppingHeadLabel,
   slotSheetTitle,
   slotTitle,
   tonightLabel,
@@ -237,5 +238,16 @@ describe('weekRangeWords', () => {
     ['2027-03-01', '1er au 7 mars'],
   ])('la semaine du %s : « %s »', (start, words) => {
     expect(weekRangeWords(start)).toBe(words);
+  });
+});
+
+describe('shoppingHeadLabel', () => {
+  it.each([
+    [5, '2026-12-29', '2026-12-28', '5 repas, du mardi 29 au dimanche 3'],
+    [1, '2027-01-01', '2026-12-28', '1 repas, du vendredi 1er au dimanche 3'],
+    [2, '2027-01-03', '2026-12-28', '2 repas, dimanche 3'],
+    [3, '2027-01-04', '2027-01-04', '3 repas, du lundi 4 au dimanche 10'],
+  ])('%i repas depuis %s (semaine du %s)', (meals, from, start, expected) => {
+    expect(shoppingHeadLabel(meals, from, start)).toBe(expected);
   });
 });
