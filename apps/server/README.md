@@ -1787,7 +1787,7 @@ Les règles :
 Dans la discussion, Murphy agit sur la semaine avec deux outils, offerts avec ceux du carnet et soumis aux mêmes règles que les routes ci-dessus (mêmes bornes, mêmes restes) :
 
 - **`meals`** lit la semaine et change **une seule case**, sans confirmation :
-  - `read` donne une semaine (`start`, un jour de la semaine ; la semaine en cours sans lui) : ses cases, leurs titres, parts et restes, et `advancePrep`, ce que les recettes **d'aujourd'hui et de demain** demandent de préparer à l'avance (décongeler, faire mariner, faire tremper, « la veille »…), tel que la recette l'écrit, sans rien inventer ;
+  - `read` donne une semaine (`start`, un jour de la semaine ; la semaine en cours sans lui) : ses cases, leurs titres, parts et restes, et `advancePrep`, ce que les recettes **du jour `day` et du lendemain** (aujourd'hui sans lui ; le briefing donne son propre jour) demandent de préparer à l'avance (décongeler, faire mariner, faire tremper, « la veille »…), tel que la recette l'écrit, sans rien inventer ;
   - `history` donne les repas des semaines d'avant la semaine en cours (`weeks`, 4 par défaut, 8 au plus), sans les restes, pour varier ;
   - `set` remplit ou remplace une case (`date`, `meal`) avec `recipeId`, `text` ou `leftoversOf` (`{ "date", "meal" }`, une case remplie des 3 jours d'avant, ou le midi pour le soir), et `servings` (jamais avec `text`) ; la même recette, avec ou sans `servings`, ne change que les parts (sans `servings`, elles restent les mêmes), ses restes restant ;
   - `clear` vide une case ; une case déjà vide ne change rien, sans échec de la bulle (« n'a rien changé, jeudi soir était déjà vide ») ;

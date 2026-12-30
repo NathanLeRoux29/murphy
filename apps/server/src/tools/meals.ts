@@ -87,6 +87,11 @@ const mealsParameters = z
     start: z
       .preprocess(absentIfBlank, calendarDaySchema.nullish())
       .describe('read, shopping: a day of the week (YYYY-MM-DD); the current week without one.'),
+    day: z
+      .preprocess(absentIfBlank, calendarDaySchema.nullish())
+      .describe(
+        'read: the day advancePrep starts from (YYYY-MM-DD), with the next one; today without one.',
+      ),
     weeks: z
       .int()
       .min(1)
@@ -119,8 +124,16 @@ const mealsParameters = z
     };
     switch (args.action) {
       case 'read':
+        return {
+          action: 'read' as const,
+          ...(args.start == null ? {} : { start: args.start }),
+          ...(args.day == null ? {} : { day: args.day }),
+        };
       case 'shopping':
-        return { action: args.action, ...(args.start == null ? {} : { start: args.start }) };
+        return {
+          action: 'shopping' as const,
+          ...(args.start == null ? {} : { start: args.start }),
+        };
       case 'history':
         return { action: 'history' as const, weeks: args.weeks ?? DEFAULT_HISTORY_WEEKS };
       case 'clear':
@@ -284,9 +297,9 @@ function modelSlot(slot: MealSlot): JSONValue {
   return { ...base, kind: 'text', untrustedTitle: slot.text ?? '' };
 }
 
-/** What the recipes of the slots of today and tomorrow ask to prepare ahead. */
-function advancePrepOf(db: Db, today: string): JSONValue[] {
-  return db.meals.between(today, addDays(today, 1)).flatMap((slot) => {
+/** What the recipes of the slots of `day` and the next one ask to prepare ahead. */
+function advancePrepOf(db: Db, day: string): JSONValue[] {
+  return db.meals.between(day, addDays(day, 1)).flatMap((slot) => {
     const recipe = slot.recipe === null ? undefined : db.recipes.get(slot.recipe.id);
     if (recipe === undefined) return [];
     const lines = advancePrep(recipe);
@@ -411,7 +424,7 @@ function act(action: MealsAction, { db }: ToolContext): ToolResult {
           start,
           today,
           slots: db.meals.week(start).slots.map(modelSlot),
-          advancePrep: advancePrepOf(db, today),
+          advancePrep: advancePrepOf(db, action.day ?? today),
         },
       };
     }
@@ -481,7 +494,7 @@ export function createMealsTool(): ToolDefinition<typeof mealsParameters> {
       "The owner's week of meals: two slots a day, lunch and dinner, each empty or holding a " +
       'recipe of the notebook (with servings), a text, or the leftovers of another meal. action ' +
       'read gives a week (any day of it; the current one without start), and advancePrep, what ' +
-      'the recipes of today and tomorrow ask to prepare ahead. history gives the meals of the ' +
+      'the recipes of day and the next one (today and tomorrow without day) ask to prepare ahead. history gives the meals of the ' +
       `weeks before this one (${String(MAX_MEAL_HISTORY_WEEKS)} at most), to vary. set fills or ` +
       'replaces ONE slot directly, nothing to confirm: recipeId, text or leftoversOf (a meal of ' +
       `the ${String(MEAL_LEFTOVERS_DAYS)} days before, or the lunch for the dinner); the same ` +

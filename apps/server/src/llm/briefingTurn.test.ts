@@ -7,7 +7,7 @@ describe('briefingPrompt', () => {
       [
         'Le propriétaire ouvre son briefing du matin : rédige le briefing du vendredi 18 décembre 2026 (2026-12-18), pour préparer sa journée.',
         "Pour ce briefing, ces consignes priment sur les consignes générales (la forme de la réponse, ce qu'il faut lire d'abord) ; si un outil nommé ici ne t'est pas proposé, omets sa rubrique.",
-        "Lis d'abord ses données de ce jour-là : son agenda avec calendar_events (from et to 2026-12-18), sa séance avec training_read (part week), ses rappels avec reminders (action list ; garde seulement ceux qui sonnent ce jour-là), sa liste « À faire » avec lists (action read, list « À faire » ; garde seulement ses éléments à faire, et ne lis aucune autre liste : elles ne vont pas dans le briefing) et ses repas avec meals (action read, start 2026-12-18).",
+        "Lis d'abord ses données de ce jour-là : son agenda avec calendar_events (from et to 2026-12-18), sa séance avec training_read (part week), ses rappels avec reminders (action list ; garde seulement ceux qui sonnent ce jour-là), sa liste « À faire » avec lists (action read, list « À faire » ; garde seulement ses éléments à faire, et ne lis aucune autre liste : elles ne vont pas dans le briefing) et ses repas avec meals (action read, start et day 2026-12-18).",
         'Cherche la météo de ce jour-là avec web_search pour la ville de sa fiche mémoire.',
         'Écris une ligne par rubrique, son nom en gras (**Météo**, **Agenda**, **Séance**, **Repas**, **Rappels**, **Listes**), et omets les rubriques vides.',
         "La rubrique **Repas** donne le midi et le soir de ce jour-là, puis, s'il y en a, une phrase sur ce qui se prépare à l'avance pour ce jour-là ou le lendemain (advancePrep), sans rien inventer (« Pense à mettre les pois chiches à tremper ce soir pour demain midi. »).",
@@ -34,7 +34,7 @@ describe('briefingPrompt', () => {
 
   it('gives the meals of the day and what to prepare ahead, read with meals (#599)', () => {
     const prompt = briefingPrompt('2026-12-18');
-    expect(prompt).toContain('ses repas avec meals (action read, start 2026-12-18)');
+    expect(prompt).toContain('ses repas avec meals (action read, start et day 2026-12-18)');
     expect(prompt).toContain('**Repas**');
     expect(prompt).toContain('advancePrep');
   });
