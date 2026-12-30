@@ -144,6 +144,12 @@ const flagSchema = z.enum(['true', 'false']).transform((value) => value === 'tru
 export const mealSlotDeleteQuerySchema = z.object({ withLeftovers: flagSchema.optional() });
 
 /**
+ * The `reason` of the `409` refusing to change or empty a slot whose leftovers are planned later,
+ * unless `withLeftovers=true` is asked: the app asks to confirm on it, not on the message's words.
+ */
+export const MEAL_HAS_LEFTOVERS_REASON = 'has_leftovers';
+
+/**
  * The settings of the meals: the notification « Je te prépare la semaine ? » (a day, 1 for Monday
  * to 7 for Sunday, and an hour), the notification before cooking (an hour), and the servings a
  * slot gets by default. Both notifications are off at first.
