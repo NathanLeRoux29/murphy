@@ -6,7 +6,7 @@ import { z } from 'zod';
  * week of meals (#600), the list « Courses » (#601). Replaced at each successful read, read in
  * place of the server without the network. A JSON file in the app's folder.
  */
-export interface KeptCopy<T> {
+interface KeptCopy<T> {
   /** When it was kept: an instant, ISO 8601. */
   savedAt: string;
   value: T;

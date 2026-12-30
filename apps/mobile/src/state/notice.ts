@@ -2,13 +2,13 @@ import type { Href } from 'expo-router';
 import { create } from 'zustand';
 
 /** A button of the message: its label and the screen it opens. */
-export interface NoticeAction {
+interface NoticeAction {
   label: string;
   href: Href;
 }
 
 /** A short message over the screens, with a button or none: « 6 ajoutés, 1 mis à jour ». */
-export interface Notice {
+interface Notice {
   text: string;
   action: NoticeAction | null;
 }

@@ -7,7 +7,7 @@ import { NOTICE_MS } from '../../src/components/Notice';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useNoticeStore } from '../../src/state/notice';
-import { json, serve, type Request } from '../fakeServer';
+import { hang, json, serve, type Request } from '../fakeServer';
 import { item, list, listsServer, stateOf } from '../listsFixtures';
 import { mealsHandler, mealsState, recipeSlot } from '../mealsFixtures';
 import { ROUTE_LOAD_TIMEOUT_MS, preloadRoutes } from '../preloadRoutes';
@@ -59,7 +59,7 @@ function shoppingOf(start: string, from: string): MealShoppingResponse {
 }
 
 interface Setup {
-  shopping?: (request: Request) => Response | undefined;
+  shopping?: (request: Request) => Response | Promise<Response> | undefined;
 }
 
 /** Serves the meals, the notebook, the lists and the shopping; the requests come back. */
@@ -313,6 +313,23 @@ describe('Faire les courses (#601)', () => {
       await jest.advanceTimersByTimeAsync(NOTICE_MS);
     });
     expect(screen.queryByText('Encore')).toBeNull();
+  });
+
+  it('deux appuis rapides sur le bouton n’envoient qu’un ajout', async () => {
+    const requests = await openShopping('/recipes/shopping?start=2026-12-28', {
+      shopping: (request) => (request.method === 'POST' ? hang(request) : undefined),
+    });
+    await screen.findByText(/^5 repas/u);
+    const button = screen.getByRole('button', { name: 'Ajouter 6 éléments aux courses' });
+
+    // Les deux appuis dans la même image, avant le rendu qui rend le bouton inerte.
+    await act(async () => {
+      void fireEvent.press(button);
+      void fireEvent.press(button);
+      await Promise.resolve();
+    });
+
+    expect(shoppingWrites(requests)).toHaveLength(1);
   });
 
   it('un envoi refusé laisse l’écran ouvert avec le message du serveur', async () => {

@@ -1,6 +1,6 @@
 import { shoppingItemText, weekStart, type ShoppingNeedResponse } from '@murphy/shared';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -52,6 +52,8 @@ export default function ShoppingScreen() {
   // The checks the owner changed, by need: the others follow `staple`.
   const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [sending, setSending] = useState(false);
+  // Tenu à jour aussitôt : un second appui dans la même image n'envoie rien.
+  const sendingNow = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   const rows: Row[] =
@@ -69,7 +71,8 @@ export default function ShoppingScreen() {
   }
 
   async function send(): Promise<void> {
-    if (sending || checked.length === 0) return;
+    if (sendingNow.current || checked.length === 0) return;
+    sendingNow.current = true;
     setSending(true);
     setError(null);
     try {
@@ -83,6 +86,7 @@ export default function ShoppingScreen() {
       leave();
     } catch (failure) {
       setError(failureMessage(failureOf(failure)));
+      sendingNow.current = false;
       setSending(false);
     }
   }
