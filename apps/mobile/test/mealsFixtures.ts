@@ -131,8 +131,12 @@ function weekOf(state: MealsState, day: string): MealWeek {
   };
 }
 
-function conflict(message: string): Response {
-  return json({ error: { code: 'conflict', message } }, 409);
+/** A `409`, with the `reason` the server gives some of them (`has_leftovers`). */
+function conflict(message: string, reason?: string): Response {
+  return json(
+    { error: { code: 'conflict', message, ...(reason === undefined ? {} : { reason }) } },
+    409,
+  );
 }
 
 function hasLeftovers(state: MealsState, slot: MealSlot): boolean {
@@ -189,6 +193,7 @@ export function mealsHandler(
       if (!withLeftovers && hasLeftovers(state, existing)) {
         return conflict(
           'Ce repas a des restes prévus plus tard : confirme pour les retirer aussi.',
+          'has_leftovers',
         );
       }
       remove(state, existing);
@@ -217,6 +222,7 @@ export function mealsHandler(
       if (!withLeftovers && hasLeftovers(state, existing)) {
         return conflict(
           'Ce repas a des restes prévus plus tard : confirme pour les retirer aussi.',
+          'has_leftovers',
         );
       }
       remove(state, existing);
