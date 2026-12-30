@@ -10,6 +10,8 @@ import {
   pantryStaple,
   shoppingItemText,
   shoppingNeeds,
+  stapleName,
+  subtractAmounts,
   type ShoppingRecipe,
 } from './shopping';
 
@@ -293,6 +295,54 @@ describe('pantryStaple', () => {
     [ingredient(300, 'g', 'farine'), false],
   ])('%j → %s', (need, staple) => {
     expect(pantryStaple(need)).toBe(staple);
+  });
+});
+
+describe('stapleName', () => {
+  it.each([
+    ['huile d’olive', [], true],
+    ['Poivre', [], true],
+    ['sucre', [], false],
+    ['sucre roux', ['sucre'], true],
+    ['sel régénérant', [], false],
+    ['courgettes', [], false],
+  ])('%s (%o) → %s', (name, also, expected) => {
+    expect(stapleName(name, also)).toBe(expected);
+  });
+});
+
+describe('subtractAmounts', () => {
+  it.each([
+    [
+      { quantity: 45, unit: 'cl' },
+      { quantity: 20, unit: 'cl' },
+      { quantity: 25, unit: 'cl' },
+    ],
+    [
+      { quantity: 1, unit: 'l' },
+      { quantity: 25, unit: 'cl' },
+      { quantity: 0.75, unit: 'l' },
+    ],
+    [
+      { quantity: 600, unit: 'g' },
+      { quantity: 1, unit: 'kg' },
+      { quantity: -400, unit: 'g' },
+    ],
+    [
+      { quantity: 3, unit: null },
+      { quantity: 3, unit: null },
+      { quantity: 0, unit: null },
+    ],
+    [
+      { quantity: 2, unit: 'pots' },
+      { quantity: 1, unit: 'pot' },
+      { quantity: 1, unit: 'pots' },
+    ],
+    [{ quantity: 3, unit: null }, { quantity: null, unit: null }, undefined],
+    [{ quantity: 200, unit: 'g' }, { quantity: 20, unit: 'cl' }, undefined],
+    [{ quantity: 1, unit: 'botte' }, { quantity: 20, unit: 'g' }, undefined],
+  ])('%o − %o → %o', (from, taken, expected) => {
+    expect(subtractAmounts(from, taken)).toEqual(expected);
   });
 });
 

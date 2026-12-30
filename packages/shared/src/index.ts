@@ -23,6 +23,7 @@ export * from './mealCards';
 export * from './meals';
 export * from './memory';
 export * from './occurrences';
+export * from './pantry';
 export * from './personality';
 export * from './photos';
 export * from './readEach';
