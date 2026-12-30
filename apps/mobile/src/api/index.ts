@@ -17,6 +17,7 @@ import { createMailAlertsClient } from './mailAlerts';
 import { createMcpClient } from './mcp';
 import { createMealsClient } from './meals';
 import { createMemoryClient } from './memory';
+import { createPantryClient } from './pantry';
 import { createRecipesClient } from './recipes';
 import { createRemindersClient } from './reminders';
 import type { StreamDeps } from './stream';
@@ -99,6 +100,12 @@ export const recipesApi = createRecipesClient({ getSettings: currentSettings, fe
  * page and the count of its entry in the tools menu.
  */
 export const mealsApi = createMealsClient({ getSettings: currentSettings, fetch });
+
+/**
+ * The app's client of the stock's routes (`/pantry`, #617): the tab Placard of the Cuisine page
+ * (#619).
+ */
+export const pantryApi = createPantryClient({ getSettings: currentSettings, fetch });
 
 /**
  * The app's client of the training's routes (`/training`, #325): the Entraînement page and the

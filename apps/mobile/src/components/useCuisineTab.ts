@@ -1,8 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { useCallback, useState } from 'react';
 
-/** The tabs of the Cuisine page (#600): the notebook, and the week of meals. */
-export type CuisineTab = 'notebook' | 'week';
+/** The tabs of the Cuisine page: the notebook, the week of meals (#600), and the stock (#619). */
+export type CuisineTab = 'notebook' | 'week' | 'pantry';
 
 /**
  * The tab of the Cuisine page last opened, kept on the phone from one visit to the next, as the
@@ -19,7 +19,8 @@ const OPTIONS: SecureStore.SecureStoreOptions = {
 /** The tab kept, read synchronously so that the page draws at once as it was left. */
 function readTab(): CuisineTab {
   try {
-    return SecureStore.getItem(CUISINE_TAB_KEY, OPTIONS) === 'week' ? 'week' : 'notebook';
+    const kept = SecureStore.getItem(CUISINE_TAB_KEY, OPTIONS);
+    return kept === 'week' || kept === 'pantry' ? kept : 'notebook';
   } catch {
     return 'notebook';
   }

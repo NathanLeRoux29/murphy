@@ -5,24 +5,27 @@ import { colors, fontFamily, fontSize, spacing } from '../theme';
 import { Icon } from './Icon';
 
 /**
- * A filter of the notebook, on, it is violet: the chips of the Cuisine page (#586) and of the sheet
- * of a slot of the week (#600).
+ * A filter of the notebook, on, it is violet: the chips of the Cuisine page (#586), of the sheet
+ * of a slot of the week (#600), and the choices of the sheets of the tab Placard (#619).
  */
 export function FilterChip({
   label,
   icon,
   on,
   onPress,
+  accessibilityLabel = label,
 }: {
   label: string;
   icon?: LucideIcon;
   on: boolean;
   onPress: () => void;
+  /** What a screen reader says, when the label alone says too little (« Choisir une date »). */
+  accessibilityLabel?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected: on }}
       // 36 px de haut comme la maquette ; la zone tactile atteint 44 px.
       hitSlop={4}

@@ -29,6 +29,7 @@ import {
   Users,
 } from '../../components/icons';
 import { MealWeek } from '../../components/MealWeek';
+import { PantryTab } from '../../components/PantryTab';
 import { RecipePhoto, RecipeStars } from '../../components/RecipeParts';
 import { RecipeAddSheet, type RecipePhotoSource } from '../../components/RecipeSheets';
 import { Tabs } from '../../components/Tabs';
@@ -58,6 +59,7 @@ const RECIPE_PHOTO_MESSAGE = 'Garde cette recette';
 const TABS = [
   { key: 'notebook', label: 'Carnet' },
   { key: 'week', label: 'Semaine' },
+  { key: 'pantry', label: 'Placard' },
 ] as const;
 
 /** How the page's read stands: redone on focus and at each change of the search or filters. */
@@ -86,18 +88,21 @@ function startRecipeDiscussion(text: string, photoUri?: string): void {
  * The Cuisine page (#586, mockup of the notebook, section 1): the search, in the titles and the
  * ingredients, the filters that combine, the recipes the most recently cooked or added first, the
  * empty notebook, and the « + » that adds one by hand, from a link or from a photo. The page is
- * read again each time it comes on focus, so that what changed meanwhile shows. Two tabs (#600):
- * « Carnet », the notebook, and « Semaine », the meals of the week; the tab opened is kept.
+ * read again each time it comes on focus, so that what changed meanwhile shows. Three tabs:
+ * « Carnet », the notebook, « Semaine », the meals of the week (#600), and « Placard », the stock
+ * (#619); the tab opened is kept.
  */
 export default function RecipesScreen() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useCuisineTab();
   // « Voir la semaine » (une bulle de Murphy, la notification « Ce soir », #602) ouvre l'onglet
-  // Semaine, quel que soit celui retenu.
+  // Semaine, quel que soit celui retenu ; `?tab=pantry` ouvre de même le Placard (#619).
   const { tab: asked } = useLocalSearchParams<{ tab?: string }>();
   useEffect(() => {
-    if (asked === 'week') setTab('week');
+    if (asked === 'week' || asked === 'pantry') setTab(asked);
   }, [asked, setTab]);
+  /** The search of the tab Placard: its field shows while it is not `null`. */
+  const [pantryQuery, setPantryQuery] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   // La recherche part 300 ms après la dernière frappe.
   const search = useDebouncedSearch(query);
@@ -188,11 +193,29 @@ export default function RecipesScreen() {
             <Icon icon={SlidersHorizontal} size={iconSize.header} color={colors.textStrong} />
           </Pressable>
         )}
+        {tab === 'pantry' && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Chercher un produit"
+            accessibilityState={{ selected: pantryQuery !== null }}
+            style={styles.headerButton}
+            onPress={() => {
+              setPantryQuery((shown) => (shown === null ? '' : null));
+            }}
+          >
+            <Icon
+              icon={Search}
+              size={iconSize.header}
+              color={pantryQuery === null ? colors.textStrong : colors.accent}
+            />
+          </Pressable>
+        )}
       </View>
       <View style={styles.tabs}>
         <Tabs testID="recipes-tabs" tabs={TABS} tab={tab} onChange={setTab} />
       </View>
       {tab === 'week' && <MealWeek />}
+      {tab === 'pantry' && <PantryTab query={pantryQuery} onQueryChange={setPantryQuery} />}
       {tab === 'notebook' && (
         <>
           <View style={styles.tools}>
