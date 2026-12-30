@@ -23,6 +23,7 @@ import {
   type TimerStore,
 } from './reminders';
 import { createMessageStore, type MessageStore } from './messages';
+import { createPantryStore, type PantryStore } from './pantry';
 import { createPhotoStore, type PhotoStore } from './photos';
 import { createRecipeStore, type RecipeStore } from './recipes';
 import * as schema from './schema';
@@ -61,6 +62,8 @@ export interface Db {
   recipes: RecipeStore;
   /** The week of meals (#598): the slots of each day, their leftovers, and their settings. */
   meals: MealStore;
+  /** The stock of the fridge, the freezer and the cupboard (#617), and what the checks of « Courses » added to it. */
+  pantry: PantryStore;
   /** The catalog of exercises, filled by `exercises:import`. */
   exercises: ExerciseStore;
   /** The conversation of each day's morning briefing. */
@@ -218,6 +221,7 @@ export function createDb(dbPath: string, options: CreateDbOptions): Db {
     lists: createListStore(db, now, newId, afterErase),
     recipes: createRecipeStore(db, now, newId, afterErase),
     meals: createMealStore(db, now, newId, afterErase),
+    pantry: createPantryStore(db, now, newId, afterErase),
     exercises: createExerciseStore(db),
     briefing: createBriefingStore(db, now, newId),
     mailAlerts: createMailAlertStore(db, now, newId, afterErase),

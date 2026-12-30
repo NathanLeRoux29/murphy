@@ -7,6 +7,7 @@ import {
   type List,
   type ListDetailResponse,
   type ListItem,
+  type ListItemCheckedResponse,
   type ListItemsAddResponse,
   type ListsListResponse,
 } from '@murphy/shared';
@@ -22,6 +23,7 @@ import {
   LIST_NOT_FOUND,
 } from '../db/lists.js';
 import { AppError, conflict, invalidRequest, notFound } from '../errors.js';
+import { setListItemChecked } from '../pantry/shoppingCheck.js';
 import { parseId } from './params.js';
 
 interface ListRoutesOptions {
@@ -142,11 +144,13 @@ export const listRoutes: FastifyPluginCallback<ListRoutesOptions> = (app, { db }
     );
   });
 
-  app.patch('/lists/:id/items/:itemId/checked', (request): ListItem => {
+  // The item, and what its check did to the stock for « Courses » (#617).
+  app.patch('/lists/:id/items/:itemId/checked', (request): ListItemCheckedResponse => {
     const { id, itemId } = ids(request.params);
     const parsed = listItemCheckedRequestSchema.safeParse(request.body);
     if (!parsed.success) throw invalidRequest(INVALID_CHECKED);
-    return write(() => db.lists.setItemChecked(id, itemId, parsed.data.checked));
+    const { item, pantry } = write(() => setListItemChecked(db, id, itemId, parsed.data.checked));
+    return { ...item, pantry };
   });
 
   app.delete('/lists/:id/items/:itemId', (request, reply) => {

@@ -1,4 +1,9 @@
-import { aisleSchema, listItemTextSchema, listNameSchema } from '@murphy/shared';
+import {
+  aisleSchema,
+  listItemTextSchema,
+  listNameSchema,
+  pantryCheckEffectSchema,
+} from '@murphy/shared';
 import { z } from 'zod';
 
 /**
@@ -19,6 +24,14 @@ const listModelItem = z.object({
   /** The aisle of an item added with one (#599). */
   aisle: aisleSchema.optional(),
 });
+
+/**
+ * What a check or an uncheck of « Courses » did to the pantry (#617): the product added or the
+ * amount taken back, its name under `untrustedName`. Left out when the pantry did not change.
+ */
+const listModelPantry = pantryCheckEffectSchema
+  .omit({ name: true })
+  .extend({ untrustedName: pantryCheckEffectSchema.shape.name });
 
 /** The items an action touched: one at least (a reading, which may find an empty list, has its own). */
 const listModelItems = z.array(listModelItem).min(1);
@@ -46,8 +59,18 @@ export const listModelResultSchema = z.discriminatedUnion('action', [
     /** The items asked for that were already there, still to do: not added again (#518). */
     alreadyToDo: listModelItems.optional(),
   }),
-  z.object({ action: z.literal('checked'), list: listModelList, items: listModelItems }),
-  z.object({ action: z.literal('unchecked'), list: listModelList, items: listModelItems }),
+  z.object({
+    action: z.literal('checked'),
+    list: listModelList,
+    items: listModelItems,
+    pantry: listModelPantry.optional(),
+  }),
+  z.object({
+    action: z.literal('unchecked'),
+    list: listModelList,
+    items: listModelItems,
+    pantry: listModelPantry.optional(),
+  }),
   z.object({ action: z.literal('removed_item'), list: listModelList, items: listModelItems }),
 ]);
 

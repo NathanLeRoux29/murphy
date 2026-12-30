@@ -218,6 +218,54 @@ export const mealSettings = sqliteTable(
   ],
 );
 
+/**
+ * A product of the stock (#617): in the fridge, the freezer or the cupboard, with a quantity and a
+ * unit or neither (a unit never without a quantity), and the day it expires (`YYYY-MM-DD`) or
+ * `null`. 500 at most (`MAX_PANTRY_ITEMS`).
+ */
+export const pantryItems = sqliteTable(
+  'pantry_items',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    quantity: real('quantity'),
+    unit: text('unit'),
+    place: text('place').notNull(),
+    expiresOn: text('expires_on'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('pantry_items_place_idx').on(table.place),
+    check('pantry_items_place_check', sql`${table.place} IN ('fridge', 'freezer', 'pantry')`),
+    check(
+      'pantry_items_quantity_check',
+      sql`(${table.quantity} IS NULL OR ${table.quantity} > 0) AND (${table.unit} IS NULL OR ${table.quantity} IS NOT NULL)`,
+    ),
+  ],
+);
+
+/**
+ * What a check of an item of « Courses » added to the stock (#617): the product, and the quantity
+ * and the unit added (`null` for a product added without a quantity). An uncheck takes back what
+ * it says from the product, then erases it. The link goes with the item (removed, or the checked
+ * ones emptied: the product stays) and with the product.
+ */
+export const pantryListLinks = sqliteTable(
+  'pantry_list_links',
+  {
+    listItemId: text('list_item_id')
+      .primaryKey()
+      .references(() => listItems.id, { onDelete: 'cascade' }),
+    pantryItemId: text('pantry_item_id')
+      .notNull()
+      .references(() => pantryItems.id, { onDelete: 'cascade' }),
+    quantity: real('quantity'),
+    unit: text('unit'),
+  },
+  (table) => [index('pantry_list_links_pantry_item_id_idx').on(table.pantryItemId)],
+);
+
 export const conversations = sqliteTable(
   'conversations',
   {

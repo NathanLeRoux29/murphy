@@ -3,6 +3,7 @@ import {
   MAX_LISTS,
   MAX_LIST_ITEMS_PER_LIST,
   listDetailResponseSchema,
+  listItemCheckedResponseSchema,
   listItemSchema,
   listItemsAddResponseSchema,
   listsListResponseSchema,
@@ -620,6 +621,44 @@ describe('lists routes', () => {
         ).json(),
       );
       expect(detail.items.map((entry) => entry.text)).toEqual(['Pain', 'Du lait']);
+    });
+
+    it('says what a check of « Courses » put in the pantry, and what the uncheck took back', async () => {
+      const { app, db, authHeaders } = await buildTestApp();
+      const list = db.lists.create('Courses');
+      const [eggs, soap] = db.lists.addItems(list.id, [
+        { text: '4 œufs', aisle: 'dairy' },
+        { text: 'Savon', aisle: 'hygiene' },
+      ]);
+      if (eggs === undefined || soap === undefined) throw new Error('No item.');
+      const check = (id: string, checked: boolean) =>
+        app.inject({
+          method: 'PATCH',
+          url: `/lists/${list.id}/items/${id}/checked`,
+          headers: authHeaders,
+          payload: { checked },
+        });
+      const checked = await check(eggs.id, true);
+      expect(checked.statusCode).toBe(200);
+      expect(listItemCheckedResponseSchema.parse(checked.json())).toMatchObject({
+        id: eggs.id,
+        checked: true,
+        pantry: { action: 'added', name: 'œufs', place: 'fridge', quantity: 4, unit: null },
+      });
+      expect(db.pantry.list()).toMatchObject([{ name: 'œufs', quantity: 4 }]);
+      const unchecked = await check(eggs.id, false);
+      expect(listItemCheckedResponseSchema.parse(unchecked.json()).pantry).toEqual({
+        action: 'removed',
+        name: 'œufs',
+        place: 'fridge',
+        quantity: 4,
+        unit: null,
+      });
+      expect(db.pantry.list()).toEqual([]);
+      // The bathroom stays out of the pantry.
+      const other = await check(soap.id, true);
+      expect(listItemCheckedResponseSchema.parse(other.json()).pantry).toBeNull();
+      expect(db.pantry.list()).toEqual([]);
     });
 
     it('refuses a body without a boolean (400), an unknown item (404)', async () => {

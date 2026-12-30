@@ -16,6 +16,7 @@ import { z } from 'zod';
 
 import { FIXED_LIST, ListError, LIST_ITEMS_OVERFLOW, listByName } from '../db/lists.js';
 import { neutralized, withoutServerNotes } from '../llm/history.js';
+import { setListItemChecked } from '../pantry/shoppingCheck.js';
 import { shortened } from '../text.js';
 import { absentIfBlank } from './blankArgument.js';
 import type { ListModelResult } from './listModelResult.js';
@@ -447,7 +448,9 @@ function act(
           },
         };
       }
-      const checked = db.lists.setItemChecked(
+      // The way of the route: « Courses » checked goes to the pantry, unchecked comes back (#617).
+      const { item: checked, pantry } = setListItemChecked(
+        db,
         aim.read.list.id,
         found.id,
         action.action === 'check',
@@ -467,6 +470,17 @@ function act(
               checked: checked.checked,
             },
           ],
+          ...(pantry === null
+            ? {}
+            : {
+                pantry: {
+                  action: pantry.action,
+                  untrustedName: pantry.name,
+                  place: pantry.place,
+                  quantity: pantry.quantity,
+                  unit: pantry.unit,
+                },
+              }),
         },
       };
     }
@@ -491,6 +505,8 @@ export function createListsTool(): ToolDefinition<typeof listsParameters> {
       'or, for something to buy, { text, aisle } with the aisle of a shop you guess (the list ' +
       '« Courses » is shown by aisle); check and uncheck ' +
       'tick or untick one item, among items of the same text the one to do or the checked one; ' +
+      'a food item of « Courses » checked goes to the pantry, unchecked comes back from it, and ' +
+      'pantry says what changed — tell the owner; ' +
       'remove takes one item out; rename renames ' +
       'a list. Find a list by its name, whatever the case or the accents; once nothing matches, ' +
       'a leading article or possessive of French is dropped (« les courses » finds « Courses »), ' +
