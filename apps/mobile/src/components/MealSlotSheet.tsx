@@ -92,8 +92,8 @@ async function suggestions(): Promise<RecipeSummary[]> {
 }
 
 /**
- * Whether the server refused a write because the slot has leftovers planned that the week shown
- * does not hold (a pizza on Sunday evening, its leftovers on Monday): the `409` that carries
+ * Whether the server refused a write because the slot has leftovers planned later, which the week
+ * shown may not hold (a pizza on Sunday evening, its leftovers on Monday): the `409` that carries
  * `MEAL_HAS_LEFTOVERS_REASON`. Its other `409`s (leftovers too far, say) are told as they are.
  */
 function refusedForLeftovers(failure: unknown): boolean {
