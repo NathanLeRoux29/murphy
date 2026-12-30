@@ -5,6 +5,7 @@ import {
   type ListToolResult,
   type MailCardResult,
   type MealToolResult,
+  type PantryToolResult,
   type RecipeToolResult,
   type ReminderToolResult,
   type TimerToolResult,
@@ -21,6 +22,7 @@ interface ToolResultCards {
   mail?: MailCardResult;
   recipe?: RecipeToolResult;
   meal?: MealToolResult;
+  pantry?: PantryToolResult;
 }
 
 /** The bubble texts when a tool's wording gives nothing to show. */
@@ -100,6 +102,7 @@ export class ReplyActivity {
     if (cards?.mail !== undefined) entry.mail = cards.mail;
     if (cards?.recipe !== undefined) entry.recipe = cards.recipe;
     if (cards?.meal !== undefined) entry.meal = cards.meal;
+    if (cards?.pantry !== undefined) entry.pantry = cards.pantry;
     return entry.label;
   }
 

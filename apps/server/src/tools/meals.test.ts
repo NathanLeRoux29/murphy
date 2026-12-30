@@ -443,6 +443,40 @@ describe('meals', () => {
       expect(labels({ action: 'shopping' })?.done).toBe('a fait le compte des courses');
     });
 
+    it('tells the model what the stock covers of each need (#618)', async () => {
+      db.meals.put(TODAY, 'dinner', { recipeId: curry, servings: 4 });
+      db.pantry.add({
+        name: 'Lait de coco',
+        quantity: 20,
+        unit: 'cl',
+        place: 'pantry',
+        expiresOn: null,
+      });
+      db.pantry.add({
+        name: 'Blancs de poulet',
+        quantity: null,
+        unit: null,
+        place: 'fridge',
+        expiresOn: null,
+      });
+      const value = await ok({ action: 'shopping' });
+      expect(value['items']).toEqual([
+        expect.objectContaining({
+          untrustedName: 'blancs de poulet',
+          stock: { covered: true, have: { quantity: null, unit: null } },
+        }),
+        expect.objectContaining({
+          untrustedName: 'lait de coco',
+          stock: {
+            covered: false,
+            have: { quantity: 20, unit: 'cl' },
+            toBuy: { quantity: 20, unit: 'cl' },
+          },
+        }),
+        expect.objectContaining({ untrustedName: 'sel', stock: null }),
+      ]);
+    });
+
     it('reads the next week from its Monday', async () => {
       db.meals.put(NEXT_MONDAY, 'dinner', { recipeId: soup });
       const value = await ok({ action: 'shopping', start: NEXT_MONDAY });

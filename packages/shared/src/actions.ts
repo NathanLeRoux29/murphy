@@ -4,6 +4,7 @@ import { displayTextSchema, toolNameSchema } from './display';
 import { mailCardSchema } from './mailActionCards';
 import { mealActionCardSchema } from './mealCards';
 import { mcpCardSchema, mcpServiceErrorSchema } from './mcp';
+import { pantryActionCardSchema } from './pantryCards';
 import { readEach } from './readEach';
 import { recipeActionCardSchema } from './recipeCards';
 import { trainingCardSchema } from './trainingCards';
@@ -61,8 +62,8 @@ const CREDENTIALS = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*@/i;
  * `calendarCardSchema`); an app that does not know it reads the detail alone, which stays
  * complete. A write of the training comes with `training`, the same way (a `trainingCardSchema`),
  * a write in Gmail with `mail` (a `mailCardSchema`), a write in the notebook of recipes with
- * `recipe` (a `recipeActionCardSchema`), and a write in the week of meals with `meal` (a
- * `mealActionCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
+ * `recipe` (a `recipeActionCardSchema`), a write in the week of meals with `meal` (a
+ * `mealActionCardSchema`), and a write in the stock with `pantry` (a `pantryActionCardSchema`). This schema is the one the server builds a card with: a card it cannot read is refused there.
  */
 export const actionProposalSchema = z.object({
   title: displayTextSchema,
@@ -76,6 +77,8 @@ export const actionProposalSchema = z.object({
   recipe: recipeActionCardSchema.optional(),
   /** The card of a write in the week of meals, `mealActionCardSchema`. */
   meal: mealActionCardSchema.optional(),
+  /** The card of a write in the stock of the fridge and the cupboard, `pantryActionCardSchema`. */
+  pantry: pantryActionCardSchema.optional(),
 });
 
 /**
@@ -89,6 +92,7 @@ const actionProposalReadSchema = actionProposalSchema.extend({
   mcp: mcpCardSchema.optional().catch(undefined),
   recipe: recipeActionCardSchema.optional().catch(undefined),
   meal: mealActionCardSchema.optional().catch(undefined),
+  pantry: pantryActionCardSchema.optional().catch(undefined),
 });
 
 /**

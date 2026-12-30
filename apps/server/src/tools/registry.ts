@@ -249,7 +249,8 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
    * lists (`listToolResultSchema`), `'reminder'` for the reminders (`reminderToolResultSchema`)
    * `'timer'` for the timers (`timerToolResultSchema`), `'mail'` for the mails Murphy shows
    * (`mailCardResultSchema`), `'recipe'` for the notebook of recipes
-   * (`recipeToolResultSchema`) and `'meal'` for the week of meals (`mealToolResultSchema`). It rides the `tool-result` event and
+   * (`recipeToolResultSchema`), `'meal'` for the week of meals (`mealToolResultSchema`) and
+   * `'pantry'` for the stock (`pantryToolResultSchema`). It rides the `tool-result` event and
    * the bubble it is kept with, and the model gets it as is, its names and texts under
    * `untrusted…` keys. A value that does not hold together rides nothing: the bubble stays
    * whole, and a refusal of the tool shows as a failure. Ready for the kinds the next cards
@@ -295,7 +296,7 @@ export interface ToolDefinition<Parameters extends ZodType = ZodType> {
 }
 
 /** The kinds of structured result a tool's success may carry for the app (`resultCard`). */
-export type ToolResultCard = 'list' | 'reminder' | 'timer' | 'mail' | 'recipe' | 'meal';
+export type ToolResultCard = 'list' | 'reminder' | 'timer' | 'mail' | 'recipe' | 'meal' | 'pantry';
 
 export interface ToolRegistry {
   all(): readonly ToolDefinition[];
