@@ -103,6 +103,8 @@ function flatText(element: { props: { style?: unknown } }): TextStyle {
 beforeAll(preloadRoutes, ROUTE_LOAD_TIMEOUT_MS);
 
 beforeEach(() => {
+  // The clock of the phone is set before the first render: renderRouter's own keeps its time.
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
   resetSecureStore();
   seedSettings();
   fetchMock.mockReset();
@@ -420,6 +422,15 @@ describe('feuille d’un produit (#619)', () => {
       ]);
     });
     expect(await sheet().findByRole('button', { name: 'sam. 2 janv.' })).toBeOnTheScreen();
+  });
+
+  it('toucher la date du produit ouvre le calendrier sur elle', async () => {
+    await openPantry();
+    await openItem('Courgettes, 2, demain');
+
+    await press('jeu. 31 déc.');
+
+    expect(screen.getByTestId('pantry-date-picker')).toBeOnTheScreen();
   });
 
   it('corrige le nom d’un appui', async () => {

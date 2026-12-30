@@ -127,7 +127,7 @@ export interface PantryItemSheetProps {
 
 /**
  * The sheet of a product (#619, mockup part 1, « Un produit »): its quantity (− / +; − at the
- * last one finishes it), its place, its date (none, the date, or the phone's calendar), « Fini »,
+ * last one finishes it), its place, its date (none, or the phone's calendar, opened on the date), « Fini »,
  * « Fini, à racheter » (back to the list « Courses ») and « Retirer du placard ». Each change is
  * saved at once; the name is corrected with « Corriger le nom ».
  */
@@ -252,7 +252,9 @@ export function PantryItemSheet({ item, onChanged, onClose }: PantryItemSheetPro
             <FilterChip
               label={shortWeekdayMonthDate(shown.expiresOn)}
               on
-              onPress={() => undefined}
+              onPress={() => {
+                if (!busy) setPicking(true);
+              }}
             />
           )}
           <FilterChip
@@ -480,7 +482,13 @@ export function PantryAddSheet({ today, onAdded, onClose }: PantryAddSheetProps)
             />
           ))}
           {expiresOn !== null && custom && (
-            <FilterChip label={shortWeekdayMonthDate(expiresOn)} on onPress={() => undefined} />
+            <FilterChip
+              label={shortWeekdayMonthDate(expiresOn)}
+              on
+              onPress={() => {
+                setPicking(true);
+              }}
+            />
           )}
           <FilterChip
             label="Choisir"
