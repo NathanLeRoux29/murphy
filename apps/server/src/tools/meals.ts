@@ -494,7 +494,7 @@ export function createMealsTool(): ToolDefinition<typeof mealsParameters> {
       "The owner's week of meals: two slots a day, lunch and dinner, each empty or holding a " +
       'recipe of the notebook (with servings), a text, or the leftovers of another meal. action ' +
       'read gives a week (any day of it; the current one without start), and advancePrep, what ' +
-      'the recipes of today and tomorrow ask to prepare ahead. history gives the meals of the ' +
+      'the recipes of day and the next one (today and tomorrow without day) ask to prepare ahead. history gives the meals of the ' +
       `weeks before this one (${String(MAX_MEAL_HISTORY_WEEKS)} at most), to vary. set fills or ` +
       'replaces ONE slot directly, nothing to confirm: recipeId, text or leftoversOf (a meal of ' +
       `the ${String(MEAL_LEFTOVERS_DAYS)} days before, or the lunch for the dinner); the same ` +

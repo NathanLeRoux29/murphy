@@ -166,8 +166,16 @@ describe('meals', () => {
       db.meals.put(TODAY, 'dinner', { recipeId: curry, servings: 2 });
       const fromTomorrow = await ok({ action: 'read', start: TOMORROW, day: TOMORROW });
       expect(fromTomorrow['advancePrep']).toEqual([]);
-      const fromYesterday = await ok({ action: 'read', day: addDays(TODAY, -1) });
+      const yesterday = addDays(TODAY, -1);
+      db.meals.put(yesterday, 'dinner', { recipeId: curry, servings: 2 });
+      const fromYesterday = await ok({ action: 'read', day: yesterday });
       expect(fromYesterday['advancePrep']).toEqual([
+        {
+          date: yesterday,
+          meal: 'dinner',
+          untrustedTitle: 'Curry de poulet',
+          untrustedLines: ['blancs de poulet : marinés la veille'],
+        },
         {
           date: TODAY,
           meal: 'dinner',
