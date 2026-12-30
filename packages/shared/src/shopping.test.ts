@@ -341,6 +341,8 @@ describe('subtractAmounts', () => {
     [{ quantity: 3, unit: null }, { quantity: null, unit: null }, undefined],
     [{ quantity: 200, unit: 'g' }, { quantity: 20, unit: 'cl' }, undefined],
     [{ quantity: 1, unit: 'botte' }, { quantity: 20, unit: 'g' }, undefined],
+    [{ quantity: 3, unit: null }, { quantity: 1, unit: 'g' }, undefined],
+    [{ quantity: 1, unit: 'g' }, { quantity: 3, unit: null }, undefined],
   ])('%o − %o → %o', (from, taken, expected) => {
     expect(subtractAmounts(from, taken)).toEqual(expected);
   });

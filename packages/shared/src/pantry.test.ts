@@ -14,6 +14,7 @@ import {
   pantryAddRequestSchema,
   pantryCover,
   pantryItemSchema,
+  pantryUnit,
   pantryUpdateRequestSchema,
   pantryUse,
   pantryUseRequestSchema,
@@ -291,6 +292,20 @@ describe('pantryCover', () => {
       { covered: true, have: { quantity: 6, unit: null } },
     ],
     // Units that do not go together, another name, nothing at all.
+    // A need without a quantity: any product of its name covers it.
+    [
+      need(null, null, 'persil'),
+      [
+        item({ name: 'persil', quantity: 1, unit: 'botte' }),
+        item({
+          id: '00000000-0000-4000-8000-000000000002',
+          name: 'persil',
+          quantity: 20,
+          unit: 'g',
+        }),
+      ],
+      { covered: true, have: { quantity: 1, unit: 'botte' } },
+    ],
     [need(20, 'g', 'persil'), [item({ name: 'persil', quantity: 1, unit: 'botte' })], null],
     [need(2, null, 'courgettes'), [item({ name: 'aubergines' })], null],
     [need(2, null, 'courgettes'), [], null],
@@ -422,6 +437,66 @@ describe('pantryUse', () => {
     ]);
   });
 
+  it('takes from the dated products first, then from several until the ingredient has all', () => {
+    const undated = item({
+      id: '00000000-0000-4000-8000-000000000001',
+      name: 'lait',
+      quantity: 1,
+      unit: 'l',
+    });
+    const dated = item({
+      id: '00000000-0000-4000-8000-000000000002',
+      name: 'lait',
+      quantity: 50,
+      unit: 'cl',
+      expiresOn: '2027-01-02',
+    });
+    const other = item({
+      id: '00000000-0000-4000-8000-000000000003',
+      name: 'lait',
+      quantity: 2,
+      unit: 'l',
+      place: 'pantry',
+    });
+    expect(pantryUse([ingredient(1.2, 'l', 'lait')], [undated, dated, other])).toEqual([
+      {
+        itemId: dated.id,
+        name: 'lait',
+        place: 'fridge',
+        take: { quantity: 50, unit: 'cl' },
+        all: true,
+      },
+      {
+        itemId: undated.id,
+        name: 'lait',
+        place: 'fridge',
+        take: { quantity: 0.7, unit: 'l' },
+        all: false,
+      },
+    ]);
+  });
+
+  it('keeps a product named without an amount so, whatever the other ingredients of its name ask', () => {
+    const cheese = item({ name: 'parmesan', quantity: 200, unit: 'g' });
+    expect(
+      pantryUse([ingredient(null, null, 'parmesan'), ingredient(50, 'g', 'parmesan')], [cheese]),
+    ).toEqual([{ itemId: ID, name: 'parmesan', place: 'fridge', take: null, all: false }]);
+    expect(
+      pantryUse(
+        [ingredient(2, null, 'courgettes'), ingredient(null, null, 'courgettes')],
+        [item({ quantity: 3 })],
+      ),
+    ).toEqual([
+      {
+        itemId: ID,
+        name: 'courgettes',
+        place: 'fridge',
+        take: { quantity: 2, unit: null },
+        all: false,
+      },
+    ]);
+  });
+
   it('gives nothing when nothing of the recipe is in stock', () => {
     expect(pantryUse([ingredient(2, null, 'courgettes')], [])).toEqual([]);
   });
@@ -468,6 +543,17 @@ describe('dueLabel', () => {
     ['2027-01-02', 'dans 3 j'],
   ])('%s → %s', (expiresOn, expected) => {
     expect(dueLabel(expiresOn, '2026-12-30')).toBe(expected);
+  });
+});
+
+describe('pantryUnit', () => {
+  it.each([
+    ['grammes', 'g'],
+    ['Cuillères à soupe', 'c. à s.'],
+    [' paquet ', 'paquet'],
+    [null, null],
+  ])('%s → %s', (unit, expected) => {
+    expect(pantryUnit(unit)).toBe(expected);
   });
 });
 

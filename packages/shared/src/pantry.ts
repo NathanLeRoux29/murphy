@@ -346,10 +346,8 @@ export function pantryUse(
       const total = (known?.take?.quantity ?? 0) + taken;
       use(item, { quantity: Math.round(total * 1000) / 1000, unit: item.unit }, beyond <= 0);
       if (beyond >= 0) break;
-      // Still some to find elsewhere: what this product lacked, in the unit of the ingredient.
-      const rest = subtractAmounts(wanted, { quantity: taken, unit: item.unit });
-      if (rest === undefined) break;
-      wanted = rest;
+      // Still some to find elsewhere: what this product lacked, in its own unit.
+      wanted = { quantity: -beyond, unit: item.unit };
     }
   }
   return [...uses.values()];
