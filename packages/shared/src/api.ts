@@ -7,6 +7,7 @@ import { MAX_PHOTOS_PER_MESSAGE, photoSchema } from './photos';
 import { sourceListSchema } from './streamEvents';
 import { listToolResultSchema } from './lists';
 import { mealToolResultSchema } from './mealCards';
+import { pantryToolResultSchema } from './pantryCards';
 import { recipeToolResultSchema } from './recipeCards';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
@@ -42,8 +43,9 @@ export const activityEntrySchema = z.object({
    * `timer` keep the cards of the reminders and the timers (`reminderToolResultSchema`,
    * `timerToolResultSchema`) the same way, `mail` the card of the mails Murphy shows
    * (`mailCardResultSchema`), `recipe` the card of Murphy's tool of the notebook of recipes
-   * (`recipeToolResultSchema`), and `meal` the card of Murphy's tool of the week of meals
-   * (`mealToolResultSchema`).
+   * (`recipeToolResultSchema`), `meal` the card of Murphy's tool of the week of meals
+   * (`mealToolResultSchema`), and `pantry` the card of Murphy's tool of the stock
+   * (`pantryToolResultSchema`).
    */
   list: listToolResultSchema.optional().catch(undefined),
   reminder: reminderToolResultSchema.optional().catch(undefined),
@@ -51,6 +53,7 @@ export const activityEntrySchema = z.object({
   mail: mailCardResultSchema.optional().catch(undefined),
   recipe: recipeToolResultSchema.optional().catch(undefined),
   meal: mealToolResultSchema.optional().catch(undefined),
+  pantry: pantryToolResultSchema.optional().catch(undefined),
   /**
    * A short line under the bubble: the arguments of a tool of a service, in one line (« query :
    * vélo »). Read with tolerance: one this version cannot read reads as none.

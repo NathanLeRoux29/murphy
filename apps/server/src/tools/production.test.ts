@@ -202,12 +202,15 @@ describe('createProductionTools', () => {
       'recipes_delete',
       'meals',
       'meals_plan',
+      'pantry',
+      'pantry_add',
     ]);
     const without = createProductionTools({})
       .all()
       .map((tool) => tool.name);
     expect(without).not.toContain('recipes');
     expect(without).not.toContain('meals');
+    expect(without).not.toContain('pantry');
   });
 
   it('adds the web tools when they are given their services, and runs them on them', async () => {

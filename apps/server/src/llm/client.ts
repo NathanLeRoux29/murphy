@@ -4,12 +4,14 @@ import {
   listToolResultSchema,
   mailCardResultSchema,
   mealToolResultSchema,
+  pantryToolResultSchema,
   recipeToolResultSchema,
   reminderToolResultSchema,
   timerToolResultSchema,
   type ListToolResult,
   type MailCardResult,
   type MealToolResult,
+  type PantryToolResult,
   type RecipeToolResult,
   type ReminderToolResult,
   type TimerToolResult,
@@ -103,13 +105,14 @@ export type LlmChunk =
       /** The structured result of a tool whose result is a card for the app, when it holds together:
        * the lists under `list`, the reminders under `reminder`, the timers under `timer`, the
        * mails Murphy shows under `mail`, the notebook of recipes under `recipe`, the week of meals
-       * under `meal`. */
+       * under `meal`, the stock under `pantry`. */
       list?: ListToolResult;
       reminder?: ReminderToolResult;
       timer?: TimerToolResult;
       mail?: MailCardResult;
       recipe?: RecipeToolResult;
       meal?: MealToolResult;
+      pantry?: PantryToolResult;
     };
 
 /** The tools the model may call during one reply, and what they run against. */
@@ -453,6 +456,10 @@ function cardOf(run: ToolRun, output: unknown): ToolCard | undefined {
       const parsed = mealToolResultSchema.safeParse(value);
       return parsed.success ? { meal: parsed.data } : undefined;
     }
+    case 'pantry': {
+      const parsed = pantryToolResultSchema.safeParse(value);
+      return parsed.success ? { pantry: parsed.data } : undefined;
+    }
     default: {
       // Every kind has its case: a new one breaks the build here. A kind the types forbid (a
       // faulty registry) rides no card.
@@ -469,7 +476,8 @@ type ToolCard =
   | { timer: TimerToolResult }
   | { mail: MailCardResult }
   | { recipe: RecipeToolResult }
-  | { meal: MealToolResult };
+  | { meal: MealToolResult }
+  | { pantry: PantryToolResult };
 
 /** The value with every `untrusted…` key renamed to the plain one the app reads (`untrustedName` → `name`). */
 function withoutUntrustedKeys(value: unknown): unknown {

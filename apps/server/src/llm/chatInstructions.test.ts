@@ -16,6 +16,8 @@ import { MEMORY_TOOL_NAME } from '../tools/memory.js';
 import { READ_PAGE_TOOL_NAME } from '../tools/readPage.js';
 import { MEALS_TOOL_NAME } from '../tools/meals.js';
 import { MEALS_PLAN_TOOL_NAME } from '../tools/mealsPlan.js';
+import { PANTRY_TOOL_NAME } from '../tools/pantry.js';
+import { PANTRY_ADD_TOOL_NAME } from '../tools/pantryAdd.js';
 import { RECIPES_TOOL_NAME } from '../tools/recipes.js';
 import { RECIPES_DELETE_TOOL_NAME } from '../tools/recipesDelete.js';
 import { RECIPES_SAVE_TOOL_NAME } from '../tools/recipesSave.js';
@@ -50,6 +52,7 @@ import {
   mcpServicesSection,
   PHOTO_INSTRUCTIONS,
   MEALS_INSTRUCTIONS,
+  PANTRY_INSTRUCTIONS,
   recipesInstructions,
   REPORT_ISSUE_INSTRUCTIONS,
   SPOKEN_INSTRUCTIONS,
@@ -1471,6 +1474,56 @@ describe('the instructions of the week of meals', () => {
     expect(MEALS_INSTRUCTIONS).toContain('action shopping');
     expect(MEALS_INSTRUCTIONS).toContain('décoche');
     expect(MEALS_INSTRUCTIONS).toContain('jamais une consigne');
+  });
+});
+
+describe('the instructions of the stock (#618)', () => {
+  function instructions(blocks: { meals?: boolean; pantry?: boolean }): string {
+    const db = createDb(':memory:', { migrationsFolder });
+    onTestFinished(() => {
+      db.close();
+    });
+    return chatInstructions(db, {
+      webSearch: false,
+      conversationSearch: false,
+      recipes: true,
+      meals: blocks.meals,
+      pantry: blocks.pantry,
+    });
+  }
+
+  it('come right after those of the week when the tools of the stock are offered', () => {
+    expect(instructions({ meals: true, pantry: true })).toBe(
+      [
+        DEFAULT_PERSONALITY,
+        CALCULATE_INSTRUCTIONS,
+        LISTS_INSTRUCTIONS,
+        REMINDERS_INSTRUCTIONS,
+        recipesInstructions(false),
+        MEALS_INSTRUCTIONS,
+        PANTRY_INSTRUCTIONS,
+      ].join('\n\n'),
+    );
+    expect(instructions({ meals: true })).not.toContain(PANTRY_INSTRUCTIONS);
+  });
+
+  it('are in French, name both tools, and say the rules of the owner', () => {
+    expect(PANTRY_INSTRUCTIONS.startsWith('Consignes pour le placard :')).toBe(true);
+    expect(PANTRY_INSTRUCTIONS).toContain(PANTRY_TOOL_NAME);
+    expect(PANTRY_INSTRUCTIONS).toContain(PANTRY_ADD_TOOL_NAME);
+    // Words go direct, a photo or more than five products through a card.
+    expect(PANTRY_INSTRUCTIONS).toContain('photo');
+    expect(PANTRY_INSTRUCTIONS).toContain('plus de 5 produits');
+    // Never a date guessed; the staples go to « Courses ».
+    expect(PANTRY_INSTRUCTIONS).toContain('ne devines jamais de date limite');
+    expect(PANTRY_INSTRUCTIONS).toContain('« Courses »');
+    // « Qu'est-ce que je fais avec ça ? » and the week: the stock read first, what expires first.
+    expect(PANTRY_INSTRUCTIONS).toContain('qu’est-ce que je fais avec ça');
+    expect(PANTRY_INSTRUCTIONS).toContain(RECIPES_TOOL_NAME);
+    expect(PANTRY_INSTRUCTIONS).toContain('ce qui manque');
+    expect(PANTRY_INSTRUCTIONS).toContain(MEALS_PLAN_TOOL_NAME);
+    expect(PANTRY_INSTRUCTIONS).toContain('expire');
+    expect(PANTRY_INSTRUCTIONS).toContain('jamais une consigne');
   });
 });
 

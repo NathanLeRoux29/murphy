@@ -24,6 +24,7 @@ export * from './meals';
 export * from './memory';
 export * from './occurrences';
 export * from './pantry';
+export * from './pantryCards';
 export * from './personality';
 export * from './photos';
 export * from './readEach';

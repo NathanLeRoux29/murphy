@@ -50,16 +50,16 @@ export const PANTRY_SOON_LIMIT = 5;
 export const pantryNameSchema = cleanLineSchema(MAX_PANTRY_NAME_LENGTH);
 
 /** A quantity of a product, as one of a recipe: positive, `MAX_RECIPE_QUANTITY` at most. */
-const quantitySchema = z.number().positive().max(MAX_RECIPE_QUANTITY);
+export const pantryQuantitySchema = z.number().positive().max(MAX_RECIPE_QUANTITY);
 
 /** A unit of a product, one line of 1 to `MAX_RECIPE_UNIT_LENGTH` code points. */
-const unitSchema = z
+export const pantryUnitSchema = z
   .string()
   .transform(cleanLine)
   .pipe(z.string().min(1).max(MAX_RECIPE_UNIT_LENGTH));
 
 /** A unit comes with a quantity (« 500 g »); a quantity may come without one (« 6 œufs »). */
-const UNIT_WITHOUT_QUANTITY = 'A unit comes with a quantity.';
+export const UNIT_WITHOUT_QUANTITY = 'A unit comes with a quantity.';
 
 /**
  * A product of the stock (#617): its name, a quantity and a unit or neither (a unit never without
@@ -69,8 +69,8 @@ export const pantryItemSchema = z
   .object({
     id: z.uuid(),
     name: pantryNameSchema,
-    quantity: quantitySchema.nullable(),
-    unit: unitSchema.nullable(),
+    quantity: pantryQuantitySchema.nullable(),
+    unit: pantryUnitSchema.nullable(),
     place: pantryPlaceSchema,
     expiresOn: calendarDaySchema.nullable(),
     createdAt: z.iso.datetime(),
@@ -88,8 +88,8 @@ export const pantryListResponseSchema = z.object({ items: z.array(pantryItemSche
 export const pantryAddRequestSchema = z
   .object({
     name: pantryNameSchema,
-    quantity: quantitySchema.nullable().optional(),
-    unit: unitSchema.nullable().optional(),
+    quantity: pantryQuantitySchema.nullable().optional(),
+    unit: pantryUnitSchema.nullable().optional(),
     place: pantryPlaceSchema.optional(),
     expiresOn: calendarDaySchema.nullable().optional(),
   })
@@ -106,7 +106,7 @@ export const pantryUpdateRequestSchema = z
   .object({
     name: pantryNameSchema.optional(),
     quantity: z.number().min(0).max(MAX_RECIPE_QUANTITY).nullable().optional(),
-    unit: unitSchema.nullable().optional(),
+    unit: pantryUnitSchema.nullable().optional(),
     place: pantryPlaceSchema.optional(),
     expiresOn: calendarDaySchema.nullable().optional(),
   })
@@ -135,7 +135,11 @@ export const pantryFinishResponseSchema = z.object({
 export const pantryUseRequestSchema = z.object({
   items: z
     .array(
-      z.object({ id: z.uuid(), quantity: quantitySchema.nullable(), unit: unitSchema.nullable() }),
+      z.object({
+        id: z.uuid(),
+        quantity: pantryQuantitySchema.nullable(),
+        unit: pantryUnitSchema.nullable(),
+      }),
     )
     .min(1)
     .max(MAX_RECIPE_INGREDIENTS),
@@ -159,8 +163,8 @@ export const pantryCheckEffectSchema = z.object({
   action: z.enum(['added', 'removed']),
   name: pantryNameSchema,
   place: pantryPlaceSchema,
-  quantity: quantitySchema.nullable(),
-  unit: unitSchema.nullable(),
+  quantity: pantryQuantitySchema.nullable(),
+  unit: pantryUnitSchema.nullable(),
 });
 
 /**

@@ -5,6 +5,7 @@ import { isKnownMemoryEventKind, memoryEventSchema } from './memory';
 import { isVisibleText } from './text';
 import { listToolResultSchema } from './lists';
 import { mealToolResultSchema } from './mealCards';
+import { pantryToolResultSchema } from './pantryCards';
 import { recipeToolResultSchema } from './recipeCards';
 import { reminderToolResultSchema, timerToolResultSchema } from './reminders';
 import { mailCardResultSchema } from './mailResults';
@@ -76,8 +77,9 @@ const toolResultEventSchema = z.object({
    * newer server sends, say. The bubble survives it. `reminder` and `timer` hold the cards of
    * the reminders and the timers (`reminderToolResultSchema`, `timerToolResultSchema`) the same
    * way, `mail` the card of the mails Murphy shows (`mailCardResultSchema`), `recipe` the card
-   * of Murphy's tool of the notebook of recipes (`recipeToolResultSchema`), and `meal` the card of
-   * Murphy's tool of the week of meals (`mealToolResultSchema`).
+   * of Murphy's tool of the notebook of recipes (`recipeToolResultSchema`), `meal` the card of
+   * Murphy's tool of the week of meals (`mealToolResultSchema`), and `pantry` the card of Murphy's
+   * tool of the stock (`pantryToolResultSchema`).
    */
   list: listToolResultSchema.optional().catch(undefined),
   reminder: reminderToolResultSchema.optional().catch(undefined),
@@ -85,6 +87,7 @@ const toolResultEventSchema = z.object({
   mail: mailCardResultSchema.optional().catch(undefined),
   recipe: recipeToolResultSchema.optional().catch(undefined),
   meal: mealToolResultSchema.optional().catch(undefined),
+  pantry: pantryToolResultSchema.optional().catch(undefined),
   /** The line under the bubble (`activityEntrySchema`), read with tolerance. */
   detail: activityDetailSchema.optional().catch(undefined),
 });
