@@ -19,7 +19,7 @@
     "gmail": "Gmail : lecture dans la discussion (carte du mail et PDF lu, liste des non-lus), cartes d’écriture (réponse envoyée, brouillon enregistré), écran Réglages › Google et interrupteur des mails importants, mail important ouvert par le lien murphy://mails/<lot> où Murphy parle le premier",
     "services": "Serveurs MCP : Réglages › Services (ligne, liste vide, ajout refusé en http://, « Notes de test » en ligne, ses outils et badges, « Demander une validation » coupée, serveur local arrêté au démarrage avec sa dernière ligne puis connecté), outils d’un service dans la discussion (étape sans validation et ses arguments, carte, « Voir tel quel », « Fait », « Annulé », « Échec » sans « Réessayer »), description changée, « J’ai lu », retrait du serveur",
     "mises-a-jour": "Mises à jour de l’appli : Réglages › Application « À jour », nouvelle version téléchargée par « Vérifier maintenant » puis « Installer la version … », bandeau de l’accueil, explication de l’autorisation et « Pas maintenant », croix du bandeau",
-    "cuisine": "Cuisine : entrée « Cuisine » du menu des outils et son compteur, page Cuisine, « + » et « À la main », formulaire et sa ligne « Compris », écran d’une recette (parts recalculées), mode cuisine (étapes, glisser, « Pour cette étape », minuteur lancé et arrêté, « Terminé » et ses étoiles), suppression confirmée"
+    "cuisine": "Cuisine : entrée « Cuisine » du menu des outils et son compteur, page Cuisine, « + » et « À la main », formulaire et sa ligne « Compris », écran d’une recette (parts recalculées), mode cuisine (étapes, glisser, « Pour cette étape », minuteur lancé et arrêté, « Terminé » et ses étoiles), suppression confirmée, onglets Carnet | Semaine, semaine des repas (grille, semaines passée et suivante, feuille d’une case : recette du carnet, parts, restes, vider) et compteur « ce soir » du menu"
   },
   "paths": {
     "apps/mobile/src/components/icons.ts": ["*"],
@@ -919,6 +919,45 @@
       "voix"
     ],
     "apps/mobile/src/components/RecipeSheets.tsx": ["cuisine"],
+    "apps/mobile/src/components/MealWeek.tsx": ["cuisine"],
+    "apps/mobile/src/components/MealSlotSheet.tsx": ["cuisine"],
+    "apps/mobile/src/components/FilterChip.tsx": ["cuisine"],
+    "apps/mobile/src/components/recipeSearch.ts": ["cuisine"],
+    "apps/mobile/src/components/useCuisineTab.ts": ["cuisine"],
+    "apps/mobile/src/meals/weekCopy.ts": ["cuisine"],
+    "apps/mobile/src/meals/offline.ts": ["cuisine"],
+    "apps/mobile/src/meals/tonight.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "gmail",
+      "hors-ligne",
+      "listes",
+      "briefing",
+      "cuisine"
+    ],
+    "apps/mobile/src/format/meals.ts": [
+      "discussion",
+      "sources",
+      "recherche",
+      "memoire",
+      "signaler",
+      "outils",
+      "photos",
+      "documents",
+      "agenda",
+      "gmail",
+      "hors-ligne",
+      "listes",
+      "briefing",
+      "cuisine"
+    ],
     "apps/mobile/src/components/CookingParts.tsx": ["cuisine"],
     "apps/mobile/src/format/cooking.ts": ["cuisine"],
     "apps/mobile/src/voice/cookingVoice.ts": ["cuisine"],
@@ -991,6 +1030,7 @@
     "apps/mobile/src/format/trainingProgress.ts": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingPainPanel.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingParts.tsx": ["listes", "entrainement"],
+    "apps/mobile/src/components/Tabs.tsx": ["listes", "entrainement", "cuisine"],
     "apps/mobile/src/components/TrainingProfile.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingWeek.tsx": ["listes", "entrainement"],
     "apps/mobile/src/components/TrainingProgramCard.tsx": ["listes", "entrainement"],
@@ -1013,7 +1053,8 @@
       "reglages",
       "agenda",
       "gmail",
-      "services"
+      "services",
+      "cuisine"
     ],
     "apps/mobile/src/format/reminders.ts": [
       "discussion",
@@ -1033,7 +1074,18 @@
     ],
     "apps/mobile/src/app/reminders.tsx": ["listes"],
     "apps/mobile/src/components/ReminderPanel.tsx": ["listes"],
-    "apps/mobile/src/app/mails/": ["gmail"]
+    "apps/mobile/src/app/mails/": ["gmail"],
+    "apps/mobile/src/training/offline.ts": [
+      "listes",
+      "entrainement",
+      "reglages",
+      "agenda",
+      "gmail",
+      "services",
+      "cuisine",
+      "hors-ligne"
+    ],
+    "apps/mobile/src/training/weekCopy.ts": ["*"]
   },
   "e2eServerFiles": [
     "apps/server/scripts/e2e-serve.ts",
@@ -1097,6 +1149,7 @@
     "rappels-page.yaml": 70,
     "recherche-discussions.yaml": 100,
     "reglages.yaml": 33,
+    "semaine.yaml": 150,
     "services-ajouter.yaml": 180,
     "services-changements.yaml": 110,
     "services-discussion.yaml": 150,

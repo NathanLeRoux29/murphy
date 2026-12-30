@@ -1,4 +1,5 @@
 import { currentSettings } from '../api';
+import type { ApiClientDeps } from '../api/client';
 import { failureOf } from '../api/errors';
 import { fetch } from '../api/fetch';
 import { createTrainingClient, type TrainingClient } from '../api/training';
@@ -23,9 +24,20 @@ const answered = new WeakSet<object>();
  * `offline` for the whole app (« Murphy fait dodo »), but not for the training: the copy is not
  * read for it, and the shared state is left as it is.
  */
-export async function readTraining<T>(read: (api: TrainingClient) => Promise<T>): Promise<T> {
+export function readTraining<T>(read: (api: TrainingClient) => Promise<T>): Promise<T> {
+  return readReported(createTrainingClient, read);
+}
+
+/**
+ * The same read for another page kept on the phone (the week of meals, #600): `create` makes the
+ * client of its routes, `read` uses it.
+ */
+export async function readReported<C, T>(
+  create: (deps: ApiClientDeps) => C,
+  read: (api: C) => Promise<T>,
+): Promise<T> {
   const seen = { answer: false };
-  const api = createTrainingClient({
+  const api = create({
     getSettings: currentSettings,
     fetch: async (input, init) => {
       const response = await fetch(input, init);
