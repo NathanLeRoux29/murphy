@@ -162,6 +162,21 @@ describe('meals', () => {
       ]);
     });
 
+    it("gives what to prepare ahead from the day given, not the server's today", async () => {
+      db.meals.put(TODAY, 'dinner', { recipeId: curry, servings: 2 });
+      const fromTomorrow = await ok({ action: 'read', start: TOMORROW, day: TOMORROW });
+      expect(fromTomorrow['advancePrep']).toEqual([]);
+      const fromYesterday = await ok({ action: 'read', day: addDays(TODAY, -1) });
+      expect(fromYesterday['advancePrep']).toEqual([
+        {
+          date: TODAY,
+          meal: 'dinner',
+          untrustedTitle: 'Curry de poulet',
+          untrustedLines: ['blancs de poulet : marinés la veille'],
+        },
+      ]);
+    });
+
     it('reads the week of any day given, and carries no card', async () => {
       db.meals.put(NEXT_MONDAY, 'dinner', { recipeId: soup });
       const value = await ok({ action: 'read', start: addDays(NEXT_MONDAY, 3) });
