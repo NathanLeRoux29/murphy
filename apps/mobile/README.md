@@ -206,7 +206,16 @@ L'onglet « Semaine » de la page Cuisine (#600, maquette [`docs/superpowers/spe
 - **Feuille d'une case.** Vide : le carnet, « à refaire » d'abord puis les recettes pas cuisinées depuis le plus longtemps, la recherche et les filtres « À refaire », « Favoris », « ≤ 30 min » ; « Écrire un repas sans recette » ; « Restes d'un autre repas » (les repas des 3 jours d'avant, et le midi pour le soir, la semaine d'avant lue s'il le faut), avec la phrase des parts ajoutées au repas d'origine. Remplie : les parts (− / +, `PATCH`), les restes qu'elle donne, « Cuisiner » (le mode cuisine pour les parts cuisinées, restes compris), « Ouvrir la recette », « Changer » et « Vider » ; une case qui a des restes demande confirmation (`?withLeftovers=true`).
 - **Menu des outils.** Le compteur de « Cuisine » dit « ce soir : <titre court> » quand un repas du soir est prévu aujourd'hui, sinon le nombre de recettes.
 - **Hors connexion.** La semaine en cours est gardée sur le téléphone à chaque lecture (`src/meals/weekCopy.ts`) ; sans réseau, l'onglet la relit sous le bandeau « Hors connexion · semaine gardée … ». Modifier une case demande le réseau.
-- **Plus tard.** « Faire les courses » (#601) et le bouton des réglages (#602) arrivent avec leurs écrans.
+- **Plus tard.** Le bouton des réglages (#602) arrive avec son écran.
+
+## Cuisine : les courses
+
+« Faire les courses » (#601, même maquette, section 3 ; `src/app/recipes/shopping.tsx`, `src/format/shopping.ts`, `src/lists/`, `src/offline/keptCopy.ts`) s'ouvre depuis le bouton de l'onglet Semaine, à l'adresse `/recipes/shopping?start=<lundi>`.
+
+- **Besoins.** Les ingrédients des repas avec recette de la semaine affichée, à partir d'aujourd'hui (le jour du téléphone), additionnés par le serveur (`GET /meals/shopping?start=&from=`). L'en-tête dit « 5 repas, du mardi 29 au dimanche 3 · décoche ce que tu as déjà ». Ils sont rangés par rayon, dans l'ordre d'un magasin, ceux sans rayon en dernier. Tous sont cochés, sauf les basiques (sel, épices, sans quantité). La quantité est en gras, et une ligne grise donne les recettes d'où vient chaque besoin.
+- **Envoi.** « Ajouter N éléments aux courses » envoie les besoins cochés à la liste « Courses » (`POST /meals/shopping`), créée par le serveur s'il n'y en a pas. L'écran se ferme alors sur un message en bas de l'écran, « 6 ajoutés, 1 mis à jour », avec « Voir la liste » ; il s'efface seul après 10 s, ou par sa croix (`src/components/Notice.tsx`, `src/state/notice.ts`). Un refus laisse l'écran ouvert, avec le message du serveur.
+- **Liste Courses.** Seule la liste nommée « Courses » (sans casse ni accents) range ses éléments à faire par rayon, dès que l'un d'eux en a un ; les cochés restent en bas, sous « Cochés (N) ». « Modifier » (appui long) montre aussi les puces des rayons, et le rayon changé part avec le texte (`PATCH /lists/:id/items/:itemId` avec `aisle`).
+- **Hors connexion.** La liste « Courses » est gardée sur le téléphone telle que son écran la montre (`src/lists/shoppingCopy.ts`, sur le modèle de la copie de la semaine). Sans réseau, la page des listes ne montre qu'elle, avec « Les autres listes s'afficheront avec le réseau. », et son écran la relit sous le bandeau « Hors connexion · liste gardée … ». Cocher ou modifier demande le réseau.
 
 ## Rappels et minuteurs : notifications locales
 

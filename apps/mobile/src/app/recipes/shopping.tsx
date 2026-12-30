@@ -6,16 +6,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { mealsApi } from '../../api';
 import { failureMessage, failureOf } from '../../api/errors';
+import { AisleTitle } from '../../components/AisleTitle';
 import { Icon } from '../../components/Icon';
 import { Check, ShoppingCart, X } from '../../components/icons';
 import { useFocusLoad } from '../../components/useFocusLoad';
 import { localDateOf } from '../../format/greetings';
+import { shoppingHeadLabel } from '../../format/meals';
 import {
   aisleGroups,
   shoppingAddedLabel,
   shoppingAddLabel,
   shoppingAmount,
-  shoppingHeadLabel,
 } from '../../format/shopping';
 import { dayParam } from '../../navigation/params';
 import { useNoticeStore } from '../../state/notice';
@@ -137,9 +138,7 @@ export default function ShoppingScreen() {
           )}
           {groups.map((group) => (
             <View key={group.aisle ?? 'none'} testID="shopping-aisle">
-              <Text accessibilityRole="header" style={styles.aisle}>
-                {group.label}
-              </Text>
+              <AisleTitle label={group.label} />
               {group.items.map((row) => (
                 <NeedRow
                   key={row.key}
@@ -255,14 +254,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing[4],
   },
   retryText: { color: colors.accent, fontFamily: fontFamily.semiBold, fontSize: fontSize.body },
-  aisle: {
-    paddingTop: spacing[2],
-    paddingBottom: spacing[1],
-    color: colors.textSecondary,
-    fontFamily: fontFamily.semiBold,
-    fontSize: fontSize.caption,
-    textTransform: 'uppercase',
-  },
   need: {
     minHeight: MIN_TOUCH,
     flexDirection: 'row',

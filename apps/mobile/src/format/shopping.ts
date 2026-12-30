@@ -1,5 +1,4 @@
 import {
-  addDays,
   AISLE_LABELS,
   AISLES,
   formatQuantity,
@@ -9,12 +8,11 @@ import {
   type Aisle,
 } from '@murphy/shared';
 
-import { dayInSentence } from './meals';
 import { phoneClock, shortDate } from './training';
 
 /*
  * The texts of the shopping of the week (#601, mockup section 3): the screen « Faire les courses »
- * and the list « Courses », shown by aisle. The names of the ingredients and the items come from
+ * and the list « Courses », shown by aisle (the head of the screen is in `meals.ts`). The names of the ingredients and the items come from
  * recipes or from the owner: shown as plain text only.
  */
 
@@ -55,17 +53,6 @@ export function shoppingAmount(need: {
 }): string | null {
   if (need.quantity === null) return null;
   return [formatQuantity(need.quantity), need.unit ?? ''].filter((part) => part !== '').join(' ');
-}
-
-/**
- * The head of the screen « Faire les courses »: the recipe meals counted and the days they are
- * taken from, `from` to the end of the week of `start` — « 5 repas, du mardi 29 au dimanche 3 ».
- */
-export function shoppingHeadLabel(meals: number, from: string, start: string): string {
-  const end = addDays(start, 6);
-  const days =
-    from >= end ? dayInSentence(end) : `du ${dayInSentence(from)} au ${dayInSentence(end)}`;
-  return `${String(meals)} repas, ${days}`;
 }
 
 /** The button of the screen: « Ajouter 6 éléments aux courses ». */

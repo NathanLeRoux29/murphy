@@ -76,7 +76,7 @@ function slotWords(day: string, meal: Meal): string {
 }
 
 /** « mardi 29 », « vendredi 1er »: a day of the week, inside a sentence. */
-export function dayInSentence(day: string): string {
+function dayInSentence(day: string): string {
   return `${WEEKDAYS[weekdayOf(day)] ?? ''} ${ordinal(monthAndDate(day).date)}`;
 }
 
@@ -245,4 +245,15 @@ export function firstMealWeek(today: string): string {
   const oldest = addDays(today, -MEAL_HISTORY_DAYS);
   const monday = weekStart(oldest);
   return monday === oldest ? monday : addDays(monday, 7);
+}
+
+/**
+ * The head of the screen « Faire les courses » (#601): the recipe meals counted and the days they
+ * are taken from, `from` to the end of the week of `start` — « 5 repas, du mardi 29 au dimanche 3 ».
+ */
+export function shoppingHeadLabel(meals: number, from: string, start: string): string {
+  const end = addDays(start, 6);
+  const days =
+    from >= end ? dayInSentence(end) : `du ${dayInSentence(from)} au ${dayInSentence(end)}`;
+  return `${String(meals)} repas, ${days}`;
 }

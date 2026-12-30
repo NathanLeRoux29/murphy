@@ -12,25 +12,46 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { MAX_LIST_ITEM_LENGTH, type ListDetailResponse, type ListItem } from '@murphy/shared';
+import {
+  MAX_LIST_ITEM_LENGTH,
+  type Aisle,
+  type ListDetailResponse,
+  type ListItem,
+} from '@murphy/shared';
 
 import { listsApi } from '../../api';
-import { attemptListChange, type ListOutcome } from '../../api/lists';
+import { attemptListChange, createListsClient, type ListOutcome } from '../../api/lists';
 import { uuidParam } from '../../navigation/params';
 import { failureMessage, failureOf } from '../../api/errors';
+import { AisleTitle } from '../../components/AisleTitle';
 import { BackButton } from '../../components/BackButton';
 import { Check, EllipsisVertical, Plus, X } from '../../components/icons';
 import { Icon } from '../../components/Icon';
 import { ListMenuPanel } from '../../components/ListMenuPanel';
 import { ListItemPanel } from '../../components/ListItemPanel';
+import {
+  OfflineBand,
+  useOffline,
+  useOwnOfflineBand,
+  useRereadOnReconnect,
+} from '../../components/OfflineBand';
+import { aisleGroups, isShoppingList, keptListLabel } from '../../format/shopping';
+import { shoppingListCopy } from '../../lists/shoppingCopy';
 import { onListsChanged } from '../../state/listsRefresh';
+import { isOffline, readReported } from '../../training/offline';
 import { colors, fontFamily, fontSize, iconSize, MIN_TOUCH, radii, spacing } from '../../theme';
 
 /** How the screen's read stands: redone each time the screen comes on focus. */
 type Load =
   | { stage: 'loading' }
   | { stage: 'failed'; message: string }
-  | { stage: 'ready'; list: ListDetailResponse['list']; items: ListItem[] };
+  | {
+      stage: 'ready';
+      list: ListDetailResponse['list'];
+      items: ListItem[];
+      /** When the copy shown was kept, without the network (#601); `null` for the server's. */
+      keptAt: string | null;
+    };
 
 /** The item whose panel is open, on the step a screen reader asked for, if any. */
 interface ItemRequest {
@@ -72,6 +93,11 @@ function isItemAction(name: string): 'modify' | 'delete' | undefined {
  * cochés ». A long press on an item opens « Modifier » and « Supprimer » ; the « Menu de la
  * liste » button renames or deletes the list, the deletion confirmed. The page is read again
  * each time it comes on focus, so that what Murphy changed in the meantime shows.
+ *
+ * The list « Courses » (#601, mockup section 3) shows its items to do by aisle, in the order of a
+ * shop, those without one last, as soon as one has an aisle; « Modifier » offers the aisles. It is
+ * kept on the phone as the screen shows it, and read from that copy without the network, under the
+ * band « Hors connexion »: changing it asks for the network.
  */
 export default function ListScreen() {
   const params = useLocalSearchParams<{ id: string }>();
@@ -126,8 +152,7 @@ export default function ListScreen() {
       const attempt = (): Promise<boolean> => {
         const startedBefore = changes.current.started;
         const busyAtStart = changes.current.pending > 0;
-        return listsApi
-          .getList(id)
+        return readReported(createListsClient, (api) => api.getList(id))
           .then((detail) => {
             if (!current) return true;
             const stale =
@@ -135,22 +160,38 @@ export default function ListScreen() {
               (busyAtStart ||
                 changes.current.started !== startedBefore ||
                 changes.current.pending > 0);
-            if (!stale) setLoad({ stage: 'ready', list: detail.list, items: detail.items });
-            else if (changes.current.pending === 0) void attempt();
+            if (!stale) {
+              setLoad({ stage: 'ready', list: detail.list, items: detail.items, keptAt: null });
+            } else if (changes.current.pending === 0) void attempt();
             else
               changes.current.again = () => {
                 void attempt();
               };
             return true;
           })
-          .catch((failure: unknown) => {
-            if (!current) return false;
-            const failed: Load = { stage: 'failed', message: failureMessage(failureOf(failure)) };
-            // Nothing stale is kept from an earlier read: the failure is said instead — but for
-            // a read in the background, which keeps the list shown.
-            setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
-            return false;
-          });
+          .catch((failure: unknown) =>
+            // Sans réseau, la liste « Courses » se relit depuis sa copie (#601).
+            (isOffline(failure) ? shoppingListCopy.read() : Promise.resolve(null)).then((copy) => {
+              if (!current) return false;
+              if (copy?.value.list.id === id) {
+                const { list, items } = copy.value;
+                setLoad((shown) =>
+                  background && shown.stage === 'ready' && shown.keptAt === null
+                    ? shown
+                    : { stage: 'ready', list, items, keptAt: copy.savedAt },
+                );
+                return true;
+              }
+              const failed: Load = {
+                stage: 'failed',
+                message: failureMessage(failureOf(failure)),
+              };
+              // Nothing stale is kept from an earlier read: the failure is said instead — but
+              // for a read in the background, which keeps the list shown.
+              setLoad((shown) => (background && shown.stage === 'ready' ? shown : failed));
+              return false;
+            }),
+          );
       };
       return {
         cancel: () => {
@@ -181,6 +222,16 @@ export default function ListScreen() {
 
   useFocusEffect(useCallback(() => read().cancel, [read]));
 
+  // La liste « Courses » est gardée sur le téléphone telle que l'écran la montre, à chaque
+  // lecture et à chaque changement (#601) ; pas sa copie relue sans réseau.
+  useEffect(() => {
+    if (load.stage !== 'ready' || load.keptAt !== null || !isShoppingList(load.list.name)) return;
+    void shoppingListCopy.keep(shoppingListCopy.startRead(), {
+      list: load.list,
+      items: load.items,
+    });
+  }, [load]);
+
   useEffect(
     () => () => {
       cancelPendingRead.current?.();
@@ -199,6 +250,12 @@ export default function ListScreen() {
     },
     [read],
   );
+
+  // Le bandeau « Hors connexion » de l'écran remplace celui du haut ; le réseau revenu, la liste
+  // est relue (#601).
+  const offline = useOffline();
+  useOwnOfflineBand();
+  useRereadOnReconnect(reread);
 
   // Une réponse de Murphy a touché les listes pendant que l'écran restait ouvert : il relit
   // celle-ci de lui-même, en fond, sans défaire ce que le propriétaire change entre-temps (#277).
@@ -433,12 +490,15 @@ export default function ListScreen() {
     } else if (!outcome.ok) setError(outcome.message);
   }
 
-  /** Changes the text of `item`; the panel shows the failure, if any. */
-  function saveItem(item: ListItem, text: string): Promise<ListOutcome> {
+  /** Changes the text of `item`, and its aisle when it changed; the panel shows the failure, if any. */
+  function saveItem(item: ListItem, text: string, aisle: Aisle | null): Promise<ListOutcome> {
     if (id === undefined)
       return Promise.resolve({ ok: false, message: NO_LIST, failure: { kind: 'not_found' } });
     return change(async () => {
-      const saved = await listsApi.setItemText(id, item.id, text);
+      const saved = await listsApi.updateItem(id, item.id, {
+        text,
+        ...(aisle !== item.aisle && { aisle }),
+      });
       setLoad((current) =>
         current.stage === 'ready'
           ? { ...current, items: current.items.map((i) => (i.id === saved.id ? saved : i)) }
@@ -518,6 +578,12 @@ export default function ListScreen() {
   const ready = load.stage === 'ready';
   const toDo = ready ? load.items.filter((item) => !item.checked) : [];
   const checked = ready ? load.items.filter((item) => item.checked) : [];
+  const shopping = ready && isShoppingList(load.list.name);
+  // Par rayon dès qu'un élément en a un : sinon, un seul groupe « Sans rayon » ne dirait rien.
+  const groups = shopping && toDo.some((item) => item.aisle !== null) ? aisleGroups(toDo) : null;
+  const band = offline && (
+    <OfflineBand detail={ready && load.keptAt !== null ? keptListLabel(load.keptAt) : null} />
+  );
 
   return (
     // L'en-tête est dessiné par l'écran : le titre est le nom de la liste, relu à chaque rendu,
@@ -548,6 +614,7 @@ export default function ListScreen() {
         )}
       </View>
 
+      {!ready && band !== false && <View style={styles.bandPlace}>{band}</View>}
       {load.stage === 'loading' && <Text style={styles.hint}>Chargement…</Text>}
       {load.stage === 'failed' && (
         <>
@@ -571,6 +638,7 @@ export default function ListScreen() {
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom }]}
           keyboardShouldPersistTaps="handled"
         >
+          {band}
           <View testID="list-add" style={styles.addField}>
             <Pressable
               accessibilityRole="button"
@@ -606,16 +674,32 @@ export default function ListScreen() {
             </Text>
           )}
           <View>
-            {toDo.map((item) => (
-              <ItemRow
-                key={item.id}
-                item={item}
-                onToggle={(target) => {
-                  void toggle(target);
-                }}
-                onOpen={setItemRequest}
-              />
-            ))}
+            {groups === null
+              ? toDo.map((item) => (
+                  <ItemRow
+                    key={item.id}
+                    item={item}
+                    onToggle={(target) => {
+                      void toggle(target);
+                    }}
+                    onOpen={setItemRequest}
+                  />
+                ))
+              : groups.map((group) => (
+                  <View key={group.aisle ?? 'none'} testID="list-aisle">
+                    <AisleTitle label={group.label} />
+                    {group.items.map((item) => (
+                      <ItemRow
+                        key={item.id}
+                        item={item}
+                        onToggle={(target) => {
+                          void toggle(target);
+                        }}
+                        onOpen={setItemRequest}
+                      />
+                    ))}
+                  </View>
+                ))}
             {pending.map((entry) => (
               <PendingRow key={entry.key} entry={entry} onResend={resend} onDrop={dropRefused} />
             ))}
@@ -661,7 +745,8 @@ export default function ListScreen() {
                 ? 'actions'
                 : null
           }
-          save={(value) => saveItem(itemRequest.item, value)}
+          withAisles={shopping}
+          save={(value, aisle) => saveItem(itemRequest.item, value, aisle)}
           remove={() => deleteItem(itemRequest.item)}
           onClose={() => {
             setItemRequest(null);
@@ -826,6 +911,7 @@ const styles = StyleSheet.create({
   },
   body: { flex: 1 },
   content: { padding: spacing[4], gap: spacing[3] },
+  bandPlace: { paddingHorizontal: spacing[4], paddingTop: spacing[4] },
   hint: {
     color: colors.textSecondary,
     fontFamily: fontFamily.regular,

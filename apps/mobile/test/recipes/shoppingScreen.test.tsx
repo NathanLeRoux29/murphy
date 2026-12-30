@@ -3,6 +3,7 @@ import { act, fireEvent, renderRouter, screen, waitFor, within } from 'expo-rout
 import { StyleSheet, type StyleProp, type TextStyle } from 'react-native';
 
 import { fetch as appFetch } from '../../src/api/fetch';
+import { NOTICE_MS } from '../../src/components/Notice';
 import { useSettingsStore } from '../../src/settings/store';
 import { useConversationStore } from '../../src/state/conversations';
 import { useNoticeStore } from '../../src/state/notice';
@@ -309,7 +310,7 @@ describe('Faire les courses (#601)', () => {
     useNoticeStore.getState().show({ text: 'Encore', action: null });
     expect(await screen.findByText('Encore')).toBeOnTheScreen();
     await act(async () => {
-      await jest.advanceTimersByTimeAsync(10_000);
+      await jest.advanceTimersByTimeAsync(NOTICE_MS);
     });
     expect(screen.queryByText('Encore')).toBeNull();
   });

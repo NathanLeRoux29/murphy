@@ -9,7 +9,7 @@ import { Icon } from './Icon';
 import { CircleCheck, X } from './icons';
 
 /** How long a message stays, unless it is closed or its button pressed. */
-export const NOTICE_MS = 8000;
+export const NOTICE_MS = 10_000;
 
 /**
  * The message of `useNoticeStore`, at the bottom of whatever screen is shown (#601): its text, its
